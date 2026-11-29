@@ -474,6 +474,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
     rejectedStalePrices: 0,
     rejectedFlaggedExplanations: 0,
     rejectedAbstainedOrThin: 0,
+    rejectedLowOddsOrProb: 0,
     searchDurationMs: 0,
     realPricedMatches: 0,
     modelFairAvailableMatches: 0,
@@ -568,10 +569,16 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         const calibratedProbability = Number(
           pick.calibratedProbability ?? pick.modelProbability
         );
-        if (!Number.isFinite(calibratedProbability) || calibratedProbability <= 0.02 || calibratedProbability >= 0.985) {
+        if (
+          !Number.isFinite(calibratedProbability) ||
+          calibratedProbability < SLIP_BUILDER_GLOBAL_BOUNDS.minCalibratedProbability ||
+          calibratedProbability >= 0.985
+        ) {
+          diagnostics.rejectedLowOddsOrProb = (diagnostics.rejectedLowOddsOrProb ?? 0) + 1;
           continue;
         }
         if (isGoalRuns && calibratedProbability < 0.58) {
+          diagnostics.rejectedLowOddsOrProb = (diagnostics.rejectedLowOddsOrProb ?? 0) + 1;
           continue;
         }
 
@@ -645,6 +652,11 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           expectedValue = null;
         }
 
+        if (!Number.isFinite(decimalOdds) || decimalOdds < SLIP_BUILDER_GLOBAL_BOUNDS.minLegOdds) {
+          diagnostics.rejectedLowOddsOrProb = (diagnostics.rejectedLowOddsOrProb ?? 0) + 1;
+          continue;
+        }
+
         const adjustedPickForExpl: MarketPrediction = {
           ...pick,
           confidenceTier: effectiveTier,
@@ -685,6 +697,12 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           multiGoalsMeta: pick.multiGoalsMeta,
         });
 
+        const sampleMatchesCount = Math.min(homeSamples, awaySamples);
+        const isThinHistory = sampleMatchesCount < 12 || Boolean(context.insufficientData);
+        const highUncertainty =
+          (pick.uncertaintySpread ?? 0) >= 0.14 ||
+          (evalResult.contextEvaluation?.compositeUncertaintyMultiplier ?? 1) >= 1.25;
+
         candidates.push({
           matchId: fixture.id,
           sport: 'football',
@@ -716,6 +734,10 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           confidenceTier: effectiveTier,
           isTopPick: Boolean(pick.isTopPick || evalResult.topPick?.marketCode === pick.marketCode),
           isExperimental: isGoalRuns,
+          isBold: calibratedProbability < 0.60,
+          sampleMatchesCount,
+          isThinHistory,
+          highUncertainty,
           teamNewsLowered: lowered,
           teamNewsNote: teamNewsNote ? cleanDisplayText(teamNewsNote) : null,
           oneLineWhy: cleanDisplayText(expl.oneLineSummary),
@@ -793,7 +815,12 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         }
 
         const calibratedProbability = Number(pick.calibratedProbability);
-        if (!Number.isFinite(calibratedProbability) || calibratedProbability <= 0.02 || calibratedProbability >= 0.985) {
+        if (
+          !Number.isFinite(calibratedProbability) ||
+          calibratedProbability < SLIP_BUILDER_GLOBAL_BOUNDS.minCalibratedProbability ||
+          calibratedProbability >= 0.985
+        ) {
+          diagnostics.rejectedLowOddsOrProb = (diagnostics.rejectedLowOddsOrProb ?? 0) + 1;
           continue;
         }
 
@@ -863,6 +890,11 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           expectedValue = null;
         }
 
+        if (!Number.isFinite(decimalOdds) || decimalOdds < SLIP_BUILDER_GLOBAL_BOUNDS.minLegOdds) {
+          diagnostics.rejectedLowOddsOrProb = (diagnostics.rejectedLowOddsOrProb ?? 0) + 1;
+          continue;
+        }
+
         const adjustedPickForExpl: BasketballPickCandidate = {
           ...pick,
           tier: effectiveTier,
@@ -900,6 +932,15 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           awayTeam: awayClean,
         });
 
+        const bbMinGames = Math.min(
+          evaluation.projection?.homeGamesPlayed ?? 15,
+          evaluation.projection?.awayGamesPlayed ?? 15
+        );
+        const bbIsThinHistory = evaluation.needsHistory || bbMinGames < 12;
+        const bbHighUncertainty =
+          pick.modelConfidence === 'LOW' ||
+          (evaluation.projection?.gameTotalStd ?? 0) >= 22;
+
         candidates.push({
           matchId: fixture.id,
           sport: 'basketball',
@@ -934,6 +975,10 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
               (evaluation.topPick?.marketCode === pick.marketCode &&
                 Math.abs((evaluation.topPick?.line ?? pick.line) - pick.line) < 0.01)
           ),
+          isBold: calibratedProbability < 0.60,
+          sampleMatchesCount: bbMinGames,
+          isThinHistory: bbIsThinHistory,
+          highUncertainty: bbHighUncertainty,
           teamNewsLowered: lowered,
           teamNewsNote: teamNewsNote ? cleanDisplayText(teamNewsNote) : null,
           oneLineWhy: cleanDisplayText(expl.oneLineSummary),

@@ -379,6 +379,7 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
       maxLegs: 4,
       style: 'safest',
       maxResults: 1,
+      allowClosestFallback: false,
       nowIso,
     });
     if (slips.length > 0) {

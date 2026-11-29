@@ -32,6 +32,7 @@ import { serverCache } from '@/lib/cache/serverCache';
 import { bustBasketballSlateCache } from '@/lib/basketball/readService';
 import { getFootballDataProvider } from '@/lib/data/provider';
 import { syncBasketballLivePipeline } from '@/lib/basketball/liveSync';
+import { getSlipCalibrationTable } from '@/lib/slips/slipCalibration';
 import { fetchAllRows, chunkArray } from '@/lib/supabase/pagination';
 import { settleGoalRunMarket } from '@/lib/prediction/settlementEngine';
 import { getFixturesFromDatabase, matchesDayFilter } from '@/lib/data/fixturesDatabase';
@@ -848,6 +849,7 @@ export async function getAdminOverview() {
     },
     payments: paymentsSummary,
     goalRunsCalibration,
+    slipCalibration: getSlipCalibrationTable(),
   };
 }
 

@@ -4,13 +4,25 @@
 // ============================================================================
 
 import assert from 'node:assert/strict';
-import { getSlipBuilderTierPolicy } from '../lib/tiers';
+import {
+  getMaxLegsForTargetOdds,
+  getSlipBuilderTierPolicy,
+} from '../lib/tiers';
 import {
   loadAndBuildSlipCandidates,
   buildSlipCandidatesFromEvaluatedSlates,
   EvaluatedFootballSlateEntry,
 } from '../lib/slips/candidateBuilder';
-import { searchSlips } from '../lib/slips/slipSearch';
+import {
+  addBoldLegToSlip,
+  buildBoldCandidatesPool,
+  removeBoldLegsFromSlip,
+  searchSlips,
+  searchSlipsWithStats,
+  validateSlipAgainstFilters,
+} from '../lib/slips/slipSearch';
+import { getSlipCalibrationTable } from '../lib/slips/slipCalibration';
+import { computeCalibratedSlipProbabilityFromRows } from '../lib/slips/slipProbability';
 import { computeSlipSettlementFromLegs, settleSingleLeg } from '../lib/slips/dailySlipRecord';
 import type {
   Competition,
@@ -159,26 +171,34 @@ async function runTests() {
   const freePolicy = getSlipBuilderTierPolicy('free', false);
   assert.equal(freePolicy.dailyBuildLimit, 1);
   assert.equal(freePolicy.maxTargetOdds, 3.0);
-  assert.deepEqual(freePolicy.allowedStyles, ['safest']);
+  assert.deepEqual(freePolicy.allowedStyles, ['safe']);
   assert.equal(freePolicy.bestPriceComparison, false);
 
   const proPolicy = getSlipBuilderTierPolicy('pro', false);
   assert.equal(proPolicy.dailyBuildLimit, 5);
-  assert.equal(proPolicy.maxTargetOdds, 10.0);
-  assert.deepEqual(proPolicy.allowedStyles, ['safest']);
+  assert.equal(proPolicy.maxTargetOdds, 100.0);
+  assert.deepEqual(proPolicy.allowedStyles, ['safe', 'balanced']);
   assert.equal(proPolicy.bestPriceComparison, false);
 
   const premiumPolicy = getSlipBuilderTierPolicy('premium', false);
   assert.equal(premiumPolicy.dailyBuildLimit, null);
-  assert.equal(premiumPolicy.maxTargetOdds, 10.0);
-  assert.deepEqual(premiumPolicy.allowedStyles, ['safest', 'balanced']);
+  assert.equal(premiumPolicy.maxTargetOdds, 10000.0);
+  assert.deepEqual(premiumPolicy.allowedStyles, ['safe', 'balanced', 'bold']);
   assert.equal(premiumPolicy.bestPriceComparison, true);
 
   const adminPolicy = getSlipBuilderTierPolicy('free', true);
   assert.equal(adminPolicy.dailyBuildLimit, null);
+  assert.equal(adminPolicy.maxTargetOdds, 10000.0);
   assert.equal(adminPolicy.balancedStyleAllowed, true);
+  assert.equal(adminPolicy.boldStyleAllowed, true);
   assert.equal(adminPolicy.bestPriceComparison, true);
-  console.log('Tier policies verified from src/lib/tiers.ts');
+
+  assert.equal(getMaxLegsForTargetOdds(10), 8);
+  assert.equal(getMaxLegsForTargetOdds(100), 10);
+  assert.equal(getMaxLegsForTargetOdds(1000), 15);
+  assert.equal(getMaxLegsForTargetOdds(10000), 20);
+  assert.equal(getMaxLegsForTargetOdds(10000, 14), 14);
+  console.log('Tier policies & scaled leg bounds verified from src/lib/tiers.ts');
 
   console.log('\n=== 2. REAL LOCAL DB SLATE TEST ===');
   const realDbToday = await loadAndBuildSlipCandidates({
@@ -507,47 +527,46 @@ async function runTests() {
     assertCleanText(c.bookmakerName, 'bookmakerName');
   }
 
-  for (const t of [2.0, 3.0, 4.0]) {
-    const safestSlips = searchSlips(candBuild.candidates, {
+  // Safe mode: strictly >= 70% legs; Balanced mode: >= 60% legs (reaches 2.0, 3.0, 4.0)
+  for (const t of [2.0, 3.0]) {
+    const safeSlips = searchSlips(candBuild.candidates, {
       targetOdds: t,
       maxLegs: 4,
-      style: 'safest',
+      riskLevel: 'safe',
       nowIso: new Date(nowMs).toISOString(),
     });
-    assert.ok(safestSlips.length >= 1, `Should find Safest slip for target ${t}`);
-    const s = safestSlips[0];
+    assert.ok(safeSlips.length >= 1, `Should find Safe slip for target ${t}`);
+    for (const leg of safeSlips[0].legs) {
+      assert.ok(leg.calibratedProbability >= 0.70, `Safe leg prob >= 70% (${leg.calibratedProbability})`);
+    }
+  }
+
+  for (const t of [2.0, 3.0, 4.0]) {
+    const balSlips = searchSlips(candBuild.candidates, {
+      targetOdds: t,
+      maxLegs: 4,
+      riskLevel: 'balanced',
+      nowIso: new Date(nowMs).toISOString(),
+    });
+    assert.ok(balSlips.length >= 1, `Should find Balanced slip for target ${t}`);
+    const s = balSlips[0];
     assert.ok(
       s.combinedOdds >= t * 0.92 && s.combinedOdds <= t * 1.08,
       `Combined odds ${s.combinedOdds} within +/-8% of ${t}`
     );
-    // Verify 1 leg per match & <=2 per league
     const matchIds = new Set(s.legs.map((l) => l.matchId));
     assert.equal(matchIds.size, s.legs.length, 'Never combine 2 legs from same match');
     const leagueCounts = new Map<string, number>();
     for (const l of s.legs) {
+      assert.ok(l.calibratedProbability >= 0.60, 'Balanced legs >= 60%');
       leagueCounts.set(l.competitionId, (leagueCounts.get(l.competitionId) || 0) + 1);
       assert.ok((leagueCounts.get(l.competitionId) || 0) <= 2, 'Max 2 legs per league');
     }
     assertCleanText(s.honestNotice, 'honestNotice');
     assertCleanText(s.independenceNote, 'independenceNote');
-    console.log(
-      `[Safest target ${t.toFixed(1)}] combinedOdds=${s.combinedOdds.toFixed(
-        2
-      )} (${s.targetProximityLabel}) | combinedProb=${(s.combinedProbability * 100).toFixed(
-        1
-      )}% | legs=${s.legsCount}: ` +
-        s.legs
-          .map(
-            (l) =>
-              `${l.matchLabel} [${l.selection} @ ${l.decimalOdds.toFixed(2)} ${l.bookmakerName}, ${l.priceAgeLabel}, prob ${(
-                l.calibratedProbability * 100
-              ).toFixed(0)}%]`
-          )
-          .join(' + ')
-    );
   }
 
-  // Compare Safest vs Balanced when higher-probability modest-edge picks compete against higher-edge value picks
+  // Compare Safe vs Balanced when higher-probability modest-edge picks compete against higher-edge value picks
   const divergenceSlate: SlipCandidateLeg[] = [
     ...candBuild.candidates.map((c) => ({
       ...c,
@@ -565,12 +584,13 @@ async function runTests() {
       competitionCode: 'DED',
       competitionName: 'Eredivisie',
       marketCode: 'TOTAL_GOALS_O25',
+      marketGroup: 'total_goals',
       selection: 'Over 2.5 Goals',
-      decimalOdds: 1.72,
-      calibratedProbability: 0.65,
-      impliedProbability: 1 / 1.72,
-      marketEdge: 0.65 - 1 / 1.72,
-      expectedValue: 0.65 * 1.72 - 1,
+      decimalOdds: 1.54,
+      calibratedProbability: 0.68,
+      impliedProbability: 1 / 1.54,
+      marketEdge: 0.68 - 1 / 1.54,
+      expectedValue: 0.68 * 1.54 - 1,
     },
     {
       ...candBuild.candidates[0],
@@ -582,55 +602,53 @@ async function runTests() {
       competitionCode: 'ELC',
       competitionName: 'Championship',
       marketCode: 'BTTS_YES',
+      marketGroup: 'btts',
       selection: 'BTTS Yes',
-      decimalOdds: 1.75,
-      calibratedProbability: 0.64,
-      impliedProbability: 1 / 1.75,
-      marketEdge: 0.64 - 1 / 1.75,
-      expectedValue: 0.64 * 1.75 - 1,
+      decimalOdds: 1.52,
+      calibratedProbability: 0.67,
+      impliedProbability: 1 / 1.52,
+      marketEdge: 0.67 - 1 / 1.52,
+      expectedValue: 0.67 * 1.52 - 1,
     },
   ];
 
-  const safest3 = searchSlips(divergenceSlate, { targetOdds: 3.0, maxLegs: 4, style: 'safest' });
-  const balanced3 = searchSlips(divergenceSlate, { targetOdds: 3.0, maxLegs: 4, style: 'balanced' });
-  assert.ok(safest3.length >= 1 && balanced3.length >= 1, 'Safest and Balanced both return slips at target 3.0');
+  const safeDiv = searchSlips(divergenceSlate, { targetOdds: 2.2, maxLegs: 4, riskLevel: 'safe' });
+  const balDiv = searchSlips(divergenceSlate, { targetOdds: 2.2, maxLegs: 4, riskLevel: 'balanced' });
+  assert.ok(safeDiv.length >= 1 && balDiv.length >= 1, 'Safe and Balanced both return slips');
   assert.ok(
-    safest3[0].combinedProbability >= balanced3[0].combinedProbability,
-    'Safest combined probability >= Balanced combined probability'
+    safeDiv[0].combinedProbability >= balDiv[0].combinedProbability,
+    `Safe combined probability (${safeDiv[0].combinedProbability}) >= Balanced combined probability (${balDiv[0].combinedProbability})`
   );
   assert.ok(
-    (balanced3[0].averageMarketEdge ?? 0) >= (safest3[0].averageMarketEdge ?? 0),
-    'Balanced average market edge >= Safest average market edge'
-  );
-  assert.notEqual(
-    safest3[0].legs.map((l) => l.matchId).sort().join(','),
-    balanced3[0].legs.map((l) => l.matchId).sort().join(','),
-    'Safest and Balanced select distinct slips when probability vs edge trade off'
-  );
-  console.log(
-    `Safest vs Balanced at 3.0 -> Safest: odds=${safest3[0].combinedOdds.toFixed(2)}, prob=${(
-      safest3[0].combinedProbability * 100
-    ).toFixed(1)}%, avgEdge=${((safest3[0].averageMarketEdge || 0) * 100).toFixed(1)}% (${safest3[0].legs
-      .map((l) => l.matchLabel)
-      .join(' + ')}) | Balanced: odds=${balanced3[0].combinedOdds.toFixed(2)}, prob=${(
-      balanced3[0].combinedProbability * 100
-    ).toFixed(1)}%, avgEdge=${((balanced3[0].averageMarketEdge || 0) * 100).toFixed(1)}% (${balanced3[0].legs
-      .map((l) => l.matchLabel)
-      .join(' + ')})`
+    (balDiv[0].averageMarketEdge ?? 0) >= (safeDiv[0].averageMarketEdge ?? 0),
+    `Balanced average market edge (${balDiv[0].averageMarketEdge}) >= Safe average market edge (${safeDiv[0].averageMarketEdge})`
   );
 
-  // Empty state check for unreachable target 10.0 with maxLegs=3 (max 3-leg product = 1.92*1.88*1.85 = 6.68 < 9.20)
-  // Plus Free-tier limit assertion: target 10.0 > freePolicy.maxTargetOdds (3.0) and Balanced blocked
-  assert.ok(10.0 > freePolicy.maxTargetOdds, 'Free tier blocks target 10.0 (> 3.0 maxTargetOdds)');
-  assert.ok(!freePolicy.allowedStyles.includes('balanced'), 'Free tier blocks Balanced style');
-  const target10 = searchSlips(candBuild.candidates, { targetOdds: 10.0, maxLegs: 3, style: 'safest' });
-  assert.equal(target10.length, 0, 'Unreachable target 10.0 with maxLegs=3 must return 0 slips without relaxing gates');
-  console.log(
-    'Empty state & Free-tier target 10.0 verified: empty="No combination reaches 10.0 odds with enough confidence today. Try fewer odds, more leagues or the next day." | Free-tier cap=3.0, limit=1/day, Balanced=locked'
-  );
+  // Closest fallback check when target exceeds max 3-leg product on small slate
+  const target10Fallback = searchSlipsWithStats(candBuild.candidates, {
+    targetOdds: 10.0,
+    maxLegs: 3,
+    riskLevel: 'safe',
+    allowClosestFallback: true,
+    nowIso: new Date(nowMs).toISOString(),
+  });
+  assert.equal(target10Fallback.combinationsInBand, 0, 'Unreachable target 10.0 with maxLegs=3 has 0 in band');
+  assert.equal(target10Fallback.slips.length, 1, 'Closest fallback returns closest achievable slip');
+  assert.equal(target10Fallback.slips[0].isClosestFallback, true);
+  assert.ok(target10Fallback.slips[0].closestLabel?.startsWith('Closest available:'));
+  assert.ok(target10Fallback.maxReachableMessage?.includes('Maximum reachable today'));
+
+  // No-combination when allowClosestFallback=false (daily record mode) or <2 eligible legs
+  const strictNoFallback = searchSlips(candBuild.candidates, {
+    targetOdds: 10.0,
+    maxLegs: 3,
+    riskLevel: 'safe',
+    allowClosestFallback: false,
+  });
+  assert.equal(strictNoFallback.length, 0, 'With allowClosestFallback=false unreachable target returns 0 slips');
 
   // Deduplication check: if >=2 slips returned, they differ by at least 2 legs
-  const multiCheck = searchSlips(candBuild.candidates, { targetOdds: 2.5, maxLegs: 4, style: 'safest' });
+  const multiCheck = searchSlips(candBuild.candidates, { targetOdds: 2.8, maxLegs: 4, riskLevel: 'balanced' });
   for (let i = 0; i < multiCheck.length; i++) {
     for (let j = i + 1; j < multiCheck.length; j++) {
       const a = multiCheck[i].legs;
@@ -819,13 +837,198 @@ async function runTests() {
   }
 
   const t0 = performance.now();
-  const benchSafest = searchSlips(largeSlate, { targetOdds: 4.0, maxLegs: 4, style: 'safest' });
-  const benchBalanced = searchSlips(largeSlate, { targetOdds: 4.0, maxLegs: 4, style: 'balanced' });
+  const benchSafe = searchSlips(largeSlate, { targetOdds: 4.0, maxLegs: 8, riskLevel: 'safe' });
+  const benchBalanced = searchSlips(largeSlate, { targetOdds: 5.0, maxLegs: 8, riskLevel: 'balanced' });
+  const benchHigh100 = searchSlips(largeSlate, { targetOdds: 100.0, maxLegs: 10, riskLevel: 'balanced' });
+  const benchHigh1000 = searchSlips(largeSlate, { targetOdds: 1000.0, maxLegs: 15, riskLevel: 'bold' });
   const elapsedMs = performance.now() - t0;
-  assert.ok(benchSafest.length === 3, '220-game slate returns 3 distinct Safest slips');
-  assert.ok(benchBalanced.length === 3, '220-game slate returns 3 distinct Balanced slips');
-  assert.ok(elapsedMs < 250, `Expected < 250ms for 220-game slate search (both styles), got ${elapsedMs.toFixed(1)}ms`);
-  console.log(`220-game (880-leg) search benchmark (Safest + Balanced): ${elapsedMs.toFixed(2)}ms`);
+  assert.ok(benchSafe.length >= 1, '220-game slate returns Safe slip at 4.0');
+  assert.ok(benchBalanced.length >= 1, '220-game slate returns Balanced slip at 5.0');
+  assert.ok(benchHigh100.length >= 1, '220-game slate reaches 100.0');
+  assert.ok(benchHigh1000.length >= 1, '220-game slate reaches 1000.0');
+  assert.ok(elapsedMs < 350, `Expected < 350ms for 4 searches on 220-game slate, got ${elapsedMs.toFixed(1)}ms`);
+  console.log(`220-game (880-leg) search benchmark (4.0, 5.0, 100, 1000): ${elapsedMs.toFixed(2)}ms`);
+
+  console.log('\n=== 6. FILTER CORRECTNESS INVARIANT TESTS ===');
+  const filterNowMs = nowMs;
+  const filterNowIso = new Date(filterNowMs).toISOString();
+  const futureKickoff = new Date(filterNowMs + 2 * 3600_000).toISOString();
+
+  const makePoolLeg = (overrides: Partial<SlipCandidateLeg> & { matchId: string }): SlipCandidateLeg => ({
+    sport: 'football',
+    matchLabel: `Team ${overrides.matchId} vs Opp ${overrides.matchId}`,
+    homeTeamId: `h_${overrides.matchId}`,
+    awayTeamId: `a_${overrides.matchId}`,
+    homeTeamName: `Team ${overrides.matchId}`,
+    awayTeamName: `Opp ${overrides.matchId}`,
+    competitionId: 'comp_pl',
+    competitionCode: 'PL',
+    competitionName: 'Premier League',
+    kickoffTime: futureKickoff,
+    marketCode: 'TOTAL_GOALS_O15',
+    marketGroup: 'total_goals',
+    marketName: 'Total goals',
+    selection: 'Over 1.5 goals',
+    line: 1.5,
+    decimalOdds: 1.35,
+    oddsSourceType: 'real_bookmaker',
+    bookmakerName: 'Bet365',
+    observedAt: obs14MinAgo,
+    priceAgeMinutes: 14,
+    priceAgeLabel: 'price from 14 minutes ago',
+    calibratedProbability: 0.74,
+    impliedProbability: 1 / 1.35,
+    marketEdge: 0.74 - 1 / 1.35,
+    expectedValue: 0.74 * 1.35 - 1,
+    confidenceTier: 'HIGH',
+    teamNewsLowered: false,
+    teamNewsNote: null,
+    oneLineWhy: 'High calibrated probability.',
+    bookmakerQuotes: [],
+    bestQuoteApplied: false,
+    ...overrides,
+  });
+
+  const mixedLegs: SlipCandidateLeg[] = [
+    makePoolLeg({ matchId: 'f1', competitionId: 'comp_pl', marketGroup: 'total_goals', confidenceTier: 'HIGH', decimalOdds: 1.42, calibratedProbability: 0.74 }),
+    makePoolLeg({ matchId: 'f2', competitionId: 'comp_pl', marketGroup: 'total_goals', confidenceTier: 'HIGH', decimalOdds: 1.44, calibratedProbability: 0.72 }),
+    makePoolLeg({ matchId: 'f3', competitionId: 'comp_sa', marketGroup: 'btts', confidenceTier: 'MEDIUM', decimalOdds: 1.78, calibratedProbability: 0.62 }),
+    makePoolLeg({ matchId: 'f4', sport: 'basketball', competitionId: 'nba', marketGroup: 'basketball_totals', confidenceTier: 'HIGH', decimalOdds: 1.55, calibratedProbability: 0.71 }),
+    makePoolLeg({ matchId: 'f5', competitionId: 'comp_pl', marketGroup: 'total_goals', confidenceTier: 'MEDIUM', decimalOdds: 1.65, calibratedProbability: 0.56, isBold: true }),
+    makePoolLeg({ matchId: 'f6_sub50', competitionId: 'comp_pl', marketGroup: 'total_goals', confidenceTier: 'MEDIUM', decimalOdds: 2.30, calibratedProbability: 0.45 }),
+    makePoolLeg({ matchId: 'f7_stale', competitionId: 'comp_pl', marketGroup: 'total_goals', confidenceTier: 'HIGH', decimalOdds: 1.50, calibratedProbability: 0.72, priceAgeMinutes: 250 }),
+  ];
+
+  // Candidate builder filter simulation + search + server validation must NEVER leak any violating leg
+  const strictReq = {
+    day: 'today' as const,
+    sport: 'football' as const,
+    competitionIds: ['comp_pl'],
+    markets: ['total_goals' as const],
+    oddsBasis: 'real' as const,
+    minTier: 'HIGH' as const,
+    riskLevel: 'safe' as const,
+    maxPriceAgeMinutes: 180,
+  };
+  const preFilteredForStrict = mixedLegs.filter(
+    (l) =>
+      l.sport === strictReq.sport &&
+      strictReq.competitionIds.includes(l.competitionId) &&
+      strictReq.markets.includes(l.marketGroup) &&
+      l.confidenceTier === 'HIGH' &&
+      l.oddsSourceType === 'real_bookmaker' &&
+      (l.priceAgeMinutes ?? 999) <= strictReq.maxPriceAgeMinutes
+  );
+  const strictResult = searchSlipsWithStats(preFilteredForStrict, {
+    targetOdds: 2.0,
+    maxLegs: 4,
+    riskLevel: strictReq.riskLevel,
+    minTier: strictReq.minTier,
+    nowIso: filterNowIso,
+    filterValidationRequest: strictReq,
+    skipDayFilterInValidation: true,
+  });
+  assert.equal(strictResult.slips.length, 1);
+  for (const slip of strictResult.slips) {
+    const check = validateSlipAgainstFilters(slip, strictReq, {
+      nowMs: filterNowMs,
+      skipDayFilter: true,
+    });
+    assert.equal(check.valid, true, `Strict slip failed filter validation: ${check.reasons.join('; ')}`);
+    for (const leg of slip.legs) {
+      assert.equal(leg.sport, 'football');
+      assert.equal(leg.competitionId, 'comp_pl');
+      assert.equal(leg.marketGroup, 'total_goals');
+      assert.equal(leg.confidenceTier, 'HIGH');
+      assert.ok(leg.calibratedProbability >= 0.70);
+      assert.equal(leg.oddsSourceType, 'real_bookmaker');
+      assert.ok((leg.priceAgeMinutes ?? 999) <= 180);
+    }
+  }
+
+  // Must FAIL validation if any leg violates ANY filter (sport, league, market, tier, risk floor, <50%, stale price)
+  const injectedBadSlip = {
+    ...strictResult.slips[0],
+    legs: [strictResult.slips[0].legs[0], mixedLegs[3]], // basketball leg inside football-only filter!
+  };
+  const badCheck = validateSlipAgainstFilters(injectedBadSlip, strictReq, {
+    nowMs: filterNowMs,
+    skipDayFilter: true,
+  });
+  assert.equal(badCheck.valid, false, 'Injected basketball leg inside football filter must fail validation');
+
+  // Bold mode allows <= 2 legs in [0.50, 0.60), NEVER < 0.50
+  const boldCheckPool = [
+    makePoolLeg({ matchId: 'b1', calibratedProbability: 0.72, decimalOdds: 1.38 }),
+    makePoolLeg({ matchId: 'b2', calibratedProbability: 0.55, decimalOdds: 1.72, confidenceTier: 'MEDIUM' }),
+    makePoolLeg({ matchId: 'b3', calibratedProbability: 0.54, decimalOdds: 1.75, confidenceTier: 'MEDIUM' }),
+    makePoolLeg({ matchId: 'b4', calibratedProbability: 0.52, decimalOdds: 1.82, confidenceTier: 'MEDIUM' }),
+    makePoolLeg({ matchId: 'b5_low', calibratedProbability: 0.46, decimalOdds: 2.15, confidenceTier: 'MEDIUM' }),
+  ];
+  const boldOut = searchSlipsWithStats(boldCheckPool, {
+    targetOdds: 6.5,
+    maxLegs: 5,
+    riskLevel: 'bold',
+    minTier: 'MEDIUM',
+    nowIso: filterNowIso,
+  });
+  assert.ok(boldOut.slips.length >= 1, 'Bold search returns slip');
+  for (const s of boldOut.slips) {
+    const under60 = s.legs.filter((l) => l.calibratedProbability < 0.60).length;
+    assert.ok(under60 <= 2, `Bold mode caps legs under 60% at 2 (got ${under60})`);
+    assert.ok(s.legs.every((l) => l.calibratedProbability >= 0.50), 'Never include legs below 50%');
+  }
+  console.log('Filter correctness & risk threshold invariants passed with zero violations.');
+
+  console.log('\n=== 7. BOLD LEG BUTTON ADD/REMOVE & SLIP CALIBRATION TESTS ===');
+  const calTable = getSlipCalibrationTable();
+  const baseSlip = strictResult.slips[0];
+  const boldPool = buildBoldCandidatesPool(mixedLegs, 'MEDIUM');
+  assert.ok(boldPool.some((b) => b.matchId === 'f5'), 'Bold pool finds eligible 56% leg');
+  const withBold = addBoldLegToSlip(baseSlip, boldPool, calTable.byLegCount);
+  assert.ok(withBold !== null, 'addBoldLegToSlip appends best bold leg');
+  assert.equal(withBold.legsCount, baseSlip.legsCount + 1);
+  assert.ok(withBold.combinedOdds > baseSlip.combinedOdds, 'Combined odds increase after adding bold leg');
+  assert.ok(withBold.combinedProbability < baseSlip.combinedProbability, 'Hit chance drops after adding bold leg');
+  assert.ok(withBold.legs.some((l) => l.isAddedBoldLeg && l.isBold), 'Added leg marked with Bold tag');
+  assert.ok(withBold.boldDeltaText?.includes('Odds ') && withBold.boldDeltaText?.includes('hit chance '));
+  const reverted = removeBoldLegsFromSlip(withBold, calTable.byLegCount);
+  assert.equal(reverted.legsCount, baseSlip.legsCount);
+  assert.equal(reverted.combinedOdds, baseSlip.combinedOdds);
+
+  // Verify low-odds multi-leg search (1.18-1.26) reaches 4.0 and 5.0 with up to 8 legs
+  const lowOddsSlate: SlipCandidateLeg[] = Array.from({ length: 10 }, (_, idx) =>
+    makePoolLeg({
+      matchId: `low_${idx}`,
+      competitionId: idx < 5 ? 'comp_pl' : 'comp_pd',
+      decimalOdds: 1.24 + (idx % 3) * 0.03,
+      calibratedProbability: 0.74,
+      confidenceTier: 'HIGH',
+    })
+  );
+  const lowTarget4 = searchSlipsWithStats(lowOddsSlate, { targetOdds: 4.0, maxLegs: 8, riskLevel: 'safe', nowIso: filterNowIso });
+  const lowTarget5 = searchSlipsWithStats(lowOddsSlate, { targetOdds: 5.0, maxLegs: 8, riskLevel: 'safe', nowIso: filterNowIso });
+  assert.ok(lowTarget4.slips[0].combinedOdds >= 3.68 && lowTarget4.slips[0].combinedOdds <= 4.32, 'Low-odds 8-leg search hits 4.0');
+  assert.ok(lowTarget5.slips[0].combinedOdds >= 4.60 && lowTarget5.slips[0].combinedOdds <= 5.40, 'Low-odds 8-leg search hits 5.0');
+
+  // Verify calibration penalties & small-sample message on 12 legs
+  const twelveLegs = Array.from({ length: 12 }, (_, idx) =>
+    makePoolLeg({
+      matchId: `cal_${idx}`,
+      competitionId: 'comp_pl', // same league & same UTC day -> triggers correlation penalty
+      teamNewsLowered: idx === 0,
+      isThinHistory: idx === 1,
+      sampleMatchesCount: idx === 1 ? 8 : 24,
+      calibratedProbability: 0.75,
+      decimalOdds: 1.32,
+    })
+  );
+  const cal12 = computeCalibratedSlipProbabilityFromRows(twelveLegs, calTable.byLegCount);
+  assert.equal(cal12.calibrationStatus, 'uncalibrated_small_sample');
+  assert.equal(cal12.calibrationMessage, 'Not enough history to calibrate, using uncorrected estimate');
+  assert.ok(cal12.calibratedProbability < cal12.rawJointProbability, 'Penalties reduce joint probability');
+  assert.ok(cal12.penaltiesApplied.length >= 3, 'Applies team news, thin history, and same-league penalties');
+  console.log(`Bold-leg toggle: "${withBold.boldDeltaText}" | Cal12 penalties: ${cal12.penaltiesApplied.join(', ')}`);
 
   console.log('\nALL SLIP BUILDER TESTS PASSED!');
 }

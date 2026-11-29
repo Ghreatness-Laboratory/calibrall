@@ -8,7 +8,12 @@ import {
   competitionMatchesSearch,
 } from '@/lib/data/competitionSearch';
 import { cleanDisplayText } from '@/lib/utils/formatText';
-import { SLIP_MARKET_OPTIONS, SlipMarketGroupKey, SlipSportFilter } from '@/lib/slips/types';
+import {
+  SLIP_MARKET_OPTIONS,
+  SlipMarketGroupKey,
+  SlipMinTierFilter,
+  SlipSportFilter,
+} from '@/lib/slips/types';
 
 interface SlipFiltersSheetProps {
   isOpen: boolean;
@@ -19,6 +24,8 @@ interface SlipFiltersSheetProps {
   onApplyCompetitionIds: (ids: string[]) => void;
   selectedMarkets: SlipMarketGroupKey[];
   onApplyMarkets: (markets: SlipMarketGroupKey[]) => void;
+  minTier: SlipMinTierFilter;
+  onApplyMinTier: (tier: SlipMinTierFilter) => void;
 }
 
 export default function SlipFiltersSheet({
@@ -30,12 +37,15 @@ export default function SlipFiltersSheet({
   onApplyCompetitionIds,
   selectedMarkets,
   onApplyMarkets,
+  minTier,
+  onApplyMinTier,
 }: SlipFiltersSheetProps) {
   const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<'leagues' | 'markets'>('leagues');
   const [leagueSearch, setLeagueSearch] = useState('');
   const [draftCompIds, setDraftCompIds] = useState<string[]>(selectedCompetitionIds);
   const [draftMarkets, setDraftMarkets] = useState<SlipMarketGroupKey[]>(selectedMarkets);
+  const [draftMinTier, setDraftMinTier] = useState<SlipMinTierFilter>(minTier);
 
   useEffect(() => {
     setMounted(true);
@@ -45,9 +55,10 @@ export default function SlipFiltersSheet({
     if (isOpen) {
       setDraftCompIds(selectedCompetitionIds);
       setDraftMarkets(selectedMarkets);
+      setDraftMinTier(minTier);
       setLeagueSearch('');
     }
-  }, [isOpen, selectedCompetitionIds, selectedMarkets]);
+  }, [isOpen, selectedCompetitionIds, selectedMarkets, minTier]);
 
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') return;
@@ -92,8 +103,6 @@ export default function SlipFiltersSheet({
   const toggleMarket = (key: SlipMarketGroupKey) => {
     setDraftMarkets((prev) => {
       if (prev.length === 0) {
-        // Empty array means "all markets"; clicking one narrows to everything except it, or selects just it:
-        // Standard UX: selecting a specific item when "all" is active switches to just that item.
         return [key];
       }
       return prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
@@ -103,12 +112,14 @@ export default function SlipFiltersSheet({
   const handleApply = () => {
     onApplyCompetitionIds(draftCompIds);
     onApplyMarkets(draftMarkets);
+    onApplyMinTier(draftMinTier);
     onClose();
   };
 
   const handleReset = () => {
     setDraftCompIds([]);
     setDraftMarkets([]);
+    setDraftMinTier('MEDIUM');
   };
 
   if (!mounted || !isOpen) return null;
@@ -140,6 +151,34 @@ export default function SlipFiltersSheet({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Minimum tier */}
+        <div className="px-4 pt-3 space-y-1.5">
+          <div className="text-[11px] font-semibold text-[var(--text-2)]">
+            Minimum pick tier
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 bg-[var(--surface-2)] p-1 rounded-[12px] border border-[var(--line)]">
+            {(
+              [
+                { id: 'MEDIUM', label: 'Medium and High' },
+                { id: 'HIGH', label: 'High tier only' },
+              ] as Array<{ id: SlipMinTierFilter; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setDraftMinTier(opt.id)}
+                className={`min-h-[36px] rounded-[9px] text-[12px] font-semibold transition-colors ${
+                  draftMinTier === opt.id
+                    ? 'bg-[var(--surface)] text-[var(--accent)] shadow-sm'
+                    : 'text-[var(--text-2)] hover:text-[var(--text)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Sub-tabs */}

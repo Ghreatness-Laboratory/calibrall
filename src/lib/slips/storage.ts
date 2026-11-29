@@ -144,7 +144,10 @@ function mapDailySlipRow(raw: any): DailySlipRecordRow {
     id: String(raw.id),
     recordDate: String(raw.record_date),
     targetOdds: Number(raw.target_odds),
-    style: raw.style === 'balanced' ? 'balanced' : 'safest',
+    style:
+      raw.style === 'balanced' || raw.style === 'bold' || raw.style === 'safe'
+        ? raw.style
+        : 'safest',
     oddsBasis: raw.odds_basis === 'model_fair' ? 'model_fair' : 'real',
     combinedOdds: Number(raw.combined_odds),
     combinedProbability: Number(raw.combined_probability),

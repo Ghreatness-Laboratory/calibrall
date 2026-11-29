@@ -8,7 +8,53 @@ export const PLAN_PERIOD_DAYS = 30;
 export const MS_PER_DAY = 86_400_000;
 export const FREE_DAILY_SUMMARY_LIMIT = 3;
 
-export type SlipBuildStyle = 'safest' | 'balanced';
+export type SlipRiskLevel = 'safe' | 'balanced' | 'bold';
+export type SlipBuildStyle = SlipRiskLevel | 'safest';
+
+export interface SlipRiskRuleConfig {
+  id: SlipRiskLevel;
+  label: string;
+  minCalibratedProbability: number;
+  maxUnder60Legs: number;
+  description: string;
+}
+
+export const SLIP_RISK_RULES: Record<SlipRiskLevel, SlipRiskRuleConfig> = {
+  safe: {
+    id: 'safe',
+    label: 'Safe',
+    minCalibratedProbability: 0.70,
+    maxUnder60Legs: 0,
+    description: 'Only legs with 70%+ calibrated probability',
+  },
+  balanced: {
+    id: 'balanced',
+    label: 'Balanced',
+    minCalibratedProbability: 0.60,
+    maxUnder60Legs: 0,
+    description: 'Allows legs from 60% calibrated probability',
+  },
+  bold: {
+    id: 'bold',
+    label: 'Bold',
+    minCalibratedProbability: 0.50,
+    maxUnder60Legs: 2,
+    description: 'Allows at most 2 legs between 50% and 60% probability',
+  },
+};
+
+export const BOLD_LEG_CONFIG = {
+  minCalibratedProbability: 0.50,
+  maxCalibratedProbability: 0.62,
+  maxAddedBoldLegs: 2,
+} as const;
+
+export function normalizeSlipRiskLevel(styleOrRisk?: string | null): SlipRiskLevel {
+  const s = String(styleOrRisk || '').trim().toLowerCase();
+  if (s === 'bold') return 'bold';
+  if (s === 'balanced') return 'balanced';
+  return 'safe';
+}
 
 export interface SlipBuilderTierPolicy {
   tier: AccountTierId;
@@ -18,21 +64,48 @@ export interface SlipBuilderTierPolicy {
   maxTargetOdds: number;
   minLegs: number;
   maxLegs: number;
-  allowedStyles: SlipBuildStyle[];
+  allowedStyles: SlipRiskLevel[];
   balancedStyleAllowed: boolean;
+  boldStyleAllowed: boolean;
   bestPriceComparison: boolean;
 }
 
 export const SLIP_BUILDER_GLOBAL_BOUNDS = {
   minTargetOdds: 1.5,
-  maxTargetOdds: 10.0,
+  maxTargetOdds: 10000.0,
   minLegs: 2,
-  maxLegs: 6,
-  defaultMaxLegs: 4,
+  maxLegs: 20,
+  defaultMaxLegs: 8,
   targetToleranceRatio: 0.08,
   maxSameLeagueLegs: 2,
   maxPriceAgeMinutes: 180,
+  minLegOdds: 1.10,
+  minCalibratedProbability: 0.50,
 } as const;
+
+export function getMaxLegsForTargetOdds(
+  targetOdds: number,
+  eligibleMatchesCount?: number
+): number {
+  const t = Number(targetOdds) || 2.0;
+  let scaled = 8;
+  if (t < 50) {
+    scaled = 8;
+  } else if (t <= 100) {
+    scaled = 10;
+  } else if (t <= 1000) {
+    scaled = 15;
+  } else {
+    scaled = 20;
+  }
+  if (typeof eligibleMatchesCount === 'number' && Number.isFinite(eligibleMatchesCount)) {
+    return Math.max(
+      SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,
+      Math.min(scaled, Math.max(SLIP_BUILDER_GLOBAL_BOUNDS.minLegs, Math.floor(eligibleMatchesCount)))
+    );
+  }
+  return scaled;
+}
 
 export interface TierRuleConfig {
   id: AccountTierId;
@@ -52,7 +125,7 @@ export interface TierRuleConfig {
   apiWorkflowAccess: boolean;
   slipBuilderDailyLimit: number | null; // null = unlimited
   slipBuilderMaxTargetOdds: number;
-  slipBuilderAllowedStyles: SlipBuildStyle[];
+  slipBuilderAllowedStyles: SlipRiskLevel[];
   slipBuilderBestPriceComparison: boolean;
   summary: string;
   features: string[];
@@ -85,7 +158,7 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     apiWorkflowAccess: false,
     slipBuilderDailyLimit: 1,
     slipBuilderMaxTargetOdds: 3.0,
-    slipBuilderAllowedStyles: ['safest'],
+    slipBuilderAllowedStyles: ['safe'],
     slipBuilderBestPriceComparison: false,
     summary:
       `Active for ${TRIAL_DAYS} days after email confirmation: fixtures, calibrated probabilities, public track record, 3 match summaries per day, and 1 slip build per day up to 3.0 odds.`,
@@ -93,12 +166,12 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
       `${TRIAL_DAYS}-day trial access upon email confirmation`,
       'Daily fixture probabilities & Record ledger',
       '3 full match summary lines per day',
-      '1 Slip Builder run per day (Safest style, up to 3.0 odds)',
+      '1 Slip Builder run per day (Safe risk, up to 3.0 odds)',
       'Football & basketball coverage',
     ],
     limitations: [
       'Requires Pro or Premium after 7 days',
-      'Slip Builder capped at 1 build/day, 3.0 target odds, and Safest style',
+      'Slip Builder capped at 1 build/day, 3.0 target odds, and Safe risk',
       'Full written explanation locked behind paid plan',
       'Model drivers & 2 alternate picks hidden',
       'Poisson scoreline matrix restricted',
@@ -121,15 +194,15 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     scorelineMatrixAccess: true,
     apiWorkflowAccess: false,
     slipBuilderDailyLimit: 5,
-    slipBuilderMaxTargetOdds: 10.0,
-    slipBuilderAllowedStyles: ['safest'],
+    slipBuilderMaxTargetOdds: 100.0,
+    slipBuilderAllowedStyles: ['safe', 'balanced'],
     slipBuilderBestPriceComparison: false,
     summary:
       'Unlimited match explanations, multi market comparisons, corners, disciplinary factors, and 5 Slip Builder runs per day.',
     features: [
       'Unlimited daily match explanations',
       'Market board with probabilities and reasons for all markets',
-      '5 Slip Builder runs per day (Safest style, targets up to 10.0)',
+      '5 Slip Builder runs per day (Safe & Balanced risk, targets up to 100)',
       'All football & basketball markets',
       'Multi goals ranges (full match, team and 1st half)',
       'Goal runs (2 or 3 consecutive goals, Experimental)',
@@ -137,7 +210,7 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
       'Referee & situational context factors',
     ],
     limitations: [
-      'Balanced slip style, unlimited slip builds & bookmaker best price comparison reserved for Premium',
+      'Bold risk level, targets up to 10,000, unlimited slip builds & bookmaker best price comparison reserved for Premium',
     ],
   },
   premium: {
@@ -157,14 +230,14 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     scorelineMatrixAccess: true,
     apiWorkflowAccess: true,
     slipBuilderDailyLimit: null,
-    slipBuilderMaxTargetOdds: 10.0,
-    slipBuilderAllowedStyles: ['safest', 'balanced'],
+    slipBuilderMaxTargetOdds: 10000.0,
+    slipBuilderAllowedStyles: ['safe', 'balanced', 'bold'],
     slipBuilderBestPriceComparison: true,
     summary:
-      'Complete access to every statistical breakdown, calibration curve, unlimited Slip Builder with Balanced style & bookmaker price comparison, and API workflow.',
+      'Complete access to every statistical breakdown, calibration curve, unlimited Slip Builder up to 10,000 odds with Safe, Balanced & Bold risk and bookmaker price comparison, and API workflow.',
     features: [
       'Everything in Pro access',
-      'Unlimited Slip Builder runs (Safest & Balanced styles, targets up to 10.0)',
+      'Unlimited Slip Builder runs (Safe, Balanced & Bold risk, targets up to 10,000)',
       'Best price comparison across stored bookmakers',
       'Full Poisson matrix & alternates',
       'Priority calibration audit access',
@@ -181,8 +254,8 @@ export const ADMIN_OVERRIDE_RULE = {
   allMarketsAccess: true,
   allLeaguesAccess: true,
   slipBuilderDailyLimit: null as number | null,
-  slipBuilderMaxTargetOdds: 10.0,
-  slipBuilderAllowedStyles: ['safest', 'balanced'] as SlipBuildStyle[],
+  slipBuilderMaxTargetOdds: 10000.0,
+  slipBuilderAllowedStyles: ['safe', 'balanced', 'bold'] as SlipRiskLevel[],
   slipBuilderBestPriceComparison: true,
   description:
     'Admin accounts permanently receive Premium access across every page, market, league, and sport with no expiry.',
@@ -212,6 +285,7 @@ export function getSlipBuilderTierPolicy(
     maxLegs: SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs,
     allowedStyles,
     balancedStyleAllowed: allowedStyles.includes('balanced'),
+    boldStyleAllowed: allowedStyles.includes('bold'),
     bestPriceComparison: isAdmin
       ? ADMIN_OVERRIDE_RULE.slipBuilderBestPriceComparison
       : cfg.slipBuilderBestPriceComparison,

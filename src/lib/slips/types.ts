@@ -1,8 +1,9 @@
-import type { SlipBuildStyle, AccountTierId } from '@/lib/tiers';
+import type { SlipBuildStyle, SlipRiskLevel, AccountTierId } from '@/lib/tiers';
 
 export type SlipDayFilter = 'today' | 'tomorrow';
 export type SlipSportFilter = 'football' | 'basketball' | 'all';
 export type SlipOddsBasis = 'real' | 'model_fair';
+export type SlipMinTierFilter = 'MEDIUM' | 'HIGH';
 
 export type SlipMarketGroupKey =
   | 'match_result'
@@ -77,6 +78,11 @@ export interface SlipCandidateLeg {
   confidenceTier: 'HIGH' | 'MEDIUM';
   isTopPick?: boolean;
   isExperimental?: boolean;
+  isBold?: boolean;
+  isAddedBoldLeg?: boolean;
+  sampleMatchesCount?: number;
+  isThinHistory?: boolean;
+  highUncertainty?: boolean;
   teamNewsLowered: boolean;
   teamNewsNote: string | null;
   oneLineWhy: string;
@@ -84,18 +90,66 @@ export interface SlipCandidateLeg {
   bestQuoteApplied: boolean;
 }
 
+export type SlipCalibrationStatus = 'calibrated' | 'uncalibrated_small_sample';
+
+export interface SlipCalibrationLegRow {
+  legsCount: number;
+  sampleSlips: number;
+  distinctDates: number;
+  predictedHitRatePct: number;
+  actualHitRatePct: number;
+  diffPctPoints: number;
+  calibrationFactor: number;
+  status: SlipCalibrationStatus;
+}
+
+export interface SlipCalibrationBandRow {
+  legsCount: number;
+  probBandLabel: string;
+  sampleSlips: number;
+  predictedHitRatePct: number;
+  actualHitRatePct: number;
+}
+
+export interface SlipCalibrationTable {
+  generatedAt: string;
+  method: string;
+  minSampleThreshold: number;
+  minDaysThreshold: number;
+  totalSettledPicksUsed: number;
+  totalSimulatedSlips: number;
+  distinctMatchdays: number;
+  byLegCount: SlipCalibrationLegRow[];
+  byLegAndBand: SlipCalibrationBandRow[];
+}
+
 export interface BuiltSlip {
   slipId: string;
   rank: number;
   style: SlipBuildStyle;
+  riskLevel: SlipRiskLevel;
+  minTier: SlipMinTierFilter;
   legs: SlipCandidateLeg[];
   legsCount: number;
   combinedOdds: number;
+  rawJointProbability: number;
   combinedProbability: number;
   estimatedHitChancePct: number;
+  calibrationFactor: number;
+  calibrationStatus: SlipCalibrationStatus;
+  calibrationSampleSize: number;
+  calibrationMessage: string | null;
+  penaltiesApplied: string[];
   targetOdds: number;
   targetDeltaPct: number;
   targetProximityLabel: string;
+  isClosestFallback: boolean;
+  closestLabel: string | null;
+  winFrequencyNote: string | null;
+  lotteryWarning: string | null;
+  bookmakerCapNote: string | null;
+  boldLegsAddedCount?: number;
+  boldDeltaText?: string | null;
   includesModelFairOdds: boolean;
   modelFairWarning: string | null;
   averageMarketEdge: number | null;
@@ -115,6 +169,8 @@ export interface SlipBuildRequest {
   markets: SlipMarketGroupKey[];
   maxLegs: number;
   style: SlipBuildStyle;
+  riskLevel: SlipRiskLevel;
+  minTier: SlipMinTierFilter;
   oddsBasis: SlipOddsBasis;
   maxPriceAgeMinutes?: number;
 }
@@ -123,31 +179,46 @@ export type SlipEmptyReasonCode =
   | 'NO_UPCOMING_GAMES'
   | 'NO_QUALIFIED_MATCHES'
   | 'NO_REAL_PRICES'
-  | 'NO_COMBINATIONS_IN_BAND';
+  | 'NO_COMBINATIONS_IN_BAND'
+  | 'FEWER_THAN_TWO_ELIGIBLE';
 
 export interface SlipBuildDiagnostics {
   fixturesScanned: number;
   upcomingFixtures: number;
   qualifiedMatches: number;
   candidateLegs: number;
+  eligibleAfterRiskAndTier?: number;
   realPricedLegs: number;
   modelFairLegs: number;
   rejectedStalePrices: number;
   rejectedFlaggedExplanations: number;
   rejectedAbstainedOrThin: number;
+  rejectedByRiskOrTier?: number;
+  rejectedLowOddsOrProb?: number;
   searchDurationMs: number;
   realPricedMatches?: number;
   modelFairAvailableMatches?: number;
   combinationsInBand?: number;
+  usedClosestFallback?: boolean;
+  maxReachableOdds?: number | null;
+  maxReachableLegs?: number;
+  maxReachableMessage?: string | null;
   emptyReasonCode?: SlipEmptyReasonCode | null;
   canSuggestModelFair?: boolean;
 }
 
 export interface SlipBuildResponse {
   slips: BuiltSlip[];
+  boldCandidates?: SlipCandidateLeg[];
   emptyMessage: string | null;
   request: SlipBuildRequest;
   diagnostics: SlipBuildDiagnostics;
+  calibrationTableSummary?: {
+    generatedAt: string;
+    totalSimulatedSlips: number;
+    distinctMatchdays: number;
+    byLegCount: SlipCalibrationLegRow[];
+  };
   quota: {
     tier: AccountTierId;
     isAdmin: boolean;
@@ -155,7 +226,7 @@ export interface SlipBuildResponse {
     buildsUsedToday: number;
     buildsRemainingToday: number | null;
     maxTargetOdds: number;
-    allowedStyles: SlipBuildStyle[];
+    allowedStyles: SlipRiskLevel[];
     bestPriceComparison: boolean;
   };
   generatedAt: string;

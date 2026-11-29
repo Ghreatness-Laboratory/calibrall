@@ -11,15 +11,27 @@ import {
   ChevronUp,
   Clock,
   ShieldCheck,
+  PlusCircle,
+  RotateCcw,
 } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
-import type { BuiltSlip, SlipCandidateLeg } from '@/lib/slips/types';
+import { BOLD_LEG_CONFIG } from '@/lib/tiers';
+import {
+  addBoldLegToSlip,
+  formatOddsNumber,
+  pickBestBoldLegToAdd,
+  removeBoldLegsFromSlip,
+} from '@/lib/slips/slipProbability';
+import type { BuiltSlip, SlipCalibrationLegRow, SlipCandidateLeg } from '@/lib/slips/types';
 
 interface SlipCardProps {
   slip: BuiltSlip;
   bestPriceComparison: boolean;
   isSaved: boolean;
   onSaveSlip: (slip: BuiltSlip) => void;
+  boldCandidates?: SlipCandidateLeg[];
+  calibrationRows?: SlipCalibrationLegRow[];
+  onUpdateSlip?: (updated: BuiltSlip) => void;
 }
 
 function formatLocalKickoff(iso: string): string {
@@ -30,32 +42,42 @@ function formatLocalKickoff(iso: string): string {
   return cleanDisplayText(`${day} ${time}`);
 }
 
+function getRiskLabel(slip: BuiltSlip): string {
+  if (slip.riskLevel === 'bold' || slip.style === 'bold') return 'Bold';
+  if (slip.riskLevel === 'balanced' || slip.style === 'balanced') return 'Balanced';
+  return 'Safe';
+}
+
 export function formatSlipAsPlainText(slip: BuiltSlip): string {
   const lines: string[] = [];
+  lines.push(`Calibrall Slip ${slip.rank} (${getRiskLabel(slip)})`);
   lines.push(
-    `Calibrall Slip ${slip.rank} (${slip.style === 'balanced' ? 'Balanced' : 'Safest'})`
-  );
-  lines.push(
-    `Combined odds: ${slip.combinedOdds.toFixed(2)} | Estimated hit chance: ${slip.estimatedHitChancePct.toFixed(
-      1
+    `Combined odds: ${formatOddsNumber(slip.combinedOdds)} | Estimated hit chance: ${slip.estimatedHitChancePct.toFixed(
+      slip.estimatedHitChancePct < 1 ? 2 : 1
     )}% | ${slip.legsCount} legs`
   );
-  if (slip.includesModelFairOdds) {
-    lines.push(
-      "Includes model fair odds: your bookmaker's price will differ (usually lower)"
-    );
+  if (slip.closestLabel) {
+    lines.push(slip.closestLabel);
+  }
+  if (slip.includesModelFairOdds && slip.modelFairWarning) {
+    lines.push(slip.modelFairWarning);
   }
   lines.push('');
   slip.legs.forEach((leg, idx) => {
     const isWeakest =
       leg.matchId === slip.weakestLegMatchId && leg.marketCode === slip.weakestLegMarketCode;
+    const isBoldLeg = Boolean(
+      leg.isBold || leg.isAddedBoldLeg || leg.calibratedProbability < 0.60
+    );
     lines.push(
       `${idx + 1}. ${cleanDisplayText(leg.matchLabel)} (${cleanDisplayText(
         leg.competitionName
       )}, ${formatLocalKickoff(leg.kickoffTime)})`
     );
     lines.push(
-      `   Pick: ${cleanDisplayText(leg.selection)} (${cleanDisplayText(leg.marketScope || leg.marketName)})`
+      `   Pick: ${cleanDisplayText(leg.selection)} (${cleanDisplayText(
+        leg.marketScope || leg.marketName
+      )})`
     );
     lines.push(
       `   Price: ${leg.decimalOdds.toFixed(2)} (${cleanDisplayText(
@@ -63,12 +85,13 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
       )}, ${cleanDisplayText(leg.priceAgeLabel)}) | Prob: ${(
         leg.calibratedProbability * 100
       ).toFixed(1)}% | Tier: ${leg.confidenceTier === 'HIGH' ? 'High' : 'Medium'}${
-        leg.isExperimental ? ' [Experimental]' : ''
-      }${isWeakest ? ' [Weakest leg]' : ''}`
+        isBoldLeg ? ' [Bold]' : ''
+      }${leg.isExperimental ? ' [Experimental]' : ''}${isWeakest ? ' [Weakest leg]' : ''}`
     );
     lines.push(`   Why: ${cleanDisplayText(leg.oneLineWhy)}`);
   });
   lines.push('');
+  if (slip.winFrequencyNote) lines.push(slip.winFrequencyNote);
   lines.push(cleanDisplayText(slip.honestNotice));
   lines.push(cleanDisplayText(slip.responsibleFooter));
   return lines.join('\n');
@@ -128,9 +151,37 @@ export default function SlipCard({
   bestPriceComparison,
   isSaved,
   onSaveSlip,
+  boldCandidates = [],
+  calibrationRows,
+  onUpdateSlip,
 }: SlipCardProps) {
   const [copied, setCopied] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [boldNote, setBoldNote] = useState<string | null>(slip.boldDeltaText ?? null);
+
+  const addedBoldCount = slip.legs.filter((l) => l.isAddedBoldLeg).length;
+  const nextBoldPreview =
+    onUpdateSlip && addedBoldCount < BOLD_LEG_CONFIG.maxAddedBoldLegs
+      ? pickBestBoldLegToAdd(slip, boldCandidates)
+      : null;
+
+  const handleAddBoldLeg = () => {
+    if (!onUpdateSlip) return;
+    const updated = addBoldLegToSlip(slip, boldCandidates, calibrationRows);
+    if (!updated) {
+      setBoldNote('No matching bold leg (50% to 62%) available under active filters');
+      return;
+    }
+    setBoldNote(updated.boldDeltaText ?? null);
+    onUpdateSlip(updated);
+  };
+
+  const handleRemoveBoldLegs = () => {
+    if (!onUpdateSlip) return;
+    const updated = removeBoldLegsFromSlip(slip, calibrationRows);
+    setBoldNote(null);
+    onUpdateSlip(updated);
+  };
 
   const handleCopy = async () => {
     try {
@@ -147,7 +198,7 @@ export default function SlipCard({
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: `Calibrall Slip ${slip.rank} (${slip.combinedOdds.toFixed(2)})`,
+          title: `Calibrall Slip ${slip.rank} (${formatOddsNumber(slip.combinedOdds)})`,
           text,
         });
         return;
@@ -174,19 +225,30 @@ export default function SlipCard({
               Slip {slip.rank}
             </span>
             <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-              {slip.style === 'balanced' ? 'Balanced' : 'Safest'}
+              {getRiskLabel(slip)}
             </span>
             <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)] tabular-nums">
               {slip.legsCount} legs
             </span>
+            {slip.isClosestFallback && slip.closestLabel && (
+              <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[var(--medium)]">
+                {slip.closestLabel}
+              </span>
+            )}
           </div>
           <div className="text-[12px] text-[var(--text-2)] flex items-center gap-2 flex-wrap">
             <span className="font-semibold text-[var(--accent)] tabular-nums">
-              Estimated hit chance {slip.estimatedHitChancePct.toFixed(1)}%
+              Estimated hit chance{' '}
+              {slip.estimatedHitChancePct.toFixed(slip.estimatedHitChancePct < 1 ? 2 : 1)}%
             </span>
             <span className="text-[var(--text-3)]">·</span>
-            <span>{cleanDisplayText(slip.targetProximityLabel)}</span>
+            <span>{slip.targetProximityLabel}</span>
           </div>
+          {slip.calibrationMessage && (
+            <div className="text-[10.5px] text-[var(--text-3)]">
+              {slip.calibrationMessage}
+            </div>
+          )}
         </div>
 
         <div className="text-right shrink-0">
@@ -194,7 +256,7 @@ export default function SlipCard({
             Combined odds
           </div>
           <div className="font-display text-[22px] font-bold text-[var(--text)] tabular-nums leading-tight">
-            {slip.combinedOdds.toFixed(2)}
+            {formatOddsNumber(slip.combinedOdds)}
           </div>
           {!slip.includesModelFairOdds && slip.averageMarketEdge !== null && (
             <div
@@ -209,11 +271,66 @@ export default function SlipCard({
         </div>
       </div>
 
+      {/* High target / lottery warning banner */}
+      {(slip.winFrequencyNote || slip.lotteryWarning || slip.bookmakerCapNote) && (
+        <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 space-y-1 text-[11.5px] text-[var(--text)]">
+          {slip.winFrequencyNote && (
+            <div className="font-semibold flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+              <span>{slip.winFrequencyNote}</span>
+            </div>
+          )}
+          {slip.lotteryWarning && (
+            <div className="text-[var(--text-2)] pl-6">{slip.lotteryWarning}</div>
+          )}
+          {slip.bookmakerCapNote && (
+            <div className="text-[11px] text-[var(--text-3)] pl-6">{slip.bookmakerCapNote}</div>
+          )}
+        </div>
+      )}
+
       {/* Model fair warning banner */}
       {slip.includesModelFairOdds && slip.modelFairWarning && (
         <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
           <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
-          <span className="leading-[1.45]">{cleanDisplayText(slip.modelFairWarning)}</span>
+          <span className="leading-[1.45]">{slip.modelFairWarning}</span>
+        </div>
+      )}
+
+      {/* Bold leg controls + live delta */}
+      {onUpdateSlip && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3 py-2 bg-[var(--surface-2)] border border-[var(--line)]">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handleAddBoldLeg}
+              disabled={!nextBoldPreview || addedBoldCount >= BOLD_LEG_CONFIG.maxAddedBoldLegs}
+              className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-[8px] border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] text-[11.5px] font-semibold disabled:opacity-45 touch-press"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>Add a bold leg</span>
+            </button>
+
+            {addedBoldCount > 0 && (
+              <button
+                type="button"
+                onClick={handleRemoveBoldLegs}
+                className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)] text-[11.5px] font-semibold touch-press"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Remove bold legs</span>
+              </button>
+            )}
+          </div>
+
+          <div className="text-[11px] font-medium text-[var(--text-2)] tabular-nums">
+            {boldNote ||
+              (addedBoldCount >= BOLD_LEG_CONFIG.maxAddedBoldLegs
+                ? `Limit ${BOLD_LEG_CONFIG.maxAddedBoldLegs} bold legs reached`
+                : nextBoldPreview
+                ? `Best bold leg: +${nextBoldPreview.decimalOdds.toFixed(2)}`
+                : 'No bold leg (50% to 62%) matches active filters')}
+          </div>
         </div>
       )}
 
@@ -223,6 +340,9 @@ export default function SlipCard({
           const isWeakest =
             leg.matchId === slip.weakestLegMatchId &&
             leg.marketCode === slip.weakestLegMarketCode;
+          const isBoldLeg = Boolean(
+            leg.isBold || leg.isAddedBoldLeg || leg.calibratedProbability < 0.60
+          );
           const tierLabel = leg.confidenceTier === 'HIGH' ? 'High' : 'Medium';
 
           return (
@@ -250,6 +370,11 @@ export default function SlipCard({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                  {isBoldLeg && (
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)]">
+                      Bold
+                    </span>
+                  )}
                   {leg.isExperimental && (
                     <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)]">
                       Experimental
@@ -341,6 +466,11 @@ export default function SlipCard({
         <p className="text-[var(--text-2)] leading-[1.45]">
           {cleanDisplayText(slip.independenceNote)}
         </p>
+        {slip.penaltiesApplied && slip.penaltiesApplied.length > 0 && (
+          <p className="text-[10.5px] text-[var(--text-3)] leading-[1.4]">
+            Adjustments: {slip.penaltiesApplied.join(' · ')}
+          </p>
+        )}
         <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-3)] pt-0.5">
           <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent)]" />
           <span>{cleanDisplayText(slip.responsibleFooter)}</span>

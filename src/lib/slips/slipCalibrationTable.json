@@ -1,0 +1,350 @@
+{
+  "generatedAt": "2026-11-29T19:15:31.563Z",
+  "method": "chronological_walk_forward_shrinkage_scaling",
+  "minSampleThreshold": 25,
+  "minDaysThreshold": 2,
+  "totalSettledPicksUsed": 116,
+  "totalSimulatedSlips": 3121,
+  "distinctMatchdays": 4,
+  "byLegCount": [
+    {
+      "legsCount": 2,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 51.3,
+      "actualHitRatePct": 35.6,
+      "diffPctPoints": -15.7,
+      "calibrationFactor": 0.737,
+      "status": "calibrated"
+    },
+    {
+      "legsCount": 3,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 36.7,
+      "actualHitRatePct": 22.2,
+      "diffPctPoints": -14.5,
+      "calibrationFactor": 0.662,
+      "status": "calibrated"
+    },
+    {
+      "legsCount": 4,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 26.3,
+      "actualHitRatePct": 12.8,
+      "diffPctPoints": -13.5,
+      "calibrationFactor": 0.559,
+      "status": "calibrated"
+    },
+    {
+      "legsCount": 5,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 18.8,
+      "actualHitRatePct": 7.2,
+      "diffPctPoints": -11.6,
+      "calibrationFactor": 0.472,
+      "status": "calibrated"
+    },
+    {
+      "legsCount": 6,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 13.5,
+      "actualHitRatePct": 5.6,
+      "diffPctPoints": -7.9,
+      "calibrationFactor": 0.497,
+      "status": "calibrated"
+    },
+    {
+      "legsCount": 7,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 9.6,
+      "actualHitRatePct": 4.4,
+      "diffPctPoints": -5.2,
+      "calibrationFactor": 0.538,
+      "status": "calibrated"
+    },
+    {
+      "legsCount": 8,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 6.9,
+      "actualHitRatePct": 2.8,
+      "diffPctPoints": -4.1,
+      "calibrationFactor": 0.488,
+      "status": "calibrated"
+    },
+    {
+      "legsCount": 9,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 4.9,
+      "actualHitRatePct": 1.7,
+      "diffPctPoints": -3.2,
+      "calibrationFactor": 0.433,
+      "status": "calibrated"
+    },
+    {
+      "legsCount": 10,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 3.5,
+      "actualHitRatePct": 0.6,
+      "diffPctPoints": -2.9,
+      "calibrationFactor": 0.4,
+      "status": "calibrated"
+    },
+    {
+      "legsCount": 11,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 2.5,
+      "actualHitRatePct": 0,
+      "diffPctPoints": -2.5,
+      "calibrationFactor": 1,
+      "status": "uncalibrated_small_sample"
+    },
+    {
+      "legsCount": 12,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 1.8,
+      "actualHitRatePct": 0,
+      "diffPctPoints": -1.8,
+      "calibrationFactor": 1,
+      "status": "uncalibrated_small_sample"
+    },
+    {
+      "legsCount": 13,
+      "sampleSlips": 180,
+      "distinctDates": 4,
+      "predictedHitRatePct": 1.3,
+      "actualHitRatePct": 0,
+      "diffPctPoints": -1.3,
+      "calibrationFactor": 1,
+      "status": "uncalibrated_small_sample"
+    },
+    {
+      "legsCount": 14,
+      "sampleSlips": 150,
+      "distinctDates": 4,
+      "predictedHitRatePct": 0.9,
+      "actualHitRatePct": 0,
+      "diffPctPoints": -0.9,
+      "calibrationFactor": 1,
+      "status": "uncalibrated_small_sample"
+    },
+    {
+      "legsCount": 15,
+      "sampleSlips": 136,
+      "distinctDates": 4,
+      "predictedHitRatePct": 0.7,
+      "actualHitRatePct": 0,
+      "diffPctPoints": -0.7,
+      "calibrationFactor": 1,
+      "status": "uncalibrated_small_sample"
+    },
+    {
+      "legsCount": 16,
+      "sampleSlips": 135,
+      "distinctDates": 3,
+      "predictedHitRatePct": 0.5,
+      "actualHitRatePct": 0,
+      "diffPctPoints": -0.5,
+      "calibrationFactor": 1,
+      "status": "uncalibrated_small_sample"
+    },
+    {
+      "legsCount": 17,
+      "sampleSlips": 135,
+      "distinctDates": 3,
+      "predictedHitRatePct": 0.3,
+      "actualHitRatePct": 0,
+      "diffPctPoints": -0.3,
+      "calibrationFactor": 1,
+      "status": "uncalibrated_small_sample"
+    },
+    {
+      "legsCount": 18,
+      "sampleSlips": 135,
+      "distinctDates": 3,
+      "predictedHitRatePct": 0.2,
+      "actualHitRatePct": 0,
+      "diffPctPoints": -0.2,
+      "calibrationFactor": 1,
+      "status": "uncalibrated_small_sample"
+    },
+    {
+      "legsCount": 19,
+      "sampleSlips": 135,
+      "distinctDates": 3,
+      "predictedHitRatePct": 0.2,
+      "actualHitRatePct": 0,
+      "diffPctPoints": -0.2,
+      "calibrationFactor": 1,
+      "status": "uncalibrated_small_sample"
+    },
+    {
+      "legsCount": 20,
+      "sampleSlips": 135,
+      "distinctDates": 3,
+      "predictedHitRatePct": 0.1,
+      "actualHitRatePct": 0,
+      "diffPctPoints": -0.1,
+      "calibrationFactor": 1,
+      "status": "uncalibrated_small_sample"
+    }
+  ],
+  "byLegAndBand": [
+    {
+      "legsCount": 2,
+      "probBandLabel": "45% to 65%",
+      "sampleSlips": 180,
+      "predictedHitRatePct": 51.3,
+      "actualHitRatePct": 35.6
+    },
+    {
+      "legsCount": 3,
+      "probBandLabel": "25% to 45%",
+      "sampleSlips": 180,
+      "predictedHitRatePct": 36.7,
+      "actualHitRatePct": 22.2
+    },
+    {
+      "legsCount": 4,
+      "probBandLabel": "10% to 25%",
+      "sampleSlips": 6,
+      "predictedHitRatePct": 24.7,
+      "actualHitRatePct": 33.3
+    },
+    {
+      "legsCount": 4,
+      "probBandLabel": "25% to 45%",
+      "sampleSlips": 174,
+      "predictedHitRatePct": 26.3,
+      "actualHitRatePct": 12.1
+    },
+    {
+      "legsCount": 5,
+      "probBandLabel": "10% to 25%",
+      "sampleSlips": 180,
+      "predictedHitRatePct": 18.8,
+      "actualHitRatePct": 7.2
+    },
+    {
+      "legsCount": 6,
+      "probBandLabel": "10% to 25%",
+      "sampleSlips": 180,
+      "predictedHitRatePct": 13.5,
+      "actualHitRatePct": 5.6
+    },
+    {
+      "legsCount": 7,
+      "probBandLabel": "10% to 25%",
+      "sampleSlips": 5,
+      "predictedHitRatePct": 10,
+      "actualHitRatePct": 0
+    },
+    {
+      "legsCount": 7,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 175,
+      "predictedHitRatePct": 9.6,
+      "actualHitRatePct": 4.6
+    },
+    {
+      "legsCount": 8,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 180,
+      "predictedHitRatePct": 6.9,
+      "actualHitRatePct": 2.8
+    },
+    {
+      "legsCount": 9,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 180,
+      "predictedHitRatePct": 4.9,
+      "actualHitRatePct": 1.7
+    },
+    {
+      "legsCount": 10,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 180,
+      "predictedHitRatePct": 3.5,
+      "actualHitRatePct": 0.6
+    },
+    {
+      "legsCount": 11,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 180,
+      "predictedHitRatePct": 2.5,
+      "actualHitRatePct": 0
+    },
+    {
+      "legsCount": 12,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 180,
+      "predictedHitRatePct": 1.8,
+      "actualHitRatePct": 0
+    },
+    {
+      "legsCount": 13,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 180,
+      "predictedHitRatePct": 1.3,
+      "actualHitRatePct": 0
+    },
+    {
+      "legsCount": 14,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 150,
+      "predictedHitRatePct": 0.9,
+      "actualHitRatePct": 0
+    },
+    {
+      "legsCount": 15,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 136,
+      "predictedHitRatePct": 0.7,
+      "actualHitRatePct": 0
+    },
+    {
+      "legsCount": 16,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 135,
+      "predictedHitRatePct": 0.5,
+      "actualHitRatePct": 0
+    },
+    {
+      "legsCount": 17,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 135,
+      "predictedHitRatePct": 0.3,
+      "actualHitRatePct": 0
+    },
+    {
+      "legsCount": 18,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 135,
+      "predictedHitRatePct": 0.2,
+      "actualHitRatePct": 0
+    },
+    {
+      "legsCount": 19,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 135,
+      "predictedHitRatePct": 0.2,
+      "actualHitRatePct": 0
+    },
+    {
+      "legsCount": 20,
+      "probBandLabel": "Under 10%",
+      "sampleSlips": 135,
+      "predictedHitRatePct": 0.1,
+      "actualHitRatePct": 0
+    }
+  ]
+}

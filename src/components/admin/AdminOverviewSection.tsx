@@ -82,6 +82,23 @@ interface OverviewResponse {
     calibrationReady: boolean;
     promotionEligible: boolean;
   };
+  slipCalibration?: {
+    generatedAt: string;
+    method: string;
+    totalSettledPicksUsed: number;
+    totalSimulatedSlips: number;
+    distinctMatchdays: number;
+    byLegCount: Array<{
+      legsCount: number;
+      sampleSlips: number;
+      distinctDates: number;
+      predictedHitRatePct: number;
+      actualHitRatePct: number;
+      diffPctPoints: number;
+      calibrationFactor: number;
+      status: 'calibrated' | 'uncalibrated_small_sample';
+    }>;
+  };
 }
 
 interface CatchupProgressState {
@@ -691,6 +708,79 @@ export default function AdminOverviewSection() {
                 {data.goalRunsCalibration.awaitingGoalData}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Slip Builder Level Calibration Table */}
+      {data.slipCalibration && data.slipCalibration.byLegCount.length > 0 && (
+        <div
+          className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3"
+          data-testid="admin-slip-calibration"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
+                Slip builder calibration by leg count
+              </h3>
+              <p className="text-[12px] text-[var(--text-2)]">
+                Walk forward backtest across {data.slipCalibration.totalSimulatedSlips.toLocaleString()} simulated slips ({data.slipCalibration.totalSettledPicksUsed} settled games, {data.slipCalibration.distinctMatchdays} days).
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-2)]">
+              Predicted vs Actual
+            </span>
+          </div>
+
+          <div className="overflow-x-auto border border-[var(--border)] rounded-[10px]">
+            <table className="w-full text-left text-[12px] tabular-nums">
+              <thead className="bg-[var(--surface-2)] text-[var(--text-3)] text-[11px]">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Legs</th>
+                  <th className="px-3 py-2 font-semibold">Slips</th>
+                  <th className="px-3 py-2 font-semibold">Predicted</th>
+                  <th className="px-3 py-2 font-semibold">Actual</th>
+                  <th className="px-3 py-2 font-semibold">Diff</th>
+                  <th className="px-3 py-2 font-semibold">Factor</th>
+                  <th className="px-3 py-2 font-semibold">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {data.slipCalibration.byLegCount.map((row) => (
+                  <tr key={row.legsCount} className="hover:bg-[var(--surface-2)]/60">
+                    <td className="px-3 py-2 font-semibold text-[var(--text)]">{row.legsCount} legs</td>
+                    <td className="px-3 py-2 text-[var(--text-2)]">
+                      {row.sampleSlips} ({row.distinctDates}d)
+                    </td>
+                    <td className="px-3 py-2 text-[var(--text-2)]">
+                      {row.predictedHitRatePct.toFixed(1)}%
+                    </td>
+                    <td className="px-3 py-2 font-semibold text-[var(--text)]">
+                      {row.actualHitRatePct.toFixed(1)}%
+                    </td>
+                    <td
+                      className={`px-3 py-2 font-semibold ${
+                        row.diffPctPoints < -1
+                          ? 'text-[var(--danger)]'
+                          : row.diffPctPoints > 1
+                          ? 'text-[var(--accent)]'
+                          : 'text-[var(--text-2)]'
+                      }`}
+                    >
+                      {row.diffPctPoints > 0 ? `+${row.diffPctPoints.toFixed(1)}` : row.diffPctPoints.toFixed(1)} pts
+                    </td>
+                    <td className="px-3 py-2 font-semibold text-[var(--accent)]">
+                      {row.calibrationFactor.toFixed(2)}
+                    </td>
+                    <td className="px-3 py-2 text-[11px] text-[var(--text-2)]">
+                      {row.status === 'calibrated'
+                        ? 'Calibrated'
+                        : 'Uncalibrated small sample'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

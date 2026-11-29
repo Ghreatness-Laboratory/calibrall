@@ -1,14 +1,23 @@
 import { NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
-import { getSlipBuilderTierPolicy, SLIP_BUILDER_GLOBAL_BOUNDS, SlipBuildStyle } from '@/lib/tiers';
+import {
+  getMaxLegsForTargetOdds,
+  getSlipBuilderTierPolicy,
+  normalizeSlipRiskLevel,
+  SLIP_BUILDER_GLOBAL_BOUNDS,
+  SLIP_RISK_RULES,
+  SlipRiskLevel,
+} from '@/lib/tiers';
 import { loadAndBuildSlipCandidates } from '@/lib/slips/candidateBuilder';
-import { searchSlipsWithStats } from '@/lib/slips/slipSearch';
+import { searchSlipsWithStats, validateSlipAgainstFilters } from '@/lib/slips/slipSearch';
+import { getSlipCalibrationTable } from '@/lib/slips/slipCalibration';
 import { getSlipBuildUsageToday, incrementSlipBuildUsageToday } from '@/lib/slips/storage';
 import type {
   SlipBuildRequest,
   SlipBuildResponse,
   SlipDayFilter,
   SlipMarketGroupKey,
+  SlipMinTierFilter,
   SlipOddsBasis,
   SlipSportFilter,
 } from '@/lib/slips/types';
@@ -81,7 +90,7 @@ export async function POST(request: Request) {
       {
         error: `Target odds must be between ${SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds.toFixed(
           1
-        )} and ${SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds.toFixed(1)}.`,
+        )} and ${SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds.toLocaleString('en-US')}.`,
       },
       { status: 400 }
     );
@@ -91,11 +100,11 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error: `${
-          policy.tier === 'free' ? 'Free trial' : policy.tier
-        } plan supports target odds up to ${policy.maxTargetOdds.toFixed(
-          1
-        )}. Upgrade to Pro or Premium for targets up to ${SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds.toFixed(
-          1
+          policy.tier === 'free' ? 'Free trial' : policy.tier === 'pro' ? 'Pro' : policy.tier
+        } plan supports target odds up to ${policy.maxTargetOdds.toLocaleString(
+          'en-US'
+        )}. Upgrade to unlock targets up to ${SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds.toLocaleString(
+          'en-US'
         )}.`,
         code: 'TIER_TARGET_LIMIT',
       },
@@ -103,11 +112,11 @@ export async function POST(request: Request) {
     );
   }
 
-  const style: SlipBuildStyle = body?.style === 'balanced' ? 'balanced' : 'safest';
-  if (!policy.allowedStyles.includes(style)) {
+  const riskLevel: SlipRiskLevel = normalizeSlipRiskLevel(body?.riskLevel ?? body?.style);
+  if (!policy.allowedStyles.includes(riskLevel)) {
     return NextResponse.json(
       {
-        error: 'Balanced slip style requires a Premium plan.',
+        error: `${SLIP_RISK_RULES[riskLevel].label} risk level requires a higher plan.`,
         code: 'TIER_STYLE_LOCKED',
       },
       { status: 403 }
@@ -130,11 +139,20 @@ export async function POST(request: Request) {
   const sport: SlipSportFilter =
     body?.sport === 'basketball' || body?.sport === 'all' ? body.sport : 'football';
   const oddsBasis: SlipOddsBasis = body?.oddsBasis === 'model_fair' ? 'model_fair' : 'real';
-  const maxLegsRaw = Number(body?.maxLegs ?? SLIP_BUILDER_GLOBAL_BOUNDS.defaultMaxLegs);
+  const minTier: SlipMinTierFilter = body?.minTier === 'HIGH' ? 'HIGH' : 'MEDIUM';
+
+  const scaledDefaultMaxLegs = getMaxLegsForTargetOdds(rawTarget);
+  const hasExplicitMaxLegs =
+    body?.maxLegs !== undefined &&
+    body?.maxLegs !== null &&
+    body?.maxLegs !== 'auto' &&
+    Number.isFinite(Number(body?.maxLegs));
+  const maxLegsRaw = hasExplicitMaxLegs ? Number(body.maxLegs) : scaledDefaultMaxLegs;
   const maxLegs = Math.max(
     SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,
-    Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs, Math.round(Number.isFinite(maxLegsRaw) ? maxLegsRaw : 4))
+    Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs, Math.round(maxLegsRaw))
   );
+
   const maxPriceAgeMinutesRaw = Number(
     body?.maxPriceAgeMinutes ?? SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes
   );
@@ -157,57 +175,87 @@ export async function POST(request: Request) {
     competitionIds,
     markets,
     maxLegs,
-    style,
+    style: riskLevel,
+    riskLevel,
+    minTier,
     oddsBasis,
     maxPriceAgeMinutes,
   };
 
   const t0 = Date.now();
-  const nowIso = new Date().toISOString();
-  const buildOut = await loadAndBuildSlipCandidates({
-    day: normalizedRequest.day,
-    sport: normalizedRequest.sport,
-    competitionIds: normalizedRequest.competitionIds,
-    markets: normalizedRequest.markets,
-    oddsBasis: normalizedRequest.oddsBasis,
-    bestPriceComparison: policy.bestPriceComparison,
-    maxPriceAgeMinutes,
-  });
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const [buildOut, calibrationTable] = await Promise.all([
+    loadAndBuildSlipCandidates({
+      day: normalizedRequest.day,
+      sport: normalizedRequest.sport,
+      competitionIds: normalizedRequest.competitionIds,
+      markets: normalizedRequest.markets,
+      oddsBasis: normalizedRequest.oddsBasis,
+      bestPriceComparison: policy.bestPriceComparison,
+      maxPriceAgeMinutes,
+      nowMs,
+    }),
+    Promise.resolve(getSlipCalibrationTable()),
+  ]);
 
   const searchOut = searchSlipsWithStats(buildOut.candidates, {
     targetOdds: normalizedRequest.targetOdds,
     maxLegs: normalizedRequest.maxLegs,
-    style: normalizedRequest.style,
+    style: normalizedRequest.riskLevel,
+    riskLevel: normalizedRequest.riskLevel,
+    minTier: normalizedRequest.minTier,
     maxResults: 3,
     nowIso,
+    calibrationRows: calibrationTable.byLegCount,
+    allowClosestFallback: true,
+    filterValidationRequest: normalizedRequest,
   });
-  const slips = searchOut.slips;
+
+  // Final authoritative server-side re-validation across ALL active filters
+  const validatedSlips = searchOut.slips.filter((slip) => {
+    const check = validateSlipAgainstFilters(slip, normalizedRequest, {
+      nowMs,
+      maxLegsAllowed: normalizedRequest.maxLegs,
+    });
+    return check.valid;
+  });
 
   const buildsUsedToday =
-    slips.length > 0
+    validatedSlips.length > 0
       ? await incrementSlipBuildUsageToday(auth.session.user.id, dateIso)
       : buildsUsedBefore;
 
   buildOut.diagnostics.searchDurationMs = Date.now() - t0;
   buildOut.diagnostics.combinationsInBand = searchOut.combinationsInBand;
+  buildOut.diagnostics.eligibleAfterRiskAndTier = searchOut.eligibleLegs;
+  buildOut.diagnostics.rejectedByRiskOrTier = searchOut.rejectedByRiskOrTier;
+  buildOut.diagnostics.usedClosestFallback = searchOut.usedClosestFallback;
+  buildOut.diagnostics.maxReachableOdds = searchOut.maxReachableOdds;
+  buildOut.diagnostics.maxReachableLegs = searchOut.maxReachableLegs;
+  buildOut.diagnostics.maxReachableMessage = searchOut.maxReachableMessage;
 
   const dayLabel = normalizedRequest.day === 'tomorrow' ? 'tomorrow' : 'today';
   const upcomingCount = buildOut.diagnostics.upcomingFixtures;
   const realPricedMatches = buildOut.diagnostics.realPricedMatches ?? 0;
   const modelFairMatches = buildOut.diagnostics.modelFairAvailableMatches ?? 0;
   const qualifiedMatches = buildOut.diagnostics.qualifiedMatches;
+  const eligibleMatches = searchOut.eligibleMatches;
+  const eligibleLegs = searchOut.eligibleLegs;
   const canSuggestModelFair =
-    slips.length === 0 &&
+    validatedSlips.length === 0 &&
     normalizedRequest.oddsBasis === 'real' &&
     modelFairMatches >= 2;
 
-  let emptyReasonCode: NonNullable<SlipBuildResponse['diagnostics']['emptyReasonCode']> | null = null;
+  let emptyReasonCode: NonNullable<SlipBuildResponse['diagnostics']['emptyReasonCode']> | null =
+    null;
   let emptyMessage: string | null = null;
 
-  if (slips.length === 0) {
+  if (validatedSlips.length === 0) {
     if (upcomingCount === 0) {
       emptyReasonCode = 'NO_UPCOMING_GAMES';
-      emptyMessage = `0 upcoming games matched your filters for ${dayLabel}. Try switching to ${
+      emptyMessage = `No combination: 0 upcoming games matched your filters for ${dayLabel}. Try switching to ${
         normalizedRequest.day === 'today' ? 'Tomorrow' : 'Today'
       }, Both sports, or clearing league filters.`;
     } else if (normalizedRequest.oddsBasis === 'real' && realPricedMatches === 0) {
@@ -216,25 +264,24 @@ export async function POST(request: Request) {
         buildOut.diagnostics.rejectedStalePrices > 0
           ? ` (${buildOut.diagnostics.rejectedStalePrices} stale prices rejected)`
           : '';
-      emptyMessage = `0 of ${upcomingCount} games have a stored real bookmaker price ${dayLabel}${staleNote}.${
+      emptyMessage = `No combination: 0 of ${upcomingCount} upcoming games have a stored real bookmaker price ${dayLabel}${staleNote}.${
         canSuggestModelFair
           ? ` ${modelFairMatches} qualified games are available with model fair odds.`
           : ''
       }`;
     } else if (qualifiedMatches === 0) {
       emptyReasonCode = 'NO_QUALIFIED_MATCHES';
-      emptyMessage = `0 of ${upcomingCount} upcoming games passed pre match quality gates ${dayLabel} (${buildOut.diagnostics.rejectedAbstainedOrThin} abstained or had thin sample coverage).`;
+      emptyMessage = `No combination: 0 of ${upcomingCount} upcoming games passed pre match quality gates ${dayLabel} (${buildOut.diagnostics.rejectedAbstainedOrThin} abstained or had thin sample coverage).`;
+    } else if (eligibleMatches < 2 || eligibleLegs < 2) {
+      emptyReasonCode = 'FEWER_THAN_TWO_ELIGIBLE';
+      const pricedInfo =
+        normalizedRequest.oddsBasis === 'real' ? realPricedMatches : qualifiedMatches;
+      emptyMessage = `No combination: fewer than 2 eligible matches (${eligibleMatches} eligible matches, ${eligibleLegs} eligible legs from ${pricedInfo} priced games) under ${SLIP_RISK_RULES[riskLevel].label} risk and ${minTier === 'HIGH' ? 'High' : 'Medium+'} tier filters.`;
     } else {
       emptyReasonCode = 'NO_COMBINATIONS_IN_BAND';
       const pricedCount =
         normalizedRequest.oddsBasis === 'real' ? realPricedMatches : qualifiedMatches;
-      const pricedLabel =
-        normalizedRequest.oddsBasis === 'real' ? 'Games priced' : 'Games qualified';
-      emptyMessage = `${pricedLabel}: ${pricedCount}, combinations within ${normalizedRequest.targetOdds.toFixed(
-        1
-      )} \u00b1 8%: ${searchOut.combinationsInBand}. Try adjusting target odds, increasing max legs in Options, or switching to ${
-        normalizedRequest.day === 'today' ? 'Tomorrow' : 'Today'
-      }.`;
+      emptyMessage = `No combination found from ${eligibleMatches} eligible matches (${eligibleLegs} eligible legs, ${pricedCount} priced games).`;
     }
   }
 
@@ -242,10 +289,17 @@ export async function POST(request: Request) {
   buildOut.diagnostics.canSuggestModelFair = canSuggestModelFair;
 
   const responsePayload: SlipBuildResponse = {
-    slips,
+    slips: validatedSlips,
+    boldCandidates: searchOut.boldCandidates,
     emptyMessage,
     request: normalizedRequest,
     diagnostics: buildOut.diagnostics,
+    calibrationTableSummary: {
+      generatedAt: calibrationTable.generatedAt,
+      totalSimulatedSlips: calibrationTable.totalSimulatedSlips,
+      distinctMatchdays: calibrationTable.distinctMatchdays,
+      byLegCount: calibrationTable.byLegCount,
+    },
     quota: {
       tier: policy.tier,
       isAdmin: policy.isAdmin,
