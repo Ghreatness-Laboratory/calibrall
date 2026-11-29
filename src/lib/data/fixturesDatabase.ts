@@ -424,7 +424,9 @@ export async function syncFootballFixturesToDatabase(
 
       if (existingRows && existingRows.length > 0) {
         const idsToDelete: string[] = [];
-        const minIso = dateFrom ? `${dateFrom}T00:00:00Z` : null;
+        const pruneFloorIso = new Date(Date.now() - 28 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00Z';
+        const requestedMinIso = dateFrom ? `${dateFrom}T00:00:00Z` : null;
+        const minIso = requestedMinIso && requestedMinIso < pruneFloorIso ? requestedMinIso : pruneFloorIso;
 
         for (const r of existingRows) {
           if (r.competition_id === 'comp_nba') continue;

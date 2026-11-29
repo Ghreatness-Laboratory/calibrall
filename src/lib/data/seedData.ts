@@ -468,19 +468,24 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     };
   }
 
+  const formattedHomeName = (homeTeamDisplayName || fixture.homeTeam.name || 'Home team').replace(/^[a-z]/, c => c.toUpperCase());
+  const formattedAwayName = (awayTeamDisplayName || fixture.awayTeam.name || 'Away team').replace(/^[a-z]/, c => c.toUpperCase());
+
   // STALE DATA GATE:
-  // If either team's newest match is older than 21 days in season,
-  // or has fewer than 5 matches in the last 120 days:
-  // Abstain cleanly citing the exact recency gate (never stored match count when >= 10 matches exist).
-  const isHomeStale = homeDb.daysSinceLastMatch === null || homeDb.daysSinceLastMatch > 21 || homeDb.matchesInLast120Days < 5;
-  const isAwayStale = awayDb.daysSinceLastMatch === null || awayDb.daysSinceLastMatch > 21 || awayDb.matchesInLast120Days < 5;
+  // Use the team's last SCHEDULED match as the reference so international breaks do not trigger false staleness
+  // when all scheduled/finished matches have been stored. Keep the 21-day & 5-in-120d gate otherwise unchanged.
+  const homeRecencyDays = homeDb.daysSinceLastScheduledMatch ?? homeDb.daysSinceLastMatch;
+  const awayRecencyDays = awayDb.daysSinceLastScheduledMatch ?? awayDb.daysSinceLastMatch;
+  const isHomeStale = homeRecencyDays === null || homeRecencyDays > 21 || homeDb.matchesInLast120Days < 5;
+  const isAwayStale = awayRecencyDays === null || awayRecencyDays > 21 || awayDb.matchesInLast120Days < 5;
 
   if (isHomeStale) {
-    const reason = (homeDb.daysSinceLastMatch === null || homeDb.lastMatchDate === null)
-      ? `Insufficient data: ${homeTeamDisplayName} has ${pluralWord(homeStoredCount, 'match', 'matches')} stored in database (minimum 10 required; needs history backfill)`
-      : (homeDb.daysSinceLastMatch > 21
-          ? `Data out of date: ${homeTeamDisplayName} last match was ${pluralWord(homeDb.daysSinceLastMatch, 'day', 'days')} ago (max 21 days allowed)`
-          : `Data out of date: ${homeTeamDisplayName} has only ${pluralWord(homeDb.matchesInLast120Days, 'match', 'matches')} in last 120 days (min 5 required)`);
+    const reportedHomeDays = homeDb.daysSinceLastMatch ?? homeRecencyDays;
+    const reason = (homeRecencyDays === null || homeDb.lastMatchDate === null)
+      ? `Insufficient data: ${formattedHomeName} has ${pluralWord(homeStoredCount, 'match', 'matches')} stored in database (minimum 10 required; needs history backfill)`
+      : (homeRecencyDays > 21
+          ? `Data out of date: ${formattedHomeName} last match was ${pluralWord(reportedHomeDays ?? homeRecencyDays, 'day', 'days')} ago (max 21 days allowed)`
+          : `Data out of date: ${formattedHomeName} has only ${pluralWord(homeDb.matchesInLast120Days, 'match', 'matches')} in last 120 days (min 5 required)`);
     return {
       homeXg: 0,
       awayXg: 0,
@@ -502,11 +507,12 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
   }
 
   if (isAwayStale) {
-    const reason = (awayDb.daysSinceLastMatch === null || awayDb.lastMatchDate === null)
-      ? `Insufficient data: ${awayTeamDisplayName} has ${pluralWord(awayStoredCount, 'match', 'matches')} stored in database (minimum 10 required; needs history backfill)`
-      : (awayDb.daysSinceLastMatch > 21
-          ? `Data out of date: ${awayTeamDisplayName} last match was ${pluralWord(awayDb.daysSinceLastMatch, 'day', 'days')} ago (max 21 days allowed)`
-          : `Data out of date: ${awayTeamDisplayName} has only ${pluralWord(awayDb.matchesInLast120Days, 'match', 'matches')} in last 120 days (min 5 required)`);
+    const reportedAwayDays = awayDb.daysSinceLastMatch ?? awayRecencyDays;
+    const reason = (awayRecencyDays === null || awayDb.lastMatchDate === null)
+      ? `Insufficient data: ${formattedAwayName} has ${pluralWord(awayStoredCount, 'match', 'matches')} stored in database (minimum 10 required; needs history backfill)`
+      : (awayRecencyDays > 21
+          ? `Data out of date: ${formattedAwayName} last match was ${pluralWord(reportedAwayDays ?? awayRecencyDays, 'day', 'days')} ago (max 21 days allowed)`
+          : `Data out of date: ${formattedAwayName} has only ${pluralWord(awayDb.matchesInLast120Days, 'match', 'matches')} in last 120 days (min 5 required)`);
     return {
       homeXg: 0,
       awayXg: 0,

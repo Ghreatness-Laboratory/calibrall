@@ -165,7 +165,7 @@ async function handleSync(request: Request) {
   const sportParam = url.searchParams.get('sport')?.toLowerCase() || 'all';
   const rawMode = url.searchParams.get('mode')?.toLowerCase();
   const mode: SyncMode =
-    rawMode === 'live' || rawMode === 'schedule' || rawMode === 'full'
+    rawMode === 'live' || rawMode === 'schedule' || rawMode === 'full' || rawMode === 'results'
       ? rawMode
       : 'full';
   const maxCallsParam = url.searchParams.get('maxCalls');
@@ -252,6 +252,7 @@ async function handleSync(request: Request) {
         callsMade: syncOut.callsMade,
         skippedLeaguesCount: syncOut.skippedLeagues.length,
         skippedLeagues: syncOut.skippedLeagues,
+        recentResults: syncOut.recentResultsSync || null,
         latencyMs: Date.now() - t0,
       };
     } catch (e: any) {

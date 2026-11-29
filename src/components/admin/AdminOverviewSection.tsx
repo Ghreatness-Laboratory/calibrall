@@ -9,6 +9,9 @@ import {
   Activity,
   RefreshCw,
   AlertCircle,
+  DownloadCloud,
+  Sparkles,
+  CheckCircle2,
 } from 'lucide-react';
 import { formatAdminDate, formatBytes } from './adminTypes';
 import { cleanDisplayText } from '@/lib/utils/formatText';
@@ -46,6 +49,7 @@ interface OverviewResponse {
       league: string;
       leagueName: string;
       count: number;
+      matchesLast14Days?: number;
       earliestDate: string | null;
       latestDate: string | null;
       daysAgo: number | null;
@@ -80,10 +84,55 @@ interface OverviewResponse {
   };
 }
 
+interface CatchupProgressState {
+  running: boolean;
+  done: boolean;
+  completedSteps: number;
+  totalSteps: number;
+  totalInserted: number;
+  ingestedByLeague: Record<string, number>;
+  lastLabel: string | null;
+  databaseSizeBytesBefore: number | null;
+  databaseSizeBytesAfter: number | null;
+  errors: string[];
+}
+
+interface RecomputeResultState {
+  running: boolean;
+  error: string | null;
+  result: {
+    timestamp: string;
+    fixturesToday: number;
+    qualifiedCount: number;
+    abstained: number;
+    abstainReasonsByCount: Record<string, number>;
+    persistedPicksCount: number;
+    databaseSizeBytesBefore: number | null;
+    databaseSizeBytesAfter: number | null;
+  } | null;
+}
+
 export default function AdminOverviewSection() {
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [catchup, setCatchup] = useState<CatchupProgressState>({
+    running: false,
+    done: false,
+    completedSteps: 0,
+    totalSteps: 0,
+    totalInserted: 0,
+    ingestedByLeague: {},
+    lastLabel: null,
+    databaseSizeBytesBefore: null,
+    databaseSizeBytesAfter: null,
+    errors: [],
+  });
+  const [recompute, setRecompute] = useState<RecomputeResultState>({
+    running: false,
+    error: null,
+    result: null,
+  });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -102,6 +151,131 @@ export default function AdminOverviewSection() {
 
   useEffect(() => {
     load();
+  }, [load]);
+
+  const handleCatchupResults = useCallback(async () => {
+    setCatchup({
+      running: true,
+      done: false,
+      completedSteps: 0,
+      totalSteps: 0,
+      totalInserted: 0,
+      ingestedByLeague: {},
+      lastLabel: 'Starting catch up batches...',
+      databaseSizeBytesBefore: data?.dataStatus?.databaseSizeBytes ?? null,
+      databaseSizeBytesAfter: null,
+      errors: [],
+    });
+
+    let cursor = 0;
+    let firstBeforeSize: number | null = data?.dataStatus?.databaseSizeBytes ?? null;
+    let totalInserted = 0;
+    const accumulatedByLeague: Record<string, number> = {};
+    const accumulatedErrors: string[] = [];
+
+    try {
+      for (let loop = 0; loop < 30; loop++) {
+        const res = await fetch('/api/admin/catchup-results', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cursor }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          throw new Error(json?.error || 'Catch up batch failed.');
+        }
+
+        if (loop === 0 && typeof json.databaseSizeBytesBefore === 'number') {
+          firstBeforeSize = json.databaseSizeBytesBefore;
+        }
+        totalInserted += Number(json.batchInserted || 0);
+        const leagueMap = (json.ingestedByLeague || {}) as Record<string, number>;
+        for (const [lg, count] of Object.entries(leagueMap)) {
+          accumulatedByLeague[lg] = (accumulatedByLeague[lg] || 0) + Number(count || 0);
+        }
+        if (Array.isArray(json.errors)) {
+          for (const e of json.errors) {
+            if (typeof e === 'string' && accumulatedErrors.length < 15) {
+              accumulatedErrors.push(e);
+            }
+          }
+        }
+
+        const stepLabels = Array.isArray(json.stepsExecuted)
+          ? json.stepsExecuted.map((s: any) => s?.label).filter(Boolean)
+          : [];
+        const lastLabel =
+          stepLabels.length > 0
+            ? cleanDisplayText(String(stepLabels[stepLabels.length - 1]))
+            : null;
+
+        const isDone = Boolean(json.done);
+        setCatchup({
+          running: !isDone,
+          done: isDone,
+          completedSteps: Number(json.completedSteps || 0),
+          totalSteps: Number(json.totalSteps || 0),
+          totalInserted,
+          ingestedByLeague: { ...accumulatedByLeague },
+          lastLabel,
+          databaseSizeBytesBefore: firstBeforeSize,
+          databaseSizeBytesAfter:
+            typeof json.databaseSizeBytesAfter === 'number'
+              ? json.databaseSizeBytesAfter
+              : null,
+          errors: [...accumulatedErrors],
+        });
+
+        if (isDone) break;
+        const nextCursor = Number(json.nextCursor ?? cursor + 1);
+        if (nextCursor <= cursor) break;
+        cursor = nextCursor;
+      }
+      await load();
+    } catch (err: any) {
+      setCatchup((prev) => ({
+        ...prev,
+        running: false,
+        errors: [...prev.errors, cleanDisplayText(err?.message || 'Catch up failed')],
+      }));
+    }
+  }, [data?.dataStatus?.databaseSizeBytes, load]);
+
+  const handleRecomputePicks = useCallback(async () => {
+    setRecompute((prev) => ({ ...prev, running: true, error: null }));
+    try {
+      const res = await fetch('/api/admin/recompute-picks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || 'Recompute picks failed.');
+      }
+      setRecompute({
+        running: false,
+        error: null,
+        result: {
+          timestamp: String(json.timestamp || new Date().toISOString()),
+          fixturesToday: Number(json.fixturesToday || 0),
+          qualifiedCount: Number(json.qualifiedCount || 0),
+          abstained: Number(json.abstained || 0),
+          abstainReasonsByCount: (json.abstainReasonsByCount || {}) as Record<string, number>,
+          persistedPicksCount: Number(json.persistedPicksCount || 0),
+          databaseSizeBytesBefore:
+            typeof json.databaseSizeBytesBefore === 'number' ? json.databaseSizeBytesBefore : null,
+          databaseSizeBytesAfter:
+            typeof json.databaseSizeBytesAfter === 'number' ? json.databaseSizeBytesAfter : null,
+        },
+      });
+      await load();
+    } catch (err: any) {
+      setRecompute((prev) => ({
+        ...prev,
+        running: false,
+        error: cleanDisplayText(err?.message || 'Recompute picks failed'),
+      }));
+    }
   }, [load]);
 
   if (loading && !data) {
@@ -145,6 +319,158 @@ export default function AdminOverviewSection() {
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
         </button>
+      </div>
+
+      {/* Results Catch Up & Picks Recomputation */}
+      <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
+              Results catch up and live picks
+            </h3>
+            <p className="text-[12px] text-[var(--text-2)]">
+              Ingest missing current season results in resumable batches with football data CSV cards and corners, then recompute today picks.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCatchupResults}
+              disabled={catchup.running || recompute.running}
+              className="h-9 px-3.5 rounded-[8px] border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90 disabled:opacity-50 text-[12.5px] font-semibold flex items-center gap-1.5 transition-opacity"
+            >
+              <DownloadCloud className={`w-3.5 h-3.5 ${catchup.running ? 'animate-pulse' : ''}`} />
+              <span>{catchup.running ? 'Catching up results...' : 'Catch up results'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleRecomputePicks}
+              disabled={recompute.running || catchup.running}
+              className="h-9 px-3.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-50 text-[12.5px] font-semibold flex items-center gap-1.5 transition-colors"
+            >
+              <Sparkles className={`w-3.5 h-3.5 text-[var(--accent)] ${recompute.running ? 'animate-spin' : ''}`} />
+              <span>{recompute.running ? 'Recomputing...' : "Recompute today's picks"}</span>
+            </button>
+          </div>
+        </div>
+
+        {(catchup.running || catchup.done || catchup.errors.length > 0) && (
+          <div className="p-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] space-y-2 text-[12px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-[var(--text)]">
+                {catchup.done ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+                ) : (
+                  <RefreshCw className={`w-3.5 h-3.5 text-[var(--accent)] ${catchup.running ? 'animate-spin' : ''}`} />
+                )}
+                <span>
+                  {catchup.done
+                    ? `Catch up complete: ${catchup.totalInserted} matches upserted`
+                    : `Running step ${catchup.completedSteps} of ${catchup.totalSteps || '...'}`}
+                </span>
+              </div>
+              {catchup.totalSteps > 0 && (
+                <span className="font-mono text-[11px] text-[var(--text-2)] tabular-nums">
+                  {Math.round((catchup.completedSteps / Math.max(1, catchup.totalSteps)) * 100)}%
+                </span>
+              )}
+            </div>
+            {catchup.totalSteps > 0 && (
+              <div className="h-1.5 w-full rounded-full bg-[var(--surface)] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[var(--accent)] transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.round((catchup.completedSteps / Math.max(1, catchup.totalSteps)) * 100))}%`,
+                  }}
+                />
+              </div>
+            )}
+            {catchup.lastLabel && (
+              <div className="text-[11px] text-[var(--text-2)]">{catchup.lastLabel}</div>
+            )}
+            {Object.keys(catchup.ingestedByLeague).length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {Object.entries(catchup.ingestedByLeague)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([lg, cnt]) => (
+                    <span
+                      key={lg}
+                      className="px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[11px] text-[var(--text)] tabular-nums"
+                    >
+                      {cleanDisplayText(lg)}: {cnt}
+                    </span>
+                  ))}
+              </div>
+            )}
+            {(catchup.databaseSizeBytesBefore !== null || catchup.databaseSizeBytesAfter !== null) && (
+              <div className="text-[11px] text-[var(--text-2)] tabular-nums">
+                Database size: {formatBytes(catchup.databaseSizeBytesBefore)} before, {formatBytes(catchup.databaseSizeBytesAfter)} after
+              </div>
+            )}
+            {catchup.errors.length > 0 && (
+              <div className="text-[11px] text-[var(--danger)] space-y-0.5">
+                {catchup.errors.slice(0, 5).map((errMsg, idx) => (
+                  <div key={idx}>{cleanDisplayText(errMsg)}</div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {recompute.error && (
+          <div className="p-2.5 rounded-[8px] border border-[var(--danger)]/30 bg-[var(--danger-soft)] text-[var(--danger)] text-[12px]">
+            {recompute.error}
+          </div>
+        )}
+
+        {recompute.result && (
+          <div className="p-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] space-y-2 text-[12px]">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              <div className="p-2 rounded bg-[var(--surface)] border border-[var(--border)]">
+                <div className="text-[10.5px] text-[var(--text-3)]">Fixtures today</div>
+                <div className="text-[16px] font-bold text-[var(--text)] tabular-nums">
+                  {recompute.result.fixturesToday}
+                </div>
+              </div>
+              <div className="p-2 rounded bg-[var(--surface)] border border-[var(--border)]">
+                <div className="text-[10.5px] text-[var(--text-3)]">Qualified picks</div>
+                <div className="text-[16px] font-bold text-[var(--accent)] tabular-nums">
+                  {recompute.result.qualifiedCount}
+                </div>
+              </div>
+              <div className="p-2 rounded bg-[var(--surface)] border border-[var(--border)]">
+                <div className="text-[10.5px] text-[var(--text-3)]">Abstained</div>
+                <div className="text-[16px] font-bold text-[var(--danger)] tabular-nums">
+                  {recompute.result.abstained}
+                </div>
+              </div>
+              <div className="p-2 rounded bg-[var(--surface)] border border-[var(--border)]">
+                <div className="text-[10.5px] text-[var(--text-3)]">Database size</div>
+                <div className="text-[12px] font-semibold text-[var(--text)] tabular-nums mt-1">
+                  {formatBytes(recompute.result.databaseSizeBytesBefore)} to {formatBytes(recompute.result.databaseSizeBytesAfter)}
+                </div>
+              </div>
+            </div>
+            {Object.keys(recompute.result.abstainReasonsByCount).length > 0 && (
+              <div className="space-y-1 pt-1">
+                <div className="text-[11px] font-semibold text-[var(--text-2)]">Abstain reasons by count</div>
+                <div className="space-y-1">
+                  {Object.entries(recompute.result.abstainReasonsByCount)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([reason, count]) => (
+                      <div
+                        key={reason}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1 rounded bg-[var(--surface)] border border-[var(--border)] text-[11.5px]"
+                      >
+                        <span className="text-[var(--text-2)] truncate">{cleanDisplayText(reason)}</span>
+                        <span className="font-semibold text-[var(--text)] tabular-nums shrink-0">{count}</span>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Primary KPI Grid */}
@@ -386,20 +712,29 @@ export default function AdminOverviewSection() {
           {data.dataStatus.matchesPerLeague.map((item) => (
             <div
               key={`${item.sport}:${item.league}`}
-              className="p-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-between gap-3"
+              className={`p-3 rounded-[10px] border flex items-center justify-between gap-3 ${
+                item.isStale
+                  ? 'border-[var(--danger)]/50 bg-[var(--danger-soft)]/25'
+                  : 'border-[var(--border)] bg-[var(--surface-2)]'
+              }`}
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-[13px] font-medium text-[var(--text)] truncate">
+                  <span
+                    className={`text-[13px] font-medium truncate ${
+                      item.isStale ? 'text-[var(--danger)]' : 'text-[var(--text)]'
+                    }`}
+                  >
                     {cleanDisplayText(item.leagueName)}
                   </span>
                   <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--text-2)] uppercase">
                     {item.sport}
                   </span>
                 </div>
-                <div className="text-[11px] text-[var(--text-3)] mt-0.5">
-                  Latest match: {item.latestDate || 'None'}
+                <div className={`text-[11px] mt-0.5 ${item.isStale ? 'text-[var(--danger)]' : 'text-[var(--text-3)]'}`}>
+                  Latest match: {item.latestDate ? cleanDisplayText(item.latestDate.slice(0, 10)) : 'None'}
                   {typeof item.daysAgo === 'number' ? ` (${item.daysAgo}d ago)` : ''}
+                  {` · Last 14d: ${item.matchesLast14Days ?? 0}`}
                 </div>
               </div>
               <div className="text-right shrink-0">
@@ -407,11 +742,11 @@ export default function AdminOverviewSection() {
                   {item.count.toLocaleString()}
                 </div>
                 <div
-                  className={`text-[10.5px] font-medium ${
-                    item.isStale ? 'text-[var(--warn)]' : 'text-[var(--accent)]'
+                  className={`text-[10.5px] font-semibold ${
+                    item.isStale ? 'text-[var(--danger)]' : 'text-[var(--accent)]'
                   }`}
                 >
-                  {item.isStale ? 'Needs sync' : 'Current'}
+                  {item.isStale ? 'Stale' : 'Current'}
                 </div>
               </div>
             </div>

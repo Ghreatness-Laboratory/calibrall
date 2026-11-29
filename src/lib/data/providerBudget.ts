@@ -8,7 +8,7 @@ export type ProviderId =
   | 'espn_soccer'
   | 'espn_nba';
 
-export type SyncMode = 'live' | 'schedule' | 'full';
+export type SyncMode = 'live' | 'schedule' | 'full' | 'results';
 
 export interface ProviderBudgetSpec {
   id: ProviderId;

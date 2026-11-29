@@ -62,6 +62,8 @@ export interface TeamHistoryAndForm {
   storedMatchCount: number;
   daysSinceLastMatch: number | null;
   lastMatchDate: string | null;
+  lastScheduledMatchDate?: string | null;
+  daysSinceLastScheduledMatch?: number | null;
   isStale?: boolean;
   staleReason?: string;
   last5: {
@@ -159,6 +161,7 @@ export interface LeagueLatestDateInfo {
   league: string;
   leagueName: string;
   count: number;
+  matchesLast14Days: number;
   earliestDate: string | null;
   latestDate: string | null;
   daysAgo: number | null;
@@ -174,6 +177,8 @@ export interface DbTeamStatsSummary {
   storedMatchCount: number;
   lastMatchDate: string | null;
   daysSinceLastMatch: number | null;
+  lastScheduledMatchDate?: string | null;
+  daysSinceLastScheduledMatch?: number | null;
   matchesInLast120Days: number;
   isPromoted: boolean;
   isUsingLeaguePrior: boolean;
@@ -390,6 +395,120 @@ class MatchesStore {
     return (globalThis as any).__calibrall_rivalries_index;
   }
 
+  private get fixtureScheduledKickoffsIndex(): Map<string, Set<string>> {
+    if (!(globalThis as any).__calibrall_fixture_scheduled_kickoffs) {
+      (globalThis as any).__calibrall_fixture_scheduled_kickoffs = new Map<string, Set<string>>();
+    }
+    return (globalThis as any).__calibrall_fixture_scheduled_kickoffs;
+  }
+
+  recordFixtureSchedules(
+    fixtures: Array<{
+      homeTeam?: { id?: string; name?: string };
+      awayTeam?: { id?: string; name?: string };
+      home_team_id?: string;
+      away_team_id?: string;
+      home_team_name?: string;
+      away_team_name?: string;
+      competition?: { code?: string };
+      competition_code?: string;
+      kickoffTime?: string;
+      kickoff_time?: string;
+      status?: string | null;
+    }>
+  ): void {
+    if (!Array.isArray(fixtures) || fixtures.length === 0) return;
+    const addKickoff = (teamId: string, kickoffIso: string) => {
+      if (!teamId || !kickoffIso) return;
+      let set = this.fixtureScheduledKickoffsIndex.get(teamId);
+      if (!set) {
+        set = new Set<string>();
+        this.fixtureScheduledKickoffsIndex.set(teamId, set);
+      }
+      set.add(kickoffIso);
+    };
+
+    for (const f of fixtures) {
+      const statusUpper = String(f.status || '').toUpperCase();
+      if (statusUpper === 'POSTPONED' || statusUpper === 'CANCELED' || statusUpper === 'CANCELLED') {
+        continue;
+      }
+      const kickoffIso = f.kickoffTime || f.kickoff_time;
+      if (!kickoffIso) continue;
+      const ms = Date.parse(kickoffIso);
+      if (!Number.isFinite(ms)) continue;
+      const compCode = f.competition?.code || f.competition_code;
+      const rawHomeId = f.homeTeam?.id || f.home_team_id || '';
+      const rawHomeName = f.homeTeam?.name || f.home_team_name || '';
+      const rawAwayId = f.awayTeam?.id || f.away_team_id || '';
+      const rawAwayName = f.awayTeam?.name || f.away_team_name || '';
+
+      const homeId = this.canonicalizeTeamId(rawHomeId, rawHomeName, compCode);
+      const awayId = this.canonicalizeTeamId(rawAwayId, rawAwayName, compCode);
+      if (homeId) addKickoff(homeId, kickoffIso);
+      if (rawHomeId && rawHomeId !== homeId) addKickoff(rawHomeId, kickoffIso);
+      if (awayId) addKickoff(awayId, kickoffIso);
+      if (rawAwayId && rawAwayId !== awayId) addKickoff(rawAwayId, kickoffIso);
+    }
+  }
+
+  private computeScheduledRecencyReference(
+    idVariants: Set<string>,
+    normName: string,
+    asOfDate: string | undefined,
+    lastFinishedDate: string | null,
+    candidateMatches?: StoredMatch[]
+  ): {
+    lastScheduledMatchDate: string | null;
+    daysSinceLastScheduledMatch: number | null;
+  } {
+    if (!lastFinishedDate) {
+      return { lastScheduledMatchDate: null, daysSinceLastScheduledMatch: null };
+    }
+    const lastFinishedMs = Date.parse(lastFinishedDate);
+    if (!Number.isFinite(lastFinishedMs)) {
+      return { lastScheduledMatchDate: lastFinishedDate, daysSinceLastScheduledMatch: 0 };
+    }
+
+    const nowMs = Date.now();
+    const refMs = asOfDate ? Date.parse(asOfDate) : nowMs;
+    const effectiveRefMs = Number.isFinite(refMs) ? refMs : nowMs;
+    // Prior scheduled fixtures that should already have occurred before the fixture being evaluated
+    const upperBoundMs = effectiveRefMs > nowMs ? nowMs : effectiveRefMs - 60_000;
+
+    let latestScheduledMs = lastFinishedMs;
+
+    const allCandidates = candidateMatches || this.getCandidateMatchesForTeam(idVariants, normName);
+    for (const m of allCandidates) {
+      if (m.is_playoff === 1) continue;
+      if (m.source === 'championshipMatchArchive:historical') continue;
+      const st = String(m.status || '').toUpperCase();
+      if (st === 'POSTPONED' || st === 'CANCELED' || st === 'CANCELLED') continue;
+      const kt = this.getKickoffMs(m);
+      if (Number.isFinite(kt) && kt <= upperBoundMs && kt > latestScheduledMs) {
+        latestScheduledMs = kt;
+      }
+    }
+
+    for (const vid of idVariants) {
+      const set = this.fixtureScheduledKickoffsIndex.get(vid);
+      if (!set) continue;
+      for (const iso of set) {
+        const kt = Date.parse(iso);
+        if (Number.isFinite(kt) && kt <= upperBoundMs && kt > latestScheduledMs) {
+          latestScheduledMs = kt;
+        }
+      }
+    }
+
+    const lastScheduledMatchDate = new Date(latestScheduledMs).toISOString();
+    const daysSinceLastScheduledMatch = Math.max(
+      0,
+      Math.round((latestScheduledMs - lastFinishedMs) / (1000 * 60 * 60 * 24))
+    );
+    return { lastScheduledMatchDate, daysSinceLastScheduledMatch };
+  }
+
   private getKickoffMs(m: StoredMatch): number {
     let ms = this.kickoffMsCache.get(m);
     if (ms === undefined) {
@@ -486,6 +605,25 @@ class MatchesStore {
         for (const r of promotedRows) {
           this.promotedTeamIds.add(CANONICAL_ID_ALIASES[r.id] || r.id);
         }
+      } catch (_) {}
+
+      try {
+        const schedRows = db
+          .prepare(
+            `SELECT home_team_id, away_team_id, home_team_name, away_team_name, competition_code, kickoff_time, status
+             FROM fixtures
+             WHERE competition_id != 'comp_nba'`
+          )
+          .all() as Array<{
+            home_team_id: string;
+            away_team_id: string;
+            home_team_name: string;
+            away_team_name: string;
+            competition_code: string;
+            kickoff_time: string;
+            status: string;
+          }>;
+        this.recordFixtureSchedules(schedRows);
       } catch (_) {}
 
       this.ensureRivalriesLoadedSync(db);
@@ -632,6 +770,7 @@ class MatchesStore {
     if (!fixtures || fixtures.length === 0) return;
 
     this.ensureHydratedFromDbSync();
+    this.recordFixtureSchedules(fixtures);
 
     const useRemoteSupabase = isProductionRuntime() || persistenceBackendInfo().isRemoteSupabase;
     const cache = this.getPreloadCache();
@@ -695,6 +834,16 @@ class MatchesStore {
           const db = getLocalDatabase();
           if (db) {
             this.ensureRivalriesLoadedSync(db);
+            try {
+              const schedRows = db
+                .prepare(
+                  `SELECT home_team_id, away_team_id, home_team_name, away_team_name, competition_code, kickoff_time, status
+                   FROM fixtures
+                   WHERE competition_id != 'comp_nba'`
+                )
+                .all() as any[];
+              this.recordFixtureSchedules(schedRows);
+            } catch (_) {}
             if (missingOddsIds.length > 0) {
               for (const idBatch of chunkArray(missingOddsIds, 400)) {
                 const placeholders = idBatch.map(() => '?').join(', ');
@@ -719,6 +868,23 @@ class MatchesStore {
     const needRefs = neededReferees.size > 0;
     if (!needTeams && !needRefs && missingOddsIds.length === 0) {
       return;
+    }
+
+    // Load recent scheduled fixtures for needed teams (so international-break recency uses last scheduled match)
+    if (needTeams && isSupabaseConfigured && supabase) {
+      try {
+        const schedCutoffIso = new Date(now - 90 * 86_400_000).toISOString();
+        const { data: recentFixturesRows } = await supabase
+          .from('fixtures')
+          .select('home_team_id, away_team_id, home_team_name, away_team_name, competition_code, kickoff_time, status')
+          .neq('competition_id', 'comp_nba')
+          .gte('kickoff_time', schedCutoffIso)
+          .lte('kickoff_time', new Date(now + 2 * 86_400_000).toISOString())
+          .limit(1500);
+        if (Array.isArray(recentFixturesRows) && recentFixturesRows.length > 0) {
+          this.recordFixtureSchedules(recentFixturesRows);
+        }
+      } catch (_) {}
     }
 
     // 1. Primary Single-Call Path: Postgres/SQLite RPC `get_fixture_teams_recent_matches`
@@ -1164,11 +1330,105 @@ class MatchesStore {
     return this.teamMatchCounts.get(canonicalId) || 0;
   }
 
+  private mergeStoredMatchFields(existing: StoredMatch | undefined, incoming: StoredMatch): StoredMatch {
+    if (!existing) {
+      return {
+        ...incoming,
+        kickoff_date: incoming.kickoff_date || (incoming.kickoff_time ? incoming.kickoff_time.slice(0, 10) : null),
+      };
+    }
+
+    const pickNum = (inc: number | null | undefined, ext: number | null | undefined): number | null => {
+      if (typeof inc === 'number' && !Number.isNaN(inc)) return inc;
+      if (typeof ext === 'number' && !Number.isNaN(ext)) return ext;
+      return null;
+    };
+
+    const incomingFinished =
+      incoming.status === 'FINISHED' &&
+      typeof incoming.home_score === 'number' &&
+      typeof incoming.away_score === 'number';
+    const existingFinished =
+      existing.status === 'FINISHED' &&
+      typeof existing.home_score === 'number' &&
+      typeof existing.away_score === 'number';
+
+    const homeScore = incomingFinished
+      ? incoming.home_score
+      : pickNum(incoming.home_score, existing.home_score);
+    const awayScore = incomingFinished
+      ? incoming.away_score
+      : pickNum(incoming.away_score, existing.away_score);
+
+    const status = incomingFinished || existingFinished ? 'FINISHED' : (incoming.status || existing.status);
+    const result =
+      typeof homeScore === 'number' && typeof awayScore === 'number'
+        ? (homeScore > awayScore ? 'H' : homeScore === awayScore ? 'D' : 'A')
+        : (incoming.result || existing.result || null);
+
+    const isCsvIncoming = String(incoming.source || '').includes('football-data.co.uk');
+    const isCsvExisting = String(existing.source || '').includes('football-data.co.uk');
+
+    return {
+      ...existing,
+      ...incoming,
+      id: existing.id,
+      provider_id: existing.provider_id,
+      competition_code: existing.competition_code || incoming.competition_code,
+      season: existing.season || incoming.season,
+      matchday: pickNum(incoming.matchday, existing.matchday),
+      home_team_id: incoming.home_team_id || existing.home_team_id,
+      away_team_id: incoming.away_team_id || existing.away_team_id,
+      home_team_name: existing.home_team_name || incoming.home_team_name,
+      away_team_name: existing.away_team_name || incoming.away_team_name,
+      kickoff_time: incoming.kickoff_time || existing.kickoff_time,
+      kickoff_date:
+        incoming.kickoff_date ||
+        existing.kickoff_date ||
+        (incoming.kickoff_time ? incoming.kickoff_time.slice(0, 10) : null) ||
+        (existing.kickoff_time ? existing.kickoff_time.slice(0, 10) : null),
+      status,
+      home_score: homeScore,
+      away_score: awayScore,
+      home_half_time_score: pickNum(incoming.home_half_time_score, existing.home_half_time_score),
+      away_half_time_score: pickNum(incoming.away_half_time_score, existing.away_half_time_score),
+      home_corners: pickNum(incoming.home_corners, existing.home_corners),
+      away_corners: pickNum(incoming.away_corners, existing.away_corners),
+      home_first_half_corners: pickNum(incoming.home_first_half_corners, existing.home_first_half_corners),
+      away_first_half_corners: pickNum(incoming.away_first_half_corners, existing.away_first_half_corners),
+      home_yellow_cards: pickNum(incoming.home_yellow_cards, existing.home_yellow_cards),
+      away_yellow_cards: pickNum(incoming.away_yellow_cards, existing.away_yellow_cards),
+      home_red_cards: pickNum(incoming.home_red_cards, existing.home_red_cards),
+      away_red_cards: pickNum(incoming.away_red_cards, existing.away_red_cards),
+      home_shots: pickNum(incoming.home_shots, existing.home_shots),
+      away_shots: pickNum(incoming.away_shots, existing.away_shots),
+      home_shots_on_target: pickNum(incoming.home_shots_on_target, existing.home_shots_on_target),
+      away_shots_on_target: pickNum(incoming.away_shots_on_target, existing.away_shots_on_target),
+      home_fouls: pickNum(incoming.home_fouls, existing.home_fouls),
+      away_fouls: pickNum(incoming.away_fouls, existing.away_fouls),
+      referee:
+        incoming.referee && incoming.referee.trim()
+          ? incoming.referee.trim()
+          : existing.referee || null,
+      result,
+      tournament: incoming.tournament ?? existing.tournament ?? null,
+      is_playoff: pickNum(incoming.is_playoff, existing.is_playoff),
+      source: isCsvExisting && !isCsvIncoming ? existing.source : (incoming.source || existing.source),
+    };
+  }
+
+  private compositeMatchKey(m: Pick<StoredMatch, 'kickoff_date' | 'kickoff_time' | 'home_team_id' | 'away_team_id'>): string | null {
+    const kDate = m.kickoff_date || (m.kickoff_time ? m.kickoff_time.slice(0, 10) : '');
+    if (!kDate || !m.home_team_id || !m.away_team_id) return null;
+    const hId = this.canonicalizeTeamId(m.home_team_id);
+    const aId = this.canonicalizeTeamId(m.away_team_id);
+    return `${kDate}|${hId}|${aId}`;
+  }
+
   /**
    * Upsert matches and optional odds snapshots.
-   * If in production, strictly confirms writes to Supabase and fails loudly if unconfigured or on error.
-   * Ensures ratings and sample_matches remain null until computed.
-   * Ensures crest_url is null when there is none (never fabricates made-up URLs).
+   * Deduplicates across both provider_id AND (kickoff_date, home_team_id, away_team_id)
+   * while preserving existing CSV stats (corners/cards/shots/HT/referee) when API rows lack them.
    */
   async upsertMatches(
     matches: StoredMatch[],
@@ -1189,17 +1449,31 @@ class MatchesStore {
 
     this.ensureHydratedFromDbSync();
 
-    const normalizedMatches: StoredMatch[] = matches.map(m => ({
-      ...m,
-      home_team_id: this.canonicalizeTeamId(m.home_team_id, m.home_team_name, m.competition_code),
-      away_team_id: this.canonicalizeTeamId(m.away_team_id, m.away_team_name, m.competition_code),
-      kickoff_date: m.kickoff_date || (m.kickoff_time ? m.kickoff_time.slice(0, 10) : null),
-    }));
+    // 1b. Normalize & deduplicate incoming batch before persistence
+    const normalizedByPid = new Map<string, StoredMatch>();
+    const normalizedByComposite = new Map<string, StoredMatch>();
+    for (const raw of matches) {
+      const candidate: StoredMatch = {
+        ...raw,
+        home_team_id: this.canonicalizeTeamId(raw.home_team_id, raw.home_team_name, raw.competition_code),
+        away_team_id: this.canonicalizeTeamId(raw.away_team_id, raw.away_team_name, raw.competition_code),
+        kickoff_date: raw.kickoff_date || (raw.kickoff_time ? raw.kickoff_time.slice(0, 10) : null),
+      };
+      const compKey = this.compositeMatchKey(candidate);
+      const prev = normalizedByPid.get(candidate.provider_id) || (compKey ? normalizedByComposite.get(compKey) : undefined);
+      const merged = this.mergeStoredMatchFields(prev, candidate);
+      normalizedByPid.set(merged.provider_id, merged);
+      if (compKey) normalizedByComposite.set(compKey, merged);
+    }
+    let normalizedMatches: StoredMatch[] = Array.from(normalizedByPid.values());
 
-    // 2. Update in-memory sandbox store
-    for (const m of normalizedMatches) {
-      this.inMemoryMatches.set(m.provider_id, m);
-      inserted++;
+    // Build existing in-memory composite index so in-memory updates also stay duplicate-free
+    const inMemCompositeToPid = new Map<string, string>();
+    for (const existing of Array.from(this.inMemoryMatches.values())) {
+      const ck = this.compositeMatchKey(existing);
+      if (ck && !inMemCompositeToPid.has(ck)) {
+        inMemCompositeToPid.set(ck, existing.provider_id);
+      }
     }
 
     const normalizedOddsSnapshots: StoredOddsSnapshot[] = [];
@@ -1220,14 +1494,70 @@ class MatchesStore {
       this.rebuildOddsIndex();
     }
 
-    this.rebuildTeamCounts();
-
-    // 3. Persist to Supabase when configured
-    if (isSupabaseConfigured && supabase) {
+    // 3. Merge with existing DB rows & persist to Supabase / SQLite when configured
+    if (isSupabaseConfigured && supabase && normalizedMatches.length > 0) {
       try {
+        const existingByPid = new Map<string, StoredMatch>();
+        const existingByComposite = new Map<string, StoredMatch>();
+
+        const uniqueDates = Array.from(
+          new Set(
+            normalizedMatches
+              .map(m => m.kickoff_date)
+              .filter((d): d is string => Boolean(d))
+          )
+        );
+        const selectCols =
+          'id, provider_id, competition_code, season, matchday, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, kickoff_date, status, home_score, away_score, home_half_time_score, away_half_time_score, home_corners, away_corners, home_first_half_corners, away_first_half_corners, home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards, home_shots, away_shots, home_shots_on_target, away_shots_on_target, home_fouls, away_fouls, referee, result, tournament, is_playoff, source';
+
+        for (const dateBatch of chunkArray(uniqueDates, 25)) {
+          const { data: existingRows } = await fetchAllRows<StoredMatch>((from, to) =>
+            supabase
+              .from('matches')
+              .select(selectCols)
+              .in('kickoff_date', dateBatch)
+              .order('id', { ascending: true })
+              .range(from, to)
+          );
+          for (const row of existingRows || []) {
+            existingByPid.set(row.provider_id, row);
+            const ck = this.compositeMatchKey(row);
+            if (ck && !existingByComposite.has(ck)) {
+              existingByComposite.set(ck, row);
+            }
+          }
+        }
+
+        const pidRemap = new Map<string, string>();
+        normalizedMatches = normalizedMatches.map(m => {
+          const ck = this.compositeMatchKey(m);
+          const existing = existingByPid.get(m.provider_id) || (ck ? existingByComposite.get(ck) : undefined);
+          if (!existing) return m;
+          const merged = this.mergeStoredMatchFields(existing, m);
+          if (merged.provider_id !== m.provider_id) {
+            pidRemap.set(m.provider_id, merged.provider_id);
+          }
+          return merged;
+        });
+
+        // Deduplicate once more in case two incoming rows mapped to the same existing row
+        const finalDedup = new Map<string, StoredMatch>();
+        for (const m of normalizedMatches) {
+          const prev = finalDedup.get(m.provider_id);
+          finalDedup.set(m.provider_id, prev ? this.mergeStoredMatchFields(prev, m) : m);
+        }
+        normalizedMatches = Array.from(finalDedup.values());
+
+        if (pidRemap.size > 0 && normalizedOddsSnapshots.length > 0) {
+          for (const snap of normalizedOddsSnapshots) {
+            const remapped = pidRemap.get(snap.match_id);
+            if (remapped) {
+              snap.match_id = remapped;
+            }
+          }
+        }
+
         // Step 3a: Create canonical teams rows first so foreign keys home_team_id and away_team_id can NEVER fail.
-        // Ratings, discipline, and sample_matches are left NULL until computed from stored matches.
-        // crest_url is left NULL (no made-up URLs).
         const teamMap = new Map<string, {
           id: string;
           name: string;
@@ -1339,6 +1669,20 @@ class MatchesStore {
     } else if (!isProduction) {
       console.log(`[MatchesStore Sandbox Output] Processed ${matches.length} matches and ${oddsSnapshots?.length || 0} odds snapshots into in-memory sandbox store.`);
     }
+
+    // 2. Update in-memory store with merged, duplicate-free records
+    for (const m of normalizedMatches) {
+      const ck = this.compositeMatchKey(m);
+      const memExistingPid = this.inMemoryMatches.has(m.provider_id)
+        ? m.provider_id
+        : (ck ? inMemCompositeToPid.get(ck) : undefined);
+      const existing = memExistingPid ? this.inMemoryMatches.get(memExistingPid) : undefined;
+      const merged = this.mergeStoredMatchFields(existing, m);
+      this.inMemoryMatches.set(merged.provider_id, merged);
+      if (ck) inMemCompositeToPid.set(ck, merged.provider_id);
+      inserted++;
+    }
+    this.rebuildTeamCounts();
 
     if (typeof window === 'undefined' && !isProduction) {
       try {
@@ -1603,24 +1947,31 @@ class MatchesStore {
     const awaySplit = computeMetrics(awayMatches);
 
     // Days since last match & Stale Data Guard:
-    // If a team's most recent stored match is more than 21 days old in season, flag as stale
+    // Use the team's last scheduled match as the reference date (international break safe)
     let daysSinceLastMatch: number | null = null;
     let lastMatchDate: string | null = null;
+    let lastScheduledMatchDate: string | null = null;
+    let daysSinceLastScheduledMatch: number | null = null;
     let isStale = false;
     let staleReason: string | undefined = undefined;
+    const formattedTeamName = (displayName(teamName) || teamName).replace(/^[a-z]/, c => c.toUpperCase());
 
     if (formMatches.length > 0) {
       lastMatchDate = formMatches[0].date;
       const refTime = asOfDate ? new Date(asOfDate).getTime() : Date.now();
       const matchTime = new Date(lastMatchDate).getTime();
       daysSinceLastMatch = Math.max(0, Math.round((refTime - matchTime) / (1000 * 60 * 60 * 24)));
-      if (daysSinceLastMatch > 21) {
+      const schedRef = this.computeScheduledRecencyReference(idVariants, normName, asOfDate, lastMatchDate, candidateMatches);
+      lastScheduledMatchDate = schedRef.lastScheduledMatchDate;
+      daysSinceLastScheduledMatch = schedRef.daysSinceLastScheduledMatch;
+      const gateDays = daysSinceLastScheduledMatch ?? daysSinceLastMatch;
+      if (gateDays > 21) {
         isStale = true;
-        staleReason = `Data out of date: ${displayName(teamName)} last match was ${daysSinceLastMatch} ${daysSinceLastMatch === 1 ? 'day' : 'days'} ago (${formMatches.length} ${formMatches.length === 1 ? 'match' : 'matches'} stored)`;
+        staleReason = `Data out of date: ${formattedTeamName} last match was ${daysSinceLastMatch} ${daysSinceLastMatch === 1 ? 'day' : 'days'} ago (${formMatches.length} ${formMatches.length === 1 ? 'match' : 'matches'} stored)`;
       }
     } else {
       isStale = true;
-      staleReason = `Data out of date: ${displayName(teamName)} has 0 matches stored in database (needs history backfill)`;
+      staleReason = `Data out of date: ${formattedTeamName} has 0 matches stored in database (needs history backfill)`;
     }
 
     // Ratings & Uncertainty:
@@ -1688,10 +2039,12 @@ class MatchesStore {
 
     return {
       teamId: canonicalId,
-      teamName,
+      teamName: formattedTeamName,
       storedMatchCount: formMatches.length,
       daysSinceLastMatch,
       lastMatchDate,
+      lastScheduledMatchDate,
+      daysSinceLastScheduledMatch,
       isStale,
       staleReason,
       last5,
@@ -1745,14 +2098,17 @@ class MatchesStore {
     const compCfg = getLeagueCalibratedConfig(inferredCompCode);
 
     const storedMatchCount = matchesSorted.length;
+    const formattedTeamName = (displayName({ name: teamName }) || teamName).replace(/^[a-z]/, c => c.toUpperCase());
     if (storedMatchCount === 0) {
       const emptyResult: DbTeamStatsSummary = {
         teamId: canonicalId,
-        teamName: displayName({ name: teamName }) || teamName,
+        teamName: formattedTeamName,
         competitionCode: inferredCompCode,
         storedMatchCount: 0,
         lastMatchDate: null,
         daysSinceLastMatch: null,
+        lastScheduledMatchDate: null,
+        daysSinceLastScheduledMatch: null,
         matchesInLast120Days: 0,
         isPromoted,
         isUsingLeaguePrior: true,
@@ -1796,6 +2152,10 @@ class MatchesStore {
     const lastMatchDate = matchesSorted[0].kickoff_time;
     const refTime = asOfDate ? new Date(asOfDate).getTime() : Date.now();
     const daysSinceLastMatch = Math.max(0, Math.round((refTime - new Date(lastMatchDate).getTime()) / (1000 * 60 * 60 * 24)));
+    const {
+      lastScheduledMatchDate,
+      daysSinceLastScheduledMatch,
+    } = this.computeScheduledRecencyReference(idVariants, normName, asOfDate, lastMatchDate, candidates);
     const window120Start = refTime - (120 * 24 * 60 * 60 * 1000);
     const matchesInLast120Days = matchesSorted.filter(m => {
       const t = new Date(m.kickoff_time).getTime();
@@ -1893,11 +2253,13 @@ class MatchesStore {
     if (storedMatchCount < 10) {
       const lowSampleResult: DbTeamStatsSummary = {
         teamId: canonicalId,
-        teamName: displayName({ name: teamName }) || teamName,
+        teamName: formattedTeamName,
         competitionCode: inferredCompCode,
         storedMatchCount,
         lastMatchDate,
         daysSinceLastMatch,
+        lastScheduledMatchDate,
+        daysSinceLastScheduledMatch,
         matchesInLast120Days,
         isPromoted,
         isUsingLeaguePrior: true,
@@ -2092,11 +2454,13 @@ class MatchesStore {
 
     const summaryResult: DbTeamStatsSummary = {
       teamId: canonicalId,
-      teamName: displayName({ name: teamName }) || teamName,
+      teamName: formattedTeamName,
       competitionCode: inferredCompCode,
       storedMatchCount,
       lastMatchDate,
       daysSinceLastMatch,
+      lastScheduledMatchDate,
+      daysSinceLastScheduledMatch,
       matchesInLast120Days,
       isPromoted,
       isUsingLeaguePrior: false,
@@ -2950,6 +3314,9 @@ class MatchesStore {
     let latestDate: string | null = null;
     const leagueSeasonList: DataStatusReport['matchesPerLeagueAndSeason'] = [];
     const leagueStatsMap = new Map<string, LeagueAggBucket>();
+    const league14dMap = new Map<string, number>();
+    const cutoff14dYmd = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
+    const cutoff14dIso = `${cutoff14dYmd}T00:00:00Z`;
     const leagueAhCountMap = new Map<string, number>();
     const leagueAhSeasonsMap = new Map<string, Set<string>>();
     const teamMatchesMap = new Map<string, { count: number; earliestDate: string | null; latestDate: string | null }>();
@@ -3044,13 +3411,23 @@ class MatchesStore {
             }
           }
 
-          const { data: teamRows, error: teamErr } = await fetchAllRows((from, to) =>
-            supabase
-              .from('teams')
-              .select('id, name, short_name, competition_code, sample_matches')
-              .order('id', { ascending: true })
-              .range(from, to)
-          );
+          const [{ data: teamRows, error: teamErr }, { data: recent14Rows }] = await Promise.all([
+            fetchAllRows((from, to) =>
+              supabase
+                .from('teams')
+                .select('id, name, short_name, competition_code, sample_matches')
+                .order('id', { ascending: true })
+                .range(from, to)
+            ),
+            fetchAllRows<{ competition_code: string }>((from, to) =>
+              supabase
+                .from('matches')
+                .select('id, competition_code')
+                .gte('kickoff_time', cutoff14dIso)
+                .order('id', { ascending: true })
+                .range(from, to)
+            ).catch(() => ({ data: [] as Array<{ competition_code: string }> })),
+          ]);
           if (teamErr && isProduction) {
             throw new Error(`[MatchesStore] Fatal: Failed to read teams from Supabase: ${teamErr.message}`);
           }
@@ -3062,6 +3439,10 @@ class MatchesStore {
               competitionCode: t.competition_code,
               sampleMatches: t.sample_matches ?? 0,
             }));
+          }
+          for (const r of recent14Rows || []) {
+            const code = String((r as any).competition_code || '').toUpperCase();
+            if (code) league14dMap.set(code, (league14dMap.get(code) || 0) + 1);
           }
 
           storeUsed = 'supabase';
@@ -3121,6 +3502,7 @@ class MatchesStore {
               COUNT(*) AS count,
               MIN(COALESCE(kickoff_time, kickoff_date)) AS earliestDate,
               MAX(COALESCE(kickoff_time, kickoff_date)) AS latestDate,
+              SUM(CASE WHEN COALESCE(kickoff_date, SUBSTR(kickoff_time, 1, 10)) >= ? THEN 1 ELSE 0 END) AS matchesLast14Days,
               SUM(CASE WHEN home_yellow_cards IS NOT NULL OR away_yellow_cards IS NOT NULL OR home_red_cards IS NOT NULL OR away_red_cards IS NOT NULL THEN 1 ELSE 0 END) AS cardsCount,
               SUM(CASE WHEN home_corners IS NOT NULL OR away_corners IS NOT NULL THEN 1 ELSE 0 END) AS cornersCount,
               SUM(CASE WHEN home_half_time_score IS NOT NULL OR away_half_time_score IS NOT NULL THEN 1 ELSE 0 END) AS halfTimeGoalsCount,
@@ -3131,12 +3513,14 @@ class MatchesStore {
               GROUP_CONCAT(DISTINCT CASE WHEN referee IS NOT NULL AND TRIM(referee) != '' THEN season END) AS refSeasonsCsv
             FROM matches
             GROUP BY UPPER(competition_code)
-          `).all() as Array<any>;
+          `).all(cutoff14dYmd) as Array<any>;
 
           for (const r of leagueAggRows) {
             const splitSet = (csv: unknown) =>
               new Set(typeof csv === 'string' && csv ? csv.split(',').filter(Boolean) : []);
-            leagueStatsMap.set(String(r.league), {
+            const code = String(r.league);
+            league14dMap.set(code, Number(r.matchesLast14Days) || 0);
+            leagueStatsMap.set(code, {
               count: Number(r.count) || 0,
               earliestDate: r.earliestDate || null,
               latestDate: r.latestDate || null,
@@ -3309,6 +3693,10 @@ class MatchesStore {
         }
 
         const lCode = m.competition_code.toUpperCase();
+        const kDay = m.kickoff_date || (m.kickoff_time ? m.kickoff_time.slice(0, 10) : '');
+        if (kDay && kDay >= cutoff14dYmd) {
+          league14dMap.set(lCode, (league14dMap.get(lCode) || 0) + 1);
+        }
         const lStat = leagueStatsMap.get(lCode) || {
           count: 0,
           earliestDate: null,
@@ -3433,6 +3821,7 @@ class MatchesStore {
       const altCodes = [l.code, ...l.aliases];
 
       let totalCount = 0;
+      let matchesLast14Days = 0;
       let earliest: string | null = null;
       let latest: string | null = null;
       let cardsCount = 0;
@@ -3447,6 +3836,7 @@ class MatchesStore {
       const ahSeasonsSet = new Set<string>();
 
       for (const code of altCodes) {
+        matchesLast14Days += league14dMap.get(code) || 0;
         const stat = leagueStatsMap.get(code);
         if (stat) {
           totalCount += stat.count;
@@ -3476,6 +3866,7 @@ class MatchesStore {
         league: l.code,
         leagueName: l.name,
         count: totalCount,
+        matchesLast14Days,
         earliestDate: earliest,
         latestDate: latest,
         daysAgo,

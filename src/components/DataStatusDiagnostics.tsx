@@ -42,6 +42,7 @@ interface LeagueLatestDate {
   league: string;
   leagueName: string;
   count: number;
+  matchesLast14Days?: number;
   earliestDate: string | null;
   latestDate: string | null;
   daysAgo: number | null;
@@ -530,23 +531,40 @@ export default function DataStatusDiagnostics() {
                 </span>
               </div>
               <div className="border border-[var(--line)] bg-[var(--surface-2)] rounded-[12px] overflow-x-auto text-[11px]">
-                <div className="min-w-[540px]">
-                  <div className="grid grid-cols-7 px-3 py-1.5 bg-[var(--surface)] text-[var(--text-3)] border-b border-[var(--line)] font-semibold">
+                <div className="min-w-[600px]">
+                  <div className="grid grid-cols-8 px-3 py-1.5 bg-[var(--surface)] text-[var(--text-3)] border-b border-[var(--line)] font-semibold">
                     <span className="col-span-2">League</span>
                     <span className="text-right">Matches</span>
+                    <span className="text-right">Last 14d</span>
                     <span className="text-right">Latest</span>
                     <span className="col-span-2 text-center">Features</span>
                     <span className="text-right">Status</span>
                   </div>
                   <div className="divide-y divide-[var(--line)] max-h-72 overflow-y-auto">
                     {data.leagueLatestDates.map((l) => (
-                      <div key={l.league} className="grid grid-cols-7 px-3 py-2 text-[var(--text-2)] items-center gap-1">
+                      <div
+                        key={l.league}
+                        className={`grid grid-cols-8 px-3 py-2 items-center gap-1 ${
+                          l.isStale
+                            ? 'bg-[var(--danger-soft)]/20 text-[var(--danger)]'
+                            : 'text-[var(--text-2)]'
+                        }`}
+                      >
                         <div className="col-span-2 truncate pr-2">
-                          <span className="font-semibold text-[var(--text)]">{l.league}</span>
-                          <span className="text-[var(--text-3)] ml-1.5 text-[10.5px] truncate">{l.leagueName}</span>
+                          <span className={`font-semibold ${l.isStale ? 'text-[var(--danger)]' : 'text-[var(--text)]'}`}>
+                            {l.league}
+                          </span>
+                          <span className="text-[var(--text-3)] ml-1.5 text-[10.5px] truncate">{cleanDisplayText(l.leagueName)}</span>
                         </div>
                         <span className="text-right font-bold tabular-nums text-[var(--accent)]">{l.count}</span>
-                        <span className="text-right text-[var(--text)] truncate tabular-nums">
+                        <span
+                          className={`text-right font-semibold tabular-nums ${
+                            (l.matchesLast14Days ?? 0) === 0 ? 'text-[var(--danger)]' : 'text-[var(--text)]'
+                          }`}
+                        >
+                          {l.matchesLast14Days ?? 0}
+                        </span>
+                        <span className={`text-right truncate tabular-nums ${l.isStale ? 'text-[var(--danger)] font-semibold' : 'text-[var(--text)]'}`}>
                           {l.latestDate ? l.latestDate.substring(0, 10) : 'None'}
                         </span>
                         <div className="col-span-2 flex flex-wrap justify-center gap-1 text-[10.5px]">

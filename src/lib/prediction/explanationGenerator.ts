@@ -1085,10 +1085,11 @@ export function generateFootballExplanation(params: {
   }
 
   if (isStaleDataAbstain || fixture.insufficientData || context?.insufficientData) {
-    const staleDetail = rawAbstainText.replace(/^data out of date:\s*/i, '').replace(/\.$/, '');
+    const rawDetail = rawAbstainText.replace(/^data out of date:\s*/i, '').replace(/\.$/, '').trim();
+    const staleDetail = rawDetail ? rawDetail.replace(/^[a-z]/, c => c.toUpperCase()) : '';
     const s1 = cleanDisplayText(
       staleDetail
-        ? `Abstained for ${home} vs ${away} because ${staleDetail.charAt(0).toLowerCase() + staleDetail.slice(1)}.`
+        ? `Abstained for ${home} vs ${away} because ${staleDetail}.`
         : `Abstained for ${home} vs ${away} because league match recency checks failed.`
     );
     const s2 = cleanDisplayText(

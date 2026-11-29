@@ -32,8 +32,15 @@ import { serverCache } from '@/lib/cache/serverCache';
 import { bustBasketballSlateCache } from '@/lib/basketball/readService';
 import { getFootballDataProvider } from '@/lib/data/provider';
 import { syncBasketballLivePipeline } from '@/lib/basketball/liveSync';
-import { fetchAllRows } from '@/lib/supabase/pagination';
+import { fetchAllRows, chunkArray } from '@/lib/supabase/pagination';
 import { settleGoalRunMarket } from '@/lib/prediction/settlementEngine';
+import { getFixturesFromDatabase, matchesDayFilter } from '@/lib/data/fixturesDatabase';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/seedData';
+import { evaluateCanonicalFootballSlate } from '@/lib/prediction/canonicalHeadlinePick';
+import { generateFootballExplanation } from '@/lib/prediction/explanationGenerator';
+import { loadStoredFootballExplanation } from '@/lib/prediction/footballPickPersistence';
+import { runSeasonCatchupBatch } from '@/lib/data/resultsIngestion';
+import { cleanDisplayText } from '@/lib/utils/formatText';
 
 export interface GoalRunsCalibrationSummary {
   realGoalOrderSettled: number;
@@ -784,6 +791,7 @@ export async function getAdminOverview() {
         league: l.league,
         leagueName: l.leagueName,
         count: l.count,
+        matchesLast14Days: l.matchesLast14Days ?? 0,
         earliestDate: l.earliestDate,
         latestDate: l.latestDate,
         daysAgo: l.daysAgo,
@@ -796,6 +804,7 @@ export async function getAdminOverview() {
         league: l.league,
         leagueName: l.league,
         count: l.count,
+        matchesLast14Days: 0,
         earliestDate: l.earliestDate,
         latestDate: l.latestDate,
         daysAgo: l.daysAgo,
@@ -2449,5 +2458,279 @@ export async function getAdminSystemHealth(options: {
       unresolvedTeamsCount:
         footballStatus.unresolvedTeamsCount + basketballStatus.unresolvedTeamsCount,
     },
+  };
+}
+
+export async function getDatabaseSizeBytes(): Promise<number | null> {
+  const serviceClient = getRemoteServiceClient();
+  if (serviceClient) {
+    try {
+      const dbSizeRes = await serviceClient.rpc('get_calibrall_database_size');
+      if (!dbSizeRes.error && typeof dbSizeRes.data === 'number') {
+        return dbSizeRes.data;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  try {
+    const dbPath = path.join(process.cwd(), 'data', 'supabase.db');
+    if (fs.existsSync(dbPath)) {
+      return fs.statSync(dbPath).size;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function triggerCatchupResultsBatch(
+  adminSession: ServerAuthSession | null,
+  options?: { cursor?: number; timeBudgetMs?: number }
+) {
+  const databaseSizeBytesBefore = await getDatabaseSizeBytes();
+  const batchResult = await runSeasonCatchupBatch({
+    cursor: options?.cursor ?? 0,
+    timeBudgetMs: options?.timeBudgetMs ?? 32_000,
+  });
+
+  if (batchResult.batchInserted > 0) {
+    matchesStore.clearPreloadCache();
+    getFootballDataProvider().bustCanonicalSlateCache();
+    await serverCache.bust('live_fixtures:');
+  }
+
+  const databaseSizeBytesAfter = await getDatabaseSizeBytes();
+
+  if (adminSession && (batchResult.cursor === 0 || batchResult.done)) {
+    await writeAdminAuditLog({
+      adminSession,
+      targetUserId: null,
+      action: 'CATCHUP_RESULTS_BATCH',
+      entityType: 'matches',
+      entityId: `cursor_${batchResult.cursor}_to_${batchResult.nextCursor}`,
+      beforeState: { databaseSizeBytesBefore },
+      afterState: {
+        done: batchResult.done,
+        batchInserted: batchResult.batchInserted,
+        ingestedByLeague: batchResult.ingestedByLeague,
+        databaseSizeBytesAfter,
+      },
+      note: `Season results catchup batch (${batchResult.completedSteps}/${batchResult.totalSteps} steps)`,
+    });
+  }
+
+  return {
+    success: true,
+    ...batchResult,
+    databaseSizeBytesBefore,
+    databaseSizeBytesAfter,
+  };
+}
+
+export async function recomputeTodaysPicks(adminSession: ServerAuthSession | null) {
+  const databaseSizeBytesBefore = await getDatabaseSizeBytes();
+  const provider = getFootballDataProvider();
+
+  await serverCache.bust('live_fixtures:');
+  matchesStore.clearPreloadCache();
+  provider.bustCanonicalSlateCache();
+
+  const allDbFixtures = await getFixturesFromDatabase({ sport: 'football' });
+  if (allDbFixtures.length > 0) {
+    await matchesStore.preloadForFixtures(allDbFixtures);
+  }
+
+  const nowMs = Date.now();
+  const inputs = allDbFixtures.map((raw) => {
+    const fixture = provider.buildBaseEnrichedFixture(raw);
+    const stats = fixture.serverStats || getFixtureStatistics(fixture);
+    const context = buildFixtureContextFromStats(fixture, stats);
+
+    const isUpcoming = fixture.status === 'TIMED' || fixture.status === 'SCHEDULED';
+    const kickoffMs = Date.parse(fixture.kickoffTime);
+    const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
+    const postKickoffLocked = !isPreKickoff
+      ? loadStoredFootballExplanation(fixture.id, { requireCurrentVersion: false })
+      : null;
+
+    return {
+      fixture,
+      context,
+      lockedWrittenExplanation: postKickoffLocked,
+    };
+  });
+
+  const slate = evaluateCanonicalFootballSlate(inputs, 0.40);
+  const serviceClient = getRemoteServiceClient();
+  const localDb = !serviceClient && !isProductionRuntime() ? getLocalDatabase() : null;
+
+  const pickRowsToPersist: Array<Record<string, any>> = [];
+  for (const item of slate) {
+    const isUpcoming = item.fixture.status === 'TIMED' || item.fixture.status === 'SCHEDULED';
+    const kickoffMs = Date.parse(item.fixture.kickoffTime);
+    const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
+    if (!isPreKickoff) continue;
+
+    const generated = generateFootballExplanation({
+      fixture: item.fixture,
+      evaluation: item.evaluation,
+      context: item.context,
+    });
+    const top = item.evaluation.topPick;
+    pickRowsToPersist.push({
+      fixture_id: item.fixture.id,
+      competition_code: item.fixture.competition?.code || null,
+      kickoff_time: item.fixture.kickoffTime || null,
+      market_code: top?.marketCode || null,
+      market_name: top ? cleanDisplayText(top.marketName) : null,
+      selection: generated.activePickSelection || (top ? cleanDisplayText(top.selection) : null),
+      calibrated_probability: top
+        ? Number(Math.max(0, Math.min(1, top.calibratedProbability ?? top.modelProbability)).toFixed(6))
+        : null,
+      confidence_tier: top?.confidenceTier || null,
+      price_source: top
+        ? cleanDisplayText(top.priceSource || (top.marketOdds ? 'Verified Odds' : 'Model line, no market price'))
+        : null,
+      summary: generated.fullSummary,
+      reasoning_json: JSON.stringify({
+        ...(generated.reasoning || {}),
+        _meta: {
+          driverTiles: generated.driverTiles || [],
+          marketBoard: generated.marketBoard || [],
+          headlineSelectionReason: generated.headlineSelectionReason || undefined,
+          activePickMarketScope: generated.activePickMarketScope || undefined,
+        },
+      }),
+      alternates_json: JSON.stringify(generated.alternates || []),
+      model_version: 'v2.5.7',
+      recorded_at: generated.generatedAt,
+    });
+  }
+
+  let persistedPicksCount = 0;
+  if (pickRowsToPersist.length > 0) {
+    if (serviceClient) {
+      for (const batch of chunkArray(pickRowsToPersist, 100)) {
+        const { error } = await serviceClient
+          .from('football_picks')
+          .upsert(batch, { onConflict: 'fixture_id' });
+        if (!error) {
+          persistedPicksCount += batch.length;
+        }
+      }
+    } else if (localDb) {
+      const stmt = localDb.prepare(
+        `INSERT INTO football_picks (
+          fixture_id, competition_code, kickoff_time,
+          market_code, market_name, selection,
+          calibrated_probability, confidence_tier, price_source,
+          summary, reasoning_json, alternates_json,
+          model_version, recorded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(fixture_id) DO UPDATE SET
+          market_code = excluded.market_code,
+          market_name = excluded.market_name,
+          selection = excluded.selection,
+          calibrated_probability = excluded.calibrated_probability,
+          confidence_tier = excluded.confidence_tier,
+          price_source = excluded.price_source,
+          summary = excluded.summary,
+          reasoning_json = excluded.reasoning_json,
+          alternates_json = excluded.alternates_json,
+          model_version = excluded.model_version,
+          recorded_at = excluded.recorded_at`
+      );
+      localDb.exec('BEGIN');
+      try {
+        for (const row of pickRowsToPersist) {
+          stmt.run(
+            row.fixture_id,
+            row.competition_code,
+            row.kickoff_time,
+            row.market_code,
+            row.market_name,
+            row.selection,
+            row.calibrated_probability,
+            row.confidence_tier,
+            row.price_source,
+            row.summary,
+            row.reasoning_json,
+            row.alternates_json,
+            row.model_version,
+            row.recorded_at
+          );
+          persistedPicksCount++;
+        }
+        localDb.exec('COMMIT');
+      } catch (e) {
+        localDb.exec('ROLLBACK');
+        throw e;
+      }
+    }
+  }
+
+  await provider.ensureCanonicalFootballSlate(true);
+
+  const todaySlate = slate.filter((item) => matchesDayFilter(item.fixture.kickoffTime, 'today'));
+  let qualifiedCount = 0;
+  let abstained = 0;
+  const abstainReasonsByCount: Record<string, number> = {};
+  const sampleAbstained: Array<{ fixtureId: string; league: string; match: string; reason: string }> = [];
+
+  for (const item of todaySlate) {
+    if (item.evaluation.topPick) {
+      qualifiedCount++;
+    } else {
+      abstained++;
+      const reason = cleanDisplayText(
+        item.evaluation.noRecommendationReason || 'Qualified criteria not met'
+      );
+      abstainReasonsByCount[reason] = (abstainReasonsByCount[reason] || 0) + 1;
+      if (sampleAbstained.length < 20) {
+        sampleAbstained.push({
+          fixtureId: item.fixture.id,
+          league: item.fixture.competition?.code || '',
+          match: cleanDisplayText(`${item.fixture.homeTeam.name} vs ${item.fixture.awayTeam.name}`),
+          reason,
+        });
+      }
+    }
+  }
+
+  const databaseSizeBytesAfter = await getDatabaseSizeBytes();
+
+  if (adminSession) {
+    await writeAdminAuditLog({
+      adminSession,
+      targetUserId: null,
+      action: 'RECOMPUTE_TODAYS_PICKS',
+      entityType: 'football_picks',
+      entityId: new Date().toISOString().slice(0, 10),
+      beforeState: { databaseSizeBytesBefore },
+      afterState: {
+        fixturesToday: todaySlate.length,
+        qualifiedCount,
+        abstained,
+        abstainReasonsByCount,
+        persistedPicksCount,
+        databaseSizeBytesAfter,
+      },
+      note: `Recomputed today's picks: ${qualifiedCount} qualified, ${abstained} abstained out of ${todaySlate.length} fixtures today`,
+    });
+  }
+
+  return {
+    success: true,
+    timestamp: new Date().toISOString(),
+    fixturesToday: todaySlate.length,
+    qualifiedCount,
+    abstained,
+    abstainReasonsByCount,
+    sampleAbstained,
+    persistedPicksCount,
+    databaseSizeBytesBefore,
+    databaseSizeBytesAfter,
   };
 }

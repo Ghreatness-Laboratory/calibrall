@@ -63,6 +63,10 @@ import {
   getStoredSportFreshness,
   formatUtcTimeStamp,
 } from './providerCallLogger';
+import {
+  syncRecentResultsAndCompleteness,
+  type RecentResultsSyncResult,
+} from './resultsIngestion';
 
 export interface ProviderHealth {
   providerName: string;
@@ -148,7 +152,7 @@ export function americanToDecimalOdds(val: string | number | undefined | null): 
 }
 
 // Mapping of supported canonical league codes to ESPN soccer slugs
-const ESPN_LEAGUE_MAP: Record<string, { slug: string; name: string; country: string; defaultMatchday: number }> = {
+export const ESPN_LEAGUE_MAP: Record<string, { slug: string; name: string; country: string; defaultMatchday: number }> = {
   PL: { slug: 'eng.1', name: 'Premier League', country: 'England', defaultMatchday: 9 },
   ELC: { slug: 'eng.2', name: 'Championship', country: 'England', defaultMatchday: 12 },
   E2: { slug: 'eng.3', name: 'League One', country: 'England', defaultMatchday: 12 },
@@ -190,7 +194,7 @@ const ESPN_LEAGUE_MAP: Record<string, { slug: string; name: string; country: str
 };
 
 // Normalize Football-Data.org fixture
-function parseFootballDataMatch(m: any, fetchTime: string): Fixture | null {
+export function parseFootballDataMatch(m: any, fetchTime: string): Fixture | null {
   const rawCompCode = String(m.competition?.code || m.competition?.id || '').trim();
   // Football-Data.org uses 'EC' for UEFA European Championship (comp_euro), NOT National League (comp_eng_national_league)
   const comp = getCanonicalCompetition(rawCompCode, 'football-data.org');
@@ -346,7 +350,7 @@ const SPORTMONKS_SHORT_CODE_MAP: Record<string, string> = {
 };
 
 // Normalize Sportmonks v3 fixture
-function parseSportmonksMatch(m: any, fetchTime: string): Fixture | null {
+export function parseSportmonksMatch(m: any, fetchTime: string): Fixture | null {
   const participants = m.participants || [];
   const home = participants.find((p: any) => p.meta?.location === 'home') || participants[0] || {};
   const away = participants.find((p: any) => p.meta?.location === 'away') || participants[1] || {};
@@ -493,7 +497,7 @@ function parseSportmonksMatch(m: any, fetchTime: string): Fixture | null {
 }
 
 // Normalize ESPN match event to Fixture with verified odds snapshot and provider crests
-function parseESPNMatch(ev: any, compCode: string, leagueMeta: typeof ESPN_LEAGUE_MAP['PL'], matchday: number, fetchTime: string): Fixture | null {
+export function parseESPNMatch(ev: any, compCode: string, leagueMeta: typeof ESPN_LEAGUE_MAP['PL'], matchday: number, fetchTime: string): Fixture | null {
   const compData = ev.competitions?.[0];
   if (!compData) return null;
 
@@ -671,7 +675,7 @@ function parseESPNMatch(ev: any, compCode: string, leagueMeta: typeof ESPN_LEAGU
   };
 }
 
-function mapDbMatchToFixture(m: any, fetchTime: string): Fixture | null {
+export function mapDbMatchToFixture(m: any, fetchTime: string): Fixture | null {
   const rawCompKey = m.competition_id || m.competition_code || '';
   const comp = getCanonicalCompetition(String(rawCompKey));
   if (!comp || !isCanonicalCompetitionId(comp.id)) {
@@ -781,6 +785,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
     rowsWrittenToFixtures: number;
     rejectedFixtures: number;
     providerUsed: string;
+    recentResultsSync?: RecentResultsSyncResult;
   }> | null = null;
   private liveMetaById = new Map<string, {
     verifiedOdds?: VerifiedMatchOdds;
@@ -831,7 +836,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
     return res.competitions;
   }
 
-  private buildBaseEnrichedFixture(fixture: Fixture): Fixture {
+  public buildBaseEnrichedFixture(fixture: Fixture): Fixture {
     const liveMeta = this.liveMetaById.get(fixture.id);
     const compCode = fixture.competition?.code;
     const homeStats = matchesStore.getTeamStatsSync(fixture.homeTeam, fixture.kickoffTime, compCode);
@@ -1089,6 +1094,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
     callsMade: number;
     skippedLeagues: SkippedLeagueRecord[];
     mode: SyncMode;
+    recentResultsSync?: RecentResultsSyncResult;
   }> {
     const opts = typeof forceOrOptions === 'boolean' ? { force: forceOrOptions } : forceOrOptions;
     const force = Boolean(opts.force);
@@ -1146,17 +1152,18 @@ export class LiveFootballDataProvider implements FootballDataProvider {
 
       const apiDateFrom = mode === 'schedule' ? plus2Ymd : dateFrom;
       const apiDateTo = mode === 'live' ? tomorrowYmd : dateTo;
+      let fdFailed = false;
+      const resultsSyncBudgetDeadline = Date.now() + 44_000;
 
       // 1. Primary Free-Tier Provider: Football-Data.org v4 (chunked into <=10-day spans to avoid HTTP 400!)
       const footballDataKey = process.env.FOOTBALL_DATA_API_KEY?.trim();
       let fdParsedAll: Fixture[] = [];
-      if (footballDataKey) {
+      if (footballDataKey && mode !== 'results') {
         const chunks = splitDateRangeChunks(apiDateFrom, apiDateTo, 10);
         let fdQuotaHeaders: Record<string, string> = {};
         let fdQuotaRemaining: string | null = null;
         let fdLastHttpStatus: number | null = 200;
         let fdCalls = 0;
-        let fdFailed = false;
 
         for (const chunk of chunks) {
           const url = `https://api.football-data.org/v4/matches?dateFrom=${chunk.dateFrom}&dateTo=${chunk.dateTo}`;
@@ -1219,7 +1226,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         process.env.SPORTMONKS_API_TOKEN?.trim() ||
         process.env.SPORTSMONK_API_KEY?.trim() ||
         process.env.SPORTMONKS_API_KEY?.trim();
-      if (sportmonksToken) {
+      if (sportmonksToken && mode !== 'results') {
         let smCalls = 0;
         let smLastOk = false;
         let smLastStatus: number | null = null;
@@ -1315,7 +1322,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
       });
 
       // 2b. Free public-domain fallback (OpenFootball CC0 2026-27) when primary feeds yield 0 fixtures
-      if (ingestedFixtures.length === 0) {
+      if (ingestedFixtures.length === 0 && mode !== 'results') {
         const ofFixtures = await openFootballService.fetchUpcomingFixturesFallback({
           dateFrom,
           dateTo,
@@ -1392,6 +1399,24 @@ export class LiveFootballDataProvider implements FootballDataProvider {
             }
           }
 
+          // 3b. Automatic 14-day results ingestion + FINISHED fixtures completeness check (every sync run)
+          let recentResultsSync: RecentResultsSyncResult | undefined;
+          try {
+            recentResultsSync = await syncRecentResultsAndCompleteness({
+              syncMode: mode,
+              deadlineMs: resultsSyncBudgetDeadline,
+              alreadyFetchedFixtures: integrityReport.validFixtures,
+              skipFdYesterdayToday: fdParsedAll.length > 0 && !fdFailed && mode !== 'schedule',
+            });
+            totalCallsMade +=
+              recentResultsSync.callsMade.footballDataOrg +
+              recentResultsSync.callsMade.sportmonks +
+              recentResultsSync.callsMade.espn;
+          } catch (e: any) {
+            if (isProductionRuntime()) throw e;
+            console.warn('[FootballDataProvider] Recent results sync warning:', e?.message || e);
+          }
+
           this.lastGoodCachedFixtures = integrityReport.validFixtures;
           this.lastGoodSyncTime = formatUtcTimeStamp(attemptIso);
           this.lastSyncEpochMs = Date.now();
@@ -1423,8 +1448,51 @@ export class LiveFootballDataProvider implements FootballDataProvider {
             rowsWrittenToFixtures: dbWrite.upserted,
             rejectedFixtures: dbWrite.rejected,
             providerUsed: providerNameUsed,
+            recentResultsSync,
           };
         }
+      }
+
+      // Even when upcoming/live fixtures refresh returned 0 rows (or mode === 'results'),
+      // always run last-14-day finished results ingestion & completeness check!
+      let recentResultsSync: RecentResultsSyncResult | undefined;
+      try {
+        recentResultsSync = await syncRecentResultsAndCompleteness({
+          syncMode: mode,
+          deadlineMs: resultsSyncBudgetDeadline,
+          skipFdYesterdayToday: false,
+        });
+        totalCallsMade +=
+          recentResultsSync.callsMade.footballDataOrg +
+          recentResultsSync.callsMade.sportmonks +
+          recentResultsSync.callsMade.espn;
+        if (recentResultsSync.upsertedCount > 0) {
+          matchesStore.clearPreloadCache();
+          this.bustCanonicalSlateCache();
+          await serverCache.bust('live_fixtures:');
+        }
+      } catch (e: any) {
+        if (isProductionRuntime()) throw e;
+        console.warn('[FootballDataProvider] Standalone results sync warning:', e?.message || e);
+      }
+
+      if (mode === 'results' && recentResultsSync) {
+        await upsertProviderSyncState('football', {
+          sport: 'football',
+          providerName: 'Results Sync (FD.org + Sportmonks + ESPN)',
+          status: recentResultsSync.ok ? 'ONLINE' : 'ERROR',
+          lastAttemptAt: attemptIso,
+          ...(recentResultsSync.ok ? { lastSuccessAt: attemptIso, lastError: null, lastHttpStatus: 200 } : { lastError: recentResultsSync.errors.join('; ') || 'Results sync failed' }),
+          callsUsedLastRun: totalCallsMade,
+        });
+        return {
+          ok: recentResultsSync.ok,
+          count: recentResultsSync.upsertedCount,
+          rowsWrittenToFixtures: 0,
+          rejectedFixtures: 0,
+          providerUsed: 'Results Sync (FD.org + Sportmonks + ESPN)',
+          recentResultsSync,
+        };
       }
 
       // Refresh failed or returned 0 fixtures: preserve last good fixtures in DB and record error in sync state
@@ -1447,6 +1515,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         rowsWrittenToFixtures: 0,
         rejectedFixtures: 0,
         providerUsed: this.lastProviderUsed,
+        recentResultsSync,
       };
     })();
 

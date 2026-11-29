@@ -200,13 +200,16 @@ export class CanonicalMatchStore {
     return this.matchesMap.size;
   }
 
-  public getStalenessStatus(teamIdOrName: string, refDate?: string): StalenessStatus {
+  public getStalenessStatus(teamIdOrName: string, refDate?: string, lastScheduledDate?: string): StalenessStatus {
     const canon = lookupCanonicalTeam(teamIdOrName);
     const teamId = canon ? canon.canonicalId : (teamIdOrName.startsWith('team_') ? teamIdOrName : `team_${teamIdOrName.toLowerCase().replace(/[^a-z0-9]/g, '_')}`);
-    const teamName = canon ? canon.canonicalName : teamIdOrName;
+    const teamNameRaw = canon ? canon.canonicalName : teamIdOrName;
+    const teamName = teamNameRaw.replace(/^[a-z]/, c => c.toUpperCase());
 
     const dates = this.teamsMatchDates.get(teamId) || [];
+    const effectiveRef = lastScheduledDate || refDate;
     const refTimestamp = refDate ? new Date(refDate).getTime() : Date.now();
+    const effectiveRefTimestamp = effectiveRef ? new Date(effectiveRef).getTime() : refTimestamp;
 
     if (dates.length === 0) {
       return {
@@ -222,7 +225,7 @@ export class CanonicalMatchStore {
 
     const newestDate = dates[0];
     const newestDateStr = newestDate.slice(0, 10);
-    const refDateStr = refDate ? refDate.slice(0, 10) : new Date(refTimestamp).toISOString().slice(0, 10);
+    const refDateStr = effectiveRef ? effectiveRef.slice(0, 10) : new Date(effectiveRefTimestamp).toISOString().slice(0, 10);
     const newestDayTimestamp = new Date(`${newestDateStr}T00:00:00Z`).getTime();
     const refDayTimestamp = new Date(`${refDateStr}T00:00:00Z`).getTime();
     const daysSince = Math.max(0, Math.round((refDayTimestamp - newestDayTimestamp) / (1000 * 60 * 60 * 24)));
