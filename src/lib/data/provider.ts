@@ -924,10 +924,12 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         const storedExpl = loadStoredFootballExplanation(updatedFixture.id, {
           requireCurrentVersion: isPreKickoff,
         });
+        const storedHomeSamples = Number(storedExpl?.reasoning?.homeSampleMatches ?? stats.homeSampleMatches ?? 0);
+        const storedAwaySamples = Number(storedExpl?.reasoning?.awaySampleMatches ?? stats.awaySampleMatches ?? 0);
         const isStaleThinHistory =
           isPreKickoff &&
           storedExpl?.reasoning?.status === 'thin_history' &&
-          !stats.insufficientData;
+          (!stats.insufficientData || (storedHomeSamples >= 10 && storedAwaySamples >= 10));
         if (storedExpl && !isStaleThinHistory) {
           updatedFixture.writtenExplanation = storedExpl;
         } else {
@@ -1004,8 +1006,12 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         const stored = loadStoredFootballExplanation(fixture.id, {
           requireCurrentVersion: isPreKickoff,
         });
+        const storedHomeSamples = Number(stored?.reasoning?.homeSampleMatches ?? stats.homeSampleMatches ?? 0);
+        const storedAwaySamples = Number(stored?.reasoning?.awaySampleMatches ?? stats.awaySampleMatches ?? 0);
         const isStaleThin =
-          isPreKickoff && stored?.reasoning?.status === 'thin_history' && !stats.insufficientData;
+          isPreKickoff &&
+          stored?.reasoning?.status === 'thin_history' &&
+          (!stats.insufficientData || (storedHomeSamples >= 10 && storedAwaySamples >= 10));
 
         return {
           fixture,

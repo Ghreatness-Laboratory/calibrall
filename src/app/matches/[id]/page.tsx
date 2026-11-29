@@ -884,13 +884,19 @@ export default function MatchAnalysisPage() {
           <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--medium)]">
             <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={2} />
             <span>
-              {isDataInsufficient ? 'Statistical evidence insufficient' : 'No recommendation'}
+              {noRecommendationReason?.startsWith('Data out of date') ||
+              syncedFootballExplanation?.reasoning?.abstainCategory === 'stale_data'
+                ? 'Data out of date'
+                : isDataInsufficient
+                ? 'Abstained'
+                : 'No recommendation'}
             </span>
           </div>
           <p className="text-[12.5px] text-[var(--text)] leading-[1.5]">
             {cleanDisplayText(
-              noRecommendationReason ||
-                `Model pick withheld: ${homeName} and ${awayName} do not meet the calibrated probability hurdle with sufficient sample depth.`
+              syncedFootballExplanation?.oneLineSummary ||
+                noRecommendationReason ||
+                `Model pick withheld: ${homeName} vs ${awayName} did not clear calibrated probability and value gates.`
             )}
           </p>
         </section>

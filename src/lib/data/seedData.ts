@@ -442,11 +442,11 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
   const pluralWord = (n: number, s: string, p: string) => `${n} ${n === 1 ? s : p}`;
 
   if (homeNeeds || awayNeeds) {
-    let reason = `Insufficient data: ${homeTeamDisplayName} has ${pluralWord(homeStoredCount, 'match', 'matches')} stored, ${awayTeamDisplayName} has ${pluralWord(awayStoredCount, 'match', 'matches')} stored in database (needs history backfill)`;
+    let reason = `Insufficient data: ${homeTeamDisplayName} has ${pluralWord(homeStoredCount, 'match', 'matches')} stored and ${awayTeamDisplayName} has ${pluralWord(awayStoredCount, 'match', 'matches')} stored in database (minimum 10 required; needs history backfill)`;
     if (homeNeeds && !awayNeeds) {
-      reason = `Insufficient data: ${homeTeamDisplayName} has ${pluralWord(homeStoredCount, 'match', 'matches')} stored in database (${awayTeamDisplayName} has ${pluralWord(awayStoredCount, 'match', 'matches')} stored; needs history backfill)`;
+      reason = `Insufficient data: ${homeTeamDisplayName} has ${pluralWord(homeStoredCount, 'match', 'matches')} stored in database (${awayTeamDisplayName} has ${pluralWord(awayStoredCount, 'match', 'matches')} stored; minimum 10 required; needs history backfill)`;
     } else if (!homeNeeds && awayNeeds) {
-      reason = `Insufficient data: ${awayTeamDisplayName} has ${pluralWord(awayStoredCount, 'match', 'matches')} stored in database (${homeTeamDisplayName} has ${pluralWord(homeStoredCount, 'match', 'matches')} stored; needs history backfill)`;
+      reason = `Insufficient data: ${awayTeamDisplayName} has ${pluralWord(awayStoredCount, 'match', 'matches')} stored in database (${homeTeamDisplayName} has ${pluralWord(homeStoredCount, 'match', 'matches')} stored; minimum 10 required; needs history backfill)`;
     }
     return {
       homeXg: 0,
@@ -471,16 +471,16 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
   // STALE DATA GATE:
   // If either team's newest match is older than 21 days in season,
   // or has fewer than 5 matches in the last 120 days:
-  // Show "Insufficient data" with no pick, tier or EV.
+  // Abstain cleanly citing the exact recency gate (never stored match count when >= 10 matches exist).
   const isHomeStale = homeDb.daysSinceLastMatch === null || homeDb.daysSinceLastMatch > 21 || homeDb.matchesInLast120Days < 5;
   const isAwayStale = awayDb.daysSinceLastMatch === null || awayDb.daysSinceLastMatch > 21 || awayDb.matchesInLast120Days < 5;
 
   if (isHomeStale) {
     const reason = (homeDb.daysSinceLastMatch === null || homeDb.lastMatchDate === null)
-      ? `Insufficient data: ${homeTeamDisplayName} has ${pluralWord(homeStoredCount, 'match', 'matches')} stored in database (needs history backfill)`
+      ? `Insufficient data: ${homeTeamDisplayName} has ${pluralWord(homeStoredCount, 'match', 'matches')} stored in database (minimum 10 required; needs history backfill)`
       : (homeDb.daysSinceLastMatch > 21
-          ? `Data out of date: ${homeTeamDisplayName} last match was ${pluralWord(homeDb.daysSinceLastMatch, 'day', 'days')} ago (${pluralWord(homeStoredCount, 'match', 'matches')} stored)`
-          : `Data out of date: ${homeTeamDisplayName} has only ${pluralWord(homeDb.matchesInLast120Days, 'match', 'matches')} in last 120 days (${pluralWord(homeStoredCount, 'match', 'matches')} stored, min 5 required)`);
+          ? `Data out of date: ${homeTeamDisplayName} last match was ${pluralWord(homeDb.daysSinceLastMatch, 'day', 'days')} ago (max 21 days allowed)`
+          : `Data out of date: ${homeTeamDisplayName} has only ${pluralWord(homeDb.matchesInLast120Days, 'match', 'matches')} in last 120 days (min 5 required)`);
     return {
       homeXg: 0,
       awayXg: 0,
@@ -489,12 +489,12 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
       expectedCards: 0,
       uncertaintyScore: null,
       dataCoverageScore: null,
-      sampleSizeMatches: homeStoredCount,
+      sampleSizeMatches: Math.min(homeStoredCount, awayStoredCount),
       homeSampleMatches: homeStoredCount,
       awaySampleMatches: awayStoredCount,
       hasRealTeamStrength: true,
       insufficientData: true,
-      stateTags: ['low-sample'] as StateTag[],
+      stateTags: (homeStoredCount < 10 || awayStoredCount < 10 ? ['low-sample'] : []) as StateTag[],
       lineupConfirmed: false,
       verifiedOdds: fixture.verifiedOdds,
       noRecommendationReason: cleanDisplayText(reason),
@@ -503,10 +503,10 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
 
   if (isAwayStale) {
     const reason = (awayDb.daysSinceLastMatch === null || awayDb.lastMatchDate === null)
-      ? `Insufficient data: ${awayTeamDisplayName} has ${pluralWord(awayStoredCount, 'match', 'matches')} stored in database (needs history backfill)`
+      ? `Insufficient data: ${awayTeamDisplayName} has ${pluralWord(awayStoredCount, 'match', 'matches')} stored in database (minimum 10 required; needs history backfill)`
       : (awayDb.daysSinceLastMatch > 21
-          ? `Data out of date: ${awayTeamDisplayName} last match was ${pluralWord(awayDb.daysSinceLastMatch, 'day', 'days')} ago (${pluralWord(awayStoredCount, 'match', 'matches')} stored)`
-          : `Data out of date: ${awayTeamDisplayName} has only ${pluralWord(awayDb.matchesInLast120Days, 'match', 'matches')} in last 120 days (${pluralWord(awayStoredCount, 'match', 'matches')} stored, min 5 required)`);
+          ? `Data out of date: ${awayTeamDisplayName} last match was ${pluralWord(awayDb.daysSinceLastMatch, 'day', 'days')} ago (max 21 days allowed)`
+          : `Data out of date: ${awayTeamDisplayName} has only ${pluralWord(awayDb.matchesInLast120Days, 'match', 'matches')} in last 120 days (min 5 required)`);
     return {
       homeXg: 0,
       awayXg: 0,
@@ -515,12 +515,12 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
       expectedCards: 0,
       uncertaintyScore: null,
       dataCoverageScore: null,
-      sampleSizeMatches: awayStoredCount,
+      sampleSizeMatches: Math.min(homeStoredCount, awayStoredCount),
       homeSampleMatches: homeStoredCount,
       awaySampleMatches: awayStoredCount,
       hasRealTeamStrength: true,
       insufficientData: true,
-      stateTags: ['low-sample'] as StateTag[],
+      stateTags: (homeStoredCount < 10 || awayStoredCount < 10 ? ['low-sample'] : []) as StateTag[],
       lineupConfirmed: false,
       verifiedOdds: fixture.verifiedOdds,
       noRecommendationReason: cleanDisplayText(reason),

@@ -624,8 +624,9 @@ class MatchesStore {
    * Preloads historical matches, odds_snapshots, and promoted flags from Supabase Postgres
    * into `inMemoryMatches` / `inMemoryOdds` before synchronous prediction enrichment (`enrichFixtureWithDbStats`).
    * Uses a single indexed Postgres RPC (`get_fixture_teams_recent_matches`) returning each team's
-   * last 40 matches + referees + odds + promoted flags in 1 DB round-trip (with parallel batch fallback
-   * if the migration has not yet been applied).
+   * finished matches (up to 200 per team, covering the full 900-day exponential decay window),
+   * announced-referee history, fixture odds, and promoted flags in 1 DB round-trip, then performs
+   * decay-windowed paginated `fetchAllRows` reads ONLY for any teams whose RPC slice hit a limit.
    */
   async preloadForFixtures(fixtures: Fixture[]): Promise<void> {
     if (!fixtures || fixtures.length === 0) return;
@@ -636,6 +637,18 @@ class MatchesStore {
     const cache = this.getPreloadCache();
     const now = Date.now();
     const TTL_MS = 180_000;
+    // Exponential decay exp(-0.005 * 900) = 0.011; 900 days captures >99% of decay weight (~2.5 seasons)
+    const DECAY_WINDOW_DAYS = 900;
+    const RPC_PER_TEAM_LIMIT = 200;
+
+    let earliestKickoffMs = now;
+    for (const f of fixtures) {
+      const kt = f.kickoffTime ? Date.parse(f.kickoffTime) : NaN;
+      if (Number.isFinite(kt) && kt < earliestKickoffMs) {
+        earliestKickoffMs = kt;
+      }
+    }
+    const decayCutoffIso = new Date(earliestKickoffMs - DECAY_WINDOW_DAYS * 86_400_000).toISOString();
 
     const neededTeamVariants = new Set<string>();
     const neededTeamCacheKeys = new Set<string>();
@@ -712,7 +725,7 @@ class MatchesStore {
     try {
       const { data: rpcData, error: rpcError } = await supabase.rpc('get_fixture_teams_recent_matches', {
         team_ids: Array.from(neededTeamVariants),
-        per_team_limit: 40,
+        per_team_limit: RPC_PER_TEAM_LIMIT,
         fixture_ids: missingOddsIds,
         referee_names: Array.from(neededReferees),
       });
@@ -725,15 +738,110 @@ class MatchesStore {
         };
 
         const rpcMatches = Array.isArray(payload.matches) ? payload.matches : [];
+        const variantStats = new Map<
+          string,
+          { total: number; finishedInDecay: number; oldestFinishedKickoff: string | null }
+        >();
+        const recordVariantRow = (variantId: string | undefined, row: StoredMatch, isFinishedNonPlayoff: boolean) => {
+          if (!variantId || !neededTeamVariants.has(variantId)) return;
+          let st = variantStats.get(variantId);
+          if (!st) {
+            st = { total: 0, finishedInDecay: 0, oldestFinishedKickoff: null };
+            variantStats.set(variantId, st);
+          }
+          st.total += 1;
+          if (isFinishedNonPlayoff) {
+            if (row.kickoff_time >= decayCutoffIso) {
+              st.finishedInDecay += 1;
+            }
+            if (!st.oldestFinishedKickoff || row.kickoff_time < st.oldestFinishedKickoff) {
+              st.oldestFinishedKickoff = row.kickoff_time;
+            }
+          }
+        };
+
         if (rpcMatches.length > 0) {
           for (const row of rpcMatches) {
+            const isFinishedNonPlayoff =
+              row.is_playoff !== 1 &&
+              row.home_score !== null &&
+              row.home_score !== undefined &&
+              row.away_score !== null &&
+              row.away_score !== undefined;
+
             const normalizedRow: StoredMatch = {
               ...row,
               home_team_id: this.canonicalizeTeamId(row.home_team_id),
               away_team_id: this.canonicalizeTeamId(row.away_team_id),
             };
+
+            const rowVariants = new Set<string>();
+            if (row.home_team_id) rowVariants.add(row.home_team_id);
+            if (row.away_team_id) rowVariants.add(row.away_team_id);
+            if (normalizedRow.home_team_id) rowVariants.add(normalizedRow.home_team_id);
+            if (normalizedRow.away_team_id) rowVariants.add(normalizedRow.away_team_id);
+            for (const vid of rowVariants) {
+              recordVariantRow(vid, normalizedRow, isFinishedNonPlayoff);
+            }
+
             this.inMemoryMatches.set(normalizedRow.provider_id || normalizedRow.id, normalizedRow);
           }
+        }
+
+        // If any team appears truncated at a 40-row or 200-row RPC limit inside the decay window,
+        // load its full decay-window finished history via paginated `fetchAllRows` reads.
+        const truncatedVariants: string[] = [];
+        for (const variant of neededTeamVariants) {
+          const st = variantStats.get(variant);
+          if (!st) continue;
+          const hitLegacy40Cap =
+            st.total >= 40 &&
+            (st.finishedInDecay < 40 ||
+              (st.finishedInDecay === 40 && Boolean(st.oldestFinishedKickoff && st.oldestFinishedKickoff > decayCutoffIso)));
+          const hitCurrentCap =
+            st.total >= RPC_PER_TEAM_LIMIT &&
+            Boolean(!st.oldestFinishedKickoff || st.oldestFinishedKickoff > decayCutoffIso);
+          if (hitLegacy40Cap || hitCurrentCap) {
+            truncatedVariants.push(variant);
+          }
+        }
+
+        if (truncatedVariants.length > 0) {
+          const truncatedBatches = chunkArray(truncatedVariants, 20);
+          const extraResults = await Promise.all(
+            truncatedBatches.map(async variantBatch => {
+              const orFilter = variantBatch
+                .flatMap(id => [`home_team_id.eq.${id}`, `away_team_id.eq.${id}`])
+                .join(',');
+              return fetchAllRows<StoredMatch>((from, to) =>
+                supabase
+                  .from('matches')
+                  .select('*')
+                  .or(orFilter)
+                  .gte('kickoff_time', decayCutoffIso)
+                  .not('home_score', 'is', null)
+                  .not('away_score', 'is', null)
+                  .order('kickoff_time', { ascending: false })
+                  .order('id', { ascending: true })
+                  .range(from, to)
+              );
+            })
+          );
+          for (const res of extraResults) {
+            if (!res.error && res.data && res.data.length > 0) {
+              for (const row of res.data) {
+                const normalizedRow: StoredMatch = {
+                  ...row,
+                  home_team_id: this.canonicalizeTeamId(row.home_team_id),
+                  away_team_id: this.canonicalizeTeamId(row.away_team_id),
+                };
+                this.inMemoryMatches.set(normalizedRow.provider_id || normalizedRow.id, normalizedRow);
+              }
+            }
+          }
+        }
+
+        if (rpcMatches.length > 0 || truncatedVariants.length > 0) {
           this.rebuildTeamCounts();
         }
 
@@ -765,8 +873,8 @@ class MatchesStore {
       console.warn('[MatchesStore] Single-RPC exception, using parallel batch fallback:', err?.message || err);
     }
 
-    // 2. Fallback Path (if migration 20261120000000 has not been applied on remote Postgres yet):
-    // Run batches concurrently with Promise.all instead of sequential loops
+    // 2. Fallback Path (if migration has not been applied on remote Postgres yet):
+    // Run decay-windowed paginated batches concurrently with Promise.all instead of unbounded scans
     let fetchedAnyMatches = false;
     let fetchedAnyOdds = false;
 
@@ -787,6 +895,9 @@ class MatchesStore {
               .from('matches')
               .select('*')
               .or(orFilter)
+              .gte('kickoff_time', decayCutoffIso)
+              .not('home_score', 'is', null)
+              .not('away_score', 'is', null)
               .order('kickoff_time', { ascending: false })
               .order('id', { ascending: true })
               .range(from, to)
@@ -800,6 +911,9 @@ class MatchesStore {
               .from('matches')
               .select('*')
               .in('referee', refBatch)
+              .gte('kickoff_time', decayCutoffIso)
+              .not('home_score', 'is', null)
+              .not('away_score', 'is', null)
               .order('kickoff_time', { ascending: false })
               .order('id', { ascending: true })
               .range(from, to)

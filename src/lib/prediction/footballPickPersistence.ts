@@ -95,7 +95,7 @@ export async function loadFootballPickModerationMap(
   return result;
 }
 
-const CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION = 'v2.5.6';
+const CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION = 'v2.5.7';
 
 export function loadStoredFootballExplanation(
   fixtureId: string,

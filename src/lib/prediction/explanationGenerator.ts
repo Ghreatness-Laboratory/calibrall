@@ -158,7 +158,7 @@ function classifyPredictionBoardReason(
       isTopPick: false,
       isExperimental: Boolean(p.experimentalLabel),
       experimentalLabel: p.experimentalLabel,
-      reasonNotRecommended: calProb < threshold ? 'below the confidence threshold' : 'not enough history',
+      reasonNotRecommended: calProb < threshold ? 'below the confidence threshold' : 'disabled by policy',
     };
   }
 
@@ -186,8 +186,9 @@ export function buildFootballMarketBoard(params: {
   topPick: MarketPrediction | null;
   context?: FixtureContext;
   isThinHistory?: boolean;
+  isStaleData?: boolean;
 }): MarketBoardEntry[] {
-  const { fixture, predictions, topPick, context, isThinHistory = false } = params;
+  const { fixture, predictions, topPick, context, isThinHistory = false, isStaleData = false } = params;
   const compCode = fixture?.competition?.code || context?.competitionCode || 'PL';
   const cap = context?.leagueCapabilities || getLeagueCapabilities(compCode);
   const home = cleanDisplayText(
@@ -300,7 +301,11 @@ export function buildFootballMarketBoard(params: {
       isTopPick: false,
       isExperimental: Boolean(fallback.isExperimental),
       experimentalLabel: fallback.isExperimental ? (fallback.experimentalLabel || 'Experimental') : undefined,
-      reasonNotRecommended: isThinHistory ? 'not enough history' : fallback.reasonWhenNoData,
+      reasonNotRecommended: isThinHistory
+        ? 'not enough history'
+        : isStaleData
+        ? 'no data for this market'
+        : fallback.reasonWhenNoData,
     });
   };
 
@@ -1004,11 +1009,27 @@ export function generateFootballExplanation(params: {
   const homeSamples = isFiniteNum(rawHomeSamples) ? rawHomeSamples : null;
   const awaySamples = isFiniteNum(rawAwaySamples) ? rawAwaySamples : null;
 
-  const isThinHistory =
-    Boolean(fixture.insufficientData) ||
-    Boolean(context?.insufficientData) ||
-    (homeSamples !== null && homeSamples < 10) ||
-    (awaySamples !== null && awaySamples < 10);
+  const rawAbstainText = cleanDisplayText(
+    evaluation.noRecommendationReason ||
+      context?.noRecommendationReason ||
+      fixture.serverStats?.noRecommendationReason ||
+      ''
+  );
+  const isStaleDataAbstain =
+    /^data out of date\b/i.test(rawAbstainText) ||
+    /\blast match was \d+ days? ago\b/i.test(rawAbstainText) ||
+    /\bin last 120 days\b/i.test(rawAbstainText);
+
+  const hasBothSampleCounts = homeSamples !== null && awaySamples !== null;
+  const failedHistoryThreshold =
+    (homeSamples !== null && homeSamples < 10) || (awaySamples !== null && awaySamples < 10);
+  const missingRealStrength =
+    !isStaleDataAbstain &&
+    (context?.hasRealTeamStrength === false ||
+      ((Boolean(fixture.insufficientData) || Boolean(context?.insufficientData)) && !hasBothSampleCounts) ||
+      /^insufficient data\b/i.test(rawAbstainText));
+
+  const isThinHistory = failedHistoryThreshold || missingRealStrength;
 
   if (isThinHistory) {
     const sampleClause =
@@ -1017,16 +1038,14 @@ export function generateFootballExplanation(params: {
             awaySamples,
             'stored match',
             'stored matches'
-          )}`
-        : '';
+          )} (minimum 10 required)`
+        : ' (minimum 10 verified matches per club required)';
     const s1 = cleanDisplayText(
       `Not enough history to recommend a market for ${home} vs ${away}${sampleClause}.`
     );
-    let s2 = cleanDisplayText(
-      evaluation.noRecommendationReason ||
-        context?.noRecommendationReason ||
-        'At least 10 recent verified matches per club are required before publishing a calibrated recommendation or probability range.'
-    );
+    let s2 =
+      rawAbstainText ||
+      'At least 10 recent verified matches per club are required before publishing a calibrated recommendation or probability range.';
     if (s2 && !/[.!?]$/.test(s2)) s2 += '.';
     const fullSummary = `${s1} ${s2}`;
     const thinTiles: ExplanationDriverTile[] = [];
@@ -1058,9 +1077,51 @@ export function generateFootballExplanation(params: {
         homeSampleMatches: homeSamples,
         awaySampleMatches: awaySamples,
         minRequiredMatches: 10,
-        reason: cleanDisplayText(
-          evaluation.noRecommendationReason || context?.noRecommendationReason || 'Insufficient match history'
-        ),
+        reason: s2.replace(/\.$/, ''),
+      },
+      alternates: [],
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
+  if (isStaleDataAbstain || fixture.insufficientData || context?.insufficientData) {
+    const staleDetail = rawAbstainText.replace(/^data out of date:\s*/i, '').replace(/\.$/, '');
+    const s1 = cleanDisplayText(
+      staleDetail
+        ? `Abstained for ${home} vs ${away} because ${staleDetail.charAt(0).toLowerCase() + staleDetail.slice(1)}.`
+        : `Abstained for ${home} vs ${away} because league match recency checks failed.`
+    );
+    const s2 = cleanDisplayText(
+      'Model requires recent match activity within 21 days and at least 5 matches in the last 120 days before issuing a calibrated projection.'
+    );
+    const fullSummary = `${s1} ${s2}`;
+    const staleTiles: ExplanationDriverTile[] = staleDetail
+      ? [{ label: 'Data recency', value: cleanDisplayText(staleDetail) }]
+      : [{ label: 'Data recency', value: 'Recency gate failed' }];
+    const staleMarketBoard = buildFootballMarketBoard({
+      fixture,
+      predictions: [],
+      topPick: null,
+      context,
+      isThinHistory: false,
+      isStaleData: true,
+    });
+    return {
+      oneLineSummary: s1,
+      fullSummary,
+      driverTiles: staleTiles,
+      marketBoard: staleMarketBoard,
+      validationPassed: true,
+      fallbackApplied: false,
+      reasoning: {
+        sport: 'football',
+        status: 'abstain',
+        abstainCategory: 'stale_data',
+        homeTeam: home,
+        awayTeam: away,
+        homeSampleMatches: homeSamples,
+        awaySampleMatches: awaySamples,
+        reason: cleanDisplayText(rawAbstainText || 'Recent match recency gate failed'),
       },
       alternates: [],
       generatedAt: new Date().toISOString(),
@@ -1167,9 +1228,18 @@ export function generateFootballExplanation(params: {
       `Model recommends ${cleanTopSel} at ${pct(calProb)} (${tierClause})${calibrationClause}.`
     );
   } else {
-    sentence1 = cleanDisplayText(
-      `No qualified pick for ${home} vs ${away} because evaluated lines stayed below probability and edge thresholds.`
-    );
+    if (rawAbstainText) {
+      const cleanedNoPick = rawAbstainText
+        .replace(new RegExp(`^no (?:qualified pick|pick selected|strong recommendation) for\\s+[^:]+:\\s*`, 'i'), '')
+        .replace(/\.$/, '');
+      sentence1 = cleanDisplayText(
+        `No qualified pick for ${home} vs ${away}: ${cleanedNoPick}.`
+      );
+    } else {
+      sentence1 = cleanDisplayText(
+        `No qualified pick for ${home} vs ${away} because evaluated lines stayed below probability and edge thresholds.`
+      );
+    }
   }
 
   // Raw model metrics extracted carefully by market family
@@ -1644,12 +1714,8 @@ export function generateFootballExplanation(params: {
     sentence4Market = cleanDisplayText(`${marketBody}.`);
   } else {
     sentence4Market = cleanDisplayText(
-      evaluation.noRecommendationReason ||
-        'Market edge and data uncertainty checks kept this fixture in abstain mode.'
+      'All candidate lines were checked against walk forward validation, calibrated probability hurdles, and value gates before abstaining.'
     );
-    if (!/[.!?]$/.test(sentence4Market)) {
-      sentence4Market += '.';
-    }
   }
 
   const parts = [sentence1, sentence2, sentence3Context, sentence4Market].filter(Boolean);
@@ -1690,6 +1756,7 @@ export function generateFootballExplanation(params: {
     marketEvidenceFamily: family,
     marketScope: topMarketScope || null,
     status: topPick ? 'recommended' : 'abstain',
+    ...(topPick ? {} : { reason: rawAbstainText || 'No evaluated market cleared calibrated probability and value gates' }),
     homeTeam: home,
     awayTeam: away,
     homeSampleMatches: homeSamples,
@@ -2055,7 +2122,38 @@ export function generateBasketballExplanation(params: {
   const homeGames = isFiniteNum(proj?.homeGamesPlayed) ? proj.homeGamesPlayed : null;
   const awayGames = isFiniteNum(proj?.awayGamesPlayed) ? proj.awayGamesPlayed : null;
 
+  const rawBbReason = cleanDisplayText(evaluation.abstentionReason || '');
+  const isBbStale = /\bout of date\b|\bstale\b|\bdays? ago\b/i.test(rawBbReason);
   if (evaluation.needsHistory) {
+    if (isBbStale) {
+      const s1 = cleanDisplayText(
+        `Abstained for ${home} vs ${away}: ${rawBbReason.replace(/\.$/, '')}.`
+      );
+      const s2 = cleanDisplayText(
+        'Recent game recency validation failed, so calibrated totals and team projections are withheld.'
+      );
+      return {
+        oneLineSummary: s1,
+        fullSummary: `${s1} ${s2}`,
+        driverTiles: [{ label: 'Data recency', value: rawBbReason }],
+        marketBoard: buildBasketballMarketBoard({ evaluation, topPick: null, homeTeam: home, awayTeam: away }),
+        validationPassed: true,
+        fallbackApplied: false,
+        reasoning: {
+          sport: 'basketball',
+          status: 'abstain',
+          abstainCategory: 'stale_data',
+          league: evaluation.league,
+          homeTeam: home,
+          awayTeam: away,
+          homeGamesPlayed: homeGames,
+          awayGamesPlayed: awayGames,
+          reason: rawBbReason,
+        },
+        alternates: [],
+        generatedAt: new Date().toISOString(),
+      };
+    }
     const gamesClause =
       homeGames !== null && awayGames !== null
         ? `: ${home} has ${plural(homeGames, 'stored game', 'stored games')} and ${away} has ${plural(
@@ -2067,10 +2165,9 @@ export function generateBasketballExplanation(params: {
     const s1 = cleanDisplayText(
       `Not enough history to recommend a pick for ${home} vs ${away}${gamesClause}.`
     );
-    let s2 = cleanDisplayText(
-      evaluation.abstentionReason ||
-        'Additional verified season games are needed before publishing calibrated totals.'
-    );
+    let s2 =
+      rawBbReason ||
+      'Additional verified season games are needed before publishing calibrated totals.';
     if (s2 && !/[.!?]$/.test(s2)) s2 += '.';
     const thinTiles: ExplanationDriverTile[] = [];
     if (homeGames !== null && awayGames !== null) {

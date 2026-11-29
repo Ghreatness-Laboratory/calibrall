@@ -163,6 +163,27 @@ class LocalSupabaseQueryBuilder {
     return this;
   }
 
+  is(column: string, value: any) {
+    if (value === null || value === undefined) {
+      this.whereClauses.push({ sql: `"${column}" IS NULL`, params: [] });
+    } else {
+      this.whereClauses.push({ sql: `"${column}" = ?`, params: [value] });
+    }
+    return this;
+  }
+
+  not(column: string, operator: string, value: any) {
+    const op = String(operator || '').toLowerCase();
+    if (op === 'is' && (value === null || value === undefined)) {
+      this.whereClauses.push({ sql: `"${column}" IS NOT NULL`, params: [] });
+    } else if (op === 'eq') {
+      this.whereClauses.push({ sql: `"${column}" != ?`, params: [value] });
+    } else {
+      this.whereClauses.push({ sql: `"${column}" IS NOT NULL`, params: [] });
+    }
+    return this;
+  }
+
   in(column: string, values: any[]) {
     if (!values || values.length === 0) {
       this.whereClauses.push({ sql: '1 = 0', params: [] });
@@ -916,6 +937,8 @@ function createNoopQueryBuilder() {
     upsert: () => Promise.resolve({ data: [], error: null }),
     eq: () => builder,
     neq: () => builder,
+    is: () => builder,
+    not: () => builder,
     in: () => builder,
     gte: () => builder,
     lte: () => builder,
@@ -939,6 +962,8 @@ function createMisconfiguredProdQueryBuilder(errMessage: string) {
     upsert: () => Promise.resolve({ data: null, error: errObj }),
     eq: () => builder,
     neq: () => builder,
+    is: () => builder,
+    not: () => builder,
     in: () => builder,
     gte: () => builder,
     lte: () => builder,
@@ -984,7 +1009,7 @@ function createLocalSupabaseClient(): any {
           const teamIds: string[] = Array.isArray(params?.team_ids)
             ? Array.from(new Set(params.team_ids.filter((x: any) => typeof x === 'string' && x.trim() !== '')))
             : [];
-          const perTeamLimit = Math.max(1, Math.min(200, Number(params?.per_team_limit) || 40));
+          const perTeamLimit = Math.max(1, Math.min(500, Number(params?.per_team_limit) || 200));
           const fixtureIds: string[] = Array.isArray(params?.fixture_ids)
             ? Array.from(new Set(params.fixture_ids.filter((x: any) => typeof x === 'string' && x.trim() !== '')))
             : [];
@@ -1006,10 +1031,16 @@ function createLocalSupabaseClient(): any {
                   SELECT m.*, m.home_team_id AS _tid
                   FROM matches m
                   WHERE m.home_team_id IN (${teamPlaceholders})
+                    AND m.home_score IS NOT NULL
+                    AND m.away_score IS NOT NULL
+                    AND (m.is_playoff IS NULL OR m.is_playoff = 0)
                   UNION ALL
                   SELECT m.*, m.away_team_id AS _tid
                   FROM matches m
                   WHERE m.away_team_id IN (${teamPlaceholders})
+                    AND m.home_score IS NOT NULL
+                    AND m.away_score IS NOT NULL
+                    AND (m.is_playoff IS NULL OR m.is_playoff = 0)
                 ),
                 ranked_team AS (
                   SELECT *, ROW_NUMBER() OVER (PARTITION BY _tid ORDER BY kickoff_time DESC, id ASC) AS rn
@@ -1025,7 +1056,11 @@ function createLocalSupabaseClient(): any {
                 ranked_ref AS (
                   SELECT id, ROW_NUMBER() OVER (PARTITION BY LOWER(TRIM(referee)) ORDER BY kickoff_time DESC, id ASC) AS rn
                   FROM matches
-                  WHERE referee IS NOT NULL AND LOWER(TRIM(referee)) IN (${refPlaceholders})
+                  WHERE referee IS NOT NULL
+                    AND LOWER(TRIM(referee)) IN (${refPlaceholders})
+                    AND home_score IS NOT NULL
+                    AND away_score IS NOT NULL
+                    AND (is_playoff IS NULL OR is_playoff = 0)
                 )
               `);
               sqlParams.push(...refereeNames);

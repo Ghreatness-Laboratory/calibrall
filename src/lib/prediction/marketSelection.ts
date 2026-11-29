@@ -146,11 +146,17 @@ export function evaluateFixtureMarkets(
 ): EvaluatedFixtureResult {
   // Stale data guard & missing team strength hard guard (Fail-Closed)
   if (context.insufficientData || context.hasRealTeamStrength === false || context.noRecommendationReason?.startsWith('Data out of date') || context.noRecommendationReason?.startsWith('Insufficient data')) {
+    const homeCnt = context.homeSampleMatches ?? context.sampleSizeMatches ?? 0;
+    const awayCnt = context.awaySampleMatches ?? context.sampleSizeMatches ?? 0;
+    const failedHistory = context.hasRealTeamStrength === false || homeCnt < 10 || awayCnt < 10;
+    const fallbackReason = failedHistory
+      ? `Not enough history: ${context.homeTeamName} has ${homeCnt} stored ${homeCnt === 1 ? 'match' : 'matches'} and ${context.awayTeamName} has ${awayCnt} stored ${awayCnt === 1 ? 'match' : 'matches'} (minimum 10 required)`
+      : 'Data recency or pre match completeness check withheld projection';
     return {
       predictions: [],
       rankedOptions: [],
       topPick: null,
-      noRecommendationReason: context.noRecommendationReason || `Insufficient data: ${context.homeTeamName} (${context.homeSampleMatches ?? context.sampleSizeMatches ?? 0} matches stored) and ${context.awayTeamName} (${context.awaySampleMatches ?? context.sampleSizeMatches ?? 0} matches stored) have insufficient verified historical data for reliable projection`,
+      noRecommendationReason: context.noRecommendationReason || fallbackReason,
       contextEvaluation: {
         stateTags: context.stateTags || [],
         lineupStatus: 'confirmed',
@@ -1860,12 +1866,10 @@ export function evaluateFixtureMarkets(
         topPick.selection
       );
     } else {
-      const nMatches = context.sampleSizeMatches ?? 0;
-      noRecommendationReason = `No strong recommendation for ${homeDisplay} vs ${awayDisplay} (${nMatches} ${nMatches === 1 ? 'match' : 'matches'} stored): available statistical evidence and current market lines do not meet configured minimum edge, gating validation, or uncertainty thresholds.`;
+      noRecommendationReason = `No qualified pick for ${homeDisplay} vs ${awayDisplay}: evaluated lines did not clear minimum calibrated probability, edge, or validation gates.`;
     }
   } else {
-    const nMatches = context.sampleSizeMatches ?? 0;
-    noRecommendationReason = `No strong recommendation for ${homeDisplay} vs ${awayDisplay} (${nMatches} ${nMatches === 1 ? 'match' : 'matches'} stored): all market families failed minimum data completeness or edge thresholds.`;
+    noRecommendationReason = `No qualified pick for ${homeDisplay} vs ${awayDisplay}: all evaluated market families failed calibrated probability, validation, or uncertainty thresholds.`;
   }
 
   // Also evaluate substitutes for other ranked options that exhibit fragility

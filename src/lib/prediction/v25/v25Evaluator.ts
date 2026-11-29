@@ -225,6 +225,14 @@ export class DixonColesV25Evaluator {
     // 0. HARD RULE: If a fixture has no real team-strength input or data is stale (> 21 days), abstains.
     if (context.insufficientData || context.hasRealTeamStrength === false || context.noRecommendationReason?.startsWith('Data out of date')) {
       const features = FeatureLayerEngine.computeFixtureFeatures(context);
+      const homeCnt = context.homeSampleMatches ?? context.sampleSizeMatches ?? 0;
+      const awayCnt = context.awaySampleMatches ?? context.sampleSizeMatches ?? 0;
+      const failedHistory = context.hasRealTeamStrength === false || homeCnt < 10 || awayCnt < 10;
+      const fallbackReason = failedHistory
+        ? cleanDisplayText(
+            `Not enough history: ${displayName(context.homeTeamName)} has ${homeCnt} stored ${homeCnt === 1 ? 'match' : 'matches'} and ${displayName(context.awayTeamName)} has ${awayCnt} stored ${awayCnt === 1 ? 'match' : 'matches'} (minimum 10 required).`
+          )
+        : cleanDisplayText('Pre match data recency or completeness check withheld evaluation.');
       return {
         engineVersion: 'v25.0',
         fixtureId: context.fixtureId,
@@ -233,7 +241,7 @@ export class DixonColesV25Evaluator {
         predictions: [],
         topPick: null,
         alternativePicks: [],
-        noRecommendationReason: context.noRecommendationReason || cleanDisplayText(`Insufficient data: ${displayName(context.homeTeamName)} (${context.homeSampleMatches ?? context.sampleSizeMatches ?? 0} matches stored) and ${displayName(context.awayTeamName)} (${context.awaySampleMatches ?? context.sampleSizeMatches ?? 0} matches stored) lack sufficient historical match depth for projection.`),
+        noRecommendationReason: context.noRecommendationReason ? cleanDisplayText(context.noRecommendationReason) : fallbackReason,
         dataCompletenessScore: 0,
       };
     }
@@ -720,15 +728,18 @@ export class DixonColesV25Evaluator {
 
       const homeLabel = displayName(context.homeTeamName);
       const awayLabel = displayName(context.awayTeamName);
-      const teamContextPrefix = `${homeLabel} (${homeSamples} ${homeSamples === 1 ? 'match' : 'matches'} stored) vs ${awayLabel} (${awaySamples} ${awaySamples === 1 ? 'match' : 'matches'} stored)`;
+      const hasHistoryShortfall = homeSamples < 10 || awaySamples < 10;
+      const teamContextPrefix = hasHistoryShortfall
+        ? `${homeLabel} (${homeSamples} ${homeSamples === 1 ? 'match' : 'matches'} stored) vs ${awayLabel} (${awaySamples} ${awaySamples === 1 ? 'match' : 'matches'} stored; min 10 required): `
+        : '';
       const abstainReasonText = !gate.isAllowed
-        ? `${teamContextPrefix}: ${gate.statusText}`
+        ? `${teamContextPrefix}${gate.statusText}`
         : !passesMultiGoalsTightness
-        ? `${teamContextPrefix}: Multi goals band width ${mgSpan} rejected by tightness filter.`
+        ? `${teamContextPrefix}Multi goals band width ${mgSpan} rejected by tightness filter.`
         : confAssessment.disqualificationReason
-        ? `${teamContextPrefix}: ${confAssessment.disqualificationReason}`
+        ? `${teamContextPrefix}${confAssessment.disqualificationReason}`
         : calProb < candThreshold
-        ? `${teamContextPrefix}: Calibrated probability ${(calProb * 100).toFixed(1)}% below ${candThresholdPct}% threshold.`
+        ? `${teamContextPrefix}Calibrated probability ${(calProb * 100).toFixed(1)}% below ${candThresholdPct}% threshold.`
         : undefined;
 
       const prediction: MarketPrediction = {
@@ -1042,7 +1053,57 @@ export class DixonColesV25Evaluator {
         }
       }
     } else {
-      noRecommendationReason = cleanDisplayText(`No pick selected for ${displayName(context.homeTeamName)} (${homeSamples} ${homeSamples === 1 ? 'match' : 'matches'} stored) vs ${displayName(context.awayTeamName)} (${awaySamples} ${awaySamples === 1 ? 'match' : 'matches'} stored): no evaluated market cleared the calibrated probability hurdles and walk forward Brier skill validation.`);
+      const activeCands = processed.filter(p => !isDisabledRecommendationMarket(p) && !p.isSpeculative);
+      const wfValidated = activeCands.filter(p => p.isValidated);
+      const probCands = wfValidated.filter(p => {
+        const prob = p.calibratedProbability ?? p.modelProbability;
+        return prob >= getConfidenceThresholdForOption(p.optionType);
+      });
+      const qualityCands = probCands.filter(p => {
+        if (p.sanityTripwire) return false;
+        if (p.qualificationStatus === 'NO_RECOMMENDATION' || p.qualificationStatus === 'UNQUALIFIED_HIGH_UNCERTAINTY' || p.qualificationStatus === 'PROBABILITY_ANALYSIS_ONLY') return false;
+        if (p.optionType === 'asian_handicap' && (p.handicapLine ?? 0) >= 1.5) return false;
+        if (p.multiGoalsMeta) {
+          if (p.multiGoalsMeta.span >= 5) return false;
+          if (p.multiGoalsMeta.span === 4 && (p.calibratedProbability ?? p.modelProbability) <= 0.80) return false;
+        }
+        return true;
+      });
+
+      const homeNameDisp = displayName(context.homeTeamName);
+      const awayNameDisp = displayName(context.awayTeamName);
+      const gateNotes: string[] = [];
+
+      if (activeCands.length === 0) {
+        gateNotes.push('no active market candidates were eligible for this competition');
+      } else if (wfValidated.length === 0) {
+        gateNotes.push('all candidate markets failed walk forward Brier skill validation for this league');
+      } else if (probCands.length === 0) {
+        const bestCand = [...wfValidated].sort(
+          (a, b) => (b.calibratedProbability ?? b.modelProbability) - (a.calibratedProbability ?? a.modelProbability)
+        )[0];
+        const bestPct = ((bestCand.calibratedProbability ?? bestCand.modelProbability) * 100).toFixed(1);
+        const reqPct = (getConfidenceThresholdForOption(bestCand.optionType) * 100).toFixed(1);
+        gateNotes.push(`no validated market reached its calibrated probability threshold (top candidate was ${bestPct}% vs ${reqPct}% required)`);
+      } else if (qualityCands.length === 0) {
+        const hasTightnessBlock = probCands.some(p => p.multiGoalsMeta && (p.multiGoalsMeta.span >= 5 || (p.multiGoalsMeta.span === 4 && (p.calibratedProbability ?? p.modelProbability) <= 0.80)));
+        const hasUncertaintyBlock = probCands.some(p => p.qualificationStatus === 'UNQUALIFIED_HIGH_UNCERTAINTY');
+        const hasSanityBlock = probCands.some(p => p.sanityTripwire);
+        if (hasUncertaintyBlock) gateNotes.push('high uncertainty cap disqualified candidates above the probability hurdle');
+        if (hasTightnessBlock) gateNotes.push('Multi goals candidates failed range width tightness rules');
+        if (hasSanityBlock) gateNotes.push('candidates triggered model consistency checks');
+        if (gateNotes.length === 0) gateNotes.push('candidates failed qualification and handicap cushion rules');
+      } else {
+        const pricedBlocked = qualityCands.some(p => p.marketOdds && p.marketOdds > 1.0 && ((p.expectedValue ?? 0) <= 0 || (p.skillVsDeviggedMarket ?? 0) <= 0));
+        const genericBlocked = qualityCands.some(p => !p.marketOdds && p.isGenericPick);
+        const edgeBlocked = qualityCands.some(p => !p.marketOdds && !p.isGenericPick && (p.edgeOverBaseline ?? 0) <= 0.010);
+        if (pricedBlocked) gateNotes.push('priced lines offered negative expected value or trailed devigged market odds');
+        if (genericBlocked) gateNotes.push('unpriced favourites failed the +2.0% generic lift rule over causal baseline');
+        if (edgeBlocked) gateNotes.push('unpriced candidates did not clear the +1.0% minimum edge over causal baseline');
+        if (gateNotes.length === 0) gateNotes.push('evaluated markets did not clear minimum edge and value gates');
+      }
+
+      noRecommendationReason = cleanDisplayText(`No qualified pick for ${homeNameDisp} vs ${awayNameDisp}: ${gateNotes.join('; ')}.`);
     }
 
     // Sort all processed predictions: eligible first in exact EV/edge rank, then remaining by calProb

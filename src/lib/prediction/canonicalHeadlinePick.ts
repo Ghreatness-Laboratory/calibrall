@@ -30,7 +30,8 @@ function isAbstainWrittenExplanation(expl?: WrittenMatchExplanation | null): boo
   const summaryLower = (expl.oneLineSummary || expl.fullSummary || '').toLowerCase();
   if (
     summaryLower.startsWith('no qualified pick') ||
-    summaryLower.startsWith('not enough history')
+    summaryLower.startsWith('not enough history') ||
+    summaryLower.startsWith('abstained for')
   ) {
     return true;
   }
