@@ -159,8 +159,7 @@ function isDistinctFromSelected(
       }
     }
     const minLen = Math.min(candidateLegs.length, prev.length);
-    const minDiff = minLen <= 2 ? 1 : 2;
-    if (minLen - shared < minDiff) {
+    if (minLen - shared < 2) {
       return false;
     }
   }
@@ -190,22 +189,35 @@ export function buildBoldCandidatesPool(
 
 function computeAdaptiveMaxSameLeagueLegs(
   explicitMax: number | undefined,
-  distinctLeaguesCount: number,
+  byMatch: Map<string, SlipCandidateLeg[]>,
   effectiveMaxLegs: number
 ): number {
   if (typeof explicitMax === 'number' && Number.isFinite(explicitMax) && explicitMax >= 1) {
     return Math.floor(explicitMax);
   }
-  // Enforce <= 2 legs per league whenever the slate has enough distinct leagues to fill maxLegs.
-  if (distinctLeaguesCount * 2 >= effectiveMaxLegs) {
-    return SLIP_BUILDER_GLOBAL_BOUNDS.maxSameLeagueLegs;
+  const leagueMatchCounts = new Map<string, number>();
+  for (const legs of byMatch.values()) {
+    const comp = legs[0]?.competitionId.toLowerCase();
+    if (!comp) continue;
+    leagueMatchCounts.set(comp, (leagueMatchCounts.get(comp) || 0) + 1);
   }
-  // On 1- or 2-league slates (e.g. NBA + NCAAB only), relax proportionally so multi-leg slips remain feasible
-  // while slipProbability.ts applies the same-league/same-day correlation penalty.
-  return Math.max(
-    SLIP_BUILDER_GLOBAL_BOUNDS.maxSameLeagueLegs,
-    Math.ceil(effectiveMaxLegs / Math.max(1, distinctLeaguesCount))
-  );
+  const counts = Array.from(leagueMatchCounts.values());
+  const defaultCap = SLIP_BUILDER_GLOBAL_BOUNDS.maxSameLeagueLegs;
+  const fillableWithDefault = counts.reduce((sum, c) => sum + Math.min(c, defaultCap), 0);
+  if (fillableWithDefault >= effectiveMaxLegs) {
+    return defaultCap;
+  }
+
+  // On 1- or 2-league slates (e.g. 8 NBA + 18 NCAAB), find the smallest cap that still
+  // lets the slate fill up to effectiveMaxLegs without dropping eligible games.
+  const maxLeagueSize = Math.max(defaultCap, ...counts);
+  for (let cap = defaultCap + 1; cap <= maxLeagueSize; cap++) {
+    const fillable = counts.reduce((sum, c) => sum + Math.min(c, cap), 0);
+    if (fillable >= effectiveMaxLegs) {
+      return cap;
+    }
+  }
+  return maxLeagueSize;
 }
 
 function computeMaxReachableFromPool(params: {
@@ -240,7 +252,7 @@ function computeMaxReachableFromPool(params: {
     if (leg.calibratedProbability < 0.60) under60++;
   }
 
-  // If league diversity blocked filling remaining slots and under-60/non-under-60 swap is possible:
+  // If under-60/non-under-60 swap is possible, fill remaining slots with qualifying >=60% legs
   if (chosen.length < effectiveMaxLegs) {
     const allSorted = Array.from(byMatch.values())
       .flat()
@@ -481,13 +493,13 @@ export function searchSlipsWithStats(
   }
 
   const effectiveMaxLegs = Math.min(requestedMaxLegs, eligibleMatches);
-  const maxSameLeagueLegs = computeAdaptiveMaxSameLeagueLegs(
+  let maxSameLeagueLegs = computeAdaptiveMaxSameLeagueLegs(
     options.maxSameLeagueLegs,
-    distinctLeagues.size,
+    byMatch,
     effectiveMaxLegs
   );
 
-  const reachable = computeMaxReachableFromPool({
+  let reachable = computeMaxReachableFromPool({
     byMatch,
     effectiveMaxLegs,
     maxSameLeagueLegs,
@@ -500,6 +512,23 @@ export function searchSlipsWithStats(
   const logLower = Math.log(lowerBound);
   const logUpper = Math.log(upperBound);
 
+  // If a 1- or 2-league slate (e.g. unequal NBA 8 + NCAAB 18) can't reach targetOdds under
+  // equal per-league cap, allow unequal league distribution (correlation penalty still applies).
+  if (
+    options.maxSameLeagueLegs === undefined &&
+    distinctLeagues.size * SLIP_BUILDER_GLOBAL_BOUNDS.maxSameLeagueLegs < effectiveMaxLegs &&
+    (reachable.maxReachableOdds === null || reachable.maxReachableOdds < lowerBound) &&
+    maxSameLeagueLegs < effectiveMaxLegs
+  ) {
+    maxSameLeagueLegs = effectiveMaxLegs;
+    reachable = computeMaxReachableFromPool({
+      byMatch,
+      effectiveMaxLegs,
+      maxSameLeagueLegs,
+      maxUnder60Allowed: riskCfg.maxUnder60Legs,
+    });
+  }
+
   const maxReachableMessage =
     reachable.maxReachableOdds !== null && reachable.maxReachableOdds < lowerBound
       ? `Maximum reachable today with ${reachable.maxReachableLegs} eligible legs: about ${formatOddsNumber(
@@ -508,8 +537,10 @@ export function searchSlipsWithStats(
       : null;
 
   // Per-match pruning: retain diverse odds + top prob/edge markets per match (1 leg per match at selection time)
-  const maxPerMatch = eligibleMatches > 80 ? 3 : 5;
-  const prunedPool: SlipCandidateLeg[] = [];
+  const maxPerMatch = eligibleMatches > 80 ? 2 : 5;
+  const primaryPerMatch: SlipCandidateLeg[] = [];
+  const secondaryPerMatch: SlipCandidateLeg[] = [];
+
   for (const matchLegs of byMatch.values()) {
     matchLegs.sort((a, b) => {
       if (risk === 'balanced') {
@@ -524,7 +555,6 @@ export function searchSlipsWithStats(
     });
 
     const chosenForMatch: SlipCandidateLeg[] = [];
-    // Always keep best-prob leg AND highest-odds leg for the match if distinct
     for (const leg of matchLegs) {
       if (chosenForMatch.length >= maxPerMatch) break;
       const tooClose = chosenForMatch.some(
@@ -546,37 +576,46 @@ export function searchSlipsWithStats(
       }
     }
 
-    for (const l of chosenForMatch) {
-      if (l.decimalOdds <= upperBound * 1.15 || l.decimalOdds >= 1.10) {
-        prunedPool.push(l);
+    if (chosenForMatch.length > 0) {
+      primaryPerMatch.push(chosenForMatch[0]);
+      for (let idx = 1; idx < chosenForMatch.length; idx++) {
+        secondaryPerMatch.push(chosenForMatch[idx]);
       }
     }
   }
 
-  // Order prunedPool cleanly and keep fast cap across both highest-prob and highest-odds legs
-  const byProbSorted = [...prunedPool].sort(
+  // Ensure every distinct match contributes at least 1 leg before adding secondary markets up to poolCap
+  const byProbPrimary = [...primaryPerMatch].sort(
     (a, b) =>
       b.calibratedProbability - a.calibratedProbability ||
       (b.marketEdge ?? 0) - (a.marketEdge ?? 0) ||
       b.decimalOdds - a.decimalOdds
   );
-  const byOddsSorted = [...prunedPool].sort(
+  const byOddsPrimary = [...primaryPerMatch].sort(
+    (a, b) =>
+      b.decimalOdds - a.decimalOdds ||
+      b.calibratedProbability - a.calibratedProbability
+  );
+  const bySecondary = [...secondaryPerMatch].sort(
     (a, b) =>
       b.decimalOdds - a.decimalOdds ||
       b.calibratedProbability - a.calibratedProbability
   );
 
   const poolSet = new Set<SlipCandidateLeg>();
-  const poolCap = targetOdds >= 50 ? 220 : 200;
-  for (let i = 0; i < Math.max(byProbSorted.length, byOddsSorted.length); i++) {
+  const poolCap = targetOdds >= 50 ? 440 : 380;
+  for (let i = 0; i < Math.max(byProbPrimary.length, byOddsPrimary.length); i++) {
     if (poolSet.size >= poolCap) break;
-    if (i < byProbSorted.length) poolSet.add(byProbSorted[i]);
+    if (i < byProbPrimary.length) poolSet.add(byProbPrimary[i]);
     if (poolSet.size >= poolCap) break;
-    if (i < byOddsSorted.length) poolSet.add(byOddsSorted[i]);
+    if (i < byOddsPrimary.length) poolSet.add(byOddsPrimary[i]);
+  }
+  for (let i = 0; i < bySecondary.length && poolSet.size < poolCap; i++) {
+    poolSet.add(bySecondary[i]);
   }
   const pool = Array.from(poolSet);
 
-  // Precompute tight distinct-match log-odds upper bounds for O(1) pruning
+  // Precompute tight distinct-match log-odds upper bounds & per-pool log caches for O(1) inner loop math
   const matchMaxLogDesc = Array.from(byMatch.values())
     .map((legs) => Math.log(Math.max(...legs.map((l) => l.decimalOdds))))
     .sort((a, b) => b - a);
@@ -584,12 +623,19 @@ export function searchSlipsWithStats(
   for (let i = 0; i < matchMaxLogDesc.length; i++) {
     prefixMaxLogOdds.push(prefixMaxLogOdds[i] + matchMaxLogDesc[i]);
   }
-  const minLogOddsGlobal = Math.log(
-    Math.min(...pool.map((l) => l.decimalOdds))
-  );
+  const poolLogOdds = new Float64Array(pool.length);
+  const poolLogProb = new Float64Array(pool.length);
+  let minLogOddsGlobal = Infinity;
+  for (let i = 0; i < pool.length; i++) {
+    const lo = Math.log(pool[i].decimalOdds);
+    poolLogOdds[i] = lo;
+    poolLogProb[i] = Math.log(pool[i].calibratedProbability);
+    if (lo < minLogOddsGlobal) minLogOddsGlobal = lo;
+  }
 
-  // Neighbor subset per pool cap so depth-20 search stays < 40ms even on 220 games
-  const maxScanPerNode = pool.length > 90 ? 64 : pool.length;
+  // Neighbor subset & beam cap so depth-20 search stays fast even on 220+ games
+  const activeBeamWidth = eligibleMatches > 80 && !options.beamWidth ? 104 : beamWidth;
+  const maxScanPerNode = pool.length > 90 ? (targetOdds >= 50 ? 44 : 56) : pool.length;
 
   const completedInBand: Array<{ state: SearchState; score: number }> = [];
   let bestClosestState: SearchState | null = null;
@@ -641,7 +687,7 @@ export function searchSlipsWithStats(
   }
 
   const stratifyFrontier = (nodes: FrontierNode[], depthK: number): FrontierNode[] => {
-    if (nodes.length <= beamWidth) return nodes;
+    if (nodes.length <= activeBeamWidth) return nodes;
     let minL = Infinity;
     let maxL = -Infinity;
     for (const n of nodes) {
@@ -650,7 +696,7 @@ export function searchSlipsWithStats(
     }
     const numBuckets = 12;
     const span = Math.max(1e-4, maxL - minL);
-    const perBucket = Math.max(4, Math.floor((beamWidth * 0.75) / numBuckets));
+    const perBucket = Math.max(4, Math.floor((activeBeamWidth * 0.75) / numBuckets));
     const buckets: FrontierNode[][] = Array.from({ length: numBuckets }, () => []);
     for (const n of nodes) {
       const idx = Math.min(
@@ -670,10 +716,10 @@ export function searchSlipsWithStats(
       }
     }
 
-    // Fill remainder with highest continuation potential toward logTarget at depthK
-    const remainingCap = beamWidth - chosen.length;
+    // Fill remainder with highest continuation potential toward logTarget paced across effectiveMaxLegs
+    const remainingCap = activeBeamWidth - chosen.length;
     if (remainingCap > 0) {
-      const idealLogAtK = (logTarget * depthK) / Math.max(depthK, Math.min(effectiveMaxLegs, 6));
+      const idealLogAtK = (logTarget * depthK) / Math.max(depthK, effectiveMaxLegs);
       const sortedRest = nodes
         .filter((n) => !used.has(n))
         .sort((a, b) => {
@@ -695,7 +741,6 @@ export function searchSlipsWithStats(
     const remainingMaxLegs = effectiveMaxLegs - k;
     const maxRemLog =
       prefixMaxLogOdds[Math.min(remainingMaxLegs, prefixMaxLogOdds.length - 1)] ?? 0;
-    const seenSignatures = new Set<string>();
 
     for (let fIdx = 0; fIdx < frontier.length; fIdx++) {
       const node = frontier[fIdx];
@@ -708,8 +753,7 @@ export function searchSlipsWithStats(
         const nextOdds = prev.combinedOdds * leg.decimalOdds;
         if (nextOdds > upperBound * 1.15) continue;
 
-        const nextLogOdds = prev.logOdds + Math.log(leg.decimalOdds);
-        // Only hard-prune low odds paths when we already know target IS reachable (or we'll still track closest on smaller k)
+        const nextLogOdds = prev.logOdds + poolLogOdds[j];
         if (
           reachable.maxReachableOdds !== null &&
           reachable.maxReachableOdds >= lowerBound &&
@@ -736,19 +780,12 @@ export function searchSlipsWithStats(
           prev.under60Count + (leg.calibratedProbability < 0.60 ? 1 : 0);
 
         const nextLegs = [...prev.legs, leg];
-        const sig = nextLegs
-          .map((l) => `${l.matchId}:${l.marketCode}`)
-          .sort()
-          .join('|');
-        if (seenSignatures.has(sig)) continue;
-        seenSignatures.add(sig);
-
         const nextState: SearchState = {
           legs: nextLegs,
           combinedOdds: nextOdds,
           logOdds: nextLogOdds,
           combinedProb: nextProb,
-          logProb: prev.logProb + Math.log(leg.calibratedProbability),
+          logProb: prev.logProb + poolLogProb[j],
           totalEdge: prev.totalEdge + (leg.marketEdge ?? 0),
           under60Count: nextUnder60,
           realPricedCount:
@@ -771,11 +808,12 @@ export function searchSlipsWithStats(
     }
 
     if (nextFrontier.length === 0) break;
+    if (completedInBand.length >= 64) break;
     frontier = stratifyFrontier(nextFrontier, k);
   }
 
-  // Supplement with fast greedy log-odds builder for high targets or sparse beam hits
-  if (completedInBand.length < maxResults || targetOdds >= 20) {
+  // Supplement with fast greedy log-odds builder when beam hits are sparse
+  if (completedInBand.length < maxResults * 3) {
     const greedyStates = buildGreedyTargetMatchedSlips({
       byMatch,
       targetOdds,
@@ -794,6 +832,39 @@ export function searchSlipsWithStats(
           score: scoreCompletedState(gs, risk, targetOdds),
         });
       }
+    }
+  }
+
+  // Guarantee a closest-pair fallback even when every 2-leg pair exceeds upperBound * 1.15
+  if (completedInBand.length === 0 && bestClosestState === null) {
+    const lowestOddsLegs = [...validCandidates].sort(
+      (a, b) => a.decimalOdds - b.decimalOdds || b.calibratedProbability - a.calibratedProbability
+    );
+    for (let i = 0; i < lowestOddsLegs.length; i++) {
+      const first = lowestOddsLegs[i];
+      for (let j = i + 1; j < lowestOddsLegs.length; j++) {
+        const second = lowestOddsLegs[j];
+        const firstU60 = first.calibratedProbability < 0.60 ? 1 : 0;
+        if (!canAppendLeg([first], second, maxSameLeagueLegs, firstU60, riskCfg.maxUnder60Legs)) {
+          continue;
+        }
+        const pair = [first, second];
+        const pairOdds = first.decimalOdds * second.decimalOdds;
+        const pairProb = first.calibratedProbability * second.calibratedProbability;
+        considerClosest({
+          legs: pair,
+          combinedOdds: pairOdds,
+          logOdds: Math.log(pairOdds),
+          combinedProb: pairProb,
+          logProb: Math.log(pairProb),
+          totalEdge: (first.marketEdge ?? 0) + (second.marketEdge ?? 0),
+          under60Count: firstU60 + (second.calibratedProbability < 0.60 ? 1 : 0),
+          realPricedCount: pair.filter((l) => l.oddsSourceType === 'real_bookmaker').length,
+          modelFairCount: pair.filter((l) => l.oddsSourceType === 'model_fair').length,
+        });
+        break;
+      }
+      if (bestClosestState !== null) break;
     }
   }
 

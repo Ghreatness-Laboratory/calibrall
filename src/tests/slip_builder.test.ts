@@ -946,16 +946,108 @@ async function runTests() {
     }
   }
 
-  // Must FAIL validation if any leg violates ANY filter (sport, league, market, tier, risk floor, <50%, stale price)
-  const injectedBadSlip = {
+  // Must FAIL validation if any leg violates ANY filter (day, sport, league, market, tier, risk floor, <50%, model-fair in real mode, stale price, duplicate match)
+  const tomorrowKickoff = new Date(filterNowMs + 30 * 3600_000).toISOString();
+  const violationCases: Array<{ label: string; badLeg: SlipCandidateLeg; skipDay?: boolean }> = [
+    {
+      label: 'day mismatch (tomorrow leg in today filter)',
+      badLeg: makePoolLeg({ matchId: 'v_day', kickoffTime: tomorrowKickoff }),
+      skipDay: false,
+    },
+    {
+      label: 'sport mismatch (basketball leg in football filter)',
+      badLeg: mixedLegs[3],
+      skipDay: true,
+    },
+    {
+      label: 'league mismatch (comp_sa in comp_pl filter)',
+      badLeg: makePoolLeg({ matchId: 'v_league', competitionId: 'comp_sa' }),
+      skipDay: true,
+    },
+    {
+      label: 'market mismatch (btts in total_goals filter)',
+      badLeg: makePoolLeg({ matchId: 'v_market', marketGroup: 'btts', marketCode: 'BTTS_YES' }),
+      skipDay: true,
+    },
+    {
+      label: 'tier mismatch (MEDIUM in HIGH filter)',
+      badLeg: makePoolLeg({ matchId: 'v_tier', confidenceTier: 'MEDIUM' }),
+      skipDay: true,
+    },
+    {
+      label: 'risk floor mismatch (64% in Safe >=70% filter)',
+      badLeg: makePoolLeg({ matchId: 'v_safe', calibratedProbability: 0.64 }),
+      skipDay: true,
+    },
+    {
+      label: 'hard 50% floor violation (45%)',
+      badLeg: mixedLegs[5],
+      skipDay: true,
+    },
+    {
+      label: 'model-fair odds in strict real mode',
+      badLeg: makePoolLeg({
+        matchId: 'v_mf',
+        oddsSourceType: 'model_fair',
+        priceAgeMinutes: null,
+      }),
+      skipDay: true,
+    },
+    {
+      label: 'stale price in strict real mode (250m > 180m)',
+      badLeg: mixedLegs[6],
+      skipDay: true,
+    },
+    {
+      label: 'duplicate matchId',
+      badLeg: strictResult.slips[0].legs[0],
+      skipDay: true,
+    },
+  ];
+  for (const vc of violationCases) {
+    const badSlip = {
+      ...strictResult.slips[0],
+      legs: [strictResult.slips[0].legs[0], vc.badLeg],
+    };
+    const res = validateSlipAgainstFilters(badSlip, strictReq, {
+      nowMs: filterNowMs,
+      skipDayFilter: vc.skipDay ?? true,
+    });
+    assert.equal(res.valid, false, `Expected validation failure for ${vc.label}`);
+  }
+  const tooManyUnder60 = {
     ...strictResult.slips[0],
-    legs: [strictResult.slips[0].legs[0], mixedLegs[3]], // basketball leg inside football-only filter!
+    legs: [
+      makePoolLeg({ matchId: 'u60_1', calibratedProbability: 0.56 }),
+      makePoolLeg({ matchId: 'u60_2', calibratedProbability: 0.55 }),
+      makePoolLeg({ matchId: 'u60_3', calibratedProbability: 0.54 }),
+    ],
   };
-  const badCheck = validateSlipAgainstFilters(injectedBadSlip, strictReq, {
-    nowMs: filterNowMs,
-    skipDayFilter: true,
+  assert.equal(
+    validateSlipAgainstFilters(
+      tooManyUnder60,
+      { ...strictReq, minTier: 'MEDIUM', riskLevel: 'bold' },
+      { nowMs: filterNowMs, skipDayFilter: true }
+    ).valid,
+    false,
+    'Bold mode must fail validation when >2 legs are under 60%'
+  );
+
+  // When >=2 eligible matches exist and every pair exceeds upperBound * 1.15, closest fallback must still return a slip
+  const highFloorLegs = [
+    makePoolLeg({ matchId: 'hf_1', competitionId: 'comp_pl', decimalOdds: 1.80, calibratedProbability: 0.72 }),
+    makePoolLeg({ matchId: 'hf_2', competitionId: 'comp_sa', decimalOdds: 1.85, calibratedProbability: 0.71 }),
+  ];
+  const overshootClosest = searchSlipsWithStats(highFloorLegs, {
+    targetOdds: 2.0,
+    maxLegs: 4,
+    riskLevel: 'safe',
+    allowClosestFallback: true,
+    nowIso: filterNowIso,
   });
-  assert.equal(badCheck.valid, false, 'Injected basketball leg inside football filter must fail validation');
+  assert.equal(overshootClosest.slips.length, 1, 'Closest fallback must return lowest-overshoot 2-leg slip when >=2 eligible matches exist');
+  assert.equal(overshootClosest.slips[0].isClosestFallback, true);
+  assert.ok(overshootClosest.slips[0].closestLabel?.startsWith('Closest available:'));
 
   // Bold mode allows <= 2 legs in [0.50, 0.60), NEVER < 0.50
   const boldCheckPool = [

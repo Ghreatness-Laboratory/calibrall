@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Copy,
   Check,
@@ -159,9 +159,16 @@ export default function SlipCard({
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [boldNote, setBoldNote] = useState<string | null>(slip.boldDeltaText ?? null);
 
+  useEffect(() => {
+    setBoldNote(slip.boldDeltaText ?? null);
+  }, [slip.slipId, slip.boldDeltaText]);
+
   const addedBoldCount = slip.legs.filter((l) => l.isAddedBoldLeg).length;
+  const totalBoldCount = slip.legs.filter(
+    (l) => l.isAddedBoldLeg || l.isBold || l.calibratedProbability < 0.60
+  ).length;
   const nextBoldPreview =
-    onUpdateSlip && addedBoldCount < BOLD_LEG_CONFIG.maxAddedBoldLegs
+    onUpdateSlip && totalBoldCount < BOLD_LEG_CONFIG.maxAddedBoldLegs
       ? pickBestBoldLegToAdd(slip, boldCandidates)
       : null;
 
@@ -304,7 +311,7 @@ export default function SlipCard({
             <button
               type="button"
               onClick={handleAddBoldLeg}
-              disabled={!nextBoldPreview || addedBoldCount >= BOLD_LEG_CONFIG.maxAddedBoldLegs}
+              disabled={!nextBoldPreview || totalBoldCount >= BOLD_LEG_CONFIG.maxAddedBoldLegs}
               className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-[8px] border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] text-[11.5px] font-semibold disabled:opacity-45 touch-press"
             >
               <PlusCircle className="w-3.5 h-3.5" />
@@ -325,7 +332,7 @@ export default function SlipCard({
 
           <div className="text-[11px] font-medium text-[var(--text-2)] tabular-nums">
             {boldNote ||
-              (addedBoldCount >= BOLD_LEG_CONFIG.maxAddedBoldLegs
+              (totalBoldCount >= BOLD_LEG_CONFIG.maxAddedBoldLegs
                 ? `Limit ${BOLD_LEG_CONFIG.maxAddedBoldLegs} bold legs reached`
                 : nextBoldPreview
                 ? `Best bold leg: +${nextBoldPreview.decimalOdds.toFixed(2)}`

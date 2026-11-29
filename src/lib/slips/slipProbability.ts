@@ -463,10 +463,11 @@ export function addBoldLegToSlip(
     boldLegsAddedCount: boldCount,
   });
 
+  const fmtBoldPct = (pct: number) => (pct < 1 ? pct.toFixed(2) : pct.toFixed(0));
   updated.slipId = slip.slipId;
   updated.boldDeltaText = `Odds ${formatOddsNumber(beforeOdds)} to ${formatOddsNumber(
     updated.combinedOdds
-  )}, hit chance ${beforePct.toFixed(0)}% to ${updated.estimatedHitChancePct.toFixed(0)}%`;
+  )}, hit chance ${fmtBoldPct(beforePct)}% to ${fmtBoldPct(updated.estimatedHitChancePct)}%`;
   return updated;
 }
 

@@ -116,7 +116,7 @@ function loadHistoricalSettledLegPointsFromLocalDb(): HistoricalSettledLegPoint[
 
   // Also include forward football ledger settled picks (chronological, distinct match per day)
   try {
-    const perf = forwardPickLedger.getPerformanceMetrics();
+    const perf = forwardPickLedger.getForwardRecordMetrics();
     for (const p of perf.settledPicks || []) {
       if (p.settlementStatus !== 'WON' && p.settlementStatus !== 'LOST') continue;
       if (!Number.isFinite(p.probability) || p.probability < 0.5 || p.probability > 0.985) continue;

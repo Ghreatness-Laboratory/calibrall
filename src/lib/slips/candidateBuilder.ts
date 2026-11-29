@@ -19,6 +19,12 @@ import {
 } from '@/lib/prediction/marketCatalog';
 import { isTeamNewsEnabled } from '@/lib/prediction/featureFlags';
 import { getBasketballFixturesAndEvaluations } from '@/lib/basketball/readService';
+import {
+  computeNormalOverUnder,
+  getDistributionForCategory,
+} from '@/lib/basketball/model';
+import { calibrateBasketballProbability } from '@/lib/basketball/calibratedParams';
+import { MODEL_LINE_PRICE_LABEL } from '@/lib/basketball/picker';
 import type {
   BasketballGameEvaluation,
   BasketballPickCandidate,
@@ -797,6 +803,99 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         if (seenKey.has(k)) continue;
         seenKey.add(k);
         poolPicks.push(p);
+      }
+
+      // In model_fair mode without real bookmaker quotes, the primary half-point ladder
+      // prioritizes >=62% HIGH lines. Also expose the standard calibrated center line in
+      // [0.54, 0.619] if valid so Bold risk mode & "Add a bold leg" have real calibrated picks.
+      if (
+        input.oddsBasis === 'model_fair' &&
+        quotes.length === 0 &&
+        !poolPicks.some(
+          (p) => p.calibratedProbability >= 0.50 && p.calibratedProbability <= 0.619
+        )
+      ) {
+        const homeCleanRaw = cleanDisplayText(displayName(fixture.homeTeam));
+        const awayCleanRaw = cleanDisplayText(displayName(fixture.awayTeam));
+        let bestBoldCandidate: BasketballPickCandidate | null = null;
+        let bestDistFromSweetSpot = Infinity;
+
+        for (const cat of ['game_total', 'h1_game_total'] as const) {
+          const dist = getDistributionForCategory(evaluation.projection, cat, 'game');
+          if (dist.abstained) continue;
+          const baseLine = Math.round(dist.mean - 0.5) + 0.5;
+          for (const offset of [0, -1, 1, -2, 2]) {
+            const line = baseLine + offset;
+            if (line <= 5) continue;
+            const ou = computeNormalOverUnder(dist.mean, dist.std, line);
+            for (const isOver of [true, false] as const) {
+              const rawP = isOver ? ou.pOver : ou.pUnder;
+              const cal = calibrateBasketballProbability(evaluation.league, cat, rawP);
+              if (!cal.passedBaseline) continue;
+              if (cal.calibratedProbability < 0.54 || cal.calibratedProbability > 0.619) continue;
+
+              const scoreGap = Math.abs(cal.calibratedProbability - 0.58);
+              if (scoreGap < bestDistFromSweetSpot) {
+                bestDistFromSweetSpot = scoreGap;
+                const mCode =
+                  cat === 'game_total'
+                    ? isOver
+                      ? 'GAME_TOTAL_OVER'
+                      : 'GAME_TOTAL_UNDER'
+                    : isOver
+                    ? 'H1_TOTAL_OVER'
+                    : 'H1_TOTAL_UNDER';
+                const scopedMeta = resolveBasketballMarketLabelAndScope({
+                  marketCategory: cat,
+                  side: 'game',
+                  isOver,
+                  line,
+                  homeTeam: homeCleanRaw,
+                  awayTeam: awayCleanRaw,
+                });
+                const tier = cal.calibratedProbability >= 0.60 ? 'HIGH' : 'MEDIUM';
+                bestBoldCandidate = {
+                  gameId: fixture.id,
+                  league: evaluation.league,
+                  season: evaluation.topPick.season,
+                  kickoffUtc: evaluation.topPick.kickoffUtc,
+                  marketCode: mCode,
+                  marketCategory: cat,
+                  marketScope: scopedMeta.marketScope,
+                  side: 'game',
+                  selection: scopedMeta.selection,
+                  line,
+                  projectedMean: Math.round(dist.mean * 100) / 100,
+                  projectedStd: Math.round(dist.std * 100) / 100,
+                  rawProbability: Math.round(rawP * 10000) / 10000,
+                  calibratedProbability: cal.calibratedProbability,
+                  marketOdds: null,
+                  impliedProbability: null,
+                  expectedValue: null,
+                  isModelLine: true,
+                  priceSource: MODEL_LINE_PRICE_LABEL,
+                  tier,
+                  modelConfidence: tier === 'HIGH' ? 'HIGH' : 'MODERATE',
+                  qualificationStatus: 'QUALIFIED_PROBABILITY',
+                  passedBaselineGate: true,
+                  isTopPick: false,
+                  evidenceLine: `Model projects ${dist.mean.toFixed(1)} ${
+                    isOver ? 'above' : 'below'
+                  } ${line.toFixed(1)} line`,
+                  abstainReason: null,
+                };
+              }
+            }
+          }
+        }
+
+        if (bestBoldCandidate) {
+          const bk = `${bestBoldCandidate.marketCode}:${bestBoldCandidate.line}`;
+          if (!seenKey.has(bk)) {
+            seenKey.add(bk);
+            poolPicks.push(bestBoldCandidate);
+          }
+        }
       }
 
       const teamNewsPending = !globalTeamNewsEnabled;
