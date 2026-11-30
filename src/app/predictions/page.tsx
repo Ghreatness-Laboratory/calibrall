@@ -849,6 +849,7 @@ export default function PredictionsPage() {
                         <TeamCrest
                           canonicalTeamId={fixture.homeTeam.id}
                           crestUrl={fixture.homeTeam.crestUrl}
+                          fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl}
                           teamName={homeName}
                           size={28}
                         />
@@ -859,6 +860,7 @@ export default function PredictionsPage() {
                         <TeamCrest
                           canonicalTeamId={fixture.awayTeam.id}
                           crestUrl={fixture.awayTeam.crestUrl}
+                          fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl}
                           teamName={awayName}
                           size={28}
                         />
@@ -979,6 +981,7 @@ export default function PredictionsPage() {
                       <TeamCrest
                         canonicalTeamId={group.homeTeam.id}
                         crestUrl={group.homeTeam.crestUrl}
+                        fallbackCrestUrl={group.homeTeam.fallbackCrestUrl}
                         teamName={homeName}
                         size={28}
                       />
@@ -992,6 +995,7 @@ export default function PredictionsPage() {
                       <TeamCrest
                         canonicalTeamId={group.awayTeam.id}
                         crestUrl={group.awayTeam.crestUrl}
+                        fallbackCrestUrl={group.awayTeam.fallbackCrestUrl}
                         teamName={awayName}
                         size={28}
                       />

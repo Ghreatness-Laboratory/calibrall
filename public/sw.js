@@ -1,8 +1,8 @@
 // Calibrall Service Worker
-// Version: 1.0.9
+// Version: 1.0.10
 // Brand: Every call, on record.
 
-const CACHE_VERSION = 'calibrall-v1.0.9';
+const CACHE_VERSION = 'calibrall-v1.0.10';
 const PRECACHE_NAME = `calibrall-precache-${CACHE_VERSION}`;
 const STATIC_CACHE_NAME = `calibrall-static-${CACHE_VERSION}`;
 const DATA_CACHE_NAME = `calibrall-data-${CACHE_VERSION}`;
@@ -338,7 +338,10 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/_next/static/') ||
     url.pathname.startsWith('/icons/') ||
     url.pathname.startsWith('/assets/') ||
+    url.pathname.startsWith('/crests/') ||
+    url.pathname.includes('/storage/v1/object/public/crests/') ||
     url.pathname.endsWith('.png') ||
+    url.pathname.endsWith('.webp') ||
     url.pathname.endsWith('.jpg') ||
     url.pathname.endsWith('.svg') ||
     url.pathname.endsWith('.ico') ||

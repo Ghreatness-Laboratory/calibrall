@@ -403,6 +403,7 @@ export interface Team {
   shortName: string;
   tla: string;
   crestUrl: string;
+  fallbackCrestUrl?: string;
   venue?: string;
   competitionId?: string;
   attackRating?: number;

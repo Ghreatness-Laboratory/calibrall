@@ -319,6 +319,7 @@ export default function NBAGameCard({
             <TeamCrest
               canonicalTeamId={fixture.homeTeam.id}
               crestUrl={fixture.homeTeam.crestUrl}
+              fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl}
               teamName={cleanDisplayText(homeName)}
               size={28}
             />
@@ -341,6 +342,7 @@ export default function NBAGameCard({
             <TeamCrest
               canonicalTeamId={fixture.awayTeam.id}
               crestUrl={fixture.awayTeam.crestUrl}
+              fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl}
               teamName={cleanDisplayText(awayName)}
               size={28}
             />

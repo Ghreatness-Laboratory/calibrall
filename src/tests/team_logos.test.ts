@@ -7,6 +7,9 @@ import {
   validateSafeExternalImageUrl,
   resizeAndStoreTeamLogo,
   getTeamLogoUrlMap,
+  getTeamLogoResolutionMap,
+  getPreviousVerifiedCrestUrl,
+  verifyStoredUrlReturns200,
   isStoredCrestUrl,
 } from '../lib/data/teamLogosService';
 import { getTeamBadgeColor, getTeamInitials } from '../lib/data/teamCrestUtils';
@@ -254,13 +257,52 @@ async function runTests() {
 
     const map = await getTeamLogoUrlMap();
     assert.strictEqual(map.get(syntheticId), `/crests/${syntheticId}.webp`);
+
+    // 4b. Verify skipIfWorkingLogoExists does NOT overwrite an existing working logo_url
+    const secondPng = await sharp({
+      create: {
+        width: 256,
+        height: 256,
+        channels: 4,
+        background: { r: 220, g: 38, b: 38, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const skippedRes = await resizeAndStoreTeamLogo({
+      teamId: syntheticId,
+      imageBuffer: secondPng,
+      logoSource: 'should_not_overwrite',
+      skipIfWorkingLogoExists: true,
+    });
+    assert.strictEqual(skippedRes.byteSize, 0, 'Must skip re-uploading when working logo_url already exists');
+    if (db) {
+      const row = db.prepare(`SELECT logo_url, logo_source FROM teams WHERE id = ?`).get(syntheticId) as any;
+      assert.strictEqual(row.logo_url, `/crests/${syntheticId}.webp`);
+      assert.strictEqual(row.logo_source, 'test_fixture', 'Must NEVER overwrite logo_source of existing working logo');
+    }
+
+    // 4c. verifyStoredUrlReturns200 rejects missing paths and accepts valid local files
+    assert.strictEqual(await verifyStoredUrlReturns200(`/crests/${syntheticId}.webp`), true);
+    assert.strictEqual(await verifyStoredUrlReturns200('/crests/does_not_exist_99999.webp'), false);
+
+    // 4d. Verify previously working PL clubs resolve (logo_url first, fallback to verified previous source)
+    const resMap = await getTeamLogoResolutionMap();
+    for (const clubId of ['team_arsenal', 'team_man_city', 'team_everton', 'team_liverpool']) {
+      const res = resMap.get(clubId);
+      assert(res && (res.logoUrl || res.fallbackCrestUrl), `${clubId} must resolve to a working or fallback logo URL`);
+      assert.ok(getPreviousVerifiedCrestUrl(clubId), `${clubId} must have a verified previous crest fallback`);
+    }
+    assert.strictEqual(getPreviousVerifiedCrestUrl('team_lemans'), null, 'Le Mans verified:false must stay null');
+    assert.strictEqual(getPreviousVerifiedCrestUrl('team_bolton'), null, 'Bolton colliding 62.png must be skipped');
   } finally {
     if (db) {
       db.prepare(`DELETE FROM teams WHERE id = ?`).run(syntheticId);
     }
     await fs.unlink(tempLogoPath).catch(() => {});
   }
-  console.log('  PASS: Image resize pipeline converts to <=128px WebP, persists logo_url & logo_source cleanly.');
+  console.log('  PASS: Image resize pipeline converts to <=128px WebP, verifies 200 OK, protects existing working logos, and restores fallbacks.');
 
   // 5. Auth & route protection checks for /admin/logos and /crests/*
   assert.strictEqual(isAdminPagePath('/admin/logos'), true, '/admin/logos must be admin-only');

@@ -35,7 +35,12 @@ import {
   createNBATeam,
 } from './nbaSeedData';
 import { calculateNBAScoreProjection } from '@/lib/prediction/nbaMath';
-import { getTeamLogoUrlMap, isStoredCrestUrl } from './teamLogosService';
+import {
+  getTeamLogoResolutionMap,
+  getPreviousVerifiedCrestUrl,
+  isUsableHttpOrStoredUrl,
+  type TeamLogoResolution,
+} from './teamLogosService';
 
 export { matchesDayFilter };
 export type { DayFilterType };
@@ -71,7 +76,11 @@ function inferExternalProviderFromSource(source?: string | null): ExternalTeamPr
  * Maps raw database fixture row into verified Fixture entity.
  * Rule 1: A fixture with no canonical competition_id is logged as an error and never shown under a fallback.
  */
-export function mapDbRowToFixture(row: any, logoUrlMap?: Map<string, string>): Fixture | null {
+export function mapDbRowToFixture(
+  row: any,
+  logoUrlMap?: Map<string, string>,
+  logoResolutionMap?: Map<string, TeamLogoResolution>
+): Fixture | null {
   const verified = resolveAndVerifyFixtureCompetition(row);
   if ('unmapped' in verified) {
     logCompetitionIntegrityError(
@@ -95,10 +104,30 @@ export function mapDbRowToFixture(row: any, logoUrlMap?: Map<string, string>): F
     const kickoffTime = row.kickoff_time || payload?.kickoffTime || new Date().toISOString();
     const rawHomeTeam = payload?.homeTeam || createNBATeam(row.home_team_id || row.home_team_name || 'BOS');
     const rawAwayTeam = payload?.awayTeam || createNBATeam(row.away_team_id || row.away_team_name || 'DET');
-    const homeStored = logoUrlMap?.get(rawHomeTeam.id) || (isStoredCrestUrl(rawHomeTeam.crestUrl) ? rawHomeTeam.crestUrl : '');
-    const awayStored = logoUrlMap?.get(rawAwayTeam.id) || (isStoredCrestUrl(rawAwayTeam.crestUrl) ? rawAwayTeam.crestUrl : '');
-    const homeTeam = { ...rawHomeTeam, crestUrl: homeStored };
-    const awayTeam = { ...rawAwayTeam, crestUrl: awayStored };
+    const homeRes = logoResolutionMap?.get(rawHomeTeam.id);
+    const awayRes = logoResolutionMap?.get(rawAwayTeam.id);
+    const homeFallback =
+      homeRes?.fallbackCrestUrl ||
+      (isUsableHttpOrStoredUrl(rawHomeTeam.fallbackCrestUrl) ? rawHomeTeam.fallbackCrestUrl : null) ||
+      (isUsableHttpOrStoredUrl(rawHomeTeam.crestUrl) ? rawHomeTeam.crestUrl : null) ||
+      createNBATeam(rawHomeTeam.tla || 'BOS').crestUrl;
+    const awayFallback =
+      awayRes?.fallbackCrestUrl ||
+      (isUsableHttpOrStoredUrl(rawAwayTeam.fallbackCrestUrl) ? rawAwayTeam.fallbackCrestUrl : null) ||
+      (isUsableHttpOrStoredUrl(rawAwayTeam.crestUrl) ? rawAwayTeam.crestUrl : null) ||
+      createNBATeam(rawAwayTeam.tla || 'DET').crestUrl;
+    const homeStored = logoUrlMap?.get(rawHomeTeam.id) || homeRes?.logoUrl || homeFallback || '';
+    const awayStored = logoUrlMap?.get(rawAwayTeam.id) || awayRes?.logoUrl || awayFallback || '';
+    const homeTeam = {
+      ...rawHomeTeam,
+      crestUrl: homeStored,
+      fallbackCrestUrl: homeFallback || undefined,
+    };
+    const awayTeam = {
+      ...rawAwayTeam,
+      crestUrl: awayStored,
+      fallbackCrestUrl: awayFallback || undefined,
+    };
     const seasonYear = payload?.seasonYear || computeNBASeason(new Date(kickoffTime));
 
     let basketballStats = payload?.basketballStats;
@@ -213,9 +242,17 @@ export function mapDbRowToFixture(row: any, logoUrlMap?: Map<string, string>): F
   );
 
   const resolvedHomeId = homeCanon?.canonicalId || homeLookup.data?.id || row.home_team_id || `team_${(row.home_team_name || 'home').toLowerCase().replace(/\s+/g, '_')}`;
+  const homeRes = logoResolutionMap?.get(resolvedHomeId);
+  const homeFallbackLogo =
+    homeRes?.fallbackCrestUrl ||
+    (isUsableHttpOrStoredUrl(payload?.homeCrestUrl) ? String(payload?.homeCrestUrl).trim() : null) ||
+    getPreviousVerifiedCrestUrl(resolvedHomeId) ||
+    (isUsableHttpOrStoredUrl(homeLookup.data?.crestUrl) ? homeLookup.data!.crestUrl : null);
   const homeStoredLogo =
     logoUrlMap?.get(resolvedHomeId) ||
-    (isStoredCrestUrl(payload?.homeCrestUrl) ? String(payload?.homeCrestUrl) : '');
+    homeRes?.logoUrl ||
+    homeFallbackLogo ||
+    '';
 
   const homeTeam = {
     id: resolvedHomeId,
@@ -224,6 +261,7 @@ export function mapDbRowToFixture(row: any, logoUrlMap?: Map<string, string>): F
     shortName: homeShort,
     tla: homeCanon?.tla || homeLookup.data?.tla || (row.home_team_name || 'HOM').slice(0, 3).toUpperCase(),
     crestUrl: homeStoredLogo,
+    fallbackCrestUrl: homeFallbackLogo || undefined,
     attackRating: homeLookup.data?.attackRating,
     defenseRating: homeLookup.data?.defenseRating,
     cornerAttackRating: homeLookup.data?.cornerAttackRating,
@@ -233,9 +271,17 @@ export function mapDbRowToFixture(row: any, logoUrlMap?: Map<string, string>): F
   };
 
   const resolvedAwayId = awayCanon?.canonicalId || awayLookup.data?.id || row.away_team_id || `team_${(row.away_team_name || 'away').toLowerCase().replace(/\s+/g, '_')}`;
+  const awayRes = logoResolutionMap?.get(resolvedAwayId);
+  const awayFallbackLogo =
+    awayRes?.fallbackCrestUrl ||
+    (isUsableHttpOrStoredUrl(payload?.awayCrestUrl) ? String(payload?.awayCrestUrl).trim() : null) ||
+    getPreviousVerifiedCrestUrl(resolvedAwayId) ||
+    (isUsableHttpOrStoredUrl(awayLookup.data?.crestUrl) ? awayLookup.data!.crestUrl : null);
   const awayStoredLogo =
     logoUrlMap?.get(resolvedAwayId) ||
-    (isStoredCrestUrl(payload?.awayCrestUrl) ? String(payload?.awayCrestUrl) : '');
+    awayRes?.logoUrl ||
+    awayFallbackLogo ||
+    '';
 
   const awayTeam = {
     id: resolvedAwayId,
@@ -244,6 +290,7 @@ export function mapDbRowToFixture(row: any, logoUrlMap?: Map<string, string>): F
     shortName: awayShort,
     tla: awayCanon?.tla || awayLookup.data?.tla || (row.away_team_name || 'AWY').slice(0, 3).toUpperCase(),
     crestUrl: awayStoredLogo,
+    fallbackCrestUrl: awayFallbackLogo || undefined,
     attackRating: awayLookup.data?.attackRating,
     defenseRating: awayLookup.data?.defenseRating,
     cornerAttackRating: awayLookup.data?.cornerAttackRating,
@@ -388,8 +435,16 @@ export async function syncFootballFixturesToDatabase(
         statusDetail: f.statusDetail,
         homeHalfTimeScore: f.homeHalfTimeScore ?? null,
         awayHalfTimeScore: f.awayHalfTimeScore ?? null,
-        homeCrestUrl: isStoredCrestUrl(f.homeTeam.crestUrl) ? f.homeTeam.crestUrl : undefined,
-        awayCrestUrl: isStoredCrestUrl(f.awayTeam.crestUrl) ? f.awayTeam.crestUrl : undefined,
+        homeCrestUrl: isUsableHttpOrStoredUrl(f.homeTeam.fallbackCrestUrl)
+          ? f.homeTeam.fallbackCrestUrl
+          : isUsableHttpOrStoredUrl(f.homeTeam.crestUrl)
+          ? f.homeTeam.crestUrl
+          : undefined,
+        awayCrestUrl: isUsableHttpOrStoredUrl(f.awayTeam.fallbackCrestUrl)
+          ? f.awayTeam.fallbackCrestUrl
+          : isUsableHttpOrStoredUrl(f.awayTeam.crestUrl)
+          ? f.awayTeam.crestUrl
+          : undefined,
         homeProviderTeamId: f.homeTeam.providerTeamId || undefined,
         awayProviderTeamId: f.awayTeam.providerTeamId || undefined,
         verifiedOdds: f.verifiedOdds,
@@ -764,10 +819,10 @@ export async function getFixturesPageFromDatabase(options?: {
         return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
       }
 
-      const logoUrlMap = await getTeamLogoUrlMap();
+      const logoResolutionMap = await getTeamLogoResolutionMap();
       const mapped: Fixture[] = [];
       for (const row of rows) {
-        const fixture = mapDbRowToFixture(row, logoUrlMap);
+        const fixture = mapDbRowToFixture(row, undefined, logoResolutionMap);
         if (!fixture) continue;
         const isBb = isBasketballCompetitionId(fixture.competitionId) || fixture.sport === 'basketball';
         if (options?.sport === 'football' && isBb) continue;
@@ -801,10 +856,10 @@ export async function getFixturesPageFromDatabase(options?: {
       return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
     }
 
-    const logoUrlMap = await getTeamLogoUrlMap();
+    const logoResolutionMap = await getTeamLogoResolutionMap();
     const result: Fixture[] = [];
     for (const row of rows) {
-      const fixture = mapDbRowToFixture(row, logoUrlMap);
+      const fixture = mapDbRowToFixture(row, undefined, logoResolutionMap);
       if (!fixture) continue;
 
       const isBb = isBasketballCompetitionId(fixture.competitionId) || fixture.sport === 'basketball';
@@ -867,8 +922,8 @@ export async function getFixtureFromDatabaseById(id: string): Promise<Fixture | 
     if (error || !Array.isArray(data) || data.length === 0) {
       return null;
     }
-    const logoUrlMap = await getTeamLogoUrlMap();
-    return mapDbRowToFixture(data[0], logoUrlMap);
+    const logoResolutionMap = await getTeamLogoResolutionMap();
+    return mapDbRowToFixture(data[0], undefined, logoResolutionMap);
   } catch (err: any) {
     console.error('[getFixtureFromDatabaseById Error]:', err?.message || err);
     return null;

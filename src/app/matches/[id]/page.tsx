@@ -422,7 +422,7 @@ export default function MatchAnalysisPage() {
 
           <div className="grid grid-cols-3 gap-2 items-center text-center">
             <div className="flex flex-col items-center gap-1.5 min-w-0">
-              <TeamCrest canonicalTeamId={fixture.homeTeam.id} crestUrl={fixture.homeTeam.crestUrl} teamName={homeName} size={36} />
+              <TeamCrest canonicalTeamId={fixture.homeTeam.id} crestUrl={fixture.homeTeam.crestUrl} fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl} teamName={homeName} size={36} />
               <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
                 {cleanDisplayText(homeName)}
               </span>
@@ -438,7 +438,7 @@ export default function MatchAnalysisPage() {
             </div>
 
             <div className="flex flex-col items-center gap-1.5 min-w-0">
-              <TeamCrest canonicalTeamId={fixture.awayTeam.id} crestUrl={fixture.awayTeam.crestUrl} teamName={awayName} size={36} />
+              <TeamCrest canonicalTeamId={fixture.awayTeam.id} crestUrl={fixture.awayTeam.crestUrl} fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl} teamName={awayName} size={36} />
               <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
                 {cleanDisplayText(awayName)}
               </span>
@@ -766,6 +766,7 @@ export default function MatchAnalysisPage() {
             <TeamCrest
               canonicalTeamId={fixture.homeTeam.id}
               crestUrl={fixture.homeTeam.crestUrl}
+              fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl}
               teamName={homeName}
               size={40}
             />
@@ -803,6 +804,7 @@ export default function MatchAnalysisPage() {
             <TeamCrest
               canonicalTeamId={fixture.awayTeam.id}
               crestUrl={fixture.awayTeam.crestUrl}
+              fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl}
               teamName={awayName}
               size={40}
             />

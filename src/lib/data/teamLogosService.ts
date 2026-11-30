@@ -16,6 +16,7 @@ import {
   CANONICAL_COMPETITIONS_CATALOG,
   getCanonicalCompetition,
 } from './canonicalCompetitions';
+import { lookupTeamCrest } from './teamCrests';
 import { loggedProviderFetch } from './providerCallLogger';
 
 const CRESTS_BUCKET = 'crests';
@@ -23,6 +24,16 @@ const TARGET_MAX_PX = 128;
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB input upload cap
 const MAX_REMOTE_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB download cap
 const MAX_STORED_BYTES = 512 * 1024; // 512 KB cap per stored crest
+
+// Canonical entries that carry an incorrect colliding legacy football-data.org PNG ID
+const COLLIDING_CANONICAL_CREST_IDS = new Set([
+  'team_bolton',
+  'team_cambridge',
+  'team_levante',
+  'team_heracles',
+  'team_santos',
+  'team_botafogo',
+]);
 
 const FOOTBALL_DATA_ORG_COMPETITIONS = [
   'PL',
@@ -405,9 +416,18 @@ export interface FetchMissingLogosReport {
   remainingMissingCount: number;
 }
 
+export interface TeamLogoResolution {
+  logoUrl: string | null;
+  fallbackCrestUrl: string | null;
+}
+
 declare global {
   var __calibrallTeamLogoCache:
-    | { map: Map<string, string>; loadedAt: number }
+    | {
+        map: Map<string, string>;
+        resolutionMap: Map<string, TeamLogoResolution>;
+        loadedAt: number;
+      }
     | undefined;
 }
 
@@ -425,6 +445,118 @@ export function isStoredCrestUrl(url: string | null | undefined): boolean {
   if (trimmed.startsWith('data:image/')) return true;
   if (trimmed.includes(`/storage/v1/object/public/${CRESTS_BUCKET}/`)) return true;
   return false;
+}
+
+export function isUsableHttpOrStoredUrl(url: string | null | undefined): url is string {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (isStoredCrestUrl(trimmed)) return true;
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return true;
+  return false;
+}
+
+/**
+ * Returns the previous verified crest URL from the earlier mappings
+ * (VERIFIED_CRESTS_MAP first, then CANONICAL_TEAMS[id].crestUrl), skipping known duplicate/broken IDs.
+ */
+export function getPreviousVerifiedCrestUrl(teamId: string | null | undefined): string | null {
+  if (!teamId || typeof teamId !== 'string') return null;
+  const cleanId = teamId.trim();
+  if (!cleanId) return null;
+
+  const verifiedRecord = lookupTeamCrest(cleanId);
+  if (verifiedRecord) {
+    if (!verifiedRecord.verified || !verifiedRecord.crestUrl) {
+      return null;
+    }
+    return verifiedRecord.crestUrl;
+  }
+
+  if (COLLIDING_CANONICAL_CREST_IDS.has(cleanId)) {
+    return null;
+  }
+
+  const canon = CANONICAL_TEAMS[cleanId];
+  if (canon?.crestUrl && (canon.crestUrl.startsWith('https://') || canon.crestUrl.startsWith('http://'))) {
+    return canon.crestUrl.trim();
+  }
+
+  return null;
+}
+
+async function localCrestFileExistsOnDisk(crestPath: string): Promise<boolean> {
+  if (!crestPath.startsWith(`/${CRESTS_BUCKET}/`)) return false;
+  const relName = crestPath.slice(`/${CRESTS_BUCKET}/`.length).split('?')[0].trim();
+  if (!relName || relName.includes('..') || relName.includes('/') || relName.includes('\\')) {
+    return false;
+  }
+  const crestsDir = path.resolve(process.cwd(), 'public', CRESTS_BUCKET);
+  const fullPath = path.resolve(crestsDir, relName);
+  if (!fullPath.startsWith(crestsDir + path.sep)) {
+    return false;
+  }
+  try {
+    const stat = await fs.stat(fullPath);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verifies that a stored crest URL is genuinely readable and returns HTTP 200
+ * (or exists as a non-empty file under public/crests/ when stored locally).
+ */
+export async function verifyStoredUrlReturns200(url: string | null | undefined): Promise<boolean> {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+
+  if (trimmed.startsWith(`/${CRESTS_BUCKET}/`)) {
+    return localCrestFileExistsOnDisk(trimmed);
+  }
+
+  if (trimmed.startsWith('data:image/')) {
+    return trimmed.length > 24;
+  }
+
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    return false;
+  }
+
+  const probe = async (method: 'HEAD' | 'GET'): Promise<Response | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const headers: Record<string, string> = {
+        'User-Agent': 'Calibrall/2.0 (crest verify)',
+      };
+      if (method === 'GET') {
+        headers.Range = 'bytes=0-0';
+      }
+      return await fetch(trimmed, {
+        method,
+        redirect: 'follow',
+        signal: controller.signal,
+        cache: 'no-store',
+        headers,
+      });
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const headRes = await probe('HEAD');
+  if (headRes) {
+    if (headRes.status === 200) return true;
+    if (headRes.status !== 405 && headRes.status !== 501) return false;
+  }
+
+  const getRes = await probe('GET');
+  return Boolean(getRes && (getRes.status === 200 || getRes.status === 206));
 }
 
 export function normalizeCompetitionCodeForTeam(rawCode: string | null | undefined): string {
@@ -948,6 +1080,16 @@ async function ensureCrestsBucketExists(): Promise<void> {
 
   const { data: existing, error: getErr } = await serviceClient.storage.getBucket(CRESTS_BUCKET);
   if (existing && !getErr) {
+    if (existing.public !== true) {
+      const { error: updateErr } = await serviceClient.storage.updateBucket(CRESTS_BUCKET, {
+        public: true,
+        fileSizeLimit: MAX_STORED_BYTES,
+        allowedMimeTypes: ['image/webp', 'image/png', 'image/jpeg'],
+      });
+      if (updateErr) {
+        throw new Error(`Failed ensuring '${CRESTS_BUCKET}' bucket is public: ${updateErr.message}`);
+      }
+    }
     bucketChecked = true;
     return;
   }
@@ -967,6 +1109,7 @@ export async function resizeAndStoreTeamLogo(params: {
   teamId: string;
   imageBuffer: Buffer;
   logoSource: string;
+  skipIfWorkingLogoExists?: boolean;
 }): Promise<{ logoUrl: string; byteSize: number; storageType: 'supabase' | 'local' }> {
   const safeId = params.teamId.trim();
   if (!isSafeTeamId(safeId)) {
@@ -977,6 +1120,20 @@ export async function resizeAndStoreTeamLogo(params: {
   }
   if (params.imageBuffer.length > MAX_REMOTE_IMAGE_BYTES) {
     throw new Error('Image exceeds maximum allowed input size.');
+  }
+
+  const serviceClient = getSupabaseServiceClient();
+  const dbClient = serviceClient || supabase;
+
+  if (params.skipIfWorkingLogoExists && isSupabaseConfigured && dbClient) {
+    const existingTeam = await getTeamByIdFromDatabase(safeId);
+    if (existingTeam?.logoUrl && (await verifyStoredUrlReturns200(existingTeam.logoUrl))) {
+      return {
+        logoUrl: existingTeam.logoUrl,
+        byteSize: 0,
+        storageType: existingTeam.logoUrl.includes('/storage/v1/object/public/') ? 'supabase' : 'local',
+      };
+    }
   }
 
   // Decode & verify genuine raster/vector image via sharp and resize to <= 128px small WebP
@@ -1009,7 +1166,6 @@ export async function resizeAndStoreTeamLogo(params: {
   }
 
   const fileName = `${safeId}.webp`;
-  const serviceClient = getSupabaseServiceClient();
   const nowIso = new Date().toISOString();
   let publicUrl = '';
   let storageType: 'supabase' | 'local' = 'local';
@@ -1049,7 +1205,14 @@ export async function resizeAndStoreTeamLogo(params: {
     storageType = 'local';
   }
 
-  const dbClient = serviceClient || supabase;
+  // Verify the stored URL returns HTTP 200 (or readable disk asset in local dev) BEFORE writing teams.logo_url
+  const verified200 = await verifyStoredUrlReturns200(publicUrl);
+  if (!verified200) {
+    throw new Error(
+      `Stored crest URL '${publicUrl}' failed HTTP 200 verification; refusing to save or overwrite teams.logo_url.`
+    );
+  }
+
   if (isSupabaseConfigured && dbClient) {
     const { error: updateErr } = await dbClient
       .from('teams')
@@ -1117,21 +1280,29 @@ export async function saveTeamLogoFromFile(params: {
   });
 }
 
-async function getTeamByIdFromDatabase(teamId: string): Promise<{ id: string; name: string } | null> {
+async function getTeamByIdFromDatabase(
+  teamId: string
+): Promise<{ id: string; name: string; logoUrl: string | null; crestUrl: string | null } | null> {
   const client = getSupabaseServiceClient() || supabase;
   if (!isSupabaseConfigured || !client) return null;
   const { data, error } = await client
     .from('teams')
-    .select('id, name')
+    .select('id, name, logo_url, crest_url')
     .eq('id', teamId)
     .limit(1);
   if (error || !Array.isArray(data) || data.length === 0) return null;
-  return { id: String(data[0].id), name: String(data[0].name) };
+  return {
+    id: String(data[0].id),
+    name: String(data[0].name),
+    logoUrl: typeof data[0].logo_url === 'string' && data[0].logo_url.trim() ? data[0].logo_url.trim() : null,
+    crestUrl: typeof data[0].crest_url === 'string' && data[0].crest_url.trim() ? data[0].crest_url.trim() : null,
+  };
 }
 
 /**
  * Ensures all canonical football clubs exist in the `teams` table without touching
- * existing logo_url, logo_source, ratings, or sample_matches.
+ * existing working logo_url, logo_source, ratings, or sample_matches.
+ * Preserves/restores crest_url from verified previous sources for fallback continuity.
  */
 export async function ensureCanonicalTeamsInDatabase(): Promise<{ inserted: number; totalCanonical: number }> {
   const client = getSupabaseServiceClient() || supabase;
@@ -1158,13 +1329,14 @@ export async function ensureCanonicalTeamsInDatabase(): Promise<{ inserted: numb
   for (const t of Object.values(CANONICAL_TEAMS)) {
     if (existingIds.has(t.canonicalId)) continue;
     const normCode = normalizeCompetitionCodeForTeam(t.competitionCode);
+    const prevCrest = getPreviousVerifiedCrestUrl(t.canonicalId);
     missingRows.push({
       id: t.canonicalId,
       name: t.canonicalName,
       short_name: t.shortName,
       tla: t.tla || null,
       competition_code: normCode,
-      crest_url: null,
+      crest_url: prevCrest,
       logo_url: null,
       logo_source: null,
       updated_at: nowIso,
@@ -1183,7 +1355,120 @@ export async function ensureCanonicalTeamsInDatabase(): Promise<{ inserted: numb
   return { inserted, totalCanonical: Object.keys(CANONICAL_TEAMS).length };
 }
 
-async function fetchAllTeamRows(): Promise<TeamLogoRecord[]> {
+/**
+ * Restores any missing `crest_url` (previous source) and re-links verified `/crests/{id}.webp`
+ * files or Storage objects when `logo_url` was overwritten with null.
+ * NEVER overwrites an existing working `logo_url` with null or a failing URL.
+ */
+export async function restorePreviousAndFallbackLogos(): Promise<{
+  restoredCrestUrls: number;
+  relinkedStorageLogos: number;
+  relinkedVerifiedUrls: number;
+}> {
+  await ensureCanonicalTeamsInDatabase();
+  const client = getSupabaseServiceClient() || supabase;
+  if (!isSupabaseConfigured || !client) {
+    return { restoredCrestUrls: 0, relinkedStorageLogos: 0, relinkedVerifiedUrls: 0 };
+  }
+
+  const { data: rows, error } = await fetchAllRows((from, to) =>
+    client
+      .from('teams')
+      .select('id, logo_url, logo_source, crest_url')
+      .order('id', { ascending: true })
+      .range(from, to)
+  );
+
+  if (error || !Array.isArray(rows)) {
+    return { restoredCrestUrls: 0, relinkedStorageLogos: 0, relinkedVerifiedUrls: 0 };
+  }
+
+  const serviceClient = getSupabaseServiceClient();
+  let storageFileSet: Set<string> | null = null;
+  if (serviceClient) {
+    try {
+      await ensureCrestsBucketExists();
+      const { data: listed } = await serviceClient.storage.from(CRESTS_BUCKET).list('', { limit: 2000 });
+      if (Array.isArray(listed)) {
+        storageFileSet = new Set(listed.map((f: any) => String(f?.name || '')));
+      }
+    } catch {
+      storageFileSet = null;
+    }
+  }
+
+  let restoredCrestUrls = 0;
+  let relinkedStorageLogos = 0;
+  let relinkedVerifiedUrls = 0;
+  const nowIso = new Date().toISOString();
+
+  for (const r of rows) {
+    const id = String(r.id || '').trim();
+    if (!id) continue;
+
+    const currentLogoUrl = typeof r.logo_url === 'string' && r.logo_url.trim() ? r.logo_url.trim() : null;
+    const currentCrestUrl = typeof r.crest_url === 'string' && r.crest_url.trim() ? r.crest_url.trim() : null;
+    const prevCrestUrl = getPreviousVerifiedCrestUrl(id);
+
+    const patch: Record<string, any> = {};
+
+    // Restore old crest_url column if null/empty
+    if (!currentCrestUrl && prevCrestUrl) {
+      patch.crest_url = prevCrestUrl;
+      restoredCrestUrls++;
+    }
+
+    // Check if team already has a working logo_url — if so, NEVER overwrite it!
+    let hasWorkingLogo = false;
+    if (currentLogoUrl) {
+      if (currentLogoUrl.startsWith(`/${CRESTS_BUCKET}/`)) {
+        hasWorkingLogo = await localCrestFileExistsOnDisk(currentLogoUrl);
+      } else if (isUsableHttpOrStoredUrl(currentLogoUrl)) {
+        // Only check disk/HEAD safely; trust existing supabase/http URL unless confirmed broken
+        hasWorkingLogo = await verifyStoredUrlReturns200(currentLogoUrl);
+      }
+    }
+
+    if (!hasWorkingLogo) {
+      const localPath = `/${CRESTS_BUCKET}/${id}.webp`;
+      if (serviceClient && storageFileSet && storageFileSet.has(`${id}.webp`)) {
+        const { data: pub } = serviceClient.storage.from(CRESTS_BUCKET).getPublicUrl(`${id}.webp`);
+        const pubUrl = pub?.publicUrl || '';
+        if (pubUrl && (await verifyStoredUrlReturns200(pubUrl))) {
+          patch.logo_url = pubUrl;
+          patch.logo_source = r.logo_source || 'restored_storage';
+          relinkedStorageLogos++;
+        }
+      } else if (!isProductionRuntime() && (await localCrestFileExistsOnDisk(localPath))) {
+        patch.logo_url = localPath;
+        patch.logo_source = r.logo_source || 'restored_storage';
+        relinkedStorageLogos++;
+      } else if (!currentLogoUrl && (currentCrestUrl || prevCrestUrl)) {
+        const candidateUrl = currentCrestUrl || prevCrestUrl;
+        if (candidateUrl && (await verifyStoredUrlReturns200(candidateUrl))) {
+          // Do not write remote hotlink as permanent logo_url? Only keep in crest_url unless verified — wait:
+          // We want teams.crest_url restored AND Step 0 of fetchMissingTeamLogos to convert it to Storage WebP!
+          // Leave logo_url null until stored in crests bucket, while UI falls back immediately via crest_url!
+          relinkedVerifiedUrls++;
+        }
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      patch.updated_at = nowIso;
+      await client.from('teams').update(patch).eq('id', id);
+    }
+  }
+
+  invalidateTeamLogoCache();
+  return { restoredCrestUrls, relinkedStorageLogos, relinkedVerifiedUrls };
+}
+
+interface InternalTeamLogoRow extends TeamLogoRecord {
+  crestUrl: string | null;
+}
+
+async function fetchAllTeamRows(): Promise<InternalTeamLogoRow[]> {
   await ensureCanonicalTeamsInDatabase();
   const client = getSupabaseServiceClient() || supabase;
   if (!isSupabaseConfigured || !client) {
@@ -1193,7 +1478,7 @@ async function fetchAllTeamRows(): Promise<TeamLogoRecord[]> {
   const { data: rows, error } = await fetchAllRows((from, to) =>
     client
       .from('teams')
-      .select('id, name, short_name, competition_code, logo_url, logo_source')
+      .select('id, name, short_name, competition_code, logo_url, logo_source, crest_url')
       .order('id', { ascending: true })
       .range(from, to)
   );
@@ -1202,62 +1487,125 @@ async function fetchAllTeamRows(): Promise<TeamLogoRecord[]> {
     throw new Error(`Failed reading teams table: ${error.message}`);
   }
 
-  return (rows || []).map((r: any) => {
+  const out: InternalTeamLogoRow[] = [];
+  for (const r of rows || []) {
+    const id = String(r.id);
     const compCode = normalizeCompetitionCodeForTeam(r.competition_code);
     const meta = getCompetitionMeta(compCode);
     const rawLogo = typeof r.logo_url === 'string' && r.logo_url.trim() ? r.logo_url.trim() : null;
-    const validStoredLogo = rawLogo && isStoredCrestUrl(rawLogo) ? rawLogo : null;
 
-    return {
-      id: String(r.id),
-      name: String(r.name || r.id),
-      shortName: String(r.short_name || r.name || r.id),
+    let validLogo: string | null = null;
+    if (rawLogo) {
+      if (rawLogo.startsWith(`/${CRESTS_BUCKET}/`)) {
+        validLogo = (await localCrestFileExistsOnDisk(rawLogo)) ? rawLogo : null;
+      } else if (isUsableHttpOrStoredUrl(rawLogo)) {
+        validLogo = rawLogo;
+      }
+    }
+
+    const rawCrest = typeof r.crest_url === 'string' && r.crest_url.trim() ? r.crest_url.trim() : null;
+    const fallbackCrest = rawCrest || getPreviousVerifiedCrestUrl(id);
+
+    out.push({
+      id,
+      name: String(r.name || id),
+      shortName: String(r.short_name || r.name || id),
       competitionCode: compCode,
       competitionName: meta.name,
       country: meta.country,
-      logoUrl: validStoredLogo,
+      logoUrl: validLogo,
+      crestUrl: fallbackCrest,
       logoSource: typeof r.logo_source === 'string' && r.logo_source.trim() ? r.logo_source.trim() : null,
-    };
-  });
+    });
+  }
+
+  return out;
 }
 
-export async function getTeamLogoUrlMap(): Promise<Map<string, string>> {
+async function loadTeamLogoCaches(): Promise<{
+  map: Map<string, string>;
+  resolutionMap: Map<string, TeamLogoResolution>;
+}> {
   const cached = globalThis.__calibrallTeamLogoCache;
   if (cached && Date.now() - cached.loadedAt < TEAM_LOGO_CACHE_TTL_MS) {
-    return cached.map;
+    return { map: cached.map, resolutionMap: cached.resolutionMap };
   }
 
   const map = new Map<string, string>();
-  if (!isSupabaseConfigured) return map;
+  const resolutionMap = new Map<string, TeamLogoResolution>();
 
-  try {
-    const client = getSupabaseServiceClient() || supabase;
-    if (!client) return map;
+  if (isSupabaseConfigured) {
+    try {
+      const client = getSupabaseServiceClient() || supabase;
+      if (client) {
+        const { data: rows, error } = await fetchAllRows((from, to) =>
+          client
+            .from('teams')
+            .select('id, logo_url, crest_url')
+            .order('id', { ascending: true })
+            .range(from, to)
+        );
 
-    const { data: rows, error } = await fetchAllRows((from, to) =>
-      client
-        .from('teams')
-        .select('id, logo_url')
-        .not('logo_url', 'is', null)
-        .order('id', { ascending: true })
-        .range(from, to)
-    );
+        if (!error && Array.isArray(rows)) {
+          for (const r of rows) {
+            const id = String(r?.id || '').trim();
+            if (!id) continue;
+            const rawLogo = typeof r?.logo_url === 'string' ? r.logo_url.trim() : '';
+            const rawCrest = typeof r?.crest_url === 'string' ? r.crest_url.trim() : '';
 
-    if (!error && Array.isArray(rows)) {
-      for (const r of rows) {
-        const id = String(r?.id || '').trim();
-        const url = typeof r?.logo_url === 'string' ? r.logo_url.trim() : '';
-        if (id && isStoredCrestUrl(url)) {
-          map.set(id, url);
+            let logoUrl: string | null = null;
+            if (rawLogo) {
+              if (rawLogo.startsWith(`/${CRESTS_BUCKET}/`)) {
+                logoUrl = (await localCrestFileExistsOnDisk(rawLogo)) ? rawLogo : null;
+              } else if (isUsableHttpOrStoredUrl(rawLogo)) {
+                logoUrl = rawLogo;
+              }
+            }
+
+            const fallbackCrestUrl =
+              (isUsableHttpOrStoredUrl(rawCrest) ? rawCrest : null) ||
+              getPreviousVerifiedCrestUrl(id);
+
+            if (logoUrl) {
+              map.set(id, logoUrl);
+            }
+            if (logoUrl || fallbackCrestUrl) {
+              resolutionMap.set(id, { logoUrl, fallbackCrestUrl });
+            }
+          }
         }
       }
+    } catch {
+      // Non-fatal fallback
     }
-  } catch {
-    // Non-fatal fallback
   }
 
-  globalThis.__calibrallTeamLogoCache = { map, loadedAt: Date.now() };
+  // Ensure every canonical team with a previous verified crest has fallback resolution even if teams table is empty
+  for (const t of Object.values(CANONICAL_TEAMS)) {
+    if (!resolutionMap.has(t.canonicalId)) {
+      const prev = getPreviousVerifiedCrestUrl(t.canonicalId);
+      if (prev) {
+        resolutionMap.set(t.canonicalId, { logoUrl: null, fallbackCrestUrl: prev });
+      }
+    }
+  }
+
+  globalThis.__calibrallTeamLogoCache = {
+    map,
+    resolutionMap,
+    loadedAt: Date.now(),
+  };
+  return { map, resolutionMap };
+}
+
+export async function getTeamLogoUrlMap(): Promise<Map<string, string>> {
+  const { map } = await loadTeamLogoCaches();
   return map;
+}
+
+export async function getTeamLogoResolutionMap(): Promise<Map<string, TeamLogoResolution>> {
+  const { resolutionMap } = await loadTeamLogoCaches();
+  return resolutionMap;
 }
 
 export async function getTeamsLogoSummaryAndMissing(): Promise<LogoStatusSummary> {
@@ -1459,6 +1807,7 @@ export async function fetchMissingTeamLogos(options?: {
   timeBudgetMs?: number;
   competitions?: string[];
   skipLeagueBatch?: boolean;
+  skipExternalApis?: boolean;
 }): Promise<FetchMissingLogosReport> {
   const startedAt = Date.now();
   const timeBudgetMs = options?.timeBudgetMs ?? 0; // 0 = no timeout budget (CLI full run)
@@ -1467,17 +1816,32 @@ export async function fetchMissingTeamLogos(options?: {
   const isBudgetExceeded = () =>
     timeBudgetMs > 0 && Date.now() - startedAt >= timeBudgetMs;
 
+  // Capture state before restoration/fetch
   const initialTeams = await fetchAllTeamRows();
   const beforeSummary = summarizeTeamLogos(initialTeams);
+
+  // Restore any missing crest_url fallbacks or existing Storage/disk crest files whose logo_url became null
+  await restorePreviousAndFallbackLogos();
+
+  const postRestoreTeams = await fetchAllTeamRows();
 
   const compFilter = options?.competitions
     ? new Set(options.competitions.map((c) => normalizeCompetitionCodeForTeam(c)))
     : null;
 
-  const missingMap = new Map<string, TeamLogoRecord>();
-  for (const t of initialTeams) {
-    if (t.logoUrl) continue;
+  // Strictly fill ONLY teams that have NO working logo_url
+  const missingMap = new Map<string, InternalTeamLogoRow>();
+  for (const t of postRestoreTeams) {
     if (compFilter && !compFilter.has(t.competitionCode)) continue;
+    if (t.logoUrl) {
+      // Skip any team that already has a working stored logo_url (verified 200)
+      if (t.logoUrl.startsWith(`/${CRESTS_BUCKET}/`)) {
+        continue; // Already verified on disk in fetchAllTeamRows
+      }
+      if (await verifyStoredUrlReturns200(t.logoUrl)) {
+        continue;
+      }
+    }
     missingMap.set(t.id, t);
   }
 
@@ -1486,6 +1850,63 @@ export async function fetchMissingTeamLogos(options?: {
   let fdCalls = 0;
   let tsdbCalls = 0;
   const skippedReasons: string[] = [];
+
+  // -------------------------------------------------------------------------
+  // STEP 0: Hydrate missing teams that already have a verified crest_url / previous mapping
+  //         into resized <=128px WebP in 'crests' Storage (with HTTP 200 check).
+  // -------------------------------------------------------------------------
+  for (const teamRow of Array.from(missingMap.values())) {
+    if (updatedFootballData + updatedSportsDb >= limit || isBudgetExceeded()) break;
+    const prevCrest = teamRow.crestUrl || getPreviousVerifiedCrestUrl(teamRow.id);
+    if (!prevCrest || !prevCrest.startsWith('http')) continue;
+
+    try {
+      const imgBuf = await downloadVerifiedExternalImage(prevCrest);
+      await resizeAndStoreTeamLogo({
+        teamId: teamRow.id,
+        imageBuffer: imgBuf,
+        logoSource: 'football-data-crest',
+        skipIfWorkingLogoExists: true,
+      });
+      missingMap.delete(teamRow.id);
+      updatedFootballData++;
+    } catch (err: any) {
+      skippedReasons.push(`prev-crest ${teamRow.id}: ${err?.message || 'download failed'}`);
+    }
+  }
+
+  if (options?.skipExternalApis) {
+    const finalTeams = await fetchAllTeamRows();
+    const afterSummary = summarizeTeamLogos(finalTeams);
+    const stillMissingTeams = afterSummary.missingByLeague.flatMap((g) => g.teams);
+    return {
+      before: {
+        totalTeams: beforeSummary.totalTeams,
+        withLogo: beforeSummary.withLogo,
+        missing: beforeSummary.missing,
+        byLeague: beforeSummary.byLeague,
+      },
+      after: {
+        totalTeams: afterSummary.totalTeams,
+        withLogo: afterSummary.withLogo,
+        missing: afterSummary.missing,
+        byLeague: afterSummary.byLeague,
+      },
+      updatedCount: updatedFootballData + updatedSportsDb,
+      updatedBySource: {
+        footballDataOrg: updatedFootballData,
+        theSportsDb: updatedSportsDb,
+      },
+      apiCallsMade: {
+        footballDataOrg: fdCalls,
+        theSportsDb: tsdbCalls,
+      },
+      skippedReasons: skippedReasons.slice(0, 40),
+      stillMissingTeams,
+      partial: missingMap.size > 0 && (isBudgetExceeded() || updatedFootballData + updatedSportsDb >= limit),
+      remainingMissingCount: afterSummary.missing,
+    };
+  }
 
   // -------------------------------------------------------------------------
   // STEP 1: Football-Data.org crest fields (teams in its competitions)
@@ -1546,6 +1967,7 @@ export async function fetchMissingTeamLogos(options?: {
             teamId: matchedRow.id,
             imageBuffer: imgBuf,
             logoSource: 'football-data.org',
+            skipIfWorkingLogoExists: true,
           });
           missingMap.delete(matchedRow.id);
           updatedFootballData++;
@@ -1652,6 +2074,7 @@ export async function fetchMissingTeamLogos(options?: {
                 teamId: teamRow.id,
                 imageBuffer: imgBuf,
                 logoSource: 'thesportsdb',
+                skipIfWorkingLogoExists: true,
               });
               missingMap.delete(teamRow.id);
               updatedSportsDb++;
@@ -1718,6 +2141,7 @@ export async function fetchMissingTeamLogos(options?: {
             teamId: teamRow.id,
             imageBuffer: imgBuf,
             logoSource: 'thesportsdb',
+            skipIfWorkingLogoExists: true,
           });
           missingMap.delete(teamRow.id);
           updatedSportsDb++;

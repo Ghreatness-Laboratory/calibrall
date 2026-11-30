@@ -2,53 +2,72 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { lookupTeamCrest } from '@/lib/data/teamCrests';
-
 import { getTeamInitials, getTeamBadgeColor } from '@/lib/data/teamCrestUtils';
 
 export { getTeamInitials, getTeamBadgeColor };
 
 interface TeamCrestProps {
   crestUrl?: string | null;
+  fallbackCrestUrl?: string | null;
   teamName: string;
   canonicalTeamId?: string;
   size?: number;
   className?: string;
 }
 
-function isApprovedStoredLogoUrl(url?: string | null): url is string {
+function isUsableCrestImageUrl(url?: string | null): url is string {
   if (!url || typeof url !== 'string') return false;
   const clean = url.trim();
   if (!clean) return false;
   if (clean.startsWith('/crests/')) return true;
   if (clean.startsWith('data:image/')) return true;
-  if (clean.includes('/storage/v1/object/public/crests/')) return true;
+  if (clean.startsWith('https://') || clean.startsWith('http://')) return true;
   return false;
 }
 
 export default function TeamCrest({
   crestUrl,
+  fallbackCrestUrl,
   teamName,
   canonicalTeamId,
   size = 28,
   className = '',
 }: TeamCrestProps) {
-  const effectiveCrestUrl = useMemo(() => {
-    if (isApprovedStoredLogoUrl(crestUrl)) {
-      return crestUrl.trim();
-    }
-    const targetId = canonicalTeamId || teamName;
-    const record = lookupTeamCrest(targetId);
-    if (record && record.verified && isApprovedStoredLogoUrl(record.crestUrl)) {
-      return record.crestUrl;
-    }
-    return null;
-  }, [crestUrl, canonicalTeamId, teamName]);
+  // Ordered fallback chain:
+  // 1) Primary crestUrl (Supabase Storage /crests/ or teams.logo_url)
+  // 2) Old source fallback (fallbackCrestUrl prop / provider crest / VERIFIED_CRESTS_MAP)
+  // 3) Deterministic initials circle with stable team id color
+  const imageCandidates = useMemo(() => {
+    const candidates: string[] = [];
+    const seen = new Set<string>();
+    const addCandidate = (raw?: string | null) => {
+      if (!isUsableCrestImageUrl(raw)) return;
+      const trimmed = raw.trim();
+      if (!seen.has(trimmed)) {
+        seen.add(trimmed);
+        candidates.push(trimmed);
+      }
+    };
 
-  const [hasError, setHasError] = useState(false);
+    addCandidate(crestUrl);
+    addCandidate(fallbackCrestUrl);
+
+    const record =
+      lookupTeamCrest(canonicalTeamId) ||
+      lookupTeamCrest(teamName);
+    if (record && record.verified && record.crestUrl) {
+      addCandidate(record.crestUrl);
+    }
+
+    return candidates;
+  }, [crestUrl, fallbackCrestUrl, canonicalTeamId, teamName]);
+
+  const candidatesKey = imageCandidates.join('|');
+  const [candidateIdx, setCandidateIdx] = useState(0);
 
   useEffect(() => {
-    setHasError(false);
-  }, [effectiveCrestUrl]);
+    setCandidateIdx(0);
+  }, [candidatesKey]);
 
   const styleDimension = {
     width: `${size}px`,
@@ -64,7 +83,9 @@ export default function TeamCrest({
     [canonicalTeamId, teamName]
   );
 
-  if (!effectiveCrestUrl || hasError) {
+  const activeUrl = candidateIdx < imageCandidates.length ? imageCandidates[candidateIdx] : null;
+
+  if (!activeUrl) {
     const initials = getTeamInitials(teamName);
     return (
       <div
@@ -88,11 +109,12 @@ export default function TeamCrest({
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={effectiveCrestUrl}
+        src={activeUrl}
         alt={`${teamName} crest`}
         loading="lazy"
+        referrerPolicy="no-referrer"
         className="w-full h-full object-contain p-0.5"
-        onError={() => setHasError(true)}
+        onError={() => setCandidateIdx((prev) => prev + 1)}
       />
     </div>
   );
