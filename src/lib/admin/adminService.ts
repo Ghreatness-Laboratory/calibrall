@@ -33,14 +33,23 @@ import { bustBasketballSlateCache } from '@/lib/basketball/readService';
 import { getFootballDataProvider } from '@/lib/data/provider';
 import { syncBasketballLivePipeline } from '@/lib/basketball/liveSync';
 import { getSlipCalibrationTable } from '@/lib/slips/slipCalibration';
-import { fetchAllRows, chunkArray } from '@/lib/supabase/pagination';
+import { fetchAllRows } from '@/lib/supabase/pagination';
 import { settleGoalRunMarket } from '@/lib/prediction/settlementEngine';
 import { getFixturesFromDatabase, matchesDayFilter } from '@/lib/data/fixturesDatabase';
 import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/seedData';
 import { evaluateCanonicalFootballSlate } from '@/lib/prediction/canonicalHeadlinePick';
-import { generateFootballExplanation } from '@/lib/prediction/explanationGenerator';
-import { loadStoredFootballExplanation } from '@/lib/prediction/footballPickPersistence';
+import {
+  buildFootballPickDbRow,
+  loadStoredFootballPicksBatch,
+  upsertFootballPicksBatch,
+} from '@/lib/prediction/footballPickPersistence';
 import { runSeasonCatchupBatch } from '@/lib/data/resultsIngestion';
+import { getRecentApiResponseLogs } from '@/lib/data/apiResponseLogger';
+import {
+  readSyncStepStates,
+  runSyncStep,
+  type SyncStepName,
+} from '@/lib/data/syncStepService';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 
 export interface GoalRunsCalibrationSummary {
@@ -2204,38 +2213,36 @@ export async function moderateAdminPick(
 
 export async function triggerAdminSync(
   adminSession: ServerAuthSession,
-  options: { sport?: 'all' | 'football' | 'basketball'; mode?: SyncMode }
+  options: {
+    sport?: 'all' | 'football' | 'basketball';
+    mode?: SyncMode;
+    step?: SyncStepName;
+    resetCursor?: boolean;
+  }
 ) {
   const sport = options.sport || 'all';
   const mode: SyncMode = options.mode || 'schedule';
+  const step: SyncStepName = options.step || 'fixtures';
   const startedAt = new Date().toISOString();
   const jobId = crypto.randomUUID();
   const results: Record<string, any> = {};
 
   let recordsProcessed = 0;
   let errorMessage: string | null = null;
+  let stepState: any = null;
 
   try {
-    if (sport === 'all' || sport === 'football') {
-      const fb = await getFootballDataProvider().ensureSynced({ force: true, mode });
-      results.football = {
-        ok: fb.ok,
-        provider: fb.providerUsed,
-        records: fb.count,
-        rowsWrittenToFixtures: fb.rowsWrittenToFixtures,
-        callsMade: fb.callsMade,
-      };
-      recordsProcessed += Number(fb.rowsWrittenToFixtures || fb.count || 0);
-    }
-    if (sport === 'all' || sport === 'basketball') {
-      const bb = await syncBasketballLivePipeline(mode);
-      results.basketball = {
-        status: bb.status,
-        records: bb.totalGamesUpserted,
-        callsMade: bb.callsMade,
-        picksRecorded: bb.picksRecorded,
-      };
-      recordsProcessed += Number(bb.totalGamesUpserted || 0);
+    const stepOutcome = await runSyncStep(step, {
+      sport,
+      mode,
+      resetCursor: options.resetCursor,
+      timeBudgetMs: 42_000,
+    });
+    stepState = stepOutcome.state;
+    results.step = stepOutcome;
+    recordsProcessed = Number(stepOutcome.state?.processedItems || 0);
+    if (!stepOutcome.ok) {
+      errorMessage = stepOutcome.state?.lastError || `Sync step "${step}" failed`;
     }
   } catch (err: any) {
     errorMessage = err?.message || 'Sync run failed';
@@ -2249,7 +2256,7 @@ export async function triggerAdminSync(
     if (serviceClient) {
       await serviceClient.from('provider_sync_jobs').insert({
         id: jobId,
-        provider: `manual_admin:${sport}`,
+        provider: `manual_admin:${sport}:${step}`,
         job_type: mode,
         status: jobStatus,
         records_processed: recordsProcessed,
@@ -2266,7 +2273,7 @@ export async function triggerAdminSync(
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           jobId,
-          `manual_admin:${sport}`,
+          `manual_admin:${sport}:${step}`,
           mode,
           jobStatus,
           recordsProcessed,
@@ -2287,8 +2294,8 @@ export async function triggerAdminSync(
     entityType: 'sync',
     entityId: jobId,
     beforeState: null,
-    afterState: { sport, mode, status: jobStatus, recordsProcessed, results },
-    note: errorMessage || `Admin sync completed (${sport}, ${mode})`,
+    afterState: { sport, mode, step, status: jobStatus, recordsProcessed, results },
+    note: errorMessage || `Admin sync step "${step}" completed (${sport}, ${mode})`,
   });
 
   if (errorMessage) {
@@ -2300,6 +2307,8 @@ export async function triggerAdminSync(
     jobId,
     sport,
     mode,
+    step,
+    stepState,
     recordsProcessed,
     results,
     auditLog,
@@ -2432,11 +2441,14 @@ export async function getAdminSystemHealth(options: {
     }));
   }
 
-  const [syncStates, footballStatus, basketballStatus] = await Promise.all([
-    getAllProviderSyncStates(),
-    matchesStore.getDataStatus(),
-    getBasketballDataStatus(),
-  ]);
+  const [syncStates, footballStatus, basketballStatus, syncSteps, apiResponseLogs] =
+    await Promise.all([
+      getAllProviderSyncStates(),
+      matchesStore.getDataStatus(),
+      getBasketballDataStatus(),
+      readSyncStepStates(),
+      getRecentApiResponseLogs(40),
+    ]);
 
   return {
     timestamp: new Date().toISOString(),
@@ -2449,6 +2461,8 @@ export async function getAdminSystemHealth(options: {
       totalPages: Math.max(1, Math.ceil(totalCallLogs / pageSize)),
     },
     providerSyncStates: syncStates,
+    syncSteps,
+    apiResponseLogs,
     recentJobs,
     backfillStatus: {
       footballMatches: footballStatus.totalMatches,
@@ -2545,6 +2559,7 @@ export async function recomputeTodaysPicks(adminSession: ServerAuthSession | nul
   }
 
   const nowMs = Date.now();
+  const storedExisting = await loadStoredFootballPicksBatch(allDbFixtures.map((f) => f.id));
   const inputs = allDbFixtures.map((raw) => {
     const fixture = provider.buildBaseEnrichedFixture(raw);
     const stats = fixture.serverStats || getFixtureStatistics(fixture);
@@ -2554,7 +2569,7 @@ export async function recomputeTodaysPicks(adminSession: ServerAuthSession | nul
     const kickoffMs = Date.parse(fixture.kickoffTime);
     const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
     const postKickoffLocked = !isPreKickoff
-      ? loadStoredFootballExplanation(fixture.id, { requireCurrentVersion: false })
+      ? storedExisting.get(fixture.id)?.writtenExplanation ?? null
       : null;
 
     return {
@@ -2565,115 +2580,24 @@ export async function recomputeTodaysPicks(adminSession: ServerAuthSession | nul
   });
 
   const slate = evaluateCanonicalFootballSlate(inputs, 0.40);
-  const serviceClient = getRemoteServiceClient();
-  const localDb = !serviceClient && !isProductionRuntime() ? getLocalDatabase() : null;
-
   const pickRowsToPersist: Array<Record<string, any>> = [];
   for (const item of slate) {
     const isUpcoming = item.fixture.status === 'TIMED' || item.fixture.status === 'SCHEDULED';
     const kickoffMs = Date.parse(item.fixture.kickoffTime);
     const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
-    if (!isPreKickoff) continue;
+    if (!isPreKickoff && storedExisting.has(item.fixture.id)) continue;
 
-    const generated = generateFootballExplanation({
-      fixture: item.fixture,
-      evaluation: item.evaluation,
-      context: item.context,
-    });
-    const top = item.evaluation.topPick;
-    pickRowsToPersist.push({
-      fixture_id: item.fixture.id,
-      competition_code: item.fixture.competition?.code || null,
-      kickoff_time: item.fixture.kickoffTime || null,
-      market_code: top?.marketCode || null,
-      market_name: top ? cleanDisplayText(top.marketName) : null,
-      selection: generated.activePickSelection || (top ? cleanDisplayText(top.selection) : null),
-      calibrated_probability: top
-        ? Number(Math.max(0, Math.min(1, top.calibratedProbability ?? top.modelProbability)).toFixed(6))
-        : null,
-      confidence_tier: top?.confidenceTier || null,
-      price_source: top
-        ? cleanDisplayText(top.priceSource || (top.marketOdds ? 'Verified Odds' : 'Model line, no market price'))
-        : null,
-      summary: generated.fullSummary,
-      reasoning_json: JSON.stringify({
-        ...(generated.reasoning || {}),
-        _meta: {
-          driverTiles: generated.driverTiles || [],
-          marketBoard: generated.marketBoard || [],
-          headlineSelectionReason: generated.headlineSelectionReason || undefined,
-          activePickMarketScope: generated.activePickMarketScope || undefined,
-        },
-      }),
-      alternates_json: JSON.stringify(generated.alternates || []),
-      model_version: 'v2.5.7',
-      recorded_at: generated.generatedAt,
-    });
+    pickRowsToPersist.push(
+      buildFootballPickDbRow({
+        fixture: item.fixture,
+        evaluation: item.evaluation,
+        context: item.context,
+      })
+    );
   }
 
-  let persistedPicksCount = 0;
-  if (pickRowsToPersist.length > 0) {
-    if (serviceClient) {
-      for (const batch of chunkArray(pickRowsToPersist, 100)) {
-        const { error } = await serviceClient
-          .from('football_picks')
-          .upsert(batch, { onConflict: 'fixture_id' });
-        if (!error) {
-          persistedPicksCount += batch.length;
-        }
-      }
-    } else if (localDb) {
-      const stmt = localDb.prepare(
-        `INSERT INTO football_picks (
-          fixture_id, competition_code, kickoff_time,
-          market_code, market_name, selection,
-          calibrated_probability, confidence_tier, price_source,
-          summary, reasoning_json, alternates_json,
-          model_version, recorded_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(fixture_id) DO UPDATE SET
-          market_code = excluded.market_code,
-          market_name = excluded.market_name,
-          selection = excluded.selection,
-          calibrated_probability = excluded.calibrated_probability,
-          confidence_tier = excluded.confidence_tier,
-          price_source = excluded.price_source,
-          summary = excluded.summary,
-          reasoning_json = excluded.reasoning_json,
-          alternates_json = excluded.alternates_json,
-          model_version = excluded.model_version,
-          recorded_at = excluded.recorded_at`
-      );
-      localDb.exec('BEGIN');
-      try {
-        for (const row of pickRowsToPersist) {
-          stmt.run(
-            row.fixture_id,
-            row.competition_code,
-            row.kickoff_time,
-            row.market_code,
-            row.market_name,
-            row.selection,
-            row.calibrated_probability,
-            row.confidence_tier,
-            row.price_source,
-            row.summary,
-            row.reasoning_json,
-            row.alternates_json,
-            row.model_version,
-            row.recorded_at
-          );
-          persistedPicksCount++;
-        }
-        localDb.exec('COMMIT');
-      } catch (e) {
-        localDb.exec('ROLLBACK');
-        throw e;
-      }
-    }
-  }
-
-  await provider.ensureCanonicalFootballSlate(true);
+  const persistedPicksCount = await upsertFootballPicksBatch(pickRowsToPersist);
+  await serverCache.bust('live_fixtures:');
 
   const todaySlate = slate.filter((item) => matchesDayFilter(item.fixture.kickoffTime, 'today'));
   let qualifiedCount = 0;

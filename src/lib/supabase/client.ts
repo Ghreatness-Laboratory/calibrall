@@ -848,6 +848,46 @@ export function getLocalDatabase(): any {
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN reasoning_json TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN alternates_json TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE teams ADD COLUMN is_promoted INTEGER DEFAULT 0;'); } catch (_) {}
+      try { db.exec('ALTER TABLE fixtures ADD COLUMN payload_json TEXT;'); } catch (_) {}
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS api_response_logs (
+          id TEXT PRIMARY KEY,
+          route TEXT NOT NULL,
+          method TEXT NOT NULL DEFAULT 'GET',
+          status_code INTEGER NOT NULL,
+          duration_ms INTEGER NOT NULL,
+          row_count INTEGER NOT NULL DEFAULT 0,
+          sport TEXT,
+          meta_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS sync_step_state (
+          step_name TEXT PRIMARY KEY,
+          status TEXT NOT NULL DEFAULT 'IDLE',
+          sport TEXT NOT NULL DEFAULT 'all',
+          cursor TEXT,
+          total_items INTEGER NOT NULL DEFAULT 0,
+          processed_items INTEGER NOT NULL DEFAULT 0,
+          last_started_at TEXT,
+          last_finished_at TEXT,
+          duration_ms INTEGER,
+          last_error TEXT,
+          details_json TEXT NOT NULL DEFAULT '{}',
+          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+      try { db.exec(`INSERT OR IGNORE INTO sync_step_state (step_name, status) VALUES ('fixtures', 'IDLE'), ('results', 'IDLE'), ('recompute', 'IDLE'), ('settlement', 'IDLE');`); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_api_response_logs_created_at ON api_response_logs(created_at DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_api_response_logs_route_created ON api_response_logs(route, created_at DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_fixtures_comp_kickoff ON fixtures(competition_id, kickoff_time ASC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_fixtures_status_kickoff ON fixtures(status, kickoff_time ASC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_fixtures_kickoff_id ON fixtures(kickoff_time ASC, id ASC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_fixtures_updated_at ON fixtures(updated_at DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_kickoff ON football_picks(kickoff_time);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_games_date_status ON bb_games(game_date, status);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_game_top ON bb_picks(game_id, is_top_pick);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_kickoff ON bb_picks(kickoff_utc);'); } catch (_) {}
       try { db.exec('ALTER TABLE matches ADD COLUMN referee TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE matches ADD COLUMN result TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE matches ADD COLUMN home_fouls INTEGER;'); } catch (_) {}

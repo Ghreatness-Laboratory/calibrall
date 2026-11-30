@@ -17,7 +17,9 @@ import {
 } from '../prediction/canonicalHeadlinePick';
 import {
   loadStoredFootballExplanation,
+  loadStoredFootballPicksBatch,
   persistOrLoadImmutableFootballExplanation,
+  type StoredFootballPickBundle,
 } from '../prediction/footballPickPersistence';
 import { computeRequestDateWindow } from '../utils/dateWindow';
 import { serverCache } from '../cache/serverCache';
@@ -37,6 +39,7 @@ import {
 } from './canonicalCompetitions';
 import {
   getFixturesFromDatabase,
+  getFixturesPageFromDatabase,
   getFixtureFromDatabaseById,
   syncFootballFixturesToDatabase,
   matchesDayFilter,
@@ -97,6 +100,11 @@ export interface LiveFixturesResult {
     dateFrom: string;
     dateTo: string;
   };
+  total?: number;
+  page?: number;
+  limit?: number;
+  totalPages?: number;
+  hasMore?: boolean;
 }
 
 /**
@@ -136,7 +144,7 @@ export function splitDateRangeChunks(
 export interface FootballDataProvider {
   getHealth(): Promise<ProviderHealth>;
   getCompetitions(): Promise<Competition[]>;
-  getLiveFixtures(params?: { competitionId?: string; status?: string; day?: string }): Promise<LiveFixturesResult>;
+  getLiveFixtures(params?: { competitionId?: string; status?: string; day?: string; page?: number; limit?: number }): Promise<LiveFixturesResult>;
   getFixtureById(id: string): Promise<Fixture | null>;
   getFixtureContext(fixtureId: string): Promise<FixtureContext | null>;
 }
@@ -897,10 +905,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
       awayTeam: enrichedAway,
     };
 
-    const stats = getFixtureStatistics(updatedFixture);
+    const stats = getFixtureStatistics({ ...updatedFixture, serverStats: undefined });
     updatedFixture.serverStats = stats;
     updatedFixture.insufficientData = Boolean(stats.insufficientData);
     updatedFixture.hasRealTeamStrength = Boolean(stats.hasRealTeamStrength);
+    updatedFixture.noRecommendationReason = stats.noRecommendationReason;
     updatedFixture.isDerby = stats.isDerby;
     updatedFixture.derbyName = stats.derbyName;
     if (stats.leagueCapabilities) {
@@ -911,6 +920,52 @@ export class LiveFootballDataProvider implements FootballDataProvider {
       };
     }
 
+    return updatedFixture;
+  }
+
+  public attachStoredFootballPickToFixture(
+    fixture: Fixture,
+    bundle?: StoredFootballPickBundle
+  ): Fixture {
+    const updatedFixture: Fixture = { ...fixture };
+    if (bundle) {
+      if (bundle.serverStats) {
+        updatedFixture.serverStats = bundle.serverStats;
+        updatedFixture.insufficientData = Boolean(bundle.serverStats.insufficientData);
+        updatedFixture.hasRealTeamStrength = Boolean(bundle.serverStats.hasRealTeamStrength);
+        updatedFixture.isDerby = bundle.serverStats.isDerby;
+        updatedFixture.derbyName = bundle.serverStats.derbyName;
+        updatedFixture.noRecommendationReason =
+          bundle.noRecommendationReason || bundle.serverStats.noRecommendationReason;
+        if (bundle.serverStats.leagueCapabilities) {
+          updatedFixture.missingDataFlags = {
+            corners: !bundle.serverStats.leagueCapabilities.hasCorners,
+            cards: !bundle.serverStats.leagueCapabilities.hasCards,
+            halves: !bundle.serverStats.leagueCapabilities.hasHalfTimeGoals,
+          };
+        }
+      } else if (bundle.noRecommendationReason) {
+        updatedFixture.noRecommendationReason = bundle.noRecommendationReason;
+      }
+
+      if (bundle.isHidden || bundle.voidedReason) {
+        updatedFixture.noRecommendationReason =
+          bundle.voidedReason || 'Pick hidden or voided by system administration.';
+        updatedFixture.writtenExplanation = undefined;
+      } else if (bundle.writtenExplanation) {
+        updatedFixture.writtenExplanation = bundle.writtenExplanation;
+        if (!bundle.serverStats) {
+          const isThin = bundle.writtenExplanation.reasoning?.status === 'thin_history';
+          updatedFixture.insufficientData = isThin;
+          updatedFixture.hasRealTeamStrength = !isThin;
+        }
+      }
+      return updatedFixture;
+    }
+
+    updatedFixture.insufficientData = true;
+    updatedFixture.noRecommendationReason =
+      updatedFixture.noRecommendationReason || 'Awaiting scheduled pick recomputation';
     return updatedFixture;
   }
 
@@ -1084,7 +1139,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
    * - mode='full': Polls full -1..+14d window with priority-tier budget protection
    */
   async ensureSynced(
-    forceOrOptions: boolean | { force?: boolean; mode?: SyncMode; maxCalls?: number } = false
+    forceOrOptions: boolean | { force?: boolean; mode?: SyncMode; maxCalls?: number; skipRecentResults?: boolean } = false
   ): Promise<{
     ok: boolean;
     count: number;
@@ -1099,6 +1154,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
     const opts = typeof forceOrOptions === 'boolean' ? { force: forceOrOptions } : forceOrOptions;
     const force = Boolean(opts.force);
     const mode: SyncMode = opts.mode || 'full';
+    const skipRecentResults = Boolean(opts.skipRecentResults);
 
     const { dateFrom, dateTo, datesList } = computeRequestDateWindow(14);
     const syncCacheKey = serverCache.getFixtureCacheKey(`SYNC_${mode.toUpperCase()}`, dateFrom, dateTo, 'football');
@@ -1399,22 +1455,24 @@ export class LiveFootballDataProvider implements FootballDataProvider {
             }
           }
 
-          // 3b. Automatic 14-day results ingestion + FINISHED fixtures completeness check (every sync run)
+          // 3b. Automatic 14-day results ingestion + FINISHED fixtures completeness check (skipped in fast fixtures step)
           let recentResultsSync: RecentResultsSyncResult | undefined;
-          try {
-            recentResultsSync = await syncRecentResultsAndCompleteness({
-              syncMode: mode,
-              deadlineMs: resultsSyncBudgetDeadline,
-              alreadyFetchedFixtures: integrityReport.validFixtures,
-              skipFdYesterdayToday: fdParsedAll.length > 0 && !fdFailed && mode !== 'schedule',
-            });
-            totalCallsMade +=
-              recentResultsSync.callsMade.footballDataOrg +
-              recentResultsSync.callsMade.sportmonks +
-              recentResultsSync.callsMade.espn;
-          } catch (e: any) {
-            if (isProductionRuntime()) throw e;
-            console.warn('[FootballDataProvider] Recent results sync warning:', e?.message || e);
+          if (!skipRecentResults) {
+            try {
+              recentResultsSync = await syncRecentResultsAndCompleteness({
+                syncMode: mode,
+                deadlineMs: resultsSyncBudgetDeadline,
+                alreadyFetchedFixtures: integrityReport.validFixtures,
+                skipFdYesterdayToday: fdParsedAll.length > 0 && !fdFailed && mode !== 'schedule',
+              });
+              totalCallsMade +=
+                recentResultsSync.callsMade.footballDataOrg +
+                recentResultsSync.callsMade.sportmonks +
+                recentResultsSync.callsMade.espn;
+            } catch (e: any) {
+              if (isProductionRuntime()) throw e;
+              console.warn('[FootballDataProvider] Recent results sync warning:', e?.message || e);
+            }
           }
 
           this.lastGoodCachedFixtures = integrityReport.validFixtures;
@@ -1454,26 +1512,28 @@ export class LiveFootballDataProvider implements FootballDataProvider {
       }
 
       // Even when upcoming/live fixtures refresh returned 0 rows (or mode === 'results'),
-      // always run last-14-day finished results ingestion & completeness check!
+      // run last-14-day finished results ingestion & completeness check unless skipped.
       let recentResultsSync: RecentResultsSyncResult | undefined;
-      try {
-        recentResultsSync = await syncRecentResultsAndCompleteness({
-          syncMode: mode,
-          deadlineMs: resultsSyncBudgetDeadline,
-          skipFdYesterdayToday: false,
-        });
-        totalCallsMade +=
-          recentResultsSync.callsMade.footballDataOrg +
-          recentResultsSync.callsMade.sportmonks +
-          recentResultsSync.callsMade.espn;
-        if (recentResultsSync.upsertedCount > 0) {
-          matchesStore.clearPreloadCache();
-          this.bustCanonicalSlateCache();
-          await serverCache.bust('live_fixtures:');
+      if (!skipRecentResults || mode === 'results') {
+        try {
+          recentResultsSync = await syncRecentResultsAndCompleteness({
+            syncMode: mode,
+            deadlineMs: resultsSyncBudgetDeadline,
+            skipFdYesterdayToday: false,
+          });
+          totalCallsMade +=
+            recentResultsSync.callsMade.footballDataOrg +
+            recentResultsSync.callsMade.sportmonks +
+            recentResultsSync.callsMade.espn;
+          if (recentResultsSync.upsertedCount > 0) {
+            matchesStore.clearPreloadCache();
+            this.bustCanonicalSlateCache();
+            await serverCache.bust('live_fixtures:');
+          }
+        } catch (e: any) {
+          if (isProductionRuntime()) throw e;
+          console.warn('[FootballDataProvider] Standalone results sync warning:', e?.message || e);
         }
-      } catch (e: any) {
-        if (isProductionRuntime()) throw e;
-        console.warn('[FootballDataProvider] Standalone results sync warning:', e?.message || e);
       }
 
       if (mode === 'results' && recentResultsSync) {
@@ -1533,13 +1593,16 @@ export class LiveFootballDataProvider implements FootballDataProvider {
   }
 
   /**
-   * Visitor Read Path: Reads STRICTLY from Supabase/DB.
-   * NEVER calls external football APIs per visitor.
-   * If a recent cron refresh failed, keeps serving stored DB fixtures with "last updated HH:MM UTC"
-   * and suppresses the error banner unless stored fixtures are older than 3 days (4320m) or empty.
-   * For competitions without a free fixtures source, serves stored match history & picks only.
+   * Visitor Read Path: Reads STRICTLY from Supabase/DB (`fixtures` + precomputed `football_picks`).
+   * NEVER calls external football APIs, preloadForFixtures, or full slate model runs per visitor.
    */
-  async getLiveFixtures(params?: { competitionId?: string; status?: string; day?: string }): Promise<LiveFixturesResult> {
+  async getLiveFixtures(params?: {
+    competitionId?: string;
+    status?: string;
+    day?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<LiveFixturesResult> {
     checkAndLogStartupEnv();
 
     const filterIds = parseCompetitionFilterIds(params?.competitionId);
@@ -1551,7 +1614,9 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         : [...filterIds].sort().join(',');
     const normStatus = params?.status && params.status !== 'ALL' ? params.status.trim() : 'ALL';
     const normDay = params?.day && params.day !== 'ALL' ? params.day.trim().toLowerCase() : 'ALL';
-    const cacheKey = `live_fixtures:football:${normCompId}:${normStatus}:${normDay}`;
+    const normPage = params?.page ? Math.max(1, Math.floor(params.page)) : 1;
+    const normLimit = params?.limit ? Math.min(200, Math.max(1, Math.floor(params.limit))) : 0;
+    const cacheKey = `live_fixtures:football:${normCompId}:${normStatus}:${normDay}:p${normPage}:l${normLimit}`;
 
     const cachedResult = await serverCache.get<LiveFixturesResult>(cacheKey);
     if (cachedResult) {
@@ -1582,6 +1647,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
             storedHistoryMode: false,
             providerUsed: this.lastProviderUsed,
             dateRange: { dateFrom, dateTo },
+            total: 0,
+            page: normPage,
+            limit: normLimit || undefined,
+            totalPages: 1,
+            hasMore: false,
           };
         }
         if (filterIds.length === 1) {
@@ -1599,16 +1669,21 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         ? freshness.lastUpdatedFormatted
         : (this.lastGoodSyncTime || 'never');
 
-      // Uncovered League Path: Show history and picks only from stored `matches` (never show an outage error banner)
+      // Uncovered League Path: Show stored fixtures & precomputed picks only (never runs model per request)
       if (selectedCanonicalComp && !compCoverage.hasFreeSource) {
-        let storedList = await getFixturesFromDatabase({
+        const dbPage = await getFixturesPageFromDatabase({
           competitionId: params?.competitionId,
           status: params?.status,
           day: params?.day,
           sport: 'football',
+          page: normLimit > 0 ? normPage : undefined,
+          limit: normLimit > 0 ? normLimit : undefined,
         });
 
-        if (storedList.length === 0) {
+        let storedList = dbPage.fixtures;
+        let total = dbPage.total;
+
+        if (storedList.length === 0 && normPage === 1) {
           const historicalMatches = await matchesStore.getMatches(selectedCanonicalComp.code);
           const nowIso = new Date().toISOString();
           const converted = historicalMatches
@@ -1621,12 +1696,15 @@ export class LiveFootballDataProvider implements FootballDataProvider {
             if (params?.day && params.day !== 'ALL' && !matchesDayFilter(f.kickoffTime, params.day)) return false;
             return true;
           });
+          total = storedList.length;
         }
 
-        await matchesStore.preloadForFixtures(storedList);
+        const bundles = await loadStoredFootballPicksBatch(storedList.map(f => f.id));
+        const hydrated = storedList.map(f => this.attachStoredFootballPickToFixture(f, bundles.get(f.id)));
+        const effLimit = normLimit > 0 ? normLimit : Math.max(1, total);
 
         const result: LiveFixturesResult = {
-          fixtures: storedList.map(f => this.enrichFixtureWithDbStats(f)),
+          fixtures: hydrated,
           liveDataAvailable: true,
           lastUpdated: lastUpdatedStr,
           lastSyncTimestamp: freshness.newestUpdatedAt,
@@ -1637,6 +1715,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
           providerUsed: 'Stored Match History (Fixtures Not Available on Free Tier)',
           skippedLeagues: syncState?.skippedLeagues || [],
           dateRange: { dateFrom, dateTo },
+          total,
+          page: normPage,
+          limit: normLimit > 0 ? normLimit : undefined,
+          totalPages: Math.max(1, Math.ceil(total / effLimit)),
+          hasMore: normLimit > 0 ? normPage * normLimit < total : false,
         };
         if (result.fixtures.length > 0) {
           await serverCache.set(cacheKey, result, 180);
@@ -1644,29 +1727,30 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         return result;
       }
 
-      // Primary Single Source of Truth: Database `fixtures` table ONLY
+      // Primary Single Source of Truth: Database `fixtures` + `football_picks` ONLY
       if (isSupabaseConfigured && supabase) {
-        const dbFixtures = await getFixturesFromDatabase({
+        const dbPage = await getFixturesPageFromDatabase({
           competitionId: params?.competitionId,
           status: params?.status,
           day: params?.day,
           sport: 'football',
+          page: normLimit > 0 ? normPage : undefined,
+          limit: normLimit > 0 ? normLimit : undefined,
         });
 
-        const hasAnyStoredFootball = dbFixtures.length > 0 || freshness.fixtureCount > 0;
+        const hasAnyStoredFootball = dbPage.fixtures.length > 0 || dbPage.total > 0 || freshness.fixtureCount > 0;
 
         if (hasAnyStoredFootball) {
-          await Promise.all([
-            matchesStore.preloadForFixtures(dbFixtures),
-            this.ensureCanonicalFootballSlate(),
-          ]);
+          const bundles = await loadStoredFootballPicksBatch(dbPage.fixtures.map(f => f.id));
+          const hydrated = dbPage.fixtures.map(f => this.attachStoredFootballPickToFixture(f, bundles.get(f.id)));
           const isStaleBeyondLimit = freshness.isStaleBeyondLimit;
           const staleError = isStaleBeyondLimit
             ? `Stored fixtures are older than 3 days. Last updated ${lastUpdatedStr}`
             : undefined;
+          const effLimit = normLimit > 0 ? normLimit : Math.max(1, dbPage.total);
 
           const result: LiveFixturesResult = {
-            fixtures: dbFixtures.map(f => this.enrichFixtureWithDbStats(f)),
+            fixtures: hydrated,
             liveDataAvailable: true,
             lastUpdated: lastUpdatedStr,
             lastSyncTimestamp: freshness.newestUpdatedAt,
@@ -1680,6 +1764,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
             quotaHeaders: syncState?.quotaHeaders || this.lastQuotaHeaders,
             skippedLeagues: syncState?.skippedLeagues || [],
             dateRange: { dateFrom, dateTo },
+            total: dbPage.total,
+            page: normPage,
+            limit: normLimit > 0 ? normLimit : undefined,
+            totalPages: Math.max(1, Math.ceil(dbPage.total / effLimit)),
+            hasMore: normLimit > 0 ? normPage * normLimit < dbPage.total : false,
           };
           if (result.fixtures.length > 0 && !result.error) {
             await serverCache.set(cacheKey, result, 180);
@@ -1690,9 +1779,14 @@ export class LiveFootballDataProvider implements FootballDataProvider {
 
       // In-memory snapshot ONLY if DB has 0 rows (e.g. disconnected local sandbox)
       if (this.lastGoodCachedFixtures.length > 0) {
-        const filteredRaw = this.applyLiveFilters(this.lastGoodCachedFixtures, params);
-        await matchesStore.preloadForFixtures(filteredRaw);
-        const filtered = filteredRaw.map(f => this.enrichFixtureWithDbStats(f));
+        const filteredAll = this.applyLiveFilters(this.lastGoodCachedFixtures, params);
+        const total = filteredAll.length;
+        const paged = normLimit > 0
+          ? filteredAll.slice((normPage - 1) * normLimit, normPage * normLimit)
+          : filteredAll;
+        const bundles = await loadStoredFootballPicksBatch(paged.map(f => f.id));
+        const filtered = paged.map(f => this.attachStoredFootballPickToFixture(f, bundles.get(f.id)));
+        const effLimit = normLimit > 0 ? normLimit : Math.max(1, total);
         return {
           fixtures: filtered,
           liveDataAvailable: true,
@@ -1707,6 +1801,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
           quotaHeaders: this.lastQuotaHeaders,
           skippedLeagues: syncState?.skippedLeagues || [],
           dateRange: { dateFrom, dateTo },
+          total,
+          page: normPage,
+          limit: normLimit > 0 ? normLimit : undefined,
+          totalPages: Math.max(1, Math.ceil(total / effLimit)),
+          hasMore: normLimit > 0 ? normPage * normLimit < total : false,
         };
       }
 
@@ -1726,6 +1825,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         quotaHeaders: syncState?.quotaHeaders || this.lastQuotaHeaders,
         skippedLeagues: syncState?.skippedLeagues || [],
         dateRange: { dateFrom, dateTo },
+        total: 0,
+        page: normPage,
+        limit: normLimit > 0 ? normLimit : undefined,
+        totalPages: 1,
+        hasMore: false,
       };
     })();
 
@@ -1738,15 +1842,17 @@ export class LiveFootballDataProvider implements FootballDataProvider {
   }
 
   async getFixtureById(id: string): Promise<Fixture | null> {
-    // DB-only read path: never calls external APIs on visitor match view
+    // DB-only read path: checks precomputed football_picks first (never scans full slate)
     if (isSupabaseConfigured && supabase) {
       try {
         const dbMatch = await getFixtureFromDatabaseById(id);
         if (dbMatch && dbMatch.sport !== 'basketball') {
-          await Promise.all([
-            matchesStore.preloadForFixtures([dbMatch]),
-            this.ensureCanonicalFootballSlate(),
-          ]);
+          const bundles = await loadStoredFootballPicksBatch([dbMatch.id]);
+          const bundle = bundles.get(dbMatch.id);
+          if (bundle && (bundle.writtenExplanation || bundle.isHidden || bundle.voidedReason)) {
+            return this.attachStoredFootballPickToFixture(dbMatch, bundle);
+          }
+          await matchesStore.preloadForFixtures([dbMatch]);
           return this.enrichFixtureWithDbStats(dbMatch);
         }
       } catch (_) {}
@@ -1757,6 +1863,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         if (matchHit) {
           const converted = mapDbMatchToFixture(matchHit, new Date().toISOString());
           if (converted) {
+            const bundles = await loadStoredFootballPicksBatch([converted.id]);
+            const bundle = bundles.get(converted.id);
+            if (bundle && (bundle.writtenExplanation || bundle.isHidden || bundle.voidedReason)) {
+              return this.attachStoredFootballPickToFixture(converted, bundle);
+            }
             await matchesStore.preloadForFixtures([converted]);
             return this.enrichFixtureWithDbStats(converted);
           }
@@ -1766,6 +1877,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
 
     const cachedHit = this.lastGoodCachedFixtures.find(f => f.id === id || f.providerId === id);
     if (cachedHit) {
+      const bundles = await loadStoredFootballPicksBatch([cachedHit.id]);
+      const bundle = bundles.get(cachedHit.id);
+      if (bundle && (bundle.writtenExplanation || bundle.isHidden || bundle.voidedReason)) {
+        return this.attachStoredFootballPickToFixture(cachedHit, bundle);
+      }
       await matchesStore.preloadForFixtures([cachedHit]);
       return this.enrichFixtureWithDbStats(cachedHit);
     }
@@ -1777,12 +1893,14 @@ export class LiveFootballDataProvider implements FootballDataProvider {
     const fixture = await this.getFixtureById(fixtureId);
     if (!fixture) return null;
 
-    await matchesStore.preloadForFixtures([fixture]);
+    if (!fixture.serverStats) {
+      await matchesStore.preloadForFixtures([fixture]);
+    }
     const stats = getFixtureStatistics(fixture);
     return buildFixtureContextFromStats(fixture, stats);
   }
 
-  async getFixtures(params?: { competitionId?: string; day?: string; status?: string }): Promise<Fixture[]> {
+  async getFixtures(params?: { competitionId?: string; day?: string; status?: string; page?: number; limit?: number }): Promise<Fixture[]> {
     const res = await this.getLiveFixtures(params);
     return res.fixtures;
   }
@@ -1805,10 +1923,12 @@ export function getFootballDataProvider(): LiveFootballDataProvider {
 
 export async function getEvaluatedFixture(fixtureId: string) {
   const provider = getFootballDataProvider();
-  await provider.ensureCanonicalFootballSlate();
   const fixture = await provider.getFixtureById(fixtureId);
   if (!fixture) return null;
 
+  if (!fixture.serverStats) {
+    await matchesStore.preloadForFixtures([fixture]);
+  }
   const stats = fixture.serverStats || getFixtureStatistics(fixture);
   const context = buildFixtureContextFromStats(fixture, stats);
   const rawEvaluated = evaluateFixtureMarkets(context);

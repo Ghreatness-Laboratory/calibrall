@@ -37,7 +37,14 @@ export async function POST(request: Request) {
             ? 'live'
             : 'schedule';
 
-    const result = await triggerAdminSync(auth.session, { sport, mode });
+    const rawStep = typeof body?.step === 'string' ? body.step.trim().toLowerCase() : '';
+    const step =
+      rawStep === 'fixtures' || rawStep === 'results' || rawStep === 'recompute' || rawStep === 'settlement'
+        ? rawStep
+        : undefined;
+    const resetCursor = Boolean(body?.resetCursor);
+
+    const result = await triggerAdminSync(auth.session, { sport, mode, step, resetCursor });
     return NextResponse.json(result, {
       headers: { 'Cache-Control': 'no-store, max-age=0' },
     });

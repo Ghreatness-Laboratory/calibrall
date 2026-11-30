@@ -1,9 +1,34 @@
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
-import { Activity, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, Clock, Layers, Play, RefreshCw } from 'lucide-react';
 import { PaginationControls, formatAdminDate } from './adminTypes';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+
+interface SyncStepStateItem {
+  stepName: 'fixtures' | 'results' | 'recompute' | 'settlement';
+  status: string;
+  sport: string;
+  cursor: string | null;
+  totalItems: number;
+  processedItems: number;
+  lastStartedAt: string | null;
+  lastFinishedAt: string | null;
+  durationMs: number | null;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+interface ApiResponseLogItem {
+  id: string;
+  route: string;
+  method: string;
+  statusCode: number;
+  durationMs: number;
+  rowCount: number;
+  sport: string | null;
+  createdAt: string;
+}
 
 interface SystemHealthResponse {
   timestamp: string;
@@ -38,6 +63,8 @@ interface SystemHealthResponse {
     lastError: string | null;
     recordsCount: number;
   }>;
+  syncSteps?: SyncStepStateItem[];
+  apiResponseLogs?: ApiResponseLogItem[];
   recentJobs: Array<{
     id: string;
     provider: string;
@@ -50,12 +77,21 @@ interface SystemHealthResponse {
   }>;
 }
 
+const STEP_LABELS: Record<SyncStepStateItem['stepName'], string> = {
+  fixtures: '1. Fixtures',
+  results: '2. Results ingest',
+  recompute: '3. Picks recompute',
+  settlement: '4. Settlement',
+};
+
 export default function AdminSystemHealthSection() {
   const [data, setData] = useState<SystemHealthResponse | null>(null);
   const [page, setPage] = useState(1);
   const [providerFilter, setProviderFilter] = useState('all');
   const [onlyErrors, setOnlyErrors] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [runningStep, setRunningStep] = useState<string | null>(null);
+  const [stepNotice, setStepNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadHealth = useCallback(async () => {
@@ -83,6 +119,31 @@ export default function AdminSystemHealthSection() {
     loadHealth();
   }, [loadHealth]);
 
+  const handleRunStep = async (step: SyncStepStateItem['stepName']) => {
+    setRunningStep(step);
+    setStepNotice(null);
+    setError(null);
+    try {
+      const res = await fetch('/api/admin/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sport: 'all', mode: 'full', step }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error || `Step ${step} failed.`);
+      }
+      setStepNotice(
+        `Step "${step}" finished: ${json?.stepState?.status || 'COMPLETED'} (${json?.recordsProcessed ?? 0} items, ${json?.stepState?.durationMs ?? 0}ms).`
+      );
+      await loadHealth();
+    } catch (err: any) {
+      setError(err?.message || `Unable to run step ${step}.`);
+    } finally {
+      setRunningStep(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
@@ -107,8 +168,149 @@ export default function AdminSystemHealthSection() {
         </div>
       )}
 
+      {stepNotice && (
+        <div className="p-3 rounded-[8px] border border-[var(--accent)]/30 bg-[var(--accent-soft)] text-[var(--accent)] text-[12.5px]">
+          {stepNotice}
+        </div>
+      )}
+
       {data && (
         <>
+          {/* Resumable Sync Pipeline Steps */}
+          <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[13.5px] font-semibold text-[var(--text)] flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[var(--accent)]" />
+                <span>Sync pipeline steps</span>
+              </h3>
+              <span className="text-[11px] text-[var(--text-3)]">Resumable &lt;50s steps</span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+              {(data.syncSteps || []).map((st) => {
+                const isRunning = runningStep === st.stepName || st.status === 'RUNNING';
+                const statusColor =
+                  st.status === 'ERROR'
+                    ? 'text-[var(--danger)] bg-[var(--danger-soft)]'
+                    : st.status === 'PARTIAL' || st.status === 'RUNNING'
+                    ? 'text-[var(--medium)] bg-[var(--medium-soft)]'
+                    : st.status === 'COMPLETED'
+                    ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
+                    : 'text-[var(--text-2)] bg-[var(--surface)]';
+
+                return (
+                  <div
+                    key={st.stepName}
+                    className="p-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] flex flex-col justify-between gap-2 text-[12px]"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[var(--text)]">
+                          {STEP_LABELS[st.stepName] || st.stepName}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-[4px] text-[10.5px] font-semibold ${statusColor}`}>
+                          {cleanDisplayText(st.status)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[var(--text-2)] space-y-0.5 tabular-nums">
+                        <div>
+                          Processed: <span className="text-[var(--text)] font-medium">{st.processedItems}</span>
+                          {st.totalItems > 0 ? ` / ${st.totalItems}` : ''}
+                        </div>
+                        <div>
+                          Duration: <span className="text-[var(--text)] font-medium">{st.durationMs !== null ? `${st.durationMs}ms` : 'N/A'}</span>
+                        </div>
+                        {st.cursor && (
+                          <div className="truncate">
+                            Cursor: <span className="font-mono text-[var(--text)]">{st.cursor}</span>
+                          </div>
+                        )}
+                        <div>Finished: {formatAdminDate(st.lastFinishedAt)}</div>
+                      </div>
+                      {st.lastError && (
+                        <div className="p-1.5 rounded-[6px] bg-[var(--danger-soft)] text-[var(--danger)] text-[11px] break-words">
+                          {cleanDisplayText(st.lastError)}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleRunStep(st.stepName)}
+                      disabled={runningStep !== null}
+                      className="h-8 px-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)]/50 text-[11.5px] font-medium text-[var(--text)] disabled:opacity-50 flex items-center justify-center gap-1.5"
+                    >
+                      <Play className={`w-3 h-3 ${isRunning ? 'animate-pulse text-[var(--accent)]' : ''}`} />
+                      <span>{runningStep === st.stepName ? 'Running...' : 'Run step'}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* API Response Time Logs */}
+          <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[13.5px] font-semibold text-[var(--text)] flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[var(--accent)]" />
+                <span>API response logs</span>
+              </h3>
+              <span className="text-[11px] text-[var(--text-3)] tabular-nums">
+                Latest {(data.apiResponseLogs || []).length} calls
+              </span>
+            </div>
+
+            {!data.apiResponseLogs || data.apiResponseLogs.length === 0 ? (
+              <div className="p-3 rounded-[8px] bg-[var(--surface-2)] text-[12px] text-[var(--text-2)]">
+                No API response logs recorded yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-[var(--border)] rounded-[8px]">
+                <table className="w-full text-left border-collapse text-[11.5px]">
+                  <thead className="bg-[var(--surface-2)] text-[var(--text-2)] border-b border-[var(--border)]">
+                    <tr>
+                      <th className="py-2 px-3 font-medium">Route</th>
+                      <th className="py-2 px-3 font-medium">Sport</th>
+                      <th className="py-2 px-3 font-medium">Status</th>
+                      <th className="py-2 px-3 font-medium text-right">Duration</th>
+                      <th className="py-2 px-3 font-medium text-right">Rows</th>
+                      <th className="py-2 px-3 font-medium text-right">Recorded</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]">
+                    {data.apiResponseLogs.map((row) => (
+                      <tr key={row.id} className="hover:bg-[var(--surface-2)]/50">
+                        <td className="py-1.5 px-3 font-mono text-[var(--text)]">{row.route}</td>
+                        <td className="py-1.5 px-3 text-[var(--text-2)]">{row.sport || 'all'}</td>
+                        <td
+                          className={`py-1.5 px-3 font-mono font-semibold ${
+                            row.statusCode >= 400 ? 'text-[var(--danger)]' : 'text-[var(--accent)]'
+                          }`}
+                        >
+                          {row.statusCode}
+                        </td>
+                        <td
+                          className={`py-1.5 px-3 text-right font-mono tabular-nums ${
+                            row.durationMs >= 1000 ? 'text-[var(--medium)] font-semibold' : 'text-[var(--text)]'
+                          }`}
+                        >
+                          {row.durationMs}ms
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-mono tabular-nums text-[var(--text)]">
+                          {row.rowCount}
+                        </td>
+                        <td className="py-1.5 px-3 text-right text-[var(--text-3)] whitespace-nowrap">
+                          {formatAdminDate(row.createdAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Provider Sync States */}
             <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3">

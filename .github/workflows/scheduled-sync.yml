@@ -1,28 +1,43 @@
-name: Evening Fixture & Odds Sync (GitHub Actions)
+name: Scheduled Sync Pipeline (Every 15 Minutes)
 
 on:
   schedule:
-    # Runs once daily at 18:00 UTC to complement Vercel Hobby's 06:00 UTC daily cron
-    - cron: '0 18 * * *'
+    # Runs every 15 minutes across split <50s steps (fixtures -> results -> recompute -> settlement)
+    - cron: '*/15 * * * *'
   workflow_dispatch:
+
+concurrency:
+  group: calibrall-scheduled-sync
+  cancel-in-progress: false
 
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger /api/v1/sync (evening football + odds refresh)
+      - name: Run sequential bounded sync steps
         env:
           APP_URL: ${{ secrets.CALIBRALL_APP_URL }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SYNC_SECRET: ${{ secrets.SYNC_SECRET || secrets.CRON_SECRET }}
         run: |
-          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
-            echo "Error: CALIBRALL_APP_URL and CRON_SECRET repository secrets must be configured."
+          if [ -z "$APP_URL" ] || [ -z "$SYNC_SECRET" ]; then
+            echo "Error: CALIBRALL_APP_URL and SYNC_SECRET (or CRON_SECRET) secrets must be configured."
             exit 1
           fi
-          TARGET_URL="${APP_URL%/}/api/v1/sync?sport=football&mode=full"
-          HTTP_CODE=$(curl -sS -o /tmp/sync_resp.json -w "%{http_code}" \
-            -X POST "$TARGET_URL" \
-            -H "Authorization: Bearer ${CRON_SECRET}")
-          echo "HTTP Status: $HTTP_CODE"
-          cat /tmp/sync_resp.json
-          test "$HTTP_CODE" -ge 200 -a "$HTTP_CODE" -lt 300
+
+          BASE="${APP_URL%/}/api/v1/sync"
+          for STEP in fixtures results recompute settlement; do
+            MODE_PARAM=""
+            if [ "$STEP" = "fixtures" ]; then
+              MODE_PARAM="&mode=full"
+            fi
+            TARGET_URL="${BASE}?step=${STEP}&sport=all${MODE_PARAM}"
+            echo "=== Running step: ${STEP} ==="
+            HTTP_CODE=$(curl -sS --max-time 55 -o "/tmp/sync_${STEP}.json" -w "%{http_code}" \
+              -X POST "$TARGET_URL" \
+              -H "x-sync-secret: ${SYNC_SECRET}" \
+              -H "Content-Type: application/json")
+            echo "Step ${STEP} HTTP Status: ${HTTP_CODE}"
+            cat "/tmp/sync_${STEP}.json"
+            echo ""
+            test "$HTTP_CODE" -ge 200 -a "$HTTP_CODE" -lt 300
+          done

@@ -251,12 +251,23 @@ function parseStoredBasketballExplanation(
       ? row.model_probability
       : undefined;
   const tier = (storedTop?.tier || row.confidence_tier || undefined) as WrittenMatchExplanation['activePickTier'];
+  const meta = reasoning?._meta as
+    | {
+        driverTiles?: WrittenMatchExplanation['driverTiles'];
+        marketBoard?: WrittenMatchExplanation['marketBoard'];
+        headlineSelectionReason?: string;
+        activePickMarketScope?: string;
+      }
+    | undefined;
 
   return {
     oneLineSummary,
     fullSummary,
+    driverTiles: Array.isArray(meta?.driverTiles) ? meta!.driverTiles : undefined,
+    marketBoard: Array.isArray(meta?.marketBoard) ? meta!.marketBoard : undefined,
+    headlineSelectionReason: meta?.headlineSelectionReason,
     activePickMarketCode: code,
-    activePickMarketScope: scopedMarketScope,
+    activePickMarketScope: meta?.activePickMarketScope || scopedMarketScope,
     activePickSelection: scopedSel,
     activePickProbability: calProb,
     activePickTier: tier,
@@ -653,7 +664,10 @@ export async function buildEvaluatedBasketballSlate(forceRefresh = false): Promi
 }
 
 export async function bustBasketballSlateCache(): Promise<void> {
-  await serverCache.bust(SLATE_CACHE_KEY);
+  await Promise.all([
+    serverCache.bust(SLATE_CACHE_KEY),
+    serverCache.bust('bb:fixtures:'),
+  ]);
 }
 
 function normalizeLeagueFilterList(raw?: string): BasketballLeague[] | null {
@@ -674,11 +688,324 @@ function normalizeLeagueFilterList(raw?: string): BasketballLeague[] | null {
   return Array.from(new Set(selected));
 }
 
+function safeJsonParse<T = any>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return fallback;
+    try {
+      return JSON.parse(trimmed) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  if (typeof raw === 'object') return raw as T;
+  return fallback;
+}
+
+function buildStoredBasketballEvaluation(params: {
+  game: StoredBbGame;
+  homeTeam: BbTeamRow | undefined;
+  awayTeam: BbTeamRow | undefined;
+  pickRows: any[];
+  quotes: BbOddsQuote[];
+}): {
+  fixture: Fixture;
+  evaluation: BasketballGameEvaluation;
+} {
+  const { game, homeTeam, awayTeam, pickRows, quotes } = params;
+  const comp = BASKETBALL_COMPETITIONS[game.league];
+  const uiHome = toUiTeam(homeTeam, game.home_id, comp.id);
+  const uiAway = toUiTeam(awayTeam, game.away_id, comp.id);
+  const kickoffTime = game.kickoff_utc || `${game.game_date}T19:00:00Z`;
+
+  const empirical = CALIBRATED_BASKETBALL_PARAMS.leagues?.[game.league]?.empiricalLeagueStats;
+  const leagueTeamMean = empirical?.regTeamMean ?? (game.league === 'NBA' ? 113.5 : game.league === 'NCAAB' ? 74.9 : 86.4);
+  const h1Share = empirical?.h1Share ?? 0.49;
+
+  const activePickRows = pickRows.filter(
+    (pr) => !(pr.is_hidden === 1 || pr.is_hidden === true || pr.qualification_status === 'VOID' || Boolean(pr.voided_reason))
+  );
+  const hasModeratedVoid = pickRows.some(
+    (pr) =>
+      (pr.is_top_pick === 1 || pr.is_top_pick === true || pr.qualification_status === 'VOID') &&
+      (pr.is_hidden === 1 || pr.is_hidden === true || pr.qualification_status === 'VOID' || Boolean(pr.voided_reason))
+  );
+
+  const topRow =
+    activePickRows.find((pr) => pr.is_top_pick === 1 || pr.is_top_pick === true) ||
+    activePickRows[0] ||
+    null;
+
+  const topReasoning = topRow ? safeJsonParse<Record<string, any>>(topRow.reasoning_json, {}) : {};
+  const topEvidence = topRow ? safeJsonParse<Record<string, any>>(topRow.evidence_json, {}) : {};
+
+  const homeGamesPlayed = Number(topReasoning?.homeGamesPlayed ?? 12);
+  const awayGamesPlayed = Number(topReasoning?.awayGamesPlayed ?? 12);
+  const homeMean = Number(topReasoning?.homeProjected ?? leagueTeamMean);
+  const awayMean = Number(topReasoning?.awayProjected ?? leagueTeamMean);
+  const gameTotalMean = Number(topReasoning?.projectedTotal ?? (homeMean + awayMean));
+  const gameTotalStd = Number(topReasoning?.projectedTotalStd ?? Math.max(10, Number(topRow?.projected_std ?? 15)));
+  const h1HomeMean = Number(topReasoning?.h1HomeProjected ?? homeMean * h1Share);
+  const h1AwayMean = Number(topReasoning?.h1AwayProjected ?? awayMean * h1Share);
+  const h1TotalMean = Number(topReasoning?.h1ProjectedTotal ?? (h1HomeMean + h1AwayMean));
+  const h1TotalStd = Number(topReasoning?.h1ProjectedTotalStd ?? Number((gameTotalStd * 0.72).toFixed(1)));
+  const homeAvgScored = Number(topReasoning?.homeAvgScored ?? homeMean);
+  const awayAvgAllowed = Number(topReasoning?.awayAvgAllowed ?? homeMean);
+
+  const hasStoredPick = Boolean(topRow) || hasModeratedVoid;
+  const needsHistory = !hasStoredPick && game.status === 'SCHEDULED';
+
+  const projection = {
+    gameId: game.id,
+    league: game.league,
+    season: game.season,
+    gameDate: game.game_date,
+    neutral: game.neutral,
+    needsHistory,
+    needsH1History: !Number.isFinite(topReasoning?.h1ProjectedTotal) && needsHistory,
+    abstentionReason: hasModeratedVoid
+      ? 'Pick hidden or voided by system administration.'
+      : needsHistory
+      ? 'Awaiting scheduled pick recomputation'
+      : null,
+    h1AbstentionReason: null,
+    homeGamesPlayed,
+    awayGamesPlayed,
+    homeH1GamesPlayed: homeGamesPlayed,
+    awayH1GamesPlayed: awayGamesPlayed,
+    homeRestDays: typeof topReasoning?.homeRestDays === 'number' ? topReasoning.homeRestDays : null,
+    awayRestDays: typeof topReasoning?.awayRestDays === 'number' ? topReasoning.awayRestDays : null,
+    homeIsB2B: Boolean(topReasoning?.homeIsB2B),
+    awayIsB2B: Boolean(topReasoning?.awayIsB2B),
+    leagueRegTeamMean: leagueTeamMean,
+    homeOffDelta: Number((homeMean - leagueTeamMean).toFixed(2)),
+    homeDefDelta: 0,
+    awayOffDelta: Number((awayMean - leagueTeamMean).toFixed(2)),
+    awayDefDelta: 0,
+    homeAvgScored,
+    homeAvgAllowed: leagueTeamMean,
+    awayAvgScored: awayMean,
+    awayAvgAllowed,
+    homePaceDelta: Number(topReasoning?.homePaceDelta ?? 0),
+    awayPaceDelta: Number(topReasoning?.awayPaceDelta ?? 0),
+    paceAdjustment: Number(topReasoning?.paceAdjustment ?? 0),
+    homeAdvantagePts: game.neutral ? 0 : 2.5,
+    restAdjustmentHome: 0,
+    restAdjustmentAway: 0,
+    otAdjustmentTotal: 0,
+    homeRegMean: homeMean,
+    awayRegMean: awayMean,
+    homeMean,
+    awayMean,
+    gameTotalMean,
+    homeStd: Number((gameTotalStd * 0.65).toFixed(1)),
+    awayStd: Number((gameTotalStd * 0.65).toFixed(1)),
+    gameTotalStd,
+    teamCovariance: 0,
+    h1HomeMean,
+    h1AwayMean,
+    h1TotalMean,
+    h1HomeStd: Number((h1TotalStd * 0.65).toFixed(1)),
+    h1AwayStd: Number((h1TotalStd * 0.65).toFixed(1)),
+    h1TotalStd,
+    h1Covariance: 0,
+    h1ShareApplied: h1Share,
+    h2hMeetings: 0,
+    h2hAvgTotal: null,
+  };
+
+  const candidates: any[] = [];
+  for (const pr of activePickRows) {
+    const code = String(pr.market_code || '');
+    const cat = String(pr.market_category || 'game_total') as BasketballMarketCategory;
+    const prEv = safeJsonParse<Record<string, any>>(pr.evidence_json, {});
+    const side: 'game' | 'home' | 'away' =
+      prEv?.side === 'home' || prEv?.side === 'away' || prEv?.side === 'game'
+        ? prEv.side
+        : cat === 'home_total' || /HOME/i.test(code)
+        ? 'home'
+        : cat === 'away_total' || /AWAY/i.test(code)
+        ? 'away'
+        : 'game';
+    const resolved = resolveBasketballMarketLabelAndScope({
+      marketCode: code,
+      marketCategory: cat,
+      side,
+      rawSelection: String(pr.selection || ''),
+      line: Number(pr.line ?? 0),
+      homeTeam: uiHome.name,
+      awayTeam: uiAway.name,
+    });
+    const tier = String(pr.confidence_tier || 'MODERATE') as any;
+    candidates.push({
+      gameId: game.id,
+      league: game.league,
+      season: game.season,
+      kickoffUtc: game.kickoff_utc,
+      marketCode: code,
+      marketCategory: cat,
+      marketScope: resolved.marketScope,
+      side,
+      selection: resolved.selection || String(pr.selection || ''),
+      line: Number(pr.line ?? 0),
+      projectedMean: Number(pr.projected_mean ?? gameTotalMean),
+      projectedStd: Number(pr.projected_std ?? gameTotalStd),
+      rawProbability: Number(pr.raw_probability ?? pr.model_probability ?? 0.5),
+      calibratedProbability: Number(pr.model_probability ?? 0.5),
+      marketOdds: pr.market_odds !== null && pr.market_odds !== undefined ? Number(pr.market_odds) : null,
+      impliedProbability: pr.implied_probability !== null && pr.implied_probability !== undefined ? Number(pr.implied_probability) : null,
+      expectedValue: pr.expected_value !== null && pr.expected_value !== undefined ? Number(pr.expected_value) : null,
+      isModelLine: Boolean(pr.is_model_line === 1 || pr.is_model_line === true || pr.market_odds === null),
+      priceSource: String(pr.price_source || 'model line - no market price'),
+      tier,
+      modelConfidence: String(pr.model_confidence || 'MODERATE') as any,
+      qualificationStatus: String(pr.qualification_status || 'QUALIFIED_PROBABILITY') as any,
+      passedBaselineGate: Boolean(prEv?.passedBaselineGate ?? true),
+      isTopPick: Boolean(pr === topRow),
+      evidenceLine: String(prEv?.evidenceLine || pr.summary || ''),
+      abstainReason: null,
+    });
+  }
+
+  const topCandidate = hasModeratedVoid
+    ? null
+    : candidates.find((c) => c.isTopPick) || candidates[0] || null;
+
+  const storedExpl = topRow
+    ? parseStoredBasketballExplanation(topRow, uiHome.name, uiAway.name)
+    : undefined;
+
+  const evaluation: BasketballGameEvaluation = {
+    gameId: game.id,
+    league: game.league,
+    projection,
+    needsHistory,
+    abstentionReason: projection.abstentionReason,
+    topPick: topCandidate,
+    picks: candidates,
+    writtenExplanation: storedExpl,
+  };
+
+  const gameTotalQuote = quotes.find((q) => q.market_category === 'game_total');
+  const projectedMargin = Math.round(Math.abs(homeMean - awayMean) * 10) / 10;
+
+  const fixture: Fixture = {
+    id: game.id,
+    providerId: game.id,
+    providerName: comp.freeFixturesProvider || game.source,
+    fetchTime: game.updated_at || kickoffTime,
+    source: game.source,
+    competitionId: comp.id,
+    competition: {
+      ...comp,
+      name: cleanDisplayText(comp.name),
+    },
+    seasonYear: game.season,
+    sport: 'basketball',
+    homeTeam: uiHome,
+    awayTeam: uiAway,
+    kickoffTime,
+    matchday: 1,
+    status: game.status as MatchStatus,
+    homeScore: game.home_pts,
+    awayScore: game.away_pts,
+    homeHalfTimeScore: game.h1_home,
+    awayHalfTimeScore: game.h1_away,
+    venue: game.neutral ? 'Neutral Court' : `${uiHome.shortName} Home Court`,
+    dataFreshness: game.updated_at || new Date().toISOString(),
+    insufficientData: needsHistory,
+    hasRealTeamStrength: !needsHistory,
+    noRecommendationReason: projection.abstentionReason || undefined,
+    missingDataFlags: {
+      halves: projection.needsH1History,
+    },
+    basketballStats: {
+      league: game.league,
+      neutral: game.neutral,
+      needsHistory,
+      needsH1History: projection.needsH1History,
+      abstentionReason: projection.abstentionReason,
+      homeOffEff: Math.round((homeAvgScored / Math.max(40, leagueTeamMean)) * 1000) / 1000,
+      homeDefEff: 1,
+      homePoss: Math.round((leagueTeamMean + Number(topReasoning?.homePaceDelta ?? 0)) * 10) / 10,
+      awayOffEff: Math.round((awayMean / Math.max(40, leagueTeamMean)) * 1000) / 1000,
+      awayDefEff: Math.round((awayAvgAllowed / Math.max(40, leagueTeamMean)) * 1000) / 1000,
+      awayPoss: Math.round((leagueTeamMean + Number(topReasoning?.awayPaceDelta ?? 0)) * 10) / 10,
+      homeOff: Math.round(homeAvgScored * 10) / 10,
+      awayOff: Math.round(awayMean * 10) / 10,
+      homeDef: leagueTeamMean,
+      awayDef: Math.round(awayAvgAllowed * 10) / 10,
+      homeProjected: Math.round(homeMean * 10) / 10,
+      awayProjected: Math.round(awayMean * 10) / 10,
+      projectedTotal: Math.round(gameTotalMean * 10) / 10,
+      projectedMargin,
+      projectedWinner: homeMean >= awayMean ? uiHome.name : uiAway.name,
+      projectedTotalStd: Math.round(gameTotalStd * 10) / 10,
+      h1HomeProjected: Math.round(h1HomeMean * 10) / 10,
+      h1AwayProjected: Math.round(h1AwayMean * 10) / 10,
+      h1ProjectedTotal: Math.round(h1TotalMean * 10) / 10,
+      h1ProjectedTotalStd: Math.round(h1TotalStd * 10) / 10,
+      homeRestDays: projection.homeRestDays,
+      awayRestDays: projection.awayRestDays,
+      homeIsB2B: projection.homeIsB2B,
+      awayIsB2B: projection.awayIsB2B,
+      sportsbookTotal: gameTotalQuote
+        ? Number(gameTotalQuote.line)
+        : typeof topReasoning?.sportsbookTotal === 'number'
+        ? topReasoning.sportsbookTotal
+        : undefined,
+      sportsbookTotalBookmaker: gameTotalQuote?.bookmaker,
+      totalLean: topCandidate?.marketCategory === 'game_total'
+        ? topCandidate.marketCode.endsWith('_OVER')
+          ? 'OVER'
+          : 'UNDER'
+        : undefined,
+    },
+    writtenExplanation: storedExpl,
+  };
+
+  return { fixture, evaluation };
+}
+
+function resolveBasketballGameDateRange(day?: string): {
+  mode: 'exact' | 'weekend' | 'window';
+  startDate: string;
+  endDate: string;
+} {
+  const now = new Date();
+  const baseMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const todayIso = new Date(baseMs).toISOString().slice(0, 10);
+  const tomorrowIso = new Date(baseMs + 86_400_000).toISOString().slice(0, 10);
+  const windowStartIso = new Date(baseMs - 10 * 86_400_000).toISOString().slice(0, 10);
+  const windowEndIso = new Date(baseMs + 14 * 86_400_000).toISOString().slice(0, 10);
+
+  if (!day || day.trim().toUpperCase() === 'ALL') {
+    return { mode: 'window', startDate: windowStartIso, endDate: windowEndIso };
+  }
+  const lower = day.trim().toLowerCase();
+  if (lower === 'today') {
+    return { mode: 'exact', startDate: todayIso, endDate: todayIso };
+  }
+  if (lower === 'tomorrow') {
+    return { mode: 'exact', startDate: tomorrowIso, endDate: tomorrowIso };
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(lower)) {
+    return { mode: 'exact', startDate: lower, endDate: lower };
+  }
+  if (lower === 'weekend') {
+    return { mode: 'weekend', startDate: windowStartIso, endDate: windowEndIso };
+  }
+  return { mode: 'window', startDate: windowStartIso, endDate: windowEndIso };
+}
+
 export async function getBasketballFixturesAndEvaluations(options?: {
   league?: string;
   competitionId?: string;
   status?: string;
   day?: string;
+  page?: number;
+  limit?: number;
 }): Promise<{
   fixtures: Fixture[];
   evaluationsById: Record<string, BasketballGameEvaluation>;
@@ -691,69 +1018,273 @@ export async function getBasketballFixturesAndEvaluations(options?: {
   error?: string;
   failedProvider?: string;
   season: string;
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
 }> {
-  const slate = await buildEvaluatedBasketballSlate(false);
   const leagueFilterList = normalizeLeagueFilterList(options?.competitionId || options?.league);
+  const safePage = Math.max(1, Math.floor(Number(options?.page) || 1));
+  const hasLimit = typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0;
+  const safeLimit = hasLimit ? Math.min(200, Math.max(1, Math.floor(options!.limit!))) : 0;
 
-  let filtered = slate.fixtures;
+  const normLeagues = leagueFilterList === null ? 'ALL' : leagueFilterList.length === 0 ? 'NONE' : [...leagueFilterList].sort().join(',');
+  const normStatus = options?.status && options.status !== 'ALL' ? options.status.trim().toUpperCase() : 'ALL';
+  const normDay = options?.day && options.day !== 'ALL' ? options.day.trim().toLowerCase() : 'ALL';
+  const cacheKey = `bb:fixtures:${normLeagues}:${normStatus}:${normDay}:p${safePage}:l${safeLimit}`;
 
-  if (leagueFilterList !== null) {
-    if (leagueFilterList.length === 0) {
-      filtered = [];
-    } else {
-      const allowed = new Set<BasketballLeague>(leagueFilterList);
-      filtered = filtered.filter((f) => {
-        const lg = (f.basketballStats?.league || f.competition.code) as BasketballLeague;
-        return allowed.has(lg);
-      });
-    }
-  }
-
-  if (options?.day && options.day !== 'ALL') {
-    filtered = filtered.filter((f) => matchesDayFilter(f.kickoffTime, options.day!));
-  }
-
-  if (options?.status && options.status !== 'ALL') {
-    const st = options.status.toUpperCase();
-    if (st === 'FINISHED') {
-      filtered = filtered.filter((f) => f.status === 'FINISHED');
-    } else if (st === 'TIMED' || st === 'SCHEDULED') {
-      filtered = filtered.filter((f) => f.status !== 'FINISHED' && f.status !== 'POSTPONED' && f.status !== 'CANCELED');
-    } else {
-      filtered = filtered.filter((f) => f.status === st);
-    }
-  }
-
-  const evaluationsById: Record<string, BasketballGameEvaluation> = {};
-  const gamesById: Record<string, StoredBbGame> = {};
-  for (const f of filtered) {
-    if (slate.evaluationsById[f.id]) evaluationsById[f.id] = slate.evaluationsById[f.id];
-    if (slate.gamesById[f.id]) gamesById[f.id] = slate.gamesById[f.id];
+  const cachedOut = await serverCache.get<any>(cacheKey);
+  if (cachedOut) {
+    return cachedOut;
   }
 
   const syncState = await getProviderSyncState('basketball');
-  const newestTs = syncState?.lastSuccessAt || slate.builtAt;
+  const dateRange = resolveBasketballGameDateRange(normDay === 'ALL' ? undefined : normDay);
+
+  const emptyResponse = async (msg?: string) => {
+    const newestTs = syncState?.lastSuccessAt || new Date().toISOString();
+    return {
+      fixtures: [],
+      evaluationsById: {},
+      gamesById: {},
+      lastUpdated: formatUtcTimeStamp(syncState?.lastSuccessAt || newestTs),
+      lastSyncTimestamp: syncState?.lastSuccessAt || null,
+      liveDataAvailable: false,
+      isDelayed: true,
+      staleLimitMinutes: FIXTURE_STALE_LIMIT_MINUTES,
+      error: msg,
+      failedProvider: syncState?.status === 'ERROR' ? syncState.providerName : undefined,
+      season: CURRENT_BASKETBALL_SEASON,
+      total: 0,
+      page: safePage,
+      limit: safeLimit || 50,
+      totalPages: 1,
+      hasMore: false,
+    };
+  };
+
+  if (!isSupabaseConfigured || !supabase || (leagueFilterList !== null && leagueFilterList.length === 0)) {
+    return emptyResponse(leagueFilterList !== null && leagueFilterList.length === 0 ? undefined : 'Database unconfigured');
+  }
+
+  const applyBbFilters = (q: any, useWindowBounds = true) => {
+    if (leagueFilterList && leagueFilterList.length > 0) {
+      if (leagueFilterList.length === 1) q = q.eq('league', leagueFilterList[0]);
+      else q = q.in('league', leagueFilterList);
+    }
+    if (normStatus !== 'ALL') {
+      if (normStatus === 'FINISHED') {
+        q = q.eq('status', 'FINISHED');
+      } else if (normStatus === 'TIMED' || normStatus === 'SCHEDULED') {
+        q = q.in('status', ['SCHEDULED', 'IN_PLAY', 'PAUSED']);
+      } else {
+        q = q.eq('status', normStatus);
+      }
+    }
+    if (useWindowBounds) {
+      q = q.gte('game_date', dateRange.startDate).lte('game_date', dateRange.endDate);
+    }
+    return q;
+  };
+
+  let rawGames: any[] = [];
+  let totalCount = 0;
+
+  if (hasLimit && dateRange.mode !== 'weekend') {
+    const offset = (safePage - 1) * safeLimit;
+    let q = supabase
+      .from('bb_games')
+      .select('*', { count: 'exact' })
+      .order('game_date', { ascending: true })
+      .order('kickoff_utc', { ascending: true })
+      .order('id', { ascending: true })
+      .range(offset, offset + safeLimit - 1);
+    q = applyBbFilters(q, true);
+    const { data, count, error } = await q;
+    if (!error && Array.isArray(data)) {
+      rawGames = data;
+      totalCount = typeof count === 'number' ? count : data.length;
+    }
+  } else {
+    const { data, error } = await fetchAllRows<any>((from, to) => {
+      let q = supabase
+        .from('bb_games')
+        .select('*')
+        .order('game_date', { ascending: true })
+        .order('kickoff_utc', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to);
+      return applyBbFilters(q, true);
+    });
+    if (!error && Array.isArray(data)) {
+      const filteredByWeekend =
+        dateRange.mode === 'weekend'
+          ? data.filter((r: any) =>
+              matchesDayFilter(r.kickoff_utc || `${String(r.game_date).slice(0, 10)}T19:00:00Z`, 'weekend')
+            )
+          : data;
+      totalCount = filteredByWeekend.length;
+      rawGames = hasLimit
+        ? filteredByWeekend.slice((safePage - 1) * safeLimit, safePage * safeLimit)
+        : filteredByWeekend.slice(0, 150);
+    }
+  }
+
+  // Offseason / quiet window fallback when ALL day filter yields 0 games in [-10d..+14d]
+  if (rawGames.length === 0 && totalCount === 0 && normDay === 'ALL') {
+    const fallbackCap = hasLimit ? safeLimit : 60;
+    const offset = hasLimit ? (safePage - 1) * safeLimit : 0;
+    let fq = supabase
+      .from('bb_games')
+      .select('*', { count: 'exact' })
+      .eq('status', 'FINISHED')
+      .order('game_date', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + fallbackCap - 1);
+    if (leagueFilterList && leagueFilterList.length > 0) {
+      fq = leagueFilterList.length === 1 ? fq.eq('league', leagueFilterList[0]) : fq.in('league', leagueFilterList);
+    }
+    const { data: fData, count: fCount } = await fq;
+    if (Array.isArray(fData) && fData.length > 0) {
+      rawGames = fData;
+      totalCount = typeof fCount === 'number' ? Math.min(fCount, 60) : fData.length;
+    }
+  }
+
+  const pageGames: StoredBbGame[] = rawGames.map(parseGameRow);
+  const teamIds = Array.from(new Set(pageGames.flatMap((g) => [g.home_id, g.away_id]).filter(Boolean)));
+  const gameIds = pageGames.map((g) => g.id).filter(Boolean);
+
+  const teamMap = new Map<string, BbTeamRow>();
+  const picksByGameId = new Map<string, any[]>();
+  const oddsByGameId = new Map<string, BbOddsQuote[]>();
+
+  if (gameIds.length > 0) {
+    const teamQueries = chunkArray(teamIds, 200).map((chunk) =>
+      supabase!.from('bb_teams').select('id, league, name, aliases').in('id', chunk)
+    );
+    const pickQueries = chunkArray(gameIds, 200).map((chunk) =>
+      supabase!
+        .from('bb_picks')
+        .select(
+          'id, game_id, league, season, market_code, market_category, line, selection, projected_mean, projected_std, raw_probability, model_probability, market_odds, implied_probability, expected_value, model_confidence, confidence_tier, qualification_status, is_top_pick, is_model_line, price_source, evidence_json, summary, reasoning_json, alternates_json, recorded_at, is_hidden, voided_reason'
+        )
+        .in('game_id', chunk)
+    );
+    const oddsQueries = chunkArray(gameIds, 200).map((chunk) =>
+      supabase!.from('bb_odds_snapshots').select('*').in('game_id', chunk)
+    );
+
+    const [teamResults, pickResults, oddsResults] = await Promise.all([
+      Promise.all(teamQueries),
+      Promise.all(pickQueries),
+      Promise.all(oddsQueries),
+    ]);
+
+    for (const res of teamResults) {
+      for (const r of res.data || []) {
+        const t = parseTeamRow(r);
+        teamMap.set(t.id, t);
+      }
+    }
+    for (const res of pickResults) {
+      for (const pr of res.data || []) {
+        const gid = String(pr.game_id || '');
+        if (!gid) continue;
+        const arr = picksByGameId.get(gid) || [];
+        arr.push(pr);
+        picksByGameId.set(gid, arr);
+      }
+    }
+    for (const res of oddsResults) {
+      for (const r of res.data || []) {
+        const gid = String(r.game_id || '');
+        if (!gid) continue;
+        const q: BbOddsQuote = {
+          id: String(r.id),
+          game_id: gid,
+          league: r.league as BasketballLeague,
+          market_category: r.market_category,
+          side: r.side || 'game',
+          line: Number(r.line),
+          over_odds: r.over_odds !== null && r.over_odds !== undefined ? Number(r.over_odds) : null,
+          under_odds: r.under_odds !== null && r.under_odds !== undefined ? Number(r.under_odds) : null,
+          bookmaker: String(r.bookmaker || 'Bookmaker'),
+          observed_at: String(r.observed_at || ''),
+        };
+        const arr = oddsByGameId.get(gid) || [];
+        arr.push(q);
+        oddsByGameId.set(gid, arr);
+      }
+    }
+  }
+
+  const fixtures: Fixture[] = [];
+  const evaluationsById: Record<string, BasketballGameEvaluation> = {};
+  const gamesById: Record<string, StoredBbGame> = {};
+
+  for (const g of pageGames) {
+    const built = buildStoredBasketballEvaluation({
+      game: g,
+      homeTeam: teamMap.get(g.home_id),
+      awayTeam: teamMap.get(g.away_id),
+      pickRows: picksByGameId.get(g.id) || [],
+      quotes: oddsByGameId.get(g.id) || [],
+    });
+    fixtures.push(built.fixture);
+    evaluationsById[g.id] = built.evaluation;
+    gamesById[g.id] = g;
+  }
+
+  fixtures.sort((a, b) => {
+    const aLive = a.status === 'IN_PLAY' || a.status === 'PAUSED' ? 0 : 1;
+    const bLive = b.status === 'IN_PLAY' || b.status === 'PAUSED' ? 0 : 1;
+    if (aLive !== bLive) return aLive - bLive;
+
+    const aFin = a.status === 'FINISHED' ? 1 : 0;
+    const bFin = b.status === 'FINISHED' ? 1 : 0;
+    if (aFin !== bFin) return aFin - bFin;
+
+    const aMs = new Date(a.kickoffTime).getTime();
+    const bMs = new Date(b.kickoffTime).getTime();
+    return aFin === 1 ? bMs - aMs : aMs - bMs;
+  });
+
+  const newestTs = syncState?.lastSuccessAt || fixtures[0]?.dataFreshness || null;
   const ageMinutes = newestTs ? Math.max(0, Math.round((Date.now() - Date.parse(newestTs)) / 60000)) : null;
+  const hasAnyStored = totalCount > 0 || fixtures.length > 0;
   const isDelayed =
-    slate.fixtures.length === 0 ||
+    !hasAnyStored ||
     (syncState?.lastSuccessAt !== null && ageMinutes !== null && ageMinutes > FIXTURE_STALE_LIMIT_MINUTES);
 
-  return {
-    fixtures: filtered,
+  const effLimit = safeLimit > 0 ? safeLimit : Math.max(1, totalCount);
+  const out = {
+    fixtures,
     evaluationsById,
     gamesById,
     lastUpdated: formatUtcTimeStamp(newestTs),
-    lastSyncTimestamp: newestTs,
-    liveDataAvailable: slate.fixtures.length > 0,
+    lastSyncTimestamp: syncState?.lastSuccessAt || newestTs,
+    liveDataAvailable: hasAnyStored,
     isDelayed,
     staleLimitMinutes: FIXTURE_STALE_LIMIT_MINUTES,
     error:
-      isDelayed && (syncState?.status === 'ERROR' || slate.fixtures.length === 0)
+      isDelayed && (syncState?.status === 'ERROR' || !hasAnyStored)
         ? `Basketball data unavailable or stale beyond ${FIXTURE_STALE_LIMIT_MINUTES}m. Last updated ${formatUtcTimeStamp(newestTs)}.`
         : undefined,
     failedProvider: isDelayed && syncState?.status === 'ERROR' ? syncState.providerName : undefined,
     season: CURRENT_BASKETBALL_SEASON,
+    total: totalCount,
+    page: safePage,
+    limit: safeLimit > 0 ? safeLimit : effLimit,
+    totalPages: Math.max(1, Math.ceil(totalCount / effLimit)),
+    hasMore: safeLimit > 0 ? safePage * safeLimit < totalCount : false,
   };
+
+  if (hasAnyStored && !out.error) {
+    await serverCache.set(cacheKey, out, 120);
+  }
+  return out;
 }
 
 export async function getBasketballFixtureByIdFromDb(gameId: string): Promise<{
@@ -761,49 +1292,25 @@ export async function getBasketballFixtureByIdFromDb(gameId: string): Promise<{
   evaluation: BasketballGameEvaluation;
   game: StoredBbGame;
 } | null> {
-  const slate = await buildEvaluatedBasketballSlate(false);
-  const directFixture = slate.fixtures.find((f) => f.id === gameId);
-  if (directFixture && slate.evaluationsById[gameId] && slate.gamesById[gameId]) {
-    return {
-      fixture: directFixture,
-      evaluation: slate.evaluationsById[gameId],
-      game: slate.gamesById[gameId],
-    };
-  }
-
   if (!isSupabaseConfigured || !supabase) return null;
 
-  // Fallback for older historical game IDs outside the [-10d..+14d] window
   const { data: rows } = await supabase.from('bb_games').select('*').eq('id', gameId).limit(1);
   if (!Array.isArray(rows) || rows.length === 0) return null;
   const game = parseGameRow(rows[0]);
 
-  const [{ data: teamRows }, { data: oddsRows }, { data: pickRows }, { data: priorRawGames }] = await Promise.all([
+  const [{ data: teamRows }, { data: oddsRows }, { data: pickRows }] = await Promise.all([
     supabase.from('bb_teams').select('id, league, name, aliases').in('id', [game.home_id, game.away_id]),
     supabase.from('bb_odds_snapshots').select('*').eq('game_id', game.id),
-    supabase.from('bb_picks').select('game_id, market_code, market_category, line, selection, model_probability, confidence_tier, summary, reasoning_json, alternates_json, recorded_at, is_top_pick, is_hidden, voided_reason, qualification_status').eq('game_id', game.id),
-    fetchAllRows<any>((from, to) =>
-      supabase
-        .from('bb_games')
-        .select('*')
-        .eq('league', game.league)
-        .eq('status', 'FINISHED')
-        .lt('game_date', game.game_date)
-        .order('game_date', { ascending: true })
-        .order('id', { ascending: true })
-        .range(from, to)
-    ),
+    supabase
+      .from('bb_picks')
+      .select('id, game_id, league, season, market_code, market_category, line, selection, projected_mean, projected_std, raw_probability, model_probability, market_odds, implied_probability, expected_value, model_confidence, confidence_tier, qualification_status, is_top_pick, is_model_line, price_source, evidence_json, summary, reasoning_json, alternates_json, recorded_at, is_hidden, voided_reason')
+      .eq('game_id', game.id),
   ]);
 
   const teamMap = new Map<string, BbTeamRow>();
   for (const r of teamRows || []) {
     const t = parseTeamRow(r);
     teamMap.set(t.id, t);
-  }
-
-  const state = createSeededLeagueState(game.league);
-  for (const rg of priorRawGames || []) {
-    updateLeagueStateWithGame(state, parseGameRow(rg));
   }
 
   const quotes: BbOddsQuote[] = (oddsRows || []).map((r: any) => ({
@@ -819,6 +1326,40 @@ export async function getBasketballFixtureByIdFromDb(gameId: string): Promise<{
     observed_at: String(r.observed_at || ''),
   }));
 
+  // Fast DB-only return when precomputed bb_picks exist for this game
+  if (Array.isArray(pickRows) && pickRows.length > 0) {
+    const built = buildStoredBasketballEvaluation({
+      game,
+      homeTeam: teamMap.get(game.home_id),
+      awayTeam: teamMap.get(game.away_id),
+      pickRows,
+      quotes,
+    });
+    return {
+      fixture: built.fixture,
+      evaluation: built.evaluation,
+      game,
+    };
+  }
+
+  // Fallback for a single game missing precomputed bb_picks
+  const { data: priorRawGames } = await fetchAllRows<any>((from, to) =>
+    supabase!
+      .from('bb_games')
+      .select('*')
+      .eq('league', game.league)
+      .eq('status', 'FINISHED')
+      .lt('game_date', game.game_date)
+      .order('game_date', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to)
+  );
+
+  const state = createSeededLeagueState(game.league);
+  for (const rg of priorRawGames || []) {
+    updateLeagueStateWithGame(state, parseGameRow(rg));
+  }
+
   const proj = projectBasketballGame(state, game);
   const homeTeam = teamMap.get(game.home_id);
   const awayTeam = teamMap.get(game.away_id);
@@ -833,27 +1374,8 @@ export async function getBasketballFixtureByIdFromDb(gameId: string): Promise<{
     oddsSnapshots: quotes,
   });
 
-  const activePickRows = (pickRows || []).filter(
-    (pr: any) => !(pr.is_hidden === 1 || pr.is_hidden === true || pr.qualification_status === 'VOID' || Boolean(pr.voided_reason))
-  );
-  const hasModeratedVoid = (pickRows || []).some(
-    (pr: any) =>
-      (pr.is_top_pick === 1 || pr.is_top_pick === true || pr.qualification_status === 'VOID') &&
-      (pr.is_hidden === 1 || pr.is_hidden === true || pr.qualification_status === 'VOID' || Boolean(pr.voided_reason))
-  );
-  const topPickRow = activePickRows.find((pr: any) => pr.summary && (pr.is_top_pick === 1 || pr.is_top_pick === true)) || activePickRows.find((pr: any) => pr.summary);
-  if (hasModeratedVoid) {
-    evaluation.topPick = null;
-    for (const p of evaluation.picks) p.isTopPick = false;
-    evaluation.abstentionReason = 'Pick hidden or voided by system administration.';
-  } else if (topPickRow && (topPickRow.is_top_pick === 1 || topPickRow.is_top_pick === true)) {
-    reconcileBasketballEvaluationWithStoredPick(evaluation, topPickRow);
-  }
-
-  const storedExpl = parseStoredBasketballExplanation(topPickRow, homeTeam?.name || game.home_id, awayTeam?.name || game.away_id);
-
   return {
-    fixture: buildFixtureFromEvaluation(game, evaluation, homeTeam, awayTeam, quotes, storedExpl),
+    fixture: buildFixtureFromEvaluation(game, evaluation, homeTeam, awayTeam, quotes, undefined),
     evaluation,
     game,
   };
@@ -863,7 +1385,6 @@ export async function getBasketballCompetitionsSummary(
   day?: string,
   options?: { includeEmpty?: boolean }
 ) {
-  const slate = await buildEvaluatedBasketballSlate(false);
   const { getCanonicalCompetition, loadCanonicalCompetitionCatalog } = await import('@/lib/data/canonicalCompetitions');
   const canonicalCatalog = await loadCanonicalCompetitionCatalog('basketball');
   const unmappedFixtures: Array<{
@@ -878,20 +1399,46 @@ export async function getBasketballCompetitionsSummary(
     reason: string;
   }> = [];
 
+  const windowCountByLeague: Record<BasketballLeague, number> = {
+    NBA: 0,
+    NCAAB: 0,
+    EUROLEAGUE: 0,
+  };
+  const totalStoredByLeague: Record<BasketballLeague, number> = {
+    NBA: 0,
+    NCAAB: 0,
+    EUROLEAGUE: 0,
+  };
+
   if (isSupabaseConfigured && supabase) {
     try {
       const now = new Date();
       const startDt = new Date(now.getTime() - 10 * 86_400_000).toISOString().slice(0, 10);
       const endDt = new Date(now.getTime() + 14 * 86_400_000).toISOString().slice(0, 10);
-      const { data: rawBb } = await fetchAllRows<any>((from, to) =>
-        supabase
-          .from('bb_games')
-          .select('id, league, game_date, kickoff_utc, home_id, away_id, source')
-          .gte('game_date', startDt)
-          .lte('game_date', endDt)
-          .order('id', { ascending: true })
-          .range(from, to)
-      );
+
+      const [{ data: rawBb }, rpcRes] = await Promise.all([
+        fetchAllRows<any>((from, to) =>
+          supabase!
+            .from('bb_games')
+            .select('id, league, game_date, kickoff_utc, home_id, away_id, source')
+            .gte('game_date', startDt)
+            .lte('game_date', endDt)
+            .order('id', { ascending: true })
+            .range(from, to)
+        ),
+        Promise.resolve(supabase.rpc('get_bb_data_status_aggregates')).catch(() => ({ data: null })),
+      ]);
+
+      const rpcData = (rpcRes as any)?.data;
+      if (rpcData && Array.isArray(rpcData.leagueSummary)) {
+        for (const r of rpcData.leagueSummary) {
+          const lg = r.league as BasketballLeague;
+          if (lg in totalStoredByLeague) {
+            totalStoredByLeague[lg] = Number(r.count) || 0;
+          }
+        }
+      }
+
       for (const r of rawBb || []) {
         const rawLeague = String(r.league || '').trim();
         const mapped = getCanonicalCompetition(rawLeague);
@@ -907,7 +1454,15 @@ export async function getBasketballCompetitionsSummary(
             kickoffTime: r.kickoff_utc ? String(r.kickoff_utc) : r.game_date ? `${String(r.game_date).slice(0, 10)}T19:00:00Z` : null,
             reason: rawLeague ? `Unmapped basketball league "${rawLeague}"` : 'Missing basketball league',
           });
+          continue;
         }
+        const lg = mapped.code as BasketballLeague;
+        if (!(lg in windowCountByLeague)) continue;
+        const kickoff = r.kickoff_utc ? String(r.kickoff_utc) : `${String(r.game_date).slice(0, 10)}T19:00:00Z`;
+        if (day && day.trim().toUpperCase() !== 'ALL' && !matchesDayFilter(kickoff, day)) {
+          continue;
+        }
+        windowCountByLeague[lg]++;
       }
     } catch {
       // Non-fatal
@@ -918,19 +1473,15 @@ export async function getBasketballCompetitionsSummary(
     .map((league) => {
       const baseComp = BASKETBALL_COMPETITIONS[league];
       const canonical = canonicalCatalog.get(baseComp.id) || baseComp;
-      const windowFixtures = slate.fixtures.filter((f) => {
-        if ((f.basketballStats?.league || f.competition.code) !== league) return false;
-        if (day && day.trim().toUpperCase() !== 'ALL') return matchesDayFilter(f.kickoffTime, day);
-        return true;
-      });
+      const windowCount = windowCountByLeague[league] || 0;
       return {
         ...canonical,
         sport: 'basketball' as const,
         aliases: Array.from(new Set([...(baseComp.aliases || []), ...(canonical.aliases || [])])),
         sortOrder: canonical.sortOrder ?? baseComp.sortOrder ?? 100,
         name: cleanDisplayText(canonical.name),
-        fixtureCount: windowFixtures.length,
-        storedMatchCount: slate.leagueCounts[league]?.totalStored || windowFixtures.length,
+        fixtureCount: windowCount,
+        storedMatchCount: totalStoredByLeague[league] || windowCount,
         hasFreeFixturesSource: true,
         freeFixturesProvider: baseComp.freeFixturesProvider || 'Free Public API',
       };

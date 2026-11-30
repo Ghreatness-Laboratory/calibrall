@@ -296,7 +296,15 @@ export async function recordPreTipoffBasketballPicks(params: {
         passedBaselineGate: pick.passedBaselineGate,
       },
       summary: expl.fullSummary,
-      reasoning_json: JSON.stringify(expl.reasoning || {}),
+      reasoning_json: JSON.stringify({
+        ...(expl.reasoning || {}),
+        _meta: {
+          driverTiles: expl.driverTiles || [],
+          marketBoard: expl.marketBoard || [],
+          headlineSelectionReason: expl.headlineSelectionReason || undefined,
+          activePickMarketScope: expl.activePickMarketScope || undefined,
+        },
+      }),
       alternates_json: JSON.stringify(expl.alternates || []),
       record_hash: recordHash,
       recorded_at: nowIso,

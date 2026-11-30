@@ -25,9 +25,196 @@ function firstSentence(text: string): string {
   return match ? match[1].trim() : cleaned;
 }
 
+function safeParseJson<T = any>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return fallback;
+    try {
+      return JSON.parse(trimmed) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  if (typeof raw === 'object') {
+    return raw as T;
+  }
+  return fallback;
+}
+
 export interface PickModerationFlag {
   isHidden: boolean;
   voidedReason: string | null;
+}
+
+export interface StoredFootballPickBundle {
+  fixtureId: string;
+  writtenExplanation: WrittenMatchExplanation | null;
+  serverStats?: Fixture['serverStats'];
+  noRecommendationReason?: string;
+  isHidden: boolean;
+  voidedReason: string | null;
+  modelVersion: string | null;
+  recordedAt: string | null;
+}
+
+export const CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION = 'v2.5.7';
+
+function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
+  if (!row || !row.fixture_id) return null;
+  const fixtureId = String(row.fixture_id);
+  const isHidden = Boolean(row.is_hidden === 1 || row.is_hidden === true);
+  const voidedReason = row.voided_reason ? String(row.voided_reason) : null;
+  const modelVersion = row.model_version ? String(row.model_version) : null;
+  const recordedAt = row.recorded_at ? String(row.recorded_at) : null;
+
+  if (isHidden || voidedReason) {
+    return {
+      fixtureId,
+      writtenExplanation: null,
+      isHidden,
+      voidedReason,
+      modelVersion,
+      recordedAt,
+    };
+  }
+
+  const reasoning = safeParseJson<Record<string, any>>(row.reasoning_json, {});
+  const parsedAlt = safeParseJson<WrittenMatchAlternate[]>(row.alternates_json, []);
+  const alternates = Array.isArray(parsedAlt) ? parsedAlt : [];
+  const meta = reasoning?._meta as
+    | {
+        driverTiles?: ExplanationDriverTile[];
+        headlineSelectionReason?: string;
+        marketBoard?: MarketBoardEntry[];
+        activePickMarketScope?: string;
+        serverStats?: Fixture['serverStats'];
+        noRecommendationReason?: string;
+      }
+    | undefined;
+
+  if (!row.summary) {
+    return {
+      fixtureId,
+      writtenExplanation: null,
+      serverStats: meta?.serverStats,
+      noRecommendationReason: meta?.noRecommendationReason,
+      isHidden: false,
+      voidedReason: null,
+      modelVersion,
+      recordedAt,
+    };
+  }
+
+  const homeName = cleanDisplayText(String(reasoning?.homeTeam || 'Home team'));
+  const awayName = cleanDisplayText(String(reasoning?.awayTeam || 'Away team'));
+  const fullSummary = cleanDisplayText(String(row.summary));
+  const storedTopPick = reasoning?.topPick;
+  const storedTier = (storedTopPick?.confidenceTier || row.confidence_tier || undefined) as
+    | WrittenMatchExplanation['confidenceTier']
+    | undefined;
+  const storedRawProb =
+    typeof storedTopPick?.rawProbability === 'number' ? storedTopPick.rawProbability : undefined;
+  const storedCalProb =
+    typeof storedTopPick?.calibratedProbability === 'number'
+      ? storedTopPick.calibratedProbability
+      : typeof row.calibrated_probability === 'number'
+      ? row.calibrated_probability
+      : undefined;
+  const activeCode = storedTopPick?.marketCode || row.market_code || undefined;
+  const activeSelRaw = storedTopPick?.selection
+    ? cleanDisplayText(storedTopPick.selection)
+    : row.selection
+    ? cleanDisplayText(row.selection)
+    : undefined;
+  const resolvedScope =
+    activeCode && activeSelRaw
+      ? resolveFootballMarketLabelAndScope({
+          marketCode: activeCode,
+          rawMarketName: storedTopPick?.marketName,
+          rawSelection: activeSelRaw,
+          homeTeam: homeName,
+          awayTeam: awayName,
+          period: storedTopPick?.period,
+          side: storedTopPick?.side,
+          multiGoalsMeta: storedTopPick?.multiGoalsMeta,
+        })
+      : null;
+  const activeMarketScope =
+    cleanDisplayText(
+      meta?.activePickMarketScope ||
+        storedTopPick?.marketScope ||
+        resolvedScope?.marketScope ||
+        ''
+    ) || undefined;
+
+  let loaded: WrittenMatchExplanation = {
+    oneLineSummary: firstSentence(fullSummary),
+    fullSummary,
+    driverTiles: Array.isArray(meta?.driverTiles) ? meta!.driverTiles : undefined,
+    marketBoard: Array.isArray(meta?.marketBoard) ? meta!.marketBoard : undefined,
+    headlineSelectionReason: meta?.headlineSelectionReason,
+    activePickMarketCode: activeCode,
+    activePickMarketScope: activeMarketScope,
+    activePickSelection: activeSelRaw,
+    activePickProbability: storedCalProb,
+    activePickTier: storedTier,
+    reasoning,
+    alternates,
+    confidenceTier: storedTier,
+    confidenceReason:
+      typeof storedTopPick?.confidenceReason === 'string' && storedTopPick.confidenceReason
+        ? storedTopPick.confidenceReason
+        : undefined,
+    rawProbability: storedRawProb,
+    calibratedProbability: storedCalProb,
+    generatedAt: recordedAt || new Date().toISOString(),
+  };
+
+  const validation = validateExplanationConsistency({
+    sport: 'football',
+    homeTeam: homeName,
+    awayTeam: awayName,
+    activePick:
+      activeCode && activeSelRaw && typeof storedCalProb === 'number'
+        ? {
+            marketCode: activeCode,
+            selection: activeSelRaw,
+            probability: storedCalProb,
+            confidenceTier: storedTier,
+            period: storedTopPick?.period,
+            side: storedTopPick?.side,
+            multiGoalsMeta: storedTopPick?.multiGoalsMeta,
+          }
+        : null,
+    explanation: loaded,
+    isThinHistory: reasoning?.status === 'thin_history',
+  });
+
+  if (!validation.valid && validation.safeFallbackOneLine && validation.safeFallbackFull) {
+    loaded = {
+      ...loaded,
+      oneLineSummary: validation.safeFallbackOneLine,
+      fullSummary: validation.safeFallbackFull,
+      validationPassed: false,
+      validationIssues: validation.issues.map((i) => i.code),
+      fallbackApplied: true,
+    };
+  } else {
+    loaded.validationPassed = true;
+    loaded.fallbackApplied = false;
+  }
+
+  return {
+    fixtureId,
+    writtenExplanation: loaded,
+    serverStats: meta?.serverStats,
+    noRecommendationReason: meta?.noRecommendationReason,
+    isHidden: false,
+    voidedReason: null,
+    modelVersion,
+    recordedAt,
+  };
 }
 
 export async function loadFootballPickModerationMap(
@@ -95,7 +282,93 @@ export async function loadFootballPickModerationMap(
   return result;
 }
 
-const CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION = 'v2.5.7';
+/**
+ * Loads precomputed football picks + embedded serverStats in one batched DB query per 200 IDs.
+ * Supports BOTH Supabase Postgres (production) and local SQLite (dev/test).
+ */
+export async function loadStoredFootballPicksBatch(
+  fixtureIds: string[]
+): Promise<Map<string, StoredFootballPickBundle>> {
+  const result = new Map<string, StoredFootballPickBundle>();
+  if (typeof window !== 'undefined' || fixtureIds.length === 0) return result;
+
+  const uniqueIds = Array.from(new Set(fixtureIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return result;
+
+  try {
+    const { getSupabaseServiceClient } = await import('@/lib/supabase/serverAuth');
+    const serviceClient = getSupabaseServiceClient();
+    if (serviceClient) {
+      for (let i = 0; i < uniqueIds.length; i += 200) {
+        const chunk = uniqueIds.slice(i, i + 200);
+        const { data, error } = await serviceClient
+          .from('football_picks')
+          .select(
+            'fixture_id, market_code, selection, summary, reasoning_json, alternates_json, recorded_at, model_version, confidence_tier, calibrated_probability, is_hidden, voided_reason'
+          )
+          .in('fixture_id', chunk);
+        if (!error && Array.isArray(data)) {
+          for (const row of data) {
+            const parsed = parseStoredPickRow(row);
+            if (parsed) result.set(parsed.fixtureId, parsed);
+          }
+        }
+      }
+      return result;
+    }
+
+    if (isProductionRuntime()) return result;
+    const db = getLocalDatabase();
+    if (!db) return result;
+
+    for (let i = 0; i < uniqueIds.length; i += 200) {
+      const chunk = uniqueIds.slice(i, i + 200);
+      const placeholders = chunk.map(() => '?').join(', ');
+      let rows: any[] = [];
+      try {
+        rows = db
+          .prepare(
+            `SELECT fixture_id, market_code, selection, summary, reasoning_json, alternates_json, recorded_at, model_version, confidence_tier, calibrated_probability, is_hidden, voided_reason
+             FROM football_picks
+             WHERE fixture_id IN (${placeholders})`
+          )
+          .all(...chunk) as any[];
+      } catch {
+        rows = db
+          .prepare(
+            `SELECT fixture_id, summary, reasoning_json, alternates_json, recorded_at
+             FROM football_picks
+             WHERE fixture_id IN (${placeholders})`
+          )
+          .all(...chunk) as any[];
+      }
+      for (const row of rows) {
+        const parsed = parseStoredPickRow(row);
+        if (parsed) result.set(parsed.fixtureId, parsed);
+      }
+    }
+  } catch {
+    // Non-fatal DB read error
+  }
+
+  return result;
+}
+
+export async function loadStoredFootballExplanationAsync(
+  fixtureId: string,
+  options?: { requireCurrentVersion?: boolean }
+): Promise<WrittenMatchExplanation | null> {
+  const map = await loadStoredFootballPicksBatch([fixtureId]);
+  const bundle = map.get(fixtureId);
+  if (!bundle || !bundle.writtenExplanation) return null;
+  if (
+    options?.requireCurrentVersion &&
+    bundle.modelVersion !== CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION
+  ) {
+    return null;
+  }
+  return bundle.writtenExplanation;
+}
 
 export function loadStoredFootballExplanation(
   fixtureId: string,
@@ -107,178 +380,174 @@ export function loadStoredFootballExplanation(
     const db = getLocalDatabase();
     if (!db) return null;
 
-    let row:
-      | {
-          market_code?: string | null;
-          selection?: string | null;
-          summary?: string;
-          reasoning_json?: string;
-          alternates_json?: string;
-          recorded_at?: string;
-          model_version?: string | null;
-          confidence_tier?: string | null;
-          calibrated_probability?: number | null;
-          is_hidden?: number | boolean | null;
-          voided_reason?: string | null;
-        }
-      | undefined;
-
+    let row: any;
     try {
       row = db
         .prepare(
-          `SELECT market_code, selection, summary, reasoning_json, alternates_json, recorded_at, model_version, confidence_tier, calibrated_probability, is_hidden, voided_reason
+          `SELECT fixture_id, market_code, selection, summary, reasoning_json, alternates_json, recorded_at, model_version, confidence_tier, calibrated_probability, is_hidden, voided_reason
            FROM football_picks
            WHERE fixture_id = ?
            LIMIT 1`
         )
-        .get(fixtureId) as typeof row;
+        .get(fixtureId);
     } catch {
       row = db
         .prepare(
-          `SELECT summary, reasoning_json, alternates_json, recorded_at
+          `SELECT fixture_id, summary, reasoning_json, alternates_json, recorded_at
            FROM football_picks
            WHERE fixture_id = ?
            LIMIT 1`
         )
-        .get(fixtureId) as typeof row;
+        .get(fixtureId);
     }
 
-    if (!row || !row.summary) return null;
-    if (row.is_hidden === 1 || row.is_hidden === true || Boolean(row.voided_reason)) {
-      return null;
-    }
+    const parsed = parseStoredPickRow(row);
+    if (!parsed || !parsed.writtenExplanation) return null;
     if (
       options?.requireCurrentVersion &&
-      row.model_version !== CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION
+      parsed.modelVersion !== CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION
     ) {
       return null;
     }
-
-    let reasoning: Record<string, any> = {};
-    let alternates: WrittenMatchAlternate[] = [];
-    try {
-      reasoning = row.reasoning_json ? JSON.parse(row.reasoning_json) : {};
-    } catch {
-      reasoning = {};
-    }
-    try {
-      const parsedAlt = row.alternates_json ? JSON.parse(row.alternates_json) : [];
-      if (Array.isArray(parsedAlt)) alternates = parsedAlt;
-    } catch {
-      alternates = [];
-    }
-
-    const homeName = cleanDisplayText(String(reasoning?.homeTeam || 'Home team'));
-    const awayName = cleanDisplayText(String(reasoning?.awayTeam || 'Away team'));
-    const fullSummary = cleanDisplayText(row.summary);
-    const storedTopPick = reasoning?.topPick;
-    const meta = reasoning?._meta as
-      | {
-          driverTiles?: ExplanationDriverTile[];
-          headlineSelectionReason?: string;
-          marketBoard?: MarketBoardEntry[];
-          activePickMarketScope?: string;
-        }
-      | undefined;
-    const storedTier = (storedTopPick?.confidenceTier || row.confidence_tier || undefined) as
-      | WrittenMatchExplanation['confidenceTier']
-      | undefined;
-    const storedRawProb =
-      typeof storedTopPick?.rawProbability === 'number' ? storedTopPick.rawProbability : undefined;
-    const storedCalProb =
-      typeof storedTopPick?.calibratedProbability === 'number'
-        ? storedTopPick.calibratedProbability
-        : typeof row.calibrated_probability === 'number'
-        ? row.calibrated_probability
-        : undefined;
-    const activeCode = storedTopPick?.marketCode || row.market_code || undefined;
-    const activeSelRaw = storedTopPick?.selection
-      ? cleanDisplayText(storedTopPick.selection)
-      : row.selection
-      ? cleanDisplayText(row.selection)
-      : undefined;
-    const resolvedScope =
-      activeCode && activeSelRaw
-        ? resolveFootballMarketLabelAndScope({
-            marketCode: activeCode,
-            rawMarketName: storedTopPick?.marketName,
-            rawSelection: activeSelRaw,
-            homeTeam: homeName,
-            awayTeam: awayName,
-            period: storedTopPick?.period,
-            side: storedTopPick?.side,
-            multiGoalsMeta: storedTopPick?.multiGoalsMeta,
-          })
-        : null;
-    const activeMarketScope = cleanDisplayText(
-      meta?.activePickMarketScope ||
-        storedTopPick?.marketScope ||
-        resolvedScope?.marketScope ||
-        ''
-    ) || undefined;
-    const activeSel = activeSelRaw;
-
-    let loaded: WrittenMatchExplanation = {
-      oneLineSummary: firstSentence(fullSummary),
-      fullSummary,
-      driverTiles: Array.isArray(meta?.driverTiles) ? meta!.driverTiles : undefined,
-      marketBoard: Array.isArray(meta?.marketBoard) ? meta!.marketBoard : undefined,
-      headlineSelectionReason: meta?.headlineSelectionReason,
-      activePickMarketCode: activeCode,
-      activePickMarketScope: activeMarketScope,
-      activePickSelection: activeSel,
-      activePickProbability: storedCalProb,
-      activePickTier: storedTier,
-      reasoning,
-      alternates,
-      confidenceTier: storedTier,
-      confidenceReason:
-        typeof storedTopPick?.confidenceReason === 'string' && storedTopPick.confidenceReason
-          ? storedTopPick.confidenceReason
-          : undefined,
-      rawProbability: storedRawProb,
-      calibratedProbability: storedCalProb,
-      generatedAt: String(row.recorded_at || new Date().toISOString()),
-    };
-
-    const validation = validateExplanationConsistency({
-      sport: 'football',
-      homeTeam: homeName,
-      awayTeam: awayName,
-      activePick:
-        activeCode && activeSel && typeof storedCalProb === 'number'
-          ? {
-              marketCode: activeCode,
-              selection: activeSel,
-              probability: storedCalProb,
-              confidenceTier: storedTier,
-              period: storedTopPick?.period,
-              side: storedTopPick?.side,
-              multiGoalsMeta: storedTopPick?.multiGoalsMeta,
-            }
-          : null,
-      explanation: loaded,
-      isThinHistory: reasoning?.status === 'thin_history',
-    });
-
-    if (!validation.valid && validation.safeFallbackOneLine && validation.safeFallbackFull) {
-      loaded = {
-        ...loaded,
-        oneLineSummary: validation.safeFallbackOneLine,
-        fullSummary: validation.safeFallbackFull,
-        validationPassed: false,
-        validationIssues: validation.issues.map((i) => i.code),
-        fallbackApplied: true,
-      };
-    } else {
-      loaded.validationPassed = true;
-      loaded.fallbackApplied = false;
-    }
-
-    return loaded;
+    return parsed.writtenExplanation;
   } catch {
     return null;
   }
+}
+
+export function buildFootballPickDbRow(params: {
+  fixture: Fixture;
+  evaluation: Pick<EvaluatedFixtureResult, 'topPick' | 'predictions' | 'noRecommendationReason'>;
+  context?: FixtureContext;
+  explanation?: WrittenMatchExplanation;
+}): Record<string, any> {
+  const { fixture, evaluation, context } = params;
+  const generated =
+    params.explanation || generateFootballExplanation({ fixture, evaluation, context });
+  const top = evaluation.topPick;
+  const noRec = evaluation.noRecommendationReason || context?.noRecommendationReason || undefined;
+
+  return {
+    fixture_id: fixture.id,
+    competition_code: fixture.competition?.code || null,
+    kickoff_time: fixture.kickoffTime || null,
+    market_code: top?.marketCode || null,
+    market_name: top ? cleanDisplayText(top.marketName) : null,
+    selection: generated.activePickSelection || (top ? cleanDisplayText(top.selection) : null),
+    calibrated_probability: top
+      ? Number(Math.max(0, Math.min(1, top.calibratedProbability ?? top.modelProbability)).toFixed(6))
+      : null,
+    confidence_tier: top?.confidenceTier || null,
+    price_source: top
+      ? cleanDisplayText(top.priceSource || (top.marketOdds ? 'Verified Odds' : 'Model line, no market price'))
+      : null,
+    summary: generated.fullSummary,
+    reasoning_json: JSON.stringify({
+      ...(generated.reasoning || {}),
+      _meta: {
+        driverTiles: generated.driverTiles || [],
+        marketBoard: generated.marketBoard || [],
+        headlineSelectionReason: generated.headlineSelectionReason || undefined,
+        activePickMarketScope: generated.activePickMarketScope || undefined,
+        serverStats: fixture.serverStats || undefined,
+        noRecommendationReason: noRec,
+      },
+    }),
+    alternates_json: JSON.stringify(generated.alternates || []),
+    model_version: CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION,
+    recorded_at: generated.generatedAt,
+  };
+}
+
+/**
+ * Batch-upserts precomputed football picks & serverStats metadata into `football_picks`
+ * on Supabase Postgres (production) or local SQLite (dev/test).
+ */
+export async function upsertFootballPicksBatch(rows: Array<Record<string, any>>): Promise<number> {
+  if (typeof window !== 'undefined' || rows.length === 0) return 0;
+
+  const { getSupabaseServiceClient } = await import('@/lib/supabase/serverAuth');
+  const serviceClient = getSupabaseServiceClient();
+
+  if (serviceClient) {
+    let persisted = 0;
+    for (let i = 0; i < rows.length; i += 100) {
+      const batch = rows.slice(i, i + 100).map((r) => ({
+        ...r,
+        reasoning_json: safeParseJson<Record<string, any>>(r.reasoning_json, {}),
+        alternates_json: safeParseJson<any[]>(r.alternates_json, []),
+      }));
+      const { error } = await serviceClient
+        .from('football_picks')
+        .upsert(batch, { onConflict: 'fixture_id' });
+      if (error) {
+        throw new Error(`Failed to upsert football_picks batch: ${error.message}`);
+      }
+      persisted += batch.length;
+    }
+    return persisted;
+  }
+
+  if (isProductionRuntime()) return 0;
+  const db = getLocalDatabase();
+  if (!db) return 0;
+
+  const stmt = db.prepare(
+    `INSERT INTO football_picks (
+      fixture_id, competition_code, kickoff_time,
+      market_code, market_name, selection,
+      calibrated_probability, confidence_tier, price_source,
+      summary, reasoning_json, alternates_json,
+      model_version, recorded_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(fixture_id) DO UPDATE SET
+      competition_code = excluded.competition_code,
+      kickoff_time = excluded.kickoff_time,
+      market_code = excluded.market_code,
+      market_name = excluded.market_name,
+      selection = excluded.selection,
+      calibrated_probability = excluded.calibrated_probability,
+      confidence_tier = excluded.confidence_tier,
+      price_source = excluded.price_source,
+      summary = excluded.summary,
+      reasoning_json = excluded.reasoning_json,
+      alternates_json = excluded.alternates_json,
+      model_version = excluded.model_version,
+      recorded_at = excluded.recorded_at`
+  );
+
+  let persisted = 0;
+  db.exec('BEGIN');
+  try {
+    for (const row of rows) {
+      stmt.run(
+        row.fixture_id,
+        row.competition_code ?? null,
+        row.kickoff_time ?? null,
+        row.market_code ?? null,
+        row.market_name ?? null,
+        row.selection ?? null,
+        row.calibrated_probability ?? null,
+        row.confidence_tier ?? null,
+        row.price_source ?? null,
+        row.summary,
+        typeof row.reasoning_json === 'string'
+          ? row.reasoning_json
+          : JSON.stringify(row.reasoning_json || {}),
+        typeof row.alternates_json === 'string'
+          ? row.alternates_json
+          : JSON.stringify(row.alternates_json || []),
+        row.model_version ?? CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION,
+        row.recorded_at ?? new Date().toISOString()
+      );
+      persisted++;
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch (_) {}
+    throw e;
+  }
+  return persisted;
 }
 
 export function persistOrLoadImmutableFootballExplanation(
@@ -290,8 +559,6 @@ export function persistOrLoadImmutableFootballExplanation(
   const kickoffMs = Date.parse(fixture.kickoffTime);
   const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > Date.now();
 
-  // 1. Post-kickoff rows are ALWAYS immutable. Pre-kickoff rows are reused once at current model_version,
-  //    unless the stored row is a pre-kickoff `thin_history` placeholder and real match history is now available.
   const existing = loadStoredFootballExplanation(fixture.id, {
     requireCurrentVersion: isPreKickoff,
   });
@@ -313,16 +580,19 @@ export function persistOrLoadImmutableFootballExplanation(
     return existing;
   }
 
-  // 2. Deterministic generation from model numbers
   const generated = generateFootballExplanation({ fixture, evaluation, context });
 
-  // 3. Persist ONLY if strictly pre-kickoff (never backfill finished or in-play fixtures)
   if (typeof window === 'undefined') {
     try {
       if (isPreKickoff && !isProductionRuntime()) {
         const db = getLocalDatabase();
         if (db) {
-          const top = evaluation.topPick;
+          const row = buildFootballPickDbRow({
+            fixture,
+            evaluation,
+            context,
+            explanation: generated,
+          });
           db.prepare(
             `INSERT INTO football_picks (
               fixture_id, competition_code, kickoff_time,
@@ -344,28 +614,20 @@ export function persistOrLoadImmutableFootballExplanation(
               model_version = excluded.model_version,
               recorded_at = excluded.recorded_at`
           ).run(
-            fixture.id,
-            fixture.competition?.code || null,
-            fixture.kickoffTime || null,
-            top?.marketCode || null,
-            top ? cleanDisplayText(top.marketName) : null,
-            generated.activePickSelection || (top ? cleanDisplayText(top.selection) : null),
-            top ? Number(Math.max(0, Math.min(1, top.calibratedProbability ?? top.modelProbability)).toFixed(6)) : null,
-            top?.confidenceTier || null,
-            top ? cleanDisplayText(top.priceSource || (top.marketOdds ? 'Verified Odds' : 'Model line, no market price')) : null,
-            generated.fullSummary,
-            JSON.stringify({
-              ...(generated.reasoning || {}),
-              _meta: {
-                driverTiles: generated.driverTiles || [],
-                marketBoard: generated.marketBoard || [],
-                headlineSelectionReason: generated.headlineSelectionReason || undefined,
-                activePickMarketScope: generated.activePickMarketScope || undefined,
-              },
-            }),
-            JSON.stringify(generated.alternates || []),
-            CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION,
-            generated.generatedAt
+            row.fixture_id,
+            row.competition_code,
+            row.kickoff_time,
+            row.market_code,
+            row.market_name,
+            row.selection,
+            row.calibrated_probability,
+            row.confidence_tier,
+            row.price_source,
+            row.summary,
+            row.reasoning_json,
+            row.alternates_json,
+            row.model_version,
+            row.recorded_at
           );
         }
       }

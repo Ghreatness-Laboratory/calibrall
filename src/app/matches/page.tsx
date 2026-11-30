@@ -194,7 +194,10 @@ function MatchesPageInner() {
 
   const {
     fixtures,
+    total: totalAvailableFixtures,
+    hasMore,
     isLoading,
+    isLoadingMore,
     liveDataAvailable,
     lastUpdated,
     isDelayed,
@@ -209,11 +212,13 @@ function MatchesPageInner() {
     quotaHeaders,
     evaluations,
     refetch,
+    loadMore,
   } = useLiveFixtures(
     selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
     selectedStatus,
     sport,
-    selectedDay
+    selectedDay,
+    50
   );
 
   // Build canonical competition groups: prefer authoritative day-scoped DB API counts,
@@ -546,9 +551,14 @@ function MatchesPageInner() {
     ? filteredAllSports.length
     : filteredFootball.length;
 
+  const totalBadgeCount =
+    totalAvailableFixtures > displayedCount && !debouncedSearchQuery.trim() && selectedFootballGroup === 'ALL' && selectedBbGroup === 'ALL'
+      ? `${displayedCount} of ${totalAvailableFixtures}`
+      : `${displayedCount}`;
+
   const scheduledCount = isBasketball
-    ? `${displayedCount} matchups`
-    : `${displayedCount} scheduled`;
+    ? `${totalBadgeCount} matchups`
+    : `${totalBadgeCount} scheduled`;
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -1131,6 +1141,24 @@ function MatchesPageInner() {
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {!isLoading && hasMore && (
+        <div className="pt-2 flex justify-center">
+          <button
+            type="button"
+            onClick={loadMore}
+            disabled={isLoadingMore}
+            className="min-h-[44px] px-5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[13px] font-semibold text-[var(--text)] transition-colors touch-press disabled:opacity-60 inline-flex items-center gap-2"
+          >
+            <RotateCw className={`w-3.5 h-3.5 ${isLoadingMore ? 'animate-spin text-[var(--accent)]' : ''}`} />
+            <span>
+              {isLoadingMore
+                ? 'Loading more fixtures...'
+                : `Load more fixtures (${fixtures.length} of ${totalAvailableFixtures})`}
+            </span>
+          </button>
         </div>
       )}
     </div>

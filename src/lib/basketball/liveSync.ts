@@ -60,16 +60,23 @@ function buildUtcDateOffsets(minOffset: number, maxOffset: number): string[] {
   return out;
 }
 
-export async function syncBasketballLivePipeline(
+export async function syncBasketballFixturesOnly(
   mode: SyncMode = 'full'
-): Promise<BasketballLiveSyncResult> {
-  const t0 = Date.now();
+): Promise<{
+  enabled: boolean;
+  status: 'ONLINE' | 'DISABLED' | 'ERROR';
+  callsMade: number;
+  nbaGamesUpserted: number;
+  ncaabGamesUpserted: number;
+  euroleagueGamesUpserted: number;
+  totalGamesUpserted: number;
+  unresolvedTeamsCount: number;
+  errors: string[];
+}> {
   const attemptIso = new Date().toISOString();
-
   if (!BASKETBALL_SYNC_ENABLED) {
     return {
       enabled: false,
-      mode,
       status: 'DISABLED',
       callsMade: 0,
       nbaGamesUpserted: 0,
@@ -77,11 +84,7 @@ export async function syncBasketballLivePipeline(
       euroleagueGamesUpserted: 0,
       totalGamesUpserted: 0,
       unresolvedTeamsCount: 0,
-      oddsResult: null,
-      picksRecorded: 0,
-      picksSkippedExisting: 0,
-      settlementResult: null,
-      latencyMs: Date.now() - t0,
+      errors: [],
     };
   }
 
@@ -92,17 +95,15 @@ export async function syncBasketballLivePipeline(
   let totalUnresolved = 0;
   const errors: string[] = [];
 
-  // Keep ESPN date span compact so sync finishes well within 60s maxDuration
   const espnDates =
     mode === 'live'
-      ? buildUtcDateOffsets(-1, 1) // yesterday, today, tomorrow
-      : buildUtcDateOffsets(-2, 3); // -2..+3 days
+      ? buildUtcDateOffsets(-1, 1)
+      : buildUtcDateOffsets(-2, 3);
 
   const allTeams: CanonicalBasketballTeam[] = [];
   const allGames: StoredBbGame[] = [];
   const allUnresolved: Array<{ sourceName: string; sourceProvider: string; count: number }> = [];
 
-  // 1. NBA Scoreboard (ESPN)
   try {
     const tNba = Date.now();
     const nbaRes = await fetchEspnScoreboardDates({
@@ -156,7 +157,6 @@ export async function syncBasketballLivePipeline(
     });
   }
 
-  // 2. NCAAB Scoreboard (ESPN Men's D1)
   try {
     const tNcaab = Date.now();
     const ncaabRes = await fetchEspnScoreboardDates({
@@ -191,7 +191,6 @@ export async function syncBasketballLivePipeline(
     errors.push(`NCAAB: ${msg}`);
   }
 
-  // 3. EuroLeague Current Season v2 (on schedule/full syncs, or live)
   try {
     const tEl = Date.now();
     const elCode = seasonLabelToEuroLeagueCode(CURRENT_BASKETBALL_SEASON) || 'E2026';
@@ -221,7 +220,6 @@ export async function syncBasketballLivePipeline(
     errors.push(`EuroLeague: ${msg}`);
   }
 
-  // 4. Batched DB upsert of teams & games
   let totalGamesUpserted = 0;
   if (allGames.length > 0) {
     const upRes = await upsertBasketballData(allTeams, allGames, allUnresolved, false);
@@ -234,7 +232,45 @@ export async function syncBasketballLivePipeline(
 
   await bustBasketballSlateCache();
 
-  // 5. Evaluate current slate, sync credit-safe Odds API (schedule/full only), record pre-tipoff picks & settle finished games
+  const ok = errors.length === 0 || totalGamesUpserted > 0;
+  await upsertProviderSyncState('basketball', {
+    sport: 'basketball',
+    providerName: 'ESPN NBA/NCAAB + EuroLeague v2',
+    status: ok ? 'ONLINE' : 'ERROR',
+    lastAttemptAt: attemptIso,
+    ...(ok
+      ? { lastSuccessAt: new Date().toISOString(), lastError: errors.length > 0 ? errors.join('; ') : null, lastHttpStatus: 200 }
+      : { lastError: errors.join('; '), lastHttpStatus: 500 }),
+    callsUsedLastRun: callsMade,
+    skippedLeagues: [],
+  });
+
+  return {
+    enabled: true,
+    status: ok ? 'ONLINE' : 'ERROR',
+    callsMade,
+    nbaGamesUpserted,
+    ncaabGamesUpserted,
+    euroleagueGamesUpserted,
+    totalGamesUpserted,
+    unresolvedTeamsCount: totalUnresolved,
+    errors,
+  };
+}
+
+export async function recomputeBasketballSlateAndPicks(
+  mode: SyncMode = 'full'
+): Promise<{
+  oddsResult: BasketballOddsSyncResult | null;
+  picksRecorded: number;
+  picksSkippedExisting: number;
+  errors: string[];
+}> {
+  if (!BASKETBALL_SYNC_ENABLED) {
+    return { oddsResult: null, picksRecorded: 0, picksSkippedExisting: 0, errors: [] };
+  }
+
+  const errors: string[] = [];
   let oddsResult: BasketballOddsSyncResult | null = null;
   let picksRecorded = 0;
   let picksSkippedExisting = 0;
@@ -277,19 +313,61 @@ export async function syncBasketballLivePipeline(
     });
     picksRecorded = recRes.recordedCount;
     picksSkippedExisting = recRes.skippedExisting;
+    await bustBasketballSlateCache();
   } catch (err: any) {
     errors.push(`Pick/Odds pipeline: ${err?.message || err}`);
   }
 
+  return { oddsResult, picksRecorded, picksSkippedExisting, errors };
+}
+
+export async function runBasketballSettlement(): Promise<{
+  settlementResult: BasketballLiveSyncResult['settlementResult'];
+  errors: string[];
+}> {
+  const errors: string[] = [];
   let settlementResult: BasketballLiveSyncResult['settlementResult'] = null;
   try {
     settlementResult = await settlePendingBasketballPicks();
   } catch (err: any) {
     errors.push(`Settlement: ${err?.message || err}`);
   }
+  return { settlementResult, errors };
+}
 
-  const ok = errors.length === 0 || totalGamesUpserted > 0;
+export async function syncBasketballLivePipeline(
+  mode: SyncMode = 'full'
+): Promise<BasketballLiveSyncResult> {
+  const t0 = Date.now();
+  const attemptIso = new Date().toISOString();
+
+  if (!BASKETBALL_SYNC_ENABLED) {
+    return {
+      enabled: false,
+      mode,
+      status: 'DISABLED',
+      callsMade: 0,
+      nbaGamesUpserted: 0,
+      ncaabGamesUpserted: 0,
+      euroleagueGamesUpserted: 0,
+      totalGamesUpserted: 0,
+      unresolvedTeamsCount: 0,
+      oddsResult: null,
+      picksRecorded: 0,
+      picksSkippedExisting: 0,
+      settlementResult: null,
+      latencyMs: Date.now() - t0,
+    };
+  }
+
+  const fixRes = await syncBasketballFixturesOnly(mode);
+  const recRes = await recomputeBasketballSlateAndPicks(mode);
+  const setRes = await runBasketballSettlement();
+
+  const errors = [...fixRes.errors, ...recRes.errors, ...setRes.errors];
+  const ok = errors.length === 0 || fixRes.totalGamesUpserted > 0;
   const finishIso = new Date().toISOString();
+  const totalCalls = fixRes.callsMade + (recRes.oddsResult?.callsMade || 0);
 
   await upsertProviderSyncState('basketball', {
     sport: 'basketball',
@@ -299,7 +377,7 @@ export async function syncBasketballLivePipeline(
     ...(ok
       ? { lastSuccessAt: finishIso, lastError: errors.length > 0 ? errors.join('; ') : null, lastHttpStatus: 200 }
       : { lastError: errors.join('; '), lastHttpStatus: 500 }),
-    callsUsedLastRun: callsMade + (oddsResult?.callsMade || 0),
+    callsUsedLastRun: totalCalls,
     skippedLeagues: [],
   });
 
@@ -307,16 +385,16 @@ export async function syncBasketballLivePipeline(
     enabled: true,
     mode,
     status: ok ? 'ONLINE' : 'ERROR',
-    callsMade: callsMade + (oddsResult?.callsMade || 0),
-    nbaGamesUpserted,
-    ncaabGamesUpserted,
-    euroleagueGamesUpserted,
-    totalGamesUpserted,
-    unresolvedTeamsCount: totalUnresolved,
-    oddsResult,
-    picksRecorded,
-    picksSkippedExisting,
-    settlementResult,
+    callsMade: totalCalls,
+    nbaGamesUpserted: fixRes.nbaGamesUpserted,
+    ncaabGamesUpserted: fixRes.ncaabGamesUpserted,
+    euroleagueGamesUpserted: fixRes.euroleagueGamesUpserted,
+    totalGamesUpserted: fixRes.totalGamesUpserted,
+    unresolvedTeamsCount: fixRes.unresolvedTeamsCount,
+    oddsResult: recRes.oddsResult,
+    picksRecorded: recRes.picksRecorded,
+    picksSkippedExisting: recRes.picksSkippedExisting,
+    settlementResult: setRes.settlementResult,
     latencyMs: Date.now() - t0,
     ...(errors.length > 0 ? { error: errors.join('; ') } : {}),
   };

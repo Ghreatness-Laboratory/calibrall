@@ -421,9 +421,33 @@ import { cleanDisplayText, displayName } from '../utils/formatText';
 import { matchesStore } from './matchesStore';
 
 export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContext {
-  // On client-side browser hydration, use the server-computed DB stats attached to the fixture
-  if (typeof window !== 'undefined' && fixture.serverStats) {
+  // Always reuse precomputed DB stats attached to the fixture on both server & client
+  if (fixture.serverStats) {
     return fixture.serverStats as FixtureStatisticalContext;
+  }
+
+  // Never fall back to empty client-side matchesStore in browser
+  if (typeof window !== 'undefined') {
+    return {
+      homeXg: 0,
+      awayXg: 0,
+      expectedCornersHome: 0,
+      expectedCornersAway: 0,
+      expectedCards: 0,
+      uncertaintyScore: null,
+      dataCoverageScore: null,
+      sampleSizeMatches: 0,
+      homeSampleMatches: 0,
+      awaySampleMatches: 0,
+      hasRealTeamStrength: Boolean(fixture.hasRealTeamStrength),
+      insufficientData: true,
+      stateTags: [] as StateTag[],
+      lineupConfirmed: false,
+      verifiedOdds: fixture.verifiedOdds,
+      noRecommendationReason: cleanDisplayText(
+        fixture.noRecommendationReason || 'Awaiting scheduled pick recomputation'
+      ),
+    };
   }
 
   const homeTeamDisplayName = displayName(fixture.homeTeam);

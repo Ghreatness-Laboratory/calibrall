@@ -171,13 +171,15 @@ export class NBADataProvider {
 
   async getFixtures(
     status?: string,
-    options?: { league?: string; competitionId?: string; day?: string }
+    options?: { league?: string; competitionId?: string; day?: string; page?: number; limit?: number }
   ) {
     const out = await getBasketballFixturesAndEvaluations({
       league: options?.league,
       competitionId: options?.competitionId,
       status,
       day: options?.day,
+      page: options?.page,
+      limit: options?.limit,
     });
 
     if (out.fixtures.length > 0) {
@@ -200,6 +202,11 @@ export class NBADataProvider {
       error: out.error,
       failedProvider: out.failedProvider,
       season: out.season,
+      total: out.total,
+      page: out.page,
+      limit: out.limit,
+      totalPages: out.totalPages,
+      hasMore: out.hasMore,
     };
   }
 

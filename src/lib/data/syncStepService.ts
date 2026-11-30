@@ -1,0 +1,995 @@
+import {
+  getLocalDatabase,
+  isProductionRuntime,
+  isSupabaseConfigured,
+  supabase,
+} from '@/lib/supabase/client';
+import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
+import { serverCache } from '@/lib/cache/serverCache';
+import { getFootballDataProvider } from './provider';
+import { getFixturesFromDatabase, updateFixtureVerifiedOddsInDatabase } from './fixturesDatabase';
+import { matchesStore } from './matchesStore';
+import { getFixtureStatistics, buildFixtureContextFromStats } from './seedData';
+import { evaluateCanonicalFootballSlate } from '@/lib/prediction/canonicalHeadlinePick';
+import {
+  buildFootballPickDbRow,
+  loadStoredFootballPicksBatch,
+  upsertFootballPicksBatch,
+} from '@/lib/prediction/footballPickPersistence';
+import { runSeasonCatchupBatch, syncRecentResultsAndCompleteness } from './resultsIngestion';
+import {
+  BASKETBALL_SYNC_ENABLED,
+  getLeaguePriorityTier,
+  PROVIDER_BUDGETS,
+  SkippedLeagueRecord,
+  SyncMode,
+  TIER_2_LEAGUES,
+  TIER_3_LEAGUES,
+} from './providerBudget';
+import {
+  getProviderSyncState,
+  getRecentProviderCalls,
+  loggedProviderFetch,
+  upsertProviderSyncState,
+} from './providerCallLogger';
+import { lookupCanonicalTeam } from './canonicalTeams';
+import {
+  recomputeBasketballSlateAndPicks,
+  runBasketballSettlement,
+  syncBasketballFixturesOnly,
+} from '@/lib/basketball/liveSync';
+import { bustBasketballSlateCache } from '@/lib/basketball/readService';
+import { ensureDailyRecordSlips, settleDailyRecordSlips } from '@/lib/slips/dailySlipRecord';
+
+export type SyncStepName = 'fixtures' | 'results' | 'recompute' | 'settlement';
+export const ALL_SYNC_STEPS: SyncStepName[] = ['fixtures', 'results', 'recompute', 'settlement'];
+
+export interface SyncStepStateRecord {
+  stepName: SyncStepName;
+  status: string;
+  sport: string;
+  cursor: string | null;
+  totalItems: number;
+  processedItems: number;
+  lastStartedAt: string | null;
+  lastFinishedAt: string | null;
+  durationMs: number | null;
+  lastError: string | null;
+  details: Record<string, any>;
+  updatedAt: string;
+}
+
+export interface SyncStepRunResult {
+  step: SyncStepName;
+  ok: boolean;
+  status: string;
+  durationMs: number;
+  state: SyncStepStateRecord;
+  results: Record<string, any>;
+}
+
+const ODDS_API_LEAGUES: Array<{ code: string; name: string; sportKey: string }> = [
+  { code: 'PL', name: 'Premier League', sportKey: 'soccer_epl' },
+  { code: 'CL', name: 'UEFA Champions League', sportKey: 'soccer_uefa_champs_league' },
+  { code: 'PD', name: 'La Liga', sportKey: 'soccer_spain_la_liga' },
+  { code: 'BL1', name: 'Bundesliga', sportKey: 'soccer_germany_bundesliga' },
+  { code: 'SA', name: 'Serie A', sportKey: 'soccer_italy_serie_a' },
+  { code: 'FL1', name: 'Ligue 1', sportKey: 'soccer_france_ligue_one' },
+  { code: 'ELC', name: 'Championship', sportKey: 'soccer_efl_champ' },
+  { code: 'BSA', name: 'Campeonato Brasileiro Série A', sportKey: 'soccer_brazil_campeonato' },
+  { code: 'DED', name: 'Eredivisie', sportKey: 'soccer_netherlands_eredivisie' },
+  { code: 'PPL', name: 'Primeira Liga', sportKey: 'soccer_portugal_primeira_liga' },
+  { code: 'SC0', name: 'Scottish Premiership', sportKey: 'soccer_spl' },
+  { code: 'DNK', name: 'Danish Superliga', sportKey: 'soccer_denmark_superliga' },
+];
+
+function safeParseJson<T>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw === 'object') return raw as T;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
+function defaultStepState(stepName: SyncStepName): SyncStepStateRecord {
+  return {
+    stepName,
+    status: 'IDLE',
+    sport: 'all',
+    cursor: null,
+    totalItems: 0,
+    processedItems: 0,
+    lastStartedAt: null,
+    lastFinishedAt: null,
+    durationMs: null,
+    lastError: null,
+    details: {},
+    updatedAt: '',
+  };
+}
+
+function mapStepRow(row: any): SyncStepStateRecord {
+  return {
+    stepName: row.step_name as SyncStepName,
+    status: String(row.status || 'IDLE'),
+    sport: String(row.sport || 'all'),
+    cursor: row.cursor !== null && row.cursor !== undefined ? String(row.cursor) : null,
+    totalItems: Number(row.total_items) || 0,
+    processedItems: Number(row.processed_items) || 0,
+    lastStartedAt: row.last_started_at ? String(row.last_started_at) : null,
+    lastFinishedAt: row.last_finished_at ? String(row.last_finished_at) : null,
+    durationMs: row.duration_ms !== null && row.duration_ms !== undefined ? Number(row.duration_ms) : null,
+    lastError: row.last_error ? String(row.last_error) : null,
+    details: safeParseJson<Record<string, any>>(row.details_json, {}),
+    updatedAt: String(row.updated_at || ''),
+  };
+}
+
+export async function readSyncStepStates(): Promise<SyncStepStateRecord[]> {
+  const byStep = new Map<SyncStepName, SyncStepStateRecord>();
+  for (const name of ALL_SYNC_STEPS) {
+    byStep.set(name, defaultStepState(name));
+  }
+
+  try {
+    const serviceClient = getSupabaseServiceClient();
+    if (serviceClient) {
+      const { data, error } = await serviceClient.from('sync_step_state').select('*');
+      if (!error && Array.isArray(data)) {
+        for (const r of data) {
+          if (ALL_SYNC_STEPS.includes(r.step_name)) {
+            byStep.set(r.step_name as SyncStepName, mapStepRow(r));
+          }
+        }
+      }
+      return ALL_SYNC_STEPS.map((name) => byStep.get(name)!);
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        const rows = db.prepare(`SELECT * FROM sync_step_state`).all() as any[];
+        for (const r of rows) {
+          if (ALL_SYNC_STEPS.includes(r.step_name)) {
+            byStep.set(r.step_name as SyncStepName, mapStepRow(r));
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal read fallback
+  }
+
+  return ALL_SYNC_STEPS.map((name) => byStep.get(name)!);
+}
+
+export async function upsertSyncStepState(
+  stepName: SyncStepName,
+  patch: Partial<{
+    status: string;
+    sport: string;
+    cursor: string | null;
+    totalItems: number;
+    processedItems: number;
+    lastStartedAt: string | null;
+    lastFinishedAt: string | null;
+    durationMs: number | null;
+    lastError: string | null;
+    details: Record<string, any>;
+  }>
+): Promise<SyncStepStateRecord> {
+  const existingList = await readSyncStepStates();
+  const prev = existingList.find((s) => s.stepName === stepName) || defaultStepState(stepName);
+  const nowIso = new Date().toISOString();
+
+  const merged: SyncStepStateRecord = {
+    stepName,
+    status: patch.status ?? prev.status,
+    sport: patch.sport ?? prev.sport,
+    cursor: patch.cursor !== undefined ? patch.cursor : prev.cursor,
+    totalItems: patch.totalItems ?? prev.totalItems,
+    processedItems: patch.processedItems ?? prev.processedItems,
+    lastStartedAt: patch.lastStartedAt !== undefined ? patch.lastStartedAt : prev.lastStartedAt,
+    lastFinishedAt: patch.lastFinishedAt !== undefined ? patch.lastFinishedAt : prev.lastFinishedAt,
+    durationMs: patch.durationMs !== undefined ? patch.durationMs : prev.durationMs,
+    lastError: patch.lastError !== undefined ? patch.lastError : prev.lastError,
+    details: patch.details !== undefined ? patch.details : prev.details,
+    updatedAt: nowIso,
+  };
+
+  try {
+    const serviceClient = getSupabaseServiceClient();
+    if (serviceClient) {
+      await serviceClient.from('sync_step_state').upsert(
+        {
+          step_name: merged.stepName,
+          status: merged.status,
+          sport: merged.sport,
+          cursor: merged.cursor,
+          total_items: merged.totalItems,
+          processed_items: merged.processedItems,
+          last_started_at: merged.lastStartedAt,
+          last_finished_at: merged.lastFinishedAt,
+          duration_ms: merged.durationMs,
+          last_error: merged.lastError,
+          details_json: merged.details,
+          updated_at: nowIso,
+        },
+        { onConflict: 'step_name' }
+      );
+      return merged;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        db.prepare(
+          `INSERT INTO sync_step_state (
+            step_name, status, sport, cursor, total_items, processed_items,
+            last_started_at, last_finished_at, duration_ms, last_error, details_json, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(step_name) DO UPDATE SET
+            status = excluded.status,
+            sport = excluded.sport,
+            cursor = excluded.cursor,
+            total_items = excluded.total_items,
+            processed_items = excluded.processed_items,
+            last_started_at = excluded.last_started_at,
+            last_finished_at = excluded.last_finished_at,
+            duration_ms = excluded.duration_ms,
+            last_error = excluded.last_error,
+            details_json = excluded.details_json,
+            updated_at = excluded.updated_at`
+        ).run(
+          merged.stepName,
+          merged.status,
+          merged.sport,
+          merged.cursor,
+          merged.totalItems,
+          merged.processedItems,
+          merged.lastStartedAt,
+          merged.lastFinishedAt,
+          merged.durationMs,
+          merged.lastError,
+          JSON.stringify(merged.details || {}),
+          nowIso
+        );
+      }
+    }
+  } catch {
+    // Non-fatal state write error
+  }
+
+  return merged;
+}
+
+function normalizeTeamToken(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b(fc|afc|cf|sc|ac|as|us|rc|sv|vfb|tsg|bv|1\.|fk|bk|if)\b/g, ' ')
+    .replace(/[^a-z0-9]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function oddsTeamMatchesFixture(
+  apiTeamName: string,
+  fixtureTeamId: string,
+  fixtureTeamName: string,
+  leagueCode: string
+): boolean {
+  const canon = lookupCanonicalTeam(apiTeamName, leagueCode);
+  if (canon && canon.canonicalId === fixtureTeamId) return true;
+  const a = normalizeTeamToken(apiTeamName);
+  const b = normalizeTeamToken(fixtureTeamName);
+  if (!a || !b) return false;
+  if (a === b || a.includes(b) || b.includes(a)) return true;
+  const wordsA = a.split(' ').filter((w) => w.length >= 4);
+  const wordsB = new Set(b.split(' ').filter((w) => w.length >= 4));
+  return wordsA.some((w) => wordsB.has(w));
+}
+
+async function countOddsSyncRunsToday(): Promise<number> {
+  const todayPrefix = new Date().toISOString().slice(0, 10);
+  const recent = await getRecentProviderCalls(100);
+  const oddsSyncTimestamps = recent
+    .filter(
+      (l) =>
+        l.provider === 'the-odds-api' &&
+        l.timestamp.startsWith(todayPrefix) &&
+        l.syncMode !== 'health_probe' &&
+        !String(l.leagueCode || '').startsWith('BB_')
+    )
+    .map((l) => new Date(l.timestamp).getTime())
+    .filter((ms) => !isNaN(ms))
+    .sort((a, b) => a - b);
+
+  if (oddsSyncTimestamps.length === 0) return 0;
+  let runs = 1;
+  for (let i = 1; i < oddsSyncTimestamps.length; i++) {
+    if (oddsSyncTimestamps[i] - oddsSyncTimestamps[i - 1] > 180_000) {
+      runs++;
+    }
+  }
+  return runs;
+}
+
+/**
+ * Credit-capped Football Odds API refresh using upcoming DB fixtures + precomputed football_picks
+ * (zero per-request model runs). Runs in <= 8s inside `fixtures` step when budget remains.
+ */
+export async function syncFootballOddsCapped(
+  mode: SyncMode = 'full',
+  deadlineMs = Date.now() + 12_000
+): Promise<Record<string, any> | null> {
+  const oddsApiKey = process.env.ODDS_API_KEY?.trim();
+  if (!oddsApiKey || mode === 'live' || Date.now() + 3000 > deadlineMs) {
+    return null;
+  }
+
+  const attemptIso = new Date().toISOString();
+  const runsCompletedToday = await countOddsSyncRunsToday();
+  const recentLogsToday = (await getRecentProviderCalls(200)).filter(
+    (l) =>
+      l.provider === 'the-odds-api' &&
+      l.timestamp.startsWith(attemptIso.slice(0, 10)) &&
+      l.syncMode !== 'health_probe' &&
+      !String(l.leagueCode || '').startsWith('BB_')
+  );
+
+  let creditsUsedTodayBeforeRun = 0;
+  for (const l of recentLogsToday) {
+    const lastCost = Number(l.quotaHeaders?.['x-requests-last']);
+    creditsUsedTodayBeforeRun += Number.isFinite(lastCost) && lastCost > 0 ? lastCost : 2;
+  }
+
+  const dailyCap = PROVIDER_BUDGETS['the-odds-api'].dailyQuotaLimit ?? 16;
+  const existingOddsState = await getProviderSyncState('provider:the-odds-api');
+
+  // Identify upcoming football fixtures from DB and prefer leagues with stored picks
+  const upcomingFixtures = await getFixturesFromDatabase({ sport: 'football', status: 'TIMED' });
+  const nowMs = Date.now();
+  const futureUpcoming = upcomingFixtures.filter((f) => {
+    const kMs = Date.parse(f.kickoffTime);
+    return Number.isFinite(kMs) && kMs > nowMs;
+  });
+
+  const pickBundles = await loadStoredFootballPicksBatch(futureUpcoming.map((f) => f.id));
+  const pickFixturesByLeague = new Map<string, typeof futureUpcoming>();
+  const upcomingByLeague = new Map<string, typeof futureUpcoming>();
+
+  for (const f of futureUpcoming) {
+    const code = f.competition.code.toUpperCase();
+    const listAll = upcomingByLeague.get(code) || [];
+    listAll.push(f);
+    upcomingByLeague.set(code, listAll);
+
+    const bundle = pickBundles.get(f.id);
+    if (bundle?.writtenExplanation?.activePickMarketCode) {
+      const listPicks = pickFixturesByLeague.get(code) || [];
+      listPicks.push(f);
+      pickFixturesByLeague.set(code, listPicks);
+    }
+  }
+
+  // Fallback to raw upcoming fixtures if picks haven't been populated yet
+  const targetMap = pickFixturesByLeague.size > 0 ? pickFixturesByLeague : upcomingByLeague;
+  const orderedOddsLeagues = [...ODDS_API_LEAGUES].sort((a, b) => {
+    const countA = targetMap.get(a.code)?.length || 0;
+    const countB = targetMap.get(b.code)?.length || 0;
+    if (countB !== countA) return countB - countA;
+    return getLeaguePriorityTier(a.code) - getLeaguePriorityTier(b.code);
+  });
+
+  const oddsSkipped: SkippedLeagueRecord[] = [];
+  const appendExcludedTiers = () => {
+    for (const code of [...TIER_2_LEAGUES, ...TIER_3_LEAGUES]) {
+      if (ODDS_API_LEAGUES.some((o) => o.code === code)) continue;
+      oddsSkipped.push({
+        leagueCode: code,
+        leagueName: code,
+        tier: getLeaguePriorityTier(code),
+        provider: 'the-odds-api',
+        reason: 'Excluded from 500 credits/month free Odds API allowance',
+      });
+    }
+  };
+
+  if (runsCompletedToday >= 2) {
+    for (const item of orderedOddsLeagues) {
+      oddsSkipped.push({
+        leagueCode: item.code,
+        leagueName: item.name,
+        tier: getLeaguePriorityTier(item.code),
+        provider: 'the-odds-api',
+        reason: 'Skipped: twice-daily Odds API run cap reached (2/2 today)',
+      });
+    }
+    appendExcludedTiers();
+    return {
+      provider: 'the-odds-api.com',
+      status: 'SKIPPED_TWICE_DAILY_CAP',
+      runsCompletedToday,
+      creditsToday: creditsUsedTodayBeforeRun,
+      dailyCap,
+    };
+  }
+
+  const CREDITS_PER_LEAGUE = 2;
+  const perRunRemainingDaily = Math.max(0, dailyCap - creditsUsedTodayBeforeRun);
+  const runCreditCap = Math.min(8, perRunRemainingDaily);
+  const leaguesWithOddsUpdated: Array<{ leagueCode: string; matchesUpdated: number; creditsSpent: number }> = [];
+  let oddsCalls = 0;
+  let creditsSpentThisRun = 0;
+  let matchesUpdated = 0;
+  let snapshotsUpserted = 0;
+  let lastOk = false;
+  let lastStatus: number | null = null;
+  let lastErr: string | null = null;
+  let lastBody: string | null = null;
+  let lastQuotaHeaders: Record<string, string> = existingOddsState?.quotaHeaders || {};
+  let lastQuotaRemaining: string | null = existingOddsState?.quotaRemaining || null;
+  let abortedEarlyReason: string | null = null;
+
+  for (const item of orderedOddsLeagues) {
+    const leagueFixtures = targetMap.get(item.code) || [];
+    if (leagueFixtures.length === 0) continue;
+    if (abortedEarlyReason || Date.now() + 2500 > deadlineMs) break;
+    if (creditsSpentThisRun + CREDITS_PER_LEAGUE > runCreditCap) {
+      oddsSkipped.push({
+        leagueCode: item.code,
+        leagueName: item.name,
+        tier: getLeaguePriorityTier(item.code),
+        provider: 'the-odds-api',
+        reason: `Daily Odds API credit cap reached (${creditsUsedTodayBeforeRun + creditsSpentThisRun}/${dailyCap})`,
+      });
+      continue;
+    }
+
+    oddsCalls++;
+    const oddsUrl = `https://api.the-odds-api.com/v4/sports/${item.sportKey}/odds/?apiKey=${oddsApiKey}&regions=eu&markets=h2h,totals&oddsFormat=decimal`;
+    const res = await loggedProviderFetch('the-odds-api', oddsUrl, {
+      leagueCode: item.code,
+      syncMode: mode,
+      timeoutMs: 6500,
+    });
+    const headerCost = Number(res.quotaHeaders['x-requests-last']);
+    const callCost = Number.isFinite(headerCost) && headerCost > 0 ? headerCost : CREDITS_PER_LEAGUE;
+    creditsSpentThisRun += callCost;
+    lastStatus = res.status;
+    if (Object.keys(res.quotaHeaders).length > 0) lastQuotaHeaders = res.quotaHeaders;
+    if (res.quotaRemaining) lastQuotaRemaining = res.quotaRemaining;
+
+    if (res.ok && Array.isArray(res.json)) {
+      lastOk = true;
+      const updates: Array<{ id: string; providerId: string; verifiedOdds: any }> = [];
+      const rawSnapshots: Array<{
+        match_id: string;
+        bookmaker: string;
+        market_code: string;
+        selection: string;
+        decimal_odds: number;
+        observed_at: string;
+        snapshot_type: 'live_pre_kickoff';
+        source: string;
+      }> = [];
+
+      for (const fix of leagueFixtures) {
+        const matchedEvent = res.json.find(
+          (ev: any) =>
+            oddsTeamMatchesFixture(String(ev.home_team || ''), fix.homeTeam.id, fix.homeTeam.name, item.code) &&
+            oddsTeamMatchesFixture(String(ev.away_team || ''), fix.awayTeam.id, fix.awayTeam.name, item.code)
+        );
+        if (!matchedEvent || !Array.isArray(matchedEvent.bookmakers) || matchedEvent.bookmakers.length === 0) {
+          continue;
+        }
+
+        const homePrices: number[] = [];
+        const drawPrices: number[] = [];
+        const awayPrices: number[] = [];
+        const over15Prices: number[] = [];
+        const under15Prices: number[] = [];
+        const over25Prices: number[] = [];
+        const under25Prices: number[] = [];
+        const over35Prices: number[] = [];
+        const under35Prices: number[] = [];
+        let bookmakerName = '';
+        let newestObservedAt = attemptIso;
+
+        for (const bk of matchedEvent.bookmakers) {
+          const bkTitle = String(bk.title || bk.key || '').trim() || 'Bookmaker';
+          if (!bookmakerName) bookmakerName = bkTitle;
+          const observedAt =
+            typeof bk.last_update === 'string' && bk.last_update ? bk.last_update : attemptIso;
+          if (observedAt > newestObservedAt) newestObservedAt = observedAt;
+
+          const h2hMarket = Array.isArray(bk.markets) ? bk.markets.find((m: any) => m.key === 'h2h') : null;
+          if (h2hMarket && Array.isArray(h2hMarket.outcomes)) {
+            for (const outcome of h2hMarket.outcomes) {
+              const price = Number(outcome.price);
+              if (!isFinite(price) || price <= 1.01) continue;
+              const outName = String(outcome.name || '');
+              if (outName.toLowerCase() === 'draw') {
+                drawPrices.push(price);
+                rawSnapshots.push({ match_id: fix.id, bookmaker: bkTitle, market_code: '1X2_DRAW', selection: 'Draw', decimal_odds: price, observed_at: observedAt, snapshot_type: 'live_pre_kickoff', source: 'the-odds-api' });
+              } else if (outName === matchedEvent.home_team) {
+                homePrices.push(price);
+                rawSnapshots.push({ match_id: fix.id, bookmaker: bkTitle, market_code: '1X2_HOME', selection: `${fix.homeTeam.name} win`, decimal_odds: price, observed_at: observedAt, snapshot_type: 'live_pre_kickoff', source: 'the-odds-api' });
+              } else if (outName === matchedEvent.away_team) {
+                awayPrices.push(price);
+                rawSnapshots.push({ match_id: fix.id, bookmaker: bkTitle, market_code: '1X2_AWAY', selection: `${fix.awayTeam.name} win`, decimal_odds: price, observed_at: observedAt, snapshot_type: 'live_pre_kickoff', source: 'the-odds-api' });
+              }
+            }
+          }
+
+          const totalsMarket = Array.isArray(bk.markets) ? bk.markets.find((m: any) => m.key === 'totals') : null;
+          if (totalsMarket && Array.isArray(totalsMarket.outcomes)) {
+            for (const outcome of totalsMarket.outcomes) {
+              const price = Number(outcome.price);
+              const point = Number(outcome.point);
+              const outLabel = String(outcome.name || '').toLowerCase();
+              if (!isFinite(price) || price <= 1.01 || !isFinite(point)) continue;
+              const roundedPoint = Math.round(point * 10) / 10;
+              if (roundedPoint === 1.5) {
+                if (outLabel === 'over') over15Prices.push(price);
+                else if (outLabel === 'under') under15Prices.push(price);
+              } else if (roundedPoint === 2.5) {
+                if (outLabel === 'over') over25Prices.push(price);
+                else if (outLabel === 'under') under25Prices.push(price);
+              } else if (roundedPoint === 3.5) {
+                if (outLabel === 'over') over35Prices.push(price);
+                else if (outLabel === 'under') under35Prices.push(price);
+              }
+            }
+          }
+        }
+
+        const avg = (arr: number[]) =>
+          arr.length > 0 ? Math.round((arr.reduce((s, v) => s + v, 0) / arr.length) * 1000) / 1000 : undefined;
+
+        const homeWin = avg(homePrices);
+        const draw = avg(drawPrices);
+        const awayWin = avg(awayPrices);
+        const over15Goals = avg(over15Prices);
+        const under15Goals = avg(under15Prices);
+        const over25Goals = avg(over25Prices);
+        const under25Goals = avg(under25Prices);
+        const over35Goals = avg(over35Prices);
+        const under35Goals = avg(under35Prices);
+
+        if (homeWin || awayWin || over25Goals || over15Goals) {
+          updates.push({
+            id: fix.id,
+            providerId: fix.providerId,
+            verifiedOdds: {
+              homeWin,
+              draw,
+              awayWin,
+              over15Goals,
+              under15Goals,
+              over25Goals,
+              under25Goals,
+              over35Goals,
+              under35Goals,
+              bookmakerName: bookmakerName || 'EU Bookmaker Consensus',
+              observedAt: newestObservedAt,
+            },
+          });
+        }
+      }
+
+      let leagueUpdated = 0;
+      if (updates.length > 0) {
+        leagueUpdated = await updateFixtureVerifiedOddsInDatabase(updates);
+        matchesUpdated += leagueUpdated;
+      }
+      if (rawSnapshots.length > 0) {
+        snapshotsUpserted += await matchesStore.upsertLiveOddsSnapshots(rawSnapshots);
+      }
+      if (leagueUpdated > 0) {
+        leaguesWithOddsUpdated.push({ leagueCode: item.code, matchesUpdated: leagueUpdated, creditsSpent: callCost });
+      }
+    } else {
+      lastErr = res.error || `HTTP ${res.status}`;
+      lastBody = res.bodyText.slice(0, 400);
+      const rem = res.quotaRemaining ? parseInt(res.quotaRemaining, 10) : NaN;
+      if (res.status === 401 || res.status === 429 || (!isNaN(rem) && rem <= 10)) {
+        abortedEarlyReason = `Stopped early after ${item.code} (${lastErr})`;
+      }
+    }
+  }
+
+  appendExcludedTiers();
+  if (oddsCalls === 0 && !lastErr) {
+    lastOk = true;
+    lastStatus = 200;
+  }
+
+  await upsertProviderSyncState('provider:the-odds-api', {
+    sport: 'odds',
+    providerName: 'The Odds API v4',
+    status: lastOk ? 'ONLINE' : 'ERROR',
+    lastAttemptAt: attemptIso,
+    ...(lastOk
+      ? { lastSuccessAt: attemptIso, lastError: null, lastHttpStatus: lastStatus ?? 200, lastResponseBody: null }
+      : { lastError: lastErr, lastHttpStatus: lastStatus, lastResponseBody: lastBody }),
+    quotaRemaining: lastQuotaRemaining,
+    quotaHeaders: lastQuotaHeaders,
+    skippedLeagues: oddsSkipped,
+    callsUsedLastRun: creditsSpentThisRun,
+  });
+
+  if (matchesUpdated > 0) {
+    await serverCache.bust('live_fixtures:');
+  }
+
+  return {
+    provider: 'the-odds-api.com',
+    status: lastOk ? 'ONLINE' : 'ERROR',
+    callsMade: oddsCalls,
+    creditsSpentThisRun,
+    creditsToday: creditsUsedTodayBeforeRun + creditsSpentThisRun,
+    matchesUpdatedWithOdds: matchesUpdated,
+    snapshotsUpserted,
+    leaguesWithOddsUpdated,
+  };
+}
+
+export async function runSyncStep(
+  step: SyncStepName,
+  options?: {
+    sport?: 'all' | 'football' | 'basketball';
+    mode?: SyncMode;
+    maxCalls?: number;
+    resetCursor?: boolean;
+    timeBudgetMs?: number;
+  }
+): Promise<SyncStepRunResult> {
+  const t0 = Date.now();
+  const startedIso = new Date(t0).toISOString();
+  const sport = options?.sport || 'all';
+  const mode: SyncMode = options?.mode || 'full';
+  const budgetMs = Math.max(8_000, Math.min(48_000, options?.timeBudgetMs ?? 42_000));
+  const deadlineMs = t0 + budgetMs;
+
+  const existingStates = await readSyncStepStates();
+  const prevState = existingStates.find((s) => s.stepName === step) || defaultStepState(step);
+
+  await upsertSyncStepState(step, {
+    status: 'RUNNING',
+    sport,
+    lastStartedAt: startedIso,
+    lastError: null,
+  });
+
+  const results: Record<string, any> = {};
+  let nextStatus = 'COMPLETED';
+  let nextCursor: string | null = null;
+  let totalItems = 0;
+  let processedItems = 0;
+  const errors: string[] = [];
+
+  try {
+    if (step === 'fixtures') {
+      if (sport === 'all' || sport === 'basketball') {
+        if (!BASKETBALL_SYNC_ENABLED) {
+          results.basketball = { enabled: false, status: 'DISABLED', records: 0 };
+        } else {
+          const bbFix = await syncBasketballFixturesOnly(mode);
+          results.basketball = bbFix;
+          processedItems += bbFix.totalGamesUpserted;
+          if (bbFix.errors.length > 0) errors.push(...bbFix.errors);
+        }
+      }
+
+      if (sport === 'all' || sport === 'football') {
+        const fbProvider = getFootballDataProvider();
+        const fbSync = await fbProvider.ensureSynced({
+          force: true,
+          mode,
+          maxCalls: options?.maxCalls,
+          skipRecentResults: true,
+        });
+        results.football = {
+          provider: fbSync.providerUsed,
+          mode: fbSync.mode,
+          status: fbSync.ok ? 'ONLINE' : 'ERROR',
+          records: fbSync.count,
+          rowsWrittenToFixtures: fbSync.rowsWrittenToFixtures,
+          rejectedFixtures: fbSync.rejectedFixtures,
+          callsMade: fbSync.callsMade,
+        };
+        processedItems += fbSync.rowsWrittenToFixtures || fbSync.count || 0;
+        if (!fbSync.ok) {
+          errors.push(`Football fixture sync returned 0 valid rows (${fbSync.providerUsed || 'providers'})`);
+        }
+
+        if (Date.now() + 3500 < deadlineMs && mode !== 'live') {
+          results.theOddsApi = await syncFootballOddsCapped(mode, deadlineMs);
+        }
+      }
+
+      totalItems = processedItems;
+      await Promise.all([serverCache.bust('live_fixtures:'), bustBasketballSlateCache()]);
+      nextStatus = errors.length > 0 && processedItems === 0 ? 'ERROR' : 'COMPLETED';
+    } else if (step === 'results') {
+      const startCursorStr = options?.resetCursor ? 'recent' : (prevState.cursor || 'recent');
+
+      if (startCursorStr === 'recent') {
+        if (sport === 'all' || sport === 'football') {
+          const recentRes = await syncRecentResultsAndCompleteness({
+            syncMode: mode,
+            timeBudgetMs: Math.min(20_000, Math.max(8_000, deadlineMs - Date.now() - 2000)),
+            skipFdYesterdayToday: false,
+          });
+          results.recentResults = recentRes;
+          processedItems += recentRes.upsertedCount;
+          if (recentRes.upsertedCount > 0) {
+            matchesStore.clearPreloadCache();
+            getFootballDataProvider().bustCanonicalSlateCache();
+            await serverCache.bust('live_fixtures:');
+          }
+          if (recentRes.errors.length > 0) {
+            errors.push(...recentRes.errors.slice(0, 5));
+          }
+        }
+
+        // If ample time remains in the 42s budget, advance season catchup starting from cursor 0
+        const remainingMs = deadlineMs - Date.now();
+        if ((sport === 'all' || sport === 'football') && remainingMs > 10_000) {
+          const catchup = await runSeasonCatchupBatch({
+            cursor: 0,
+            timeBudgetMs: Math.min(22_000, remainingMs - 2000),
+          });
+          results.catchup = catchup;
+          processedItems += catchup.batchInserted;
+          totalItems = catchup.totalSteps;
+          if (catchup.done) {
+            nextCursor = 'recent';
+            nextStatus = 'COMPLETED';
+          } else {
+            nextCursor = `catchup:${catchup.nextCursor}`;
+            nextStatus = 'PARTIAL';
+          }
+        } else {
+          nextCursor = 'recent';
+          nextStatus = errors.length > 0 && processedItems === 0 ? 'ERROR' : 'COMPLETED';
+        }
+      } else if (startCursorStr.startsWith('catchup:')) {
+        const idx = Math.max(0, parseInt(startCursorStr.slice('catchup:'.length), 10) || 0);
+        const catchup = await runSeasonCatchupBatch({
+          cursor: idx,
+          timeBudgetMs: Math.min(34_000, Math.max(8_000, deadlineMs - Date.now() - 1500)),
+        });
+        results.catchup = catchup;
+        processedItems = catchup.completedSteps;
+        totalItems = catchup.totalSteps;
+        if (catchup.batchInserted > 0) {
+          matchesStore.clearPreloadCache();
+          getFootballDataProvider().bustCanonicalSlateCache();
+          await serverCache.bust('live_fixtures:');
+        }
+        if (catchup.done) {
+          nextCursor = 'recent';
+          nextStatus = 'COMPLETED';
+        } else {
+          nextCursor = `catchup:${catchup.nextCursor}`;
+          nextStatus = 'PARTIAL';
+        }
+        if (catchup.errors.length > 0) {
+          errors.push(...catchup.errors.slice(0, 5));
+        }
+      } else {
+        nextCursor = 'recent';
+        nextStatus = 'COMPLETED';
+      }
+    } else if (step === 'recompute') {
+      const startCursorStr = options?.resetCursor ? 'fb:0' : (prevState.cursor || 'fb:0');
+      const startOffset = startCursorStr.startsWith('fb:')
+        ? Math.max(0, parseInt(startCursorStr.slice(3), 10) || 0)
+        : 0;
+      const runBasketballOnlyPhase = startCursorStr === 'bb';
+
+      let fbPersisted = 0;
+      let fbQualified = 0;
+      let fbTotalCandidates = 0;
+      let fbFinishedChunk = runBasketballOnlyPhase;
+
+      if (!runBasketballOnlyPhase && (sport === 'all' || sport === 'football')) {
+        const provider = getFootballDataProvider();
+        matchesStore.clearPreloadCache();
+        provider.bustCanonicalSlateCache();
+
+        const allDbFixtures = await getFixturesFromDatabase({ sport: 'football' });
+        if (allDbFixtures.length > 0) {
+          await matchesStore.preloadForFixtures(allDbFixtures);
+        }
+
+        const nowMs = Date.now();
+        const storedExisting = await loadStoredFootballPicksBatch(allDbFixtures.map((f) => f.id));
+
+        const inputs = allDbFixtures.map((raw) => {
+          const fixture = provider.buildBaseEnrichedFixture(raw);
+          const stats = fixture.serverStats || getFixtureStatistics(fixture);
+          const context = buildFixtureContextFromStats(fixture, stats);
+
+          const isUpcoming = fixture.status === 'TIMED' || fixture.status === 'SCHEDULED';
+          const kickoffMs = Date.parse(fixture.kickoffTime);
+          const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
+          const postKickoffLocked = !isPreKickoff
+            ? storedExisting.get(fixture.id)?.writtenExplanation ?? null
+            : null;
+
+          return {
+            fixture,
+            context,
+            lockedWrittenExplanation: postKickoffLocked,
+          };
+        });
+
+        const slate = evaluateCanonicalFootballSlate(inputs, 0.40);
+        // Persist pre-kickoff fixtures AND any finished/live fixtures missing from football_picks
+        const toPersistItems = slate.filter((item) => {
+          const isUpcoming = item.fixture.status === 'TIMED' || item.fixture.status === 'SCHEDULED';
+          const kickoffMs = Date.parse(item.fixture.kickoffTime);
+          const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
+          if (isPreKickoff) return true;
+          return !storedExisting.has(item.fixture.id);
+        });
+
+        fbTotalCandidates = toPersistItems.length;
+        totalItems = fbTotalCandidates;
+        const chunkBudgetDeadline = Math.min(deadlineMs - 8000, t0 + 30_000);
+        const batchRows: Array<Record<string, any>> = [];
+        let idx = Math.min(startOffset, toPersistItems.length);
+
+        while (idx < toPersistItems.length) {
+          if (batchRows.length >= 40) {
+            fbPersisted += await upsertFootballPicksBatch(batchRows.splice(0, batchRows.length));
+          }
+          if (idx > startOffset && Date.now() > chunkBudgetDeadline) {
+            break;
+          }
+          const item = toPersistItems[idx];
+          if (item.evaluation.topPick) fbQualified++;
+          batchRows.push(
+            buildFootballPickDbRow({
+              fixture: item.fixture,
+              evaluation: item.evaluation,
+              context: item.context,
+            })
+          );
+          idx++;
+        }
+
+        if (batchRows.length > 0) {
+          fbPersisted += await upsertFootballPicksBatch(batchRows);
+        }
+
+        processedItems += idx;
+        fbFinishedChunk = idx >= toPersistItems.length;
+
+        if (!fbFinishedChunk) {
+          nextCursor = `fb:${idx}`;
+          nextStatus = 'PARTIAL';
+        }
+        await serverCache.bust('live_fixtures:');
+
+        results.football = {
+          slateSize: slate.length,
+          candidates: toPersistItems.length,
+          processedThroughIndex: idx,
+          persistedCount: fbPersisted,
+          qualifiedInChunk: fbQualified,
+          chunkCompleted: fbFinishedChunk,
+        };
+      } else {
+        fbFinishedChunk = true;
+      }
+
+      if (fbFinishedChunk && (sport === 'all' || sport === 'basketball')) {
+        if (Date.now() + 6000 > deadlineMs && sport === 'all') {
+          nextCursor = 'bb';
+          nextStatus = 'PARTIAL';
+        } else {
+          if (BASKETBALL_SYNC_ENABLED) {
+            const bbRec = await recomputeBasketballSlateAndPicks(mode);
+            results.basketball = bbRec;
+            processedItems += bbRec.picksRecorded;
+            if (bbRec.errors.length > 0) errors.push(...bbRec.errors);
+          }
+          try {
+            results.dailySlips = await ensureDailyRecordSlips();
+          } catch (e: any) {
+            results.dailySlips = { error: e?.message || 'Daily slips ensure warning' };
+          }
+          nextCursor = 'fb:0';
+          nextStatus = 'COMPLETED';
+        }
+      } else if (fbFinishedChunk) {
+        try {
+          results.dailySlips = await ensureDailyRecordSlips();
+        } catch {}
+        nextCursor = 'fb:0';
+        nextStatus = 'COMPLETED';
+      }
+    } else if (step === 'settlement') {
+      if (sport === 'all' || sport === 'basketball') {
+        const bbSet = await runBasketballSettlement();
+        results.basketball = bbSet.settlementResult;
+        if (bbSet.settlementResult) {
+          processedItems +=
+            bbSet.settlementResult.settledWon +
+            bbSet.settlementResult.settledLost +
+            bbSet.settlementResult.settledPush +
+            bbSet.settlementResult.settledVoid;
+          totalItems += bbSet.settlementResult.checked;
+        }
+        if (bbSet.errors.length > 0) errors.push(...bbSet.errors);
+      }
+
+      try {
+        const slipRes = await settleDailyRecordSlips();
+        results.dailySlips = slipRes;
+        processedItems += Number((slipRes as any)?.settledCount || 0);
+      } catch (e: any) {
+        errors.push(`Daily slip settlement: ${e?.message || 'failed'}`);
+      }
+
+      await Promise.all([serverCache.bust('live_fixtures:'), bustBasketballSlateCache()]);
+      nextStatus = errors.length > 0 && processedItems === 0 ? 'ERROR' : 'COMPLETED';
+    }
+  } catch (err: any) {
+    errors.push(err?.message || `Step ${step} failed`);
+    nextStatus = 'ERROR';
+  }
+
+  const finishedIso = new Date().toISOString();
+  const durationMs = Math.max(0, Date.now() - t0);
+  const errorStr = errors.length > 0 ? errors.join('; ').slice(0, 800) : null;
+
+  // Include quick DB counts for observability
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const [{ count: fbCount }, { count: bbCount }] = await Promise.all([
+        supabase.from('fixtures').select('id', { count: 'exact', head: true }),
+        supabase.from('bb_games').select('id', { count: 'exact', head: true }),
+      ]);
+      results.dbCounts = {
+        fixtures: typeof fbCount === 'number' ? fbCount : null,
+        bb_games: typeof bbCount === 'number' ? bbCount : null,
+      };
+    } catch {}
+  }
+
+  const savedState = await upsertSyncStepState(step, {
+    status: nextStatus,
+    sport,
+    cursor: nextCursor,
+    totalItems,
+    processedItems,
+    lastFinishedAt: finishedIso,
+    durationMs,
+    lastError: errorStr,
+    details: {
+      mode,
+      results,
+    },
+  });
+
+  return {
+    step,
+    ok: nextStatus !== 'ERROR',
+    status: nextStatus,
+    durationMs,
+    state: savedState,
+    results,
+  };
+}

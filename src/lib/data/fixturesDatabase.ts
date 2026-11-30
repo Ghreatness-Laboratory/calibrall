@@ -639,20 +639,136 @@ export function parseCompetitionFilterIds(rawCompetitionId?: string): string[] |
   return Array.from(new Set(valid));
 }
 
-export async function getFixturesFromDatabase(options?: {
+export function getDayUtcBounds(day?: string): { startIso: string; endIso: string } | null {
+  if (!day) return null;
+  const trimmed = day.trim();
+  const upper = trimmed.toUpperCase();
+  if (!upper || upper === 'ALL' || upper === 'WEEKEND') return null;
+
+  const now = new Date();
+  const baseMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+
+  if (trimmed.toLowerCase() === 'today') {
+    return {
+      startIso: new Date(baseMs).toISOString(),
+      endIso: new Date(baseMs + 86_400_000).toISOString(),
+    };
+  }
+  if (trimmed.toLowerCase() === 'tomorrow') {
+    return {
+      startIso: new Date(baseMs + 86_400_000).toISOString(),
+      endIso: new Date(baseMs + 2 * 86_400_000).toISOString(),
+    };
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const startMs = Date.parse(`${trimmed}T00:00:00.000Z`);
+    if (Number.isFinite(startMs)) {
+      return {
+        startIso: new Date(startMs).toISOString(),
+        endIso: new Date(startMs + 86_400_000).toISOString(),
+      };
+    }
+  }
+  return null;
+}
+
+export async function getFixturesPageFromDatabase(options?: {
   competitionId?: string;
   status?: string;
   day?: DayFilterType | string;
   sport?: 'football' | 'basketball' | 'all';
-}): Promise<Fixture[]> {
-  if (!isSupabaseConfigured || !supabase) return [];
+  page?: number;
+  limit?: number;
+}): Promise<{
+  fixtures: Fixture[];
+  total: number;
+  page: number;
+  limit: number;
+}> {
+  const safePage = Math.max(1, Math.floor(Number(options?.page) || 1));
+  const hasLimit = typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0;
+  const safeLimit = hasLimit ? Math.min(200, Math.max(1, Math.floor(options!.limit!))) : 50;
+
+  if (!isSupabaseConfigured || !supabase) {
+    return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
+  }
 
   try {
     const filterCompIds = parseCompetitionFilterIds(options?.competitionId);
     if (filterCompIds !== null && filterCompIds.length === 0) {
-      return [];
+      return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
     }
 
+    const dayBounds = getDayUtcBounds(options?.day ? String(options.day) : undefined);
+    const isWeekendFilter = Boolean(options?.day && String(options.day).trim().toLowerCase() === 'weekend');
+
+    const applyCommonFilters = (q: any) => {
+      if (filterCompIds && filterCompIds.length > 0) {
+        const dbFilterTokens = new Set<string>(filterCompIds);
+        if (dbFilterTokens.has('comp_eng_national_league')) {
+          dbFilterTokens.add('comp_ec');
+        }
+        const tokenList = Array.from(dbFilterTokens);
+        if (tokenList.length === 1) {
+          q = q.eq('competition_id', tokenList[0]);
+        } else {
+          q = q.in('competition_id', tokenList);
+        }
+      } else if (options?.sport === 'football') {
+        q = q.neq('competition_id', 'comp_nba');
+      } else if (options?.sport === 'basketball') {
+        q = q.eq('competition_id', 'comp_nba');
+      }
+
+      if (options?.status && options.status !== 'ALL') {
+        q = q.eq('status', options.status);
+      }
+
+      if (dayBounds) {
+        q = q.gte('kickoff_time', dayBounds.startIso).lt('kickoff_time', dayBounds.endIso);
+      }
+
+      return q;
+    };
+
+    // Fast indexed paginated single-query path for ALL / today / tomorrow / YYYY-MM-DD
+    if (hasLimit && !isWeekendFilter) {
+      const offset = (safePage - 1) * safeLimit;
+      let query = supabase
+        .from('fixtures')
+        .select('*', { count: 'exact' })
+        .order('kickoff_time', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + safeLimit - 1);
+
+      query = applyCommonFilters(query);
+
+      const { data: rows, count, error } = await query;
+      if (error || !rows) {
+        console.error('[Database Fixtures Page Query Error]:', error?.message);
+        return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
+      }
+
+      const mapped: Fixture[] = [];
+      for (const row of rows) {
+        const fixture = mapDbRowToFixture(row);
+        if (!fixture) continue;
+        const isBb = isBasketballCompetitionId(fixture.competitionId) || fixture.sport === 'basketball';
+        if (options?.sport === 'football' && isBb) continue;
+        if (options?.sport === 'basketball' && !isBb) continue;
+        mapped.push(fixture);
+      }
+
+      const exactTotal = typeof count === 'number' ? count : mapped.length;
+      return {
+        fixtures: mapped,
+        total: exactTotal,
+        page: safePage,
+        limit: safeLimit,
+      };
+    }
+
+    // Full-window read (for sync/recompute internal jobs or 'weekend' day filter)
     const { data: rows, error } = await fetchAllRows((from, to) => {
       let query = supabase
         .from('fixtures')
@@ -661,35 +777,16 @@ export async function getFixturesFromDatabase(options?: {
         .order('id', { ascending: true })
         .range(from, to);
 
-      if (filterCompIds && filterCompIds.length > 0) {
-        const dbFilterTokens = new Set<string>(filterCompIds);
-        if (dbFilterTokens.has('comp_eng_national_league')) {
-          dbFilterTokens.add('comp_ec');
-        }
-        const tokenList = Array.from(dbFilterTokens);
-        if (tokenList.length === 1) {
-          query = query.eq('competition_id', tokenList[0]);
-        } else {
-          query = query.in('competition_id', tokenList);
-        }
-      }
-
-      if (options?.status && options.status !== 'ALL') {
-        query = query.eq('status', options.status);
-      }
-
-      return query;
+      return applyCommonFilters(query);
     });
 
     if (error || !rows) {
       console.error('[Database Fixtures Query Error]:', error?.message);
-      return [];
+      return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
     }
 
     const result: Fixture[] = [];
-
     for (const row of rows) {
-      // Map row and validate canonical competition_id + code alignment (Rule 1)
       const fixture = mapDbRowToFixture(row);
       if (!fixture) continue;
 
@@ -697,7 +794,6 @@ export async function getFixturesFromDatabase(options?: {
       if (options?.sport === 'football' && isBb) continue;
       if (options?.sport === 'basketball' && !isBb) continue;
 
-      // Combine competition_id filter with day filter
       if (options?.day && options.day !== 'ALL') {
         if (!matchesDayFilter(fixture.kickoffTime, options.day)) {
           continue;
@@ -707,11 +803,36 @@ export async function getFixturesFromDatabase(options?: {
       result.push(fixture);
     }
 
-    return result;
+    if (hasLimit) {
+      const offset = (safePage - 1) * safeLimit;
+      return {
+        fixtures: result.slice(offset, offset + safeLimit),
+        total: result.length,
+        page: safePage,
+        limit: safeLimit,
+      };
+    }
+
+    return {
+      fixtures: result,
+      total: result.length,
+      page: 1,
+      limit: Math.max(1, result.length),
+    };
   } catch (err: any) {
-    console.error('[getFixturesFromDatabase Error]:', err?.message || err);
-    return [];
+    console.error('[getFixturesPageFromDatabase Error]:', err?.message || err);
+    return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
   }
+}
+
+export async function getFixturesFromDatabase(options?: {
+  competitionId?: string;
+  status?: string;
+  day?: DayFilterType | string;
+  sport?: 'football' | 'basketball' | 'all';
+}): Promise<Fixture[]> {
+  const res = await getFixturesPageFromDatabase(options);
+  return res.fixtures;
 }
 
 export async function getFixtureFromDatabaseById(id: string): Promise<Fixture | null> {

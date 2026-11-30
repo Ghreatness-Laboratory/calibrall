@@ -461,6 +461,7 @@ export interface Fixture {
   derbyName?: string;
   insufficientData?: boolean;
   hasRealTeamStrength?: boolean;
+  noRecommendationReason?: string;
   serverStats?: {
     homeXg: number;
     awayXg: number;

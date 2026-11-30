@@ -14,7 +14,12 @@ export interface SkippedLeagueDiagnostic {
 
 export interface LiveFixturesHookResult {
   fixtures: Fixture[];
+  total: number;
+  page: number;
+  totalPages: number;
+  hasMore: boolean;
   isLoading: boolean;
+  isLoadingMore: boolean;
   liveDataAvailable: boolean;
   lastUpdated: string;
   lastSyncTimestamp?: string | null;
@@ -33,10 +38,12 @@ export interface LiveFixturesHookResult {
   skippedLeagues?: SkippedLeagueDiagnostic[];
   evaluations?: Record<string, BasketballGameEvaluation>;
   refetch: () => Promise<void>;
+  loadMore: () => Promise<void>;
 }
 
 interface SavedFixturesPayload {
   fixtures: Fixture[];
+  total?: number;
   evaluations?: Record<string, BasketballGameEvaluation>;
   lastUpdated: string;
   lastSyncTimestamp: string | null;
@@ -140,11 +147,18 @@ export function useLiveFixtures(
   competitionId?: string | string[],
   status?: string,
   sport: Sport | 'all' = 'football',
-  day?: string
+  day?: string,
+  limit = 50
 ): LiveFixturesHookResult {
   const normalizedCompId = normalizeCompParam(competitionId);
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 50)));
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
+  const [total, setTotal] = useState<number>(0);
+  const [page, setPage] = useState<number>(1);
+  const [totalPages, setTotalPages] = useState<number>(1);
+  const [hasMore, setHasMore] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [liveDataAvailable, setLiveDataAvailable] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [lastSyncTimestamp, setLastSyncTimestamp] = useState<string | null>(null);
@@ -165,6 +179,7 @@ export function useLiveFixtures(
   const fixturesRef = useRef<Fixture[]>([]);
   const evaluationsRef = useRef<Record<string, BasketballGameEvaluation>>({});
   const lastUpdatedRef = useRef<string>('');
+  const pageRef = useRef<number>(1);
 
   const applySavedFallback = useCallback(
     (storageKey: string, failureReason: string, httpStatus: number | undefined, offlineFlag: boolean) => {
@@ -186,6 +201,8 @@ export function useLiveFixtures(
         evaluationsRef.current = stored.evaluations || {};
         lastUpdatedRef.current = stored.lastUpdated || lastUpdatedRef.current;
         setFixtures(stored.fixtures);
+        setTotal(stored.total ?? stored.fixtures.length);
+        setHasMore(false);
         setEvaluations(stored.evaluations || {});
         if (stored.lastUpdated) setLastUpdated(stored.lastUpdated);
         if (stored.lastSyncTimestamp) setLastSyncTimestamp(stored.lastSyncTimestamp);
@@ -210,152 +227,208 @@ export function useLiveFixtures(
     []
   );
 
-  const load = useCallback(async () => {
-    const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day);
-    const browserOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const fetchPage = useCallback(
+    async (targetPage: number, append: boolean) => {
+      const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day);
+      const browserOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
 
-    try {
-      setIsLoading(true);
-      const query = new URLSearchParams();
-      query.set('sport', sport);
-      if (normalizedCompId && normalizedCompId !== 'ALL') {
-        query.set('competition_id', normalizedCompId);
-      }
-      if (status && status !== 'ALL') query.set('status', status);
-      if (day && day !== 'ALL') query.set('day', day);
-
-      const res = await fetch(`/api/v1/fixtures?${query.toString()}`, {
-        cache: 'no-store',
-      });
-
-      const text = await res.text();
-      let json: any = null;
       try {
-        json = text ? JSON.parse(text) : null;
-      } catch {
-        json = null;
-      }
+        if (append) setIsLoadingMore(true);
+        else setIsLoading(true);
 
-      if (res.status === 401 || res.status === 403) {
+        const query = new URLSearchParams();
+        query.set('sport', sport);
+        query.set('page', String(targetPage));
+        query.set('limit', String(safeLimit));
+        if (normalizedCompId && normalizedCompId !== 'ALL') {
+          query.set('competition_id', normalizedCompId);
+        }
+        if (status && status !== 'ALL') query.set('status', status);
+        if (day && day !== 'ALL') query.set('day', day);
+
+        const res = await fetch(`/api/v1/fixtures?${query.toString()}`, {
+          cache: 'no-store',
+        });
+
+        const text = await res.text();
+        let json: any = null;
         try {
-          window.localStorage.removeItem(storageKey);
-        } catch {}
-        fixturesRef.current = [];
-        evaluationsRef.current = {};
-        setFixtures([]);
-        setEvaluations({});
-        setLiveDataAvailable(false);
-        setIsSavedCopy(false);
-        setServerStatus(res.status);
-        setError('Authentication required.');
-        return;
-      }
+          json = text ? JSON.parse(text) : null;
+        } catch {
+          json = null;
+        }
 
-      if (!res.ok) {
-        const offlineFlag = browserOfflineNow || (typeof navigator !== 'undefined' && navigator.onLine === false);
-        const reason = formatServerFailureReason(res.status, json, text);
-        applySavedFallback(storageKey, reason, res.status, offlineFlag);
-        return;
-      }
+        if (res.status === 401 || res.status === 403) {
+          if (!append) {
+            try {
+              window.localStorage.removeItem(storageKey);
+            } catch {}
+            fixturesRef.current = [];
+            evaluationsRef.current = {};
+            setFixtures([]);
+            setTotal(0);
+            setHasMore(false);
+            setEvaluations({});
+            setLiveDataAvailable(false);
+            setIsSavedCopy(false);
+            setServerStatus(res.status);
+            setError('Authentication required.');
+          }
+          return;
+        }
 
-      if (!json || !Array.isArray(json.data)) {
+        if (!res.ok) {
+          if (!append) {
+            const offlineFlag = browserOfflineNow || (typeof navigator !== 'undefined' && navigator.onLine === false);
+            const reason = formatServerFailureReason(res.status, json, text);
+            applySavedFallback(storageKey, reason, res.status, offlineFlag);
+          }
+          return;
+        }
+
+        if (!json || !Array.isArray(json.data)) {
+          if (!append) {
+            const offlineFlag = typeof navigator !== 'undefined' && navigator.onLine === false;
+            const reason = offlineFlag ? 'Offline' : 'Invalid JSON response from fixtures API';
+            applySavedFallback(storageKey, reason, res.status, offlineFlag);
+          }
+          return;
+        }
+
+        const swSavedCopyHeader =
+          res.headers.get('X-Calibrall-Saved-Copy') === 'true' ||
+          res.headers.get('X-Calibrall-Cached') === 'true';
+        const swServerError = res.headers.get('X-Calibrall-Server-Error') || undefined;
+        const swServerStatusRaw = Number(res.headers.get('X-Calibrall-Server-Status') || 0);
+        const swServerStatus = swServerStatusRaw > 0 ? swServerStatusRaw : res.status;
+
+        const incomingList: Fixture[] = json.data || [];
+        const incomingEvals: Record<string, BasketballGameEvaluation> =
+          json.evaluations && typeof json.evaluations === 'object' ? json.evaluations : {};
+
+        let mergedFixtures = incomingList;
+        let mergedEvals = incomingEvals;
+        if (append) {
+          const seen = new Set(fixturesRef.current.map((f) => f.id));
+          mergedFixtures = [
+            ...fixturesRef.current,
+            ...incomingList.filter((f) => !seen.has(f.id)),
+          ];
+          mergedEvals = { ...evaluationsRef.current, ...incomingEvals };
+        }
+
+        const serverTotal = typeof json.total === 'number' ? json.total : mergedFixtures.length;
+        const serverTotalPages =
+          typeof json.totalPages === 'number'
+            ? json.totalPages
+            : Math.max(1, Math.ceil(serverTotal / safeLimit));
+        const serverHasMore =
+          typeof json.hasMore === 'boolean' ? json.hasMore : targetPage < serverTotalPages;
+
+        if (mergedFixtures.length > 0) {
+          fixturesRef.current = mergedFixtures;
+          evaluationsRef.current = mergedEvals;
+          if (!swSavedCopyHeader) {
+            writeSavedFixturesToStorage(storageKey, {
+              fixtures: mergedFixtures,
+              total: serverTotal,
+              evaluations: mergedEvals,
+              lastUpdated: json.lastUpdated || '',
+              lastSyncTimestamp: json.lastSyncTimestamp || null,
+              providerUsed: json.providerUsed,
+              savedAt: new Date().toISOString(),
+            });
+          }
+        }
+
+        pageRef.current = targetPage;
+        setPage(targetPage);
+        setTotal(serverTotal);
+        setTotalPages(serverTotalPages);
+        setHasMore(serverHasMore);
+        setFixtures(mergedFixtures);
+        setEvaluations(mergedEvals);
+        setLiveDataAvailable(Boolean(json.liveDataAvailable || mergedFixtures.length > 0));
+        setIsDelayed(Boolean(json.isDelayed || swSavedCopyHeader));
+        if (typeof json.staleLimitMinutes === 'number') {
+          setStaleLimitMinutes(json.staleLimitMinutes);
+        }
+        setHasFreeFixturesSource(json.hasFreeFixturesSource !== false);
+        setStoredHistoryMode(Boolean(json.storedHistoryMode));
+        setLastSyncTimestamp(json.lastSyncTimestamp || null);
+        setProviderUsed(json.providerUsed);
+        setFailedProvider(json.failedProvider);
+        setQuotaHeaders(json.quotaHeaders);
+        setSkippedLeagues(Array.isArray(json.skippedLeagues) ? json.skippedLeagues : []);
+        if (json.lastUpdated) {
+          lastUpdatedRef.current = json.lastUpdated;
+          setLastUpdated(json.lastUpdated);
+        }
+
         const offlineFlag = typeof navigator !== 'undefined' && navigator.onLine === false;
-        const reason = offlineFlag ? 'Offline' : 'Invalid JSON response from fixtures API';
-        applySavedFallback(storageKey, reason, res.status, offlineFlag);
-        return;
-      }
+        setIsOffline(offlineFlag);
+        setServerStatus(swServerStatus);
 
-      const swSavedCopyHeader =
-        res.headers.get('X-Calibrall-Saved-Copy') === 'true' ||
-        res.headers.get('X-Calibrall-Cached') === 'true';
-      const swServerError = res.headers.get('X-Calibrall-Server-Error') || undefined;
-      const swServerStatusRaw = Number(res.headers.get('X-Calibrall-Server-Status') || 0);
-      const swServerStatus = swServerStatusRaw > 0 ? swServerStatusRaw : res.status;
-
-      const list: Fixture[] = json.data || [];
-      const evalMap: Record<string, BasketballGameEvaluation> =
-        json.evaluations && typeof json.evaluations === 'object' ? json.evaluations : {};
-      if (list.length > 0) {
-        fixturesRef.current = list;
-        evaluationsRef.current = evalMap;
-        if (!swSavedCopyHeader) {
-          writeSavedFixturesToStorage(storageKey, {
-            fixtures: list,
-            evaluations: evalMap,
-            lastUpdated: json.lastUpdated || '',
-            lastSyncTimestamp: json.lastSyncTimestamp || null,
-            providerUsed: json.providerUsed,
-            savedAt: new Date().toISOString(),
-          });
-        }
-      }
-
-      setFixtures(list);
-      setEvaluations(evalMap);
-      setLiveDataAvailable(Boolean(json.liveDataAvailable || list.length > 0));
-      setIsDelayed(Boolean(json.isDelayed || swSavedCopyHeader));
-      if (typeof json.staleLimitMinutes === 'number') {
-        setStaleLimitMinutes(json.staleLimitMinutes);
-      }
-      setHasFreeFixturesSource(json.hasFreeFixturesSource !== false);
-      setStoredHistoryMode(Boolean(json.storedHistoryMode));
-      setLastSyncTimestamp(json.lastSyncTimestamp || null);
-      setProviderUsed(json.providerUsed);
-      setFailedProvider(json.failedProvider);
-      setQuotaHeaders(json.quotaHeaders);
-      setSkippedLeagues(Array.isArray(json.skippedLeagues) ? json.skippedLeagues : []);
-      if (json.lastUpdated) {
-        lastUpdatedRef.current = json.lastUpdated;
-        setLastUpdated(json.lastUpdated);
-      }
-
-      const offlineFlag = typeof navigator !== 'undefined' && navigator.onLine === false;
-      setIsOffline(offlineFlag);
-      setServerStatus(swServerStatus);
-
-      if (swSavedCopyHeader && list.length > 0) {
-        setIsSavedCopy(true);
-        setSavedCopyTimestamp(json.lastUpdated || res.headers.get('X-Calibrall-Cached-Time') || undefined);
-        setError(offlineFlag ? 'Offline' : swServerError || 'Server unavailable, showing saved copy');
-      } else {
-        setIsSavedCopy(false);
-        setSavedCopyTimestamp(undefined);
-        // Show error banner ONLY when stored fixtures exceed the 3-day staleness limit or are empty (and not in stored history mode)
-        if (!json.storedHistoryMode && json.error && (json.isDelayed || list.length === 0)) {
-          setError(json.error);
+        if (swSavedCopyHeader && mergedFixtures.length > 0) {
+          setIsSavedCopy(true);
+          setSavedCopyTimestamp(json.lastUpdated || res.headers.get('X-Calibrall-Cached-Time') || undefined);
+          setError(offlineFlag ? 'Offline' : swServerError || 'Server unavailable, showing saved copy');
         } else {
-          setError(undefined);
+          setIsSavedCopy(false);
+          setSavedCopyTimestamp(undefined);
+          if (!json.storedHistoryMode && json.error && (json.isDelayed || mergedFixtures.length === 0)) {
+            setError(json.error);
+          } else {
+            setError(undefined);
+          }
         }
+      } catch (err: any) {
+        if (!append) {
+          const offlineFlag = typeof navigator !== 'undefined' && navigator.onLine === false;
+          let reason = 'Offline';
+          if (!offlineFlag) {
+            const msg = err instanceof Error ? err.message : 'Network error';
+            reason = msg.toLowerCase().includes('timeout')
+              ? 'server timeout (504)'
+              : `network error (${msg})`;
+          }
+          applySavedFallback(storageKey, reason, offlineFlag ? 503 : undefined, offlineFlag);
+        }
+      } finally {
+        setIsLoading(false);
+        setIsLoadingMore(false);
       }
-    } catch (err: any) {
-      const offlineFlag = typeof navigator !== 'undefined' && navigator.onLine === false;
-      let reason = 'Offline';
-      if (!offlineFlag) {
-        const msg = err instanceof Error ? err.message : 'Network error';
-        reason = msg.toLowerCase().includes('timeout')
-          ? 'server timeout (504)'
-          : `network error (${msg})`;
-      }
-      applySavedFallback(storageKey, reason, offlineFlag ? 503 : undefined, offlineFlag);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [normalizedCompId, status, sport, day, applySavedFallback]);
+    },
+    [normalizedCompId, status, sport, day, safeLimit, applySavedFallback]
+  );
+
+  const load = useCallback(async () => {
+    await fetchPage(1, false);
+  }, [fetchPage]);
+
+  const loadMore = useCallback(async () => {
+    if (isLoadingMore || !hasMore) return;
+    await fetchPage(pageRef.current + 1, true);
+  }, [fetchPage, hasMore, isLoadingMore]);
 
   useEffect(() => {
     const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day);
     const stored = readSavedFixturesFromStorage(storageKey);
+    pageRef.current = 1;
+    setPage(1);
     if (stored) {
       fixturesRef.current = stored.fixtures;
       evaluationsRef.current = stored.evaluations || {};
       lastUpdatedRef.current = stored.lastUpdated || '';
       setFixtures(stored.fixtures);
+      setTotal(stored.total ?? stored.fixtures.length);
       setEvaluations(stored.evaluations || {});
     } else {
       fixturesRef.current = [];
       evaluationsRef.current = {};
       lastUpdatedRef.current = '';
       setFixtures([]);
+      setTotal(0);
       setEvaluations({});
     }
     load();
@@ -366,7 +439,12 @@ export function useLiveFixtures(
 
   return {
     fixtures,
+    total,
+    page,
+    totalPages,
+    hasMore,
     isLoading,
+    isLoadingMore,
     liveDataAvailable,
     lastUpdated,
     lastSyncTimestamp,
@@ -385,5 +463,6 @@ export function useLiveFixtures(
     skippedLeagues,
     evaluations,
     refetch: load,
+    loadMore,
   };
 }
