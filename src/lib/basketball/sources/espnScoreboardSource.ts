@@ -29,7 +29,62 @@ export interface EspnFetchResult {
   rowsSkipped: number;
   teams: CanonicalBasketballTeam[];
   games: StoredBbGame[];
+  logoUrlsByTeamId: Record<string, string>;
   unresolvedTeams: BasketballUnresolvedEntry[];
+}
+
+function extractEspnCompetitorLogoUrl(compTeam: any): string | null {
+  if (!compTeam) return null;
+  if (typeof compTeam.logo === 'string' && compTeam.logo.trim().startsWith('http')) {
+    return compTeam.logo.trim();
+  }
+  if (Array.isArray(compTeam.logos)) {
+    for (const entry of compTeam.logos) {
+      if (typeof entry?.href === 'string' && entry.href.trim().startsWith('http')) {
+        return entry.href.trim();
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Queries ESPN's team catalog endpoint to retrieve official logo URLs for all
+ * NBA or NCAAB Division I teams even if a team has not played on today's scoreboard.
+ */
+export async function fetchEspnBasketballTeamLogos(
+  league: 'NBA' | 'NCAAB'
+): Promise<Record<string, string>> {
+  const url =
+    league === 'NBA'
+      ? 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams?limit=100'
+      : 'https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/teams?groups=50&limit=500';
+  const json = await fetchJsonWithRetry(url);
+  const logoUrlsByTeamId: Record<string, string> = {};
+  const sports = Array.isArray(json?.sports) ? json.sports : [];
+  for (const sp of sports) {
+    const leagues = Array.isArray(sp?.leagues) ? sp.leagues : [];
+    for (const lg of leagues) {
+      const teamEntries = Array.isArray(lg?.teams) ? lg.teams : [];
+      for (const item of teamEntries) {
+        const t = item?.team || item;
+        if (!t) continue;
+        const espnId = String(t.id || '').trim();
+        const nameRaw = String(t.displayName || t.shortDisplayName || '').trim();
+        const logoUrl = extractEspnCompetitorLogoUrl(t);
+        if (!logoUrl) continue;
+        const resolved = resolveBasketballTeam(league as BasketballLeague, {
+          provider: 'espn',
+          providerId: espnId,
+          name: nameRaw,
+        });
+        if (resolved) {
+          logoUrlsByTeamId[resolved.id] = logoUrl;
+        }
+      }
+    }
+  }
+  return logoUrlsByTeamId;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -221,6 +276,7 @@ export async function fetchEspnScoreboardDates(options: {
   const uniqueDates = Array.from(new Set(dates.map((d) => d.slice(0, 10)))).sort();
   const teamsMap = new Map<string, CanonicalBasketballTeam>();
   const gamesMap = new Map<string, StoredBbGame>();
+  const logoUrlsByTeamId: Record<string, string> = {};
   const unresolvedMap = new Map<string, BasketballUnresolvedEntry>();
   let eventsRead = 0;
   let rowsSkipped = 0;
@@ -311,6 +367,15 @@ export async function fetchEspnScoreboardDates(options: {
         teamsMap.set(homeTeam.id, homeTeam);
         teamsMap.set(awayTeam.id, awayTeam);
 
+        const homeLogo = extractEspnCompetitorLogoUrl(homeComp?.team);
+        if (homeLogo && !logoUrlsByTeamId[homeTeam.id]) {
+          logoUrlsByTeamId[homeTeam.id] = homeLogo;
+        }
+        const awayLogo = extractEspnCompetitorLogoUrl(awayComp?.team);
+        if (awayLogo && !logoUrlsByTeamId[awayTeam.id]) {
+          logoUrlsByTeamId[awayTeam.id] = awayLogo;
+        }
+
         const status = mapEspnEventStatus(comp?.status || ev?.status);
         const isFinished = status === 'FINISHED';
         const hPts = Number(homeComp?.score);
@@ -371,6 +436,7 @@ export async function fetchEspnScoreboardDates(options: {
     rowsSkipped,
     teams: Array.from(teamsMap.values()),
     games: Array.from(gamesMap.values()),
+    logoUrlsByTeamId,
     unresolvedTeams: Array.from(unresolvedMap.values()),
   };
 }

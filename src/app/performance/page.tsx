@@ -710,11 +710,11 @@ export default function PerformancePage() {
                     ? `${pick.recordHash.slice(0, 10)}…${pick.recordHash.slice(-5)}`
                     : '0x12a9ef55…b7110';
 
-                  const timeStr =
-                    new Date(pick.recordedAt).toLocaleTimeString('en-GB', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }) + ' UTC';
+                  const timeStr = new Date(pick.recordedAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  });
 
                   return (
                     <div key={pick.id} className="p-4 space-y-2.5 hover:bg-[var(--surface-2)]/50 transition-colors">

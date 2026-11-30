@@ -1,7 +1,7 @@
 /**
  * CLI runner for Basketball historical backfill (NBA, NCAAB D1, EuroLeague).
  * Usage:
- *   npx tsx scripts/run_basketball_backfill.ts [--dry-run] [--league=NBA|NCAAB|EUROLEAGUE] [--fill-half-scores]
+ *   npx tsx scripts/run_basketball_backfill.ts [--dry-run] [--league=NBA|NCAAB|EUROLEAGUE] [--fill-half-scores] [--resume] [--skip-logos]
  */
 
 import fs from 'node:fs';
@@ -19,14 +19,76 @@ import {
 import { fetchHoopRSeason } from '../src/lib/basketball/sources/hoopRSource';
 import {
   fetchEspnScoreboardDates,
+  fetchEspnBasketballTeamLogos,
   getCurrentSeasonDateWindow,
 } from '../src/lib/basketball/sources/espnScoreboardSource';
 import { fetchEuroLeagueSeason } from '../src/lib/basketball/sources/euroleagueSource';
+import { syncBasketballTeamLogosFromMap } from '../src/lib/data/teamLogosService';
+import { getLocalDatabase } from '../src/lib/supabase/client';
+import { chunkArray } from '../src/lib/supabase/pagination';
+
+interface BackfillCheckpoint {
+  completedSteps: string[];
+  updatedAt: string;
+}
+
+function getDbFileStats(): { dbBytes: number; walBytes: number; shmBytes: number; totalBytes: number } {
+  const base = path.join(process.cwd(), 'data', 'supabase.db');
+  const sizeOf = (p: string) => (fs.existsSync(p) ? fs.statSync(p).size : 0);
+  const dbBytes = sizeOf(base);
+  const walBytes = sizeOf(`${base}-wal`);
+  const shmBytes = sizeOf(`${base}-shm`);
+  return { dbBytes, walBytes, shmBytes, totalBytes: dbBytes + walBytes + shmBytes };
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function loadCheckpoint(filePath: string): BackfillCheckpoint {
+  try {
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (Array.isArray(parsed?.completedSteps)) {
+        return { completedSteps: parsed.completedSteps.map(String), updatedAt: String(parsed.updatedAt || '') };
+      }
+    }
+  } catch {
+    // ignore corrupt checkpoint
+  }
+  return { completedSteps: [], updatedAt: new Date().toISOString() };
+}
+
+function saveCheckpoint(filePath: string, checkpoint: BackfillCheckpoint): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  checkpoint.updatedAt = new Date().toISOString();
+  fs.writeFileSync(filePath, JSON.stringify(checkpoint, null, 2), 'utf8');
+}
+
+function compactLocalSqlite(): void {
+  const db = getLocalDatabase();
+  if (!db) return;
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    db.exec('VACUUM;');
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  } catch (err: any) {
+    console.warn(`SQLite compaction warning: ${err?.message || err}`);
+  }
+}
 
 async function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
   const fillHalfScores = args.includes('--fill-half-scores');
+  const resume = args.includes('--resume');
+  const skipLogos = args.includes('--skip-logos');
+  const halfFillSeasonsArg = args.find((a) => a.startsWith('--half-seasons='))?.split('=')[1];
+  const halfFillSeasonsFilter = halfFillSeasonsArg
+    ? new Set(halfFillSeasonsArg.split(',').map((s) => s.trim()))
+    : null;
   const leagueArg = args.find((a) => a.startsWith('--league='))?.split('=')[1]?.toUpperCase() as
     | BasketballLeague
     | undefined;
@@ -35,10 +97,32 @@ async function main() {
     ? [leagueArg]
     : ['NBA', 'NCAAB', 'EUROLEAGUE'];
 
+  const checkpointPath = path.join(process.cwd(), '.tmp', 'bb_backfill_checkpoint.json');
+  const checkpoint: BackfillCheckpoint = resume
+    ? loadCheckpoint(checkpointPath)
+    : { completedSteps: [], updatedAt: new Date().toISOString() };
+  const doneSet = new Set(checkpoint.completedSteps);
+
+  const markStepDone = (key: string) => {
+    if (dryRun) return;
+    if (!doneSet.has(key)) {
+      doneSet.add(key);
+      checkpoint.completedSteps.push(key);
+      saveCheckpoint(checkpointPath, checkpoint);
+    }
+  };
+
+  const sizeBefore = getDbFileStats();
+
   console.log('=== CALIBRALL BASKETBALL BACKFILL RUNNER ===');
-  console.log(`Mode: ${dryRun ? 'DRY RUN (no DB writes)' : 'LIVE WRITE'}`);
+  console.log(`Mode: ${dryRun ? 'DRY RUN (no DB writes)' : 'LIVE WRITE'} | Resume: ${resume ? 'ON' : 'OFF'}`);
   console.log(`Leagues: ${targetLeagues.join(', ')}`);
-  console.log(`ESPN historical half-score gap-fill: ${fillHalfScores ? 'ENABLED' : 'OFF'}\n`);
+  console.log(`ESPN historical half-score gap-fill: ${fillHalfScores ? 'ENABLED' : 'OFF'}`);
+  console.log(
+    `SQLite size BEFORE: db=${formatBytes(sizeBefore.dbBytes)} wal=${formatBytes(sizeBefore.walBytes)} shm=${formatBytes(sizeBefore.shmBytes)} total=${formatBytes(sizeBefore.totalBytes)}\n`
+  );
+
+  const allEspnLogoUrls: Record<string, string> = {};
 
   for (const league of targetLeagues) {
     const seasons = BASKETBALL_LEAGUE_SEASONS[league];
@@ -46,6 +130,11 @@ async function main() {
 
     if (league === 'EUROLEAGUE') {
       for (const season of seasons) {
+        const stepKey = `EUROLEAGUE:${season}`;
+        if (resume && doneSet.has(stepKey)) {
+          console.log(`  [EUROLEAGUE ${season}] skipped (checkpoint)`);
+          continue;
+        }
         const res = await fetchEuroLeagueSeason(season);
         const withHalf = res.games.filter((g) => g.h1_home !== null && g.h1_away !== null).length;
         const pct = res.games.length > 0 ? Math.round((withHalf * 1000) / res.games.length) / 10 : 0;
@@ -56,12 +145,18 @@ async function main() {
         console.log(
           `  [EUROLEAGUE ${season}] read=${res.rowsRead} valid=${res.games.length} skipped=${res.rowsSkipped} half=${pct}% unresolved=${res.unresolvedTeams.length} written=${dryRun ? 0 : upsert.inserted}`
         );
+        markStepDone(stepKey);
       }
       continue;
     }
 
     // NBA / NCAAB: 1) hoopR parquet per season
     for (const season of seasons) {
+      const stepKey = `${league}:hoopR:${season}`;
+      if (resume && doneSet.has(stepKey)) {
+        console.log(`  [${league} ${season} hoopR] skipped (checkpoint)`);
+        continue;
+      }
       const res = await fetchHoopRSeason(league, season);
       const withHalf = res.games.filter((g) => g.h1_home !== null && g.h1_away !== null).length;
       const pct = res.games.length > 0 ? Math.round((withHalf * 1000) / res.games.length) / 10 : 0;
@@ -72,60 +167,113 @@ async function main() {
       console.log(
         `  [${league} ${season} hoopR] read=${res.rowsRead} valid=${res.games.length} skipped=${res.rowsSkipped} (type=${res.skippedReasons.nonTargetSeasonType}, nonD1/AllStar=${res.skippedReasons.exhibitionOrNonD1}, unres=${res.skippedReasons.unresolvedTeam}) half=${pct}% written=${dryRun ? 0 : upsert.inserted}`
       );
+      markStepDone(stepKey);
     }
 
-    // 2) Current season ESPN gap-fill
+    // 2) Current season ESPN scoreboard gap-fill in resumable 20-date batches
     const currentDates = getCurrentSeasonDateWindow(CURRENT_BASKETBALL_SEASON);
-    const espnCurr = await fetchEspnScoreboardDates({
-      league,
-      season: CURRENT_BASKETBALL_SEASON,
-      dates: currentDates,
-      delayMs: 100,
-      concurrency: 2,
-    });
-    const upsertCurr = await upsertBasketballData(
-      espnCurr.teams,
-      espnCurr.games,
-      espnCurr.unresolvedTeams,
-      dryRun
-    );
-    if (upsertCurr.errors.length > 0) {
-      throw new Error(`${league} current ESPN gap-fill failed: ${upsertCurr.errors.join(' | ')}`);
+    const dateBatches = chunkArray(currentDates, 20);
+    let currGamesTotal = 0;
+    let currWrittenTotal = 0;
+    let currSkippedTotal = 0;
+
+    for (let bIdx = 0; bIdx < dateBatches.length; bIdx++) {
+      const batch = dateBatches[bIdx];
+      const stepKey = `${league}:espn:${CURRENT_BASKETBALL_SEASON}:batch_${bIdx}`;
+      if (resume && doneSet.has(stepKey)) {
+        continue;
+      }
+      const espnCurr = await fetchEspnScoreboardDates({
+        league,
+        season: CURRENT_BASKETBALL_SEASON,
+        dates: batch,
+        delayMs: 90,
+        concurrency: 2,
+      });
+      Object.assign(allEspnLogoUrls, espnCurr.logoUrlsByTeamId);
+      const upsertCurr = await upsertBasketballData(
+        espnCurr.teams,
+        espnCurr.games,
+        espnCurr.unresolvedTeams,
+        dryRun
+      );
+      if (upsertCurr.errors.length > 0) {
+        throw new Error(`${league} current ESPN batch ${bIdx} failed: ${upsertCurr.errors.join(' | ')}`);
+      }
+      currGamesTotal += espnCurr.games.length;
+      currWrittenTotal += dryRun ? 0 : upsertCurr.inserted;
+      currSkippedTotal += espnCurr.rowsSkipped;
+      markStepDone(stepKey);
     }
     console.log(
-      `  [${league} ${CURRENT_BASKETBALL_SEASON} ESPN gap-fill] dates=${espnCurr.datesQueried} games=${espnCurr.games.length} skipped=${espnCurr.rowsSkipped} unres=${espnCurr.unresolvedTeams.length} written=${dryRun ? 0 : upsertCurr.inserted}`
+      `  [${league} ${CURRENT_BASKETBALL_SEASON} ESPN gap-fill] dates=${currentDates.length} batches=${dateBatches.length} games=${currGamesTotal} skipped=${currSkippedTotal} written=${currWrittenTotal}`
     );
 
-    // 3) Optional historical half-score gap-fill via ESPN for finished games lacking h1
+    // 3) ESPN Team Catalog Logos (all NBA & NCAAB D1 teams)
+    if (!skipLogos && !dryRun) {
+      try {
+        const catalogLogos = await fetchEspnBasketballTeamLogos(league);
+        Object.assign(allEspnLogoUrls, catalogLogos);
+        console.log(`  [${league} ESPN team logos] discovered=${Object.keys(catalogLogos).length}`);
+      } catch (err: any) {
+        console.warn(`  [${league} ESPN team logos warning]: ${err?.message || err}`);
+      }
+    }
+
+    // 4) Optional historical half-score gap-fill via ESPN in resumable 20-date batches
     if (fillHalfScores && !dryRun) {
       for (const season of seasons) {
+        if (halfFillSeasonsFilter && !halfFillSeasonsFilter.has(season)) continue;
         const missing = await getGameDatesMissingHalfScores(league, season);
         if (missing.dates.length === 0) continue;
         console.log(
           `  [${league} ${season} ESPN half-fill] querying ${missing.dates.length} dates (${missing.totalGamesMissing} games missing h1)...`
         );
-        const espnHist = await fetchEspnScoreboardDates({
-          league,
-          season,
-          dates: missing.dates,
-          delayMs: 80,
-          concurrency: 3,
-        });
-        const upsertHist = await upsertBasketballData(
-          espnHist.teams,
-          espnHist.games,
-          espnHist.unresolvedTeams,
-          false
-        );
-        if (upsertHist.errors.length > 0) {
-          throw new Error(`${league} ${season} ESPN half-fill failed: ${upsertHist.errors.join(' | ')}`);
+        const histBatches = chunkArray(missing.dates, 20);
+        let filledTotal = 0;
+        let updatedTotal = 0;
+        for (let bIdx = 0; bIdx < histBatches.length; bIdx++) {
+          const batch = histBatches[bIdx];
+          const stepKey = `${league}:halffill:${season}:batch_${bIdx}`;
+          if (resume && doneSet.has(stepKey)) continue;
+          const espnHist = await fetchEspnScoreboardDates({
+            league,
+            season,
+            dates: batch,
+            delayMs: 80,
+            concurrency: 3,
+          });
+          Object.assign(allEspnLogoUrls, espnHist.logoUrlsByTeamId);
+          const upsertHist = await upsertBasketballData(
+            espnHist.teams,
+            espnHist.games,
+            espnHist.unresolvedTeams,
+            false
+          );
+          if (upsertHist.errors.length > 0) {
+            throw new Error(`${league} ${season} ESPN half-fill failed: ${upsertHist.errors.join(' | ')}`);
+          }
+          filledTotal += espnHist.games.filter((g) => g.h1_home !== null && g.h1_away !== null).length;
+          updatedTotal += upsertHist.inserted;
+          markStepDone(stepKey);
         }
-        const filledHalf = espnHist.games.filter((g) => g.h1_home !== null && g.h1_away !== null).length;
-        console.log(
-          `    -> fetched=${espnHist.games.length} withHalf=${filledHalf} unresolved=${espnHist.unresolvedTeams.length} updated=${upsertHist.inserted}`
-        );
+        console.log(`    -> half-scores recovered=${filledTotal} rows updated=${updatedTotal}`);
       }
     }
+  }
+
+  if (!dryRun && !skipLogos && Object.keys(allEspnLogoUrls).length > 0) {
+    console.log(`\n=== SYNCING BASKETBALL TEAM LOGOS (${Object.keys(allEspnLogoUrls).length} URLs) ===`);
+    const logoRes = await syncBasketballTeamLogosFromMap(allEspnLogoUrls, 'espn_scoreboard', {
+      concurrency: 5,
+    });
+    console.log(
+      `  checked=${logoRes.checked} skippedExisting=${logoRes.skippedExisting} relinked=${logoRes.relinkedStorage} downloaded=${logoRes.updated} failed=${logoRes.failed}`
+    );
+  }
+
+  if (!dryRun) {
+    compactLocalSqlite();
   }
 
   console.log('\n=== DATA STATUS REPORT ===');
@@ -153,11 +301,13 @@ async function main() {
     }
   }
 
-  const dbPath = path.join(process.cwd(), 'data', 'supabase.db');
-  if (fs.existsSync(dbPath)) {
-    const sizeMb = (fs.statSync(dbPath).size / (1024 * 1024)).toFixed(2);
-    console.log(`\nLocal SQLite DB size (data/supabase.db): ${sizeMb} MB`);
-  }
+  const sizeAfter = getDbFileStats();
+  console.log(
+    `\nSQLite size BEFORE: db=${formatBytes(sizeBefore.dbBytes)} wal=${formatBytes(sizeBefore.walBytes)} shm=${formatBytes(sizeBefore.shmBytes)} total=${formatBytes(sizeBefore.totalBytes)}`
+  );
+  console.log(
+    `SQLite size AFTER:  db=${formatBytes(sizeAfter.dbBytes)} wal=${formatBytes(sizeAfter.walBytes)} shm=${formatBytes(sizeAfter.shmBytes)} total=${formatBytes(sizeAfter.totalBytes)}`
+  );
 }
 
 main().catch((err) => {

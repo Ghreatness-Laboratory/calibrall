@@ -638,6 +638,8 @@ export function getLocalDatabase(): any {
           name TEXT NOT NULL,
           aliases TEXT NOT NULL DEFAULT '[]',
           provider_ids TEXT NOT NULL DEFAULT '{}',
+          logo_url TEXT,
+          logo_source TEXT,
           created_at TEXT DEFAULT CURRENT_TIMESTAMP,
           updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
@@ -879,6 +881,8 @@ export function getLocalDatabase(): any {
       try { db.exec('ALTER TABLE teams ADD COLUMN is_promoted INTEGER DEFAULT 0;'); } catch (_) {}
       try { db.exec('ALTER TABLE teams ADD COLUMN logo_url TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE teams ADD COLUMN logo_source TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE bb_teams ADD COLUMN logo_url TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE bb_teams ADD COLUMN logo_source TEXT;'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_teams_competition_logo ON teams(competition_code, logo_url);'); } catch (_) {}
       try { db.exec('ALTER TABLE fixtures ADD COLUMN payload_json TEXT;'); } catch (_) {}
 

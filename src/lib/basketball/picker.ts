@@ -116,17 +116,28 @@ function buildEvidenceLine(
       );
     }
   } else if (cat === 'home_total') {
-    parts.push(
-      `${cleanDisplayText(homeName)} averages ${proj.homeAvgScored.toFixed(1)} pts scored across ${proj.homeGamesPlayed} games vs ${cleanDisplayText(awayName)} allowing ${proj.awayAvgAllowed.toFixed(1)}`
-    );
+    if (proj.homeAvgScored !== null && proj.awayAvgAllowed !== null) {
+      parts.push(
+        `${cleanDisplayText(homeName)} averages ${proj.homeAvgScored.toFixed(1)} pts scored across ${proj.homeGamesPlayed} games vs ${cleanDisplayText(awayName)} allowing ${proj.awayAvgAllowed.toFixed(1)}`
+      );
+    }
   } else if (cat === 'away_total') {
-    parts.push(
-      `${cleanDisplayText(awayName)} averages ${proj.awayAvgScored.toFixed(1)} pts scored across ${proj.awayGamesPlayed} games vs ${cleanDisplayText(homeName)} allowing ${proj.homeAvgAllowed.toFixed(1)}`
-    );
+    if (proj.awayAvgScored !== null && proj.homeAvgAllowed !== null) {
+      parts.push(
+        `${cleanDisplayText(awayName)} averages ${proj.awayAvgScored.toFixed(1)} pts scored across ${proj.awayGamesPlayed} games vs ${cleanDisplayText(homeName)} allowing ${proj.homeAvgAllowed.toFixed(1)}`
+      );
+    }
   } else {
-    parts.push(
-      `${cleanDisplayText(homeName)} (${proj.homeAvgScored.toFixed(1)} for, ${proj.homeAvgAllowed.toFixed(1)} against) vs ${cleanDisplayText(awayName)} (${proj.awayAvgScored.toFixed(1)} for, ${proj.awayAvgAllowed.toFixed(1)} against)`
-    );
+    if (
+      proj.homeAvgScored !== null &&
+      proj.homeAvgAllowed !== null &&
+      proj.awayAvgScored !== null &&
+      proj.awayAvgAllowed !== null
+    ) {
+      parts.push(
+        `${cleanDisplayText(homeName)} (${proj.homeAvgScored.toFixed(1)} for, ${proj.homeAvgAllowed.toFixed(1)} against) vs ${cleanDisplayText(awayName)} (${proj.awayAvgScored.toFixed(1)} for, ${proj.awayAvgAllowed.toFixed(1)} against)`
+      );
+    }
   }
 
   if (Math.abs(proj.paceAdjustment) >= 0.4) {

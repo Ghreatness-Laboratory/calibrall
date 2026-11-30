@@ -551,8 +551,12 @@ export default function ExplanationCard({ prediction, noRecommendationReason }: 
           <span suppressHydrationWarning>
             Audit timestamp:{' '}
             {explanation?.generatedAt
-              ? new Date(explanation.generatedAt).toISOString().slice(11, 16) + ' UTC'
-              : '16:00 UTC'}
+              ? new Date(explanation.generatedAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false,
+                })
+              : '—'}
           </span>
         </div>
       </div>

@@ -382,6 +382,8 @@ export default function MatchAnalysisPage() {
 
     const leagueCode = bStats?.league || fixture.competition?.code || 'NBA';
     const isFinished = fixture.status === 'FINISHED';
+    const isPostponedOrCanceled = fixture.status === 'POSTPONED' || fixture.status === 'CANCELED';
+    const isFinalized = isFinished || isPostponedOrCanceled;
     const isLive = fixture.status === 'IN_PLAY' || fixture.status === 'PAUSED';
     const hasFinalScore =
       (isFinished || isLive) &&
@@ -397,12 +399,42 @@ export default function MatchAnalysisPage() {
     const homeMean = proj ? proj.homeMean : bStats?.homeProjected;
     const awayMean = proj ? proj.awayMean : bStats?.awayProjected;
 
+    const minGamesReq = bStats?.minGamesRequired ?? 6;
+    const homeGames = bStats?.homeGamesPlayed ?? 0;
+    const awayGames = bStats?.awayGamesPlayed ?? 0;
+    const homeSubStat =
+      homeGames > 0 && bStats?.homeOff != null && bStats?.homeDef != null
+        ? `Avg ${bStats.homeOff.toFixed(1)} / ${bStats.homeDef.toFixed(1)} · ${homeGames}g`
+        : `Needs history (${homeGames}/${minGamesReq}g)`;
+    const awaySubStat =
+      awayGames > 0 && bStats?.awayOff != null && bStats?.awayDef != null
+        ? `Avg ${bStats.awayOff.toFixed(1)} / ${bStats.awayDef.toFixed(1)} · ${awayGames}g`
+        : `Needs history (${awayGames}/${minGamesReq}g)`;
+
     const tierStyle = (t: BasketballPickCandidate['tier']) =>
       t === 'HIGH'
         ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/30'
         : t === 'MEDIUM'
         ? 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/30'
         : 'bg-[var(--muted-soft)] text-[var(--muted)] border-[var(--line)]';
+
+    const outcomePillClass = (status: string | null | undefined) =>
+      status === 'WON'
+        ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35'
+        : status === 'LOST'
+        ? 'bg-[var(--danger-soft)] text-[var(--danger)] border-[var(--danger)]/35'
+        : 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35';
+
+    const formatOutcomeText = (status: string | null | undefined) =>
+      status === 'WON'
+        ? 'Won'
+        : status === 'LOST'
+        ? 'Lost'
+        : status === 'PUSH'
+        ? 'Push'
+        : status === 'VOID'
+        ? 'Void'
+        : 'Pending';
 
     return (
       <div className="space-y-4">
@@ -413,24 +445,42 @@ export default function MatchAnalysisPage() {
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="font-semibold text-[var(--text)]">{leagueCode}</span>
               <span className="text-[var(--text-3)]">·</span>
-              <span>{cleanDisplayText(fixture.seasonYear || '2026 to 2027')}</span>
+              <span>{fixture.seasonYear || '2026-27'}</span>
             </div>
             <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface-2)] text-[var(--text-2)] text-[11px] font-medium border border-[var(--line)]">
-              {isFinished ? 'Final' : isLive ? 'Live' : 'Scheduled'}
+              {isFinished
+                ? 'Final'
+                : fixture.status === 'POSTPONED'
+                ? 'Postponed'
+                : fixture.status === 'CANCELED'
+                ? 'Canceled'
+                : isLive
+                ? 'Live'
+                : 'Scheduled'}
             </span>
           </div>
 
           <div className="grid grid-cols-3 gap-2 items-center text-center">
             <div className="flex flex-col items-center gap-1.5 min-w-0">
-              <TeamCrest canonicalTeamId={fixture.homeTeam.id} crestUrl={fixture.homeTeam.crestUrl} fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl} teamName={homeName} size={36} />
+              <TeamCrest
+                canonicalTeamId={fixture.homeTeam.id}
+                crestUrl={fixture.homeTeam.crestUrl}
+                fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl}
+                teamName={homeName}
+                teamAbbr={fixture.homeTeam.tla}
+                size={36}
+              />
               <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
                 {cleanDisplayText(homeName)}
+              </span>
+              <span className="text-[10.5px] text-[var(--text-3)] tabular-nums leading-tight">
+                {homeSubStat}
               </span>
             </div>
 
             <div className="flex flex-col items-center justify-center">
               <span className="font-display text-[18px] font-bold text-[var(--text)] tabular-nums" suppressHydrationWarning>
-                {hasFinalScore ? `${fixture.homeScore} – ${fixture.awayScore}` : formatMatchTime(fixture.kickoffTime, 'Africa/Lagos')}
+                {hasFinalScore ? `${fixture.homeScore} – ${fixture.awayScore}` : formatMatchTime(fixture.kickoffTime)}
               </span>
               <span className="text-[11px] text-[var(--text-2)] mt-0.5" suppressHydrationWarning>
                 {kickoff.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
@@ -438,9 +488,19 @@ export default function MatchAnalysisPage() {
             </div>
 
             <div className="flex flex-col items-center gap-1.5 min-w-0">
-              <TeamCrest canonicalTeamId={fixture.awayTeam.id} crestUrl={fixture.awayTeam.crestUrl} fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl} teamName={awayName} size={36} />
+              <TeamCrest
+                canonicalTeamId={fixture.awayTeam.id}
+                crestUrl={fixture.awayTeam.crestUrl}
+                fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl}
+                teamName={awayName}
+                teamAbbr={fixture.awayTeam.tla}
+                size={36}
+              />
               <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
                 {cleanDisplayText(awayName)}
+              </span>
+              <span className="text-[10.5px] text-[var(--text-3)] tabular-nums leading-tight">
+                {awaySubStat}
               </span>
             </div>
           </div>
@@ -449,19 +509,19 @@ export default function MatchAnalysisPage() {
             <div className="p-2.5 bg-[var(--surface-2)] rounded-[12px] text-center">
               <span className="text-[10.5px] text-[var(--text-2)] block">Game total</span>
               <span className="font-display text-[14px] font-bold text-[var(--text)] tabular-nums">
-                {!needsHistory && totalMean !== undefined ? `${totalMean.toFixed(1)}` : '—'}
+                {!needsHistory && totalMean != null ? `${totalMean.toFixed(1)}` : '—'}
               </span>
             </div>
             <div className="p-2.5 bg-[var(--surface-2)] rounded-[12px] text-center">
               <span className="text-[10.5px] text-[var(--text-2)] block">1st half</span>
               <span className="font-display text-[14px] font-bold text-[var(--text)] tabular-nums">
-                {!needsHistory && !needsH1History && h1TotalMean !== undefined ? `${h1TotalMean.toFixed(1)}` : '—'}
+                {!needsHistory && !needsH1History && h1TotalMean != null ? `${h1TotalMean.toFixed(1)}` : '—'}
               </span>
             </div>
             <div className="p-2.5 bg-[var(--surface-2)] rounded-[12px] text-center">
-              <span className="text-[10.5px] text-[var(--text-2)] block">Split</span>
+              <span className="text-[10.5px] text-[var(--text-2)] block">Proj score (H / A)</span>
               <span className="font-display text-[13px] font-bold text-[var(--text)] tabular-nums">
-                {!needsHistory && homeMean !== undefined && awayMean !== undefined
+                {!needsHistory && homeMean != null && awayMean != null
                   ? `${homeMean.toFixed(0)} / ${awayMean.toFixed(0)}`
                   : '—'}
               </span>
@@ -469,7 +529,52 @@ export default function MatchAnalysisPage() {
           </div>
         </div>
 
-        {needsHistory ? (
+        {isFinalized && (
+          bStats?.storedPickSelection ? (
+            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-display text-[14px] font-semibold text-[var(--text)]">
+                  Stored pick outcome
+                </span>
+                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${outcomePillClass(bStats.pickOutcome)}`}>
+                  {formatOutcomeText(bStats.pickOutcome)}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="font-display text-[17px] font-bold text-[var(--text)]">
+                  {cleanDisplayText(bStats.storedPickSelection)}
+                </h3>
+                {bStats.storedPickProbability != null && (
+                  <span className="font-display text-[22px] font-bold text-[var(--accent)] tabular-nums">
+                    {(bStats.storedPickProbability * 100).toFixed(1)}%
+                  </span>
+                )}
+              </div>
+              {bStats.pickOutcomeLabel && (
+                <p className="text-[12px] text-[var(--text-2)] tabular-nums">
+                  Actual result: {cleanDisplayText(bStats.pickOutcomeLabel)}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-[18px] p-4 border border-[var(--line)] bg-[var(--surface)] space-y-1.5">
+              <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text)]">
+                <AlertCircle className="w-4 h-4 text-[var(--medium)] shrink-0" strokeWidth={2} />
+                <span>No pick was made</span>
+              </div>
+              <p className="text-[12.5px] text-[var(--text-2)] leading-[1.5]">
+                {cleanDisplayText(
+                  bStats?.noPickReason ||
+                    (needsHistory
+                      ? abstentionReason
+                      : 'No market cleared pre-tipoff confidence thresholds.')
+                )}
+              </p>
+            </div>
+          )
+        )}
+
+        {needsHistory && !isFinalized ? (
           <div className="rounded-[18px] p-4 border border-[var(--medium)]/30 bg-[var(--medium-soft)] space-y-1.5">
             <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--medium)]">
               <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={2} />
@@ -479,9 +584,9 @@ export default function MatchAnalysisPage() {
               {cleanDisplayText(abstentionReason)}. Model lines are withheld when sample history is incomplete.
             </p>
           </div>
-        ) : (
+        ) : !needsHistory ? (
           <>
-            {bbTopPick && (
+            {bbTopPick && !isFinalized && (
               <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -637,7 +742,7 @@ export default function MatchAnalysisPage() {
                           <span>{cleanDisplayText(p.marketScope || BB_CAT_TITLES[p.marketCategory])}</span>
                           <span>
                             {isFinished
-                              ? sett.status
+                              ? formatOutcomeText(sett.status)
                               : p.tier === 'HIGH'
                               ? 'High'
                               : p.tier === 'MEDIUM'
@@ -690,7 +795,7 @@ export default function MatchAnalysisPage() {
               </div>
             </div>
           </>
-        )}
+        ) : null}
       </div>
     );
   }
@@ -768,6 +873,7 @@ export default function MatchAnalysisPage() {
               crestUrl={fixture.homeTeam.crestUrl}
               fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl}
               teamName={homeName}
+              teamAbbr={fixture.homeTeam.tla}
               size={40}
             />
             <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
@@ -785,7 +891,7 @@ export default function MatchAnalysisPage() {
                 className="font-display text-[18px] font-bold text-[var(--text)] tabular-nums leading-none"
                 suppressHydrationWarning
               >
-                {formatMatchTime(fixture.kickoffTime, 'Africa/Lagos')}
+                {formatMatchTime(fixture.kickoffTime)}
               </span>
             )}
             <span className="text-[11px] text-[var(--text-2)] mt-1" suppressHydrationWarning>
@@ -795,7 +901,6 @@ export default function MatchAnalysisPage() {
                     weekday: 'short',
                     month: 'short',
                     day: 'numeric',
-                    timeZone: 'Africa/Lagos',
                   })}
             </span>
           </div>
@@ -806,6 +911,7 @@ export default function MatchAnalysisPage() {
               crestUrl={fixture.awayTeam.crestUrl}
               fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl}
               teamName={awayName}
+              teamAbbr={fixture.awayTeam.tla}
               size={40}
             />
             <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">

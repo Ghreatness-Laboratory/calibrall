@@ -38,7 +38,7 @@ function formatLocalKickoff(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return 'Scheduled';
   const day = d.toLocaleDateString([], { weekday: 'short' });
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
   return cleanDisplayText(`${day} ${time}`);
 }
 

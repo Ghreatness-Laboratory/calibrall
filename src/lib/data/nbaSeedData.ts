@@ -629,7 +629,15 @@ export function getNBASeedFixtures(): Fixture[] {
 // Generate authorized Basketball Totals predictions only (zero spreads, zero moneylines)
 export function generateNBAPredictions(fixture: Fixture): MarketPrediction[] {
   const stats = fixture.basketballStats;
-  if (!stats || stats.needsHistory) return [];
+  if (
+    !stats ||
+    stats.needsHistory ||
+    stats.projectedTotal === null ||
+    stats.homeProjected === null ||
+    stats.awayProjected === null
+  ) {
+    return [];
+  }
 
   const predictions: MarketPrediction[] = [];
   const homeName = fixture.homeTeam.shortName || fixture.homeTeam.name;

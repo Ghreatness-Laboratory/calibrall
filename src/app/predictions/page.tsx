@@ -585,7 +585,7 @@ export default function PredictionsPage() {
               ? 'Calibrated NBA, NCAAB Division I & EuroLeague totals · Local tip off times'
               : isMultiSport
               ? 'Football and basketball probability models across active competitions'
-              : 'Pre kickoff probability models and statistical evaluations · All times WAT'}
+              : 'Pre kickoff probability models and statistical evaluations · Local kickoff times'}
             {lastUpdated ? ` · Updated ${lastUpdated}` : ''}
           </p>
         </div>
@@ -834,9 +834,10 @@ export default function PredictionsPage() {
                         )}
                       </div>
                       <span className="tabular-nums shrink-0" suppressHydrationWarning>
-                        {new Date(fixture.kickoffTime).toLocaleTimeString(undefined, {
+                        {new Date(fixture.kickoffTime).toLocaleTimeString([], {
                           hour: '2-digit',
                           minute: '2-digit',
+                          hour12: false,
                         })}
                       </span>
                     </div>
@@ -851,9 +852,10 @@ export default function PredictionsPage() {
                           crestUrl={fixture.homeTeam.crestUrl}
                           fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl}
                           teamName={homeName}
+                          teamAbbr={fixture.homeTeam.tla}
                           size={28}
                         />
-                        <span className="font-display text-[13.5px] font-semibold text-[var(--text)] truncate">
+                        <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
                           {homeName}
                         </span>
                         <span className="text-[var(--text-3)] text-[11px] shrink-0">vs</span>
@@ -862,9 +864,10 @@ export default function PredictionsPage() {
                           crestUrl={fixture.awayTeam.crestUrl}
                           fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl}
                           teamName={awayName}
+                          teamAbbr={fixture.awayTeam.tla}
                           size={28}
                         />
-                        <span className="font-display text-[13.5px] font-semibold text-[var(--text)] truncate">
+                        <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
                           {awayName}
                         </span>
                       </div>
@@ -968,8 +971,8 @@ export default function PredictionsPage() {
                 <div className="border-b border-[var(--line)] pb-2.5 space-y-2">
                   <div className="flex items-center justify-between text-[11px] text-[var(--text-2)]">
                     <span className="truncate font-medium">{cleanDisplayText(group.compName)}</span>
-                    <span className="tabular-nums shrink-0">
-                      {formatMatchTime(group.kickoff, 'Africa/Lagos')} WAT
+                    <span className="tabular-nums shrink-0" suppressHydrationWarning>
+                      {formatMatchTime(group.kickoff)}
                     </span>
                   </div>
 
@@ -983,9 +986,10 @@ export default function PredictionsPage() {
                         crestUrl={group.homeTeam.crestUrl}
                         fallbackCrestUrl={group.homeTeam.fallbackCrestUrl}
                         teamName={homeName}
+                        teamAbbr={homeAbbr}
                         size={28}
                       />
-                      <span className="font-display text-[13.5px] font-semibold text-[var(--text)] truncate">
+                      <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
                         {homeName}
                       </span>
                       <span className="text-[10.5px] text-[var(--text-3)] shrink-0">
@@ -997,9 +1001,10 @@ export default function PredictionsPage() {
                         crestUrl={group.awayTeam.crestUrl}
                         fallbackCrestUrl={group.awayTeam.fallbackCrestUrl}
                         teamName={awayName}
+                        teamAbbr={awayAbbr}
                         size={28}
                       />
-                      <span className="font-display text-[13.5px] font-semibold text-[var(--text)] truncate">
+                      <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
                         {awayName}
                       </span>
                       <span className="text-[10.5px] text-[var(--text-3)] shrink-0">

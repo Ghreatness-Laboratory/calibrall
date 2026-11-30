@@ -1110,8 +1110,10 @@ export async function resizeAndStoreTeamLogo(params: {
   imageBuffer: Buffer;
   logoSource: string;
   skipIfWorkingLogoExists?: boolean;
+  targetTable?: 'teams' | 'bb_teams';
 }): Promise<{ logoUrl: string; byteSize: number; storageType: 'supabase' | 'local' }> {
   const safeId = params.teamId.trim();
+  const targetTable = params.targetTable || 'teams';
   if (!isSafeTeamId(safeId)) {
     throw new Error('Invalid team ID.');
   }
@@ -1126,7 +1128,7 @@ export async function resizeAndStoreTeamLogo(params: {
   const dbClient = serviceClient || supabase;
 
   if (params.skipIfWorkingLogoExists && isSupabaseConfigured && dbClient) {
-    const existingTeam = await getTeamByIdFromDatabase(safeId);
+    const existingTeam = await getTeamByIdFromDatabase(safeId, targetTable);
     if (existingTeam?.logoUrl && (await verifyStoredUrlReturns200(existingTeam.logoUrl))) {
       return {
         logoUrl: existingTeam.logoUrl,
@@ -1215,7 +1217,7 @@ export async function resizeAndStoreTeamLogo(params: {
 
   if (isSupabaseConfigured && dbClient) {
     const { error: updateErr } = await dbClient
-      .from('teams')
+      .from(targetTable)
       .update({
         logo_url: publicUrl,
         logo_source: params.logoSource,
@@ -1224,7 +1226,7 @@ export async function resizeAndStoreTeamLogo(params: {
       .eq('id', safeId);
 
     if (updateErr) {
-      throw new Error(`Failed updating teams.logo_url: ${updateErr.message}`);
+      throw new Error(`Failed updating ${targetTable}.logo_url: ${updateErr.message}`);
     }
   }
 
@@ -1281,13 +1283,15 @@ export async function saveTeamLogoFromFile(params: {
 }
 
 async function getTeamByIdFromDatabase(
-  teamId: string
+  teamId: string,
+  targetTable: 'teams' | 'bb_teams' = 'teams'
 ): Promise<{ id: string; name: string; logoUrl: string | null; crestUrl: string | null } | null> {
   const client = getSupabaseServiceClient() || supabase;
   if (!isSupabaseConfigured || !client) return null;
+  const selectCols = targetTable === 'bb_teams' ? 'id, name, logo_url' : 'id, name, logo_url, crest_url';
   const { data, error } = await client
-    .from('teams')
-    .select('id, name, logo_url, crest_url')
+    .from(targetTable)
+    .select(selectCols)
     .eq('id', teamId)
     .limit(1);
   if (error || !Array.isArray(data) || data.length === 0) return null;
@@ -2182,5 +2186,188 @@ export async function fetchMissingTeamLogos(options?: {
     stillMissingTeams,
     partial: missingMap.size > 0 && (isBudgetExceeded() || updatedFootballData + updatedSportsDb >= limit),
     remainingMissingCount: afterSummary.missing,
+  };
+}
+
+/**
+ * Returns a map of canonical basketball team ID -> verified Storage or local /crests/ logo URL.
+ */
+export async function getBasketballTeamLogoUrlMap(): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const client = getSupabaseServiceClient() || supabase;
+  if (!isSupabaseConfigured || !client) return map;
+
+  try {
+    const { data: rows, error } = await fetchAllRows<any>((from, to) =>
+      client
+        .from('bb_teams')
+        .select('id, logo_url')
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
+    if (error || !Array.isArray(rows)) return map;
+    for (const r of rows) {
+      const id = String(r?.id || '').trim();
+      const rawLogo = typeof r?.logo_url === 'string' ? r.logo_url.trim() : '';
+      if (!id || !rawLogo) continue;
+      if (rawLogo.startsWith(`/${CRESTS_BUCKET}/`)) {
+        if (await localCrestFileExistsOnDisk(rawLogo)) {
+          map.set(id, rawLogo);
+        }
+      } else if (isUsableHttpOrStoredUrl(rawLogo)) {
+        map.set(id, rawLogo);
+      }
+    }
+  } catch {
+    // Non-fatal fallback to initials circle
+  }
+  return map;
+}
+
+/**
+ * Downloads missing basketball team logos once into Storage (`crests` bucket or local `public/crests/`)
+ * and updates `bb_teams.logo_url` + `bb_teams.logo_source`.
+ * Never overwrites an already-working `logo_url`.
+ */
+export async function syncBasketballTeamLogosFromMap(
+  logoUrlsByTeamId: Record<string, string>,
+  logoSource: string = 'espn_scoreboard',
+  options?: { concurrency?: number; limit?: number }
+): Promise<{
+  checked: number;
+  skippedExisting: number;
+  relinkedStorage: number;
+  updated: number;
+  failed: number;
+}> {
+  const client = getSupabaseServiceClient() || supabase;
+  if (!isSupabaseConfigured || !client) {
+    return { checked: 0, skippedExisting: 0, relinkedStorage: 0, updated: 0, failed: 0 };
+  }
+
+  const candidateEntries = Object.entries(logoUrlsByTeamId).filter(
+    ([id, url]) => isSafeTeamId(id) && typeof url === 'string' && url.trim().startsWith('http')
+  );
+  if (candidateEntries.length === 0) {
+    return { checked: 0, skippedExisting: 0, relinkedStorage: 0, updated: 0, failed: 0 };
+  }
+
+  const candidateIds = candidateEntries.map(([id]) => id);
+  const existingById = new Map<string, { id: string; logoUrl: string | null; logoSource: string | null }>();
+  for (const idChunk of chunkArray(candidateIds, 250)) {
+    const { data } = await client
+      .from('bb_teams')
+      .select('id, logo_url, logo_source')
+      .in('id', idChunk);
+    for (const r of data || []) {
+      const id = String(r?.id || '').trim();
+      if (!id) continue;
+      existingById.set(id, {
+        id,
+        logoUrl: typeof r.logo_url === 'string' && r.logo_url.trim() ? r.logo_url.trim() : null,
+        logoSource: typeof r.logo_source === 'string' && r.logo_source.trim() ? r.logo_source.trim() : null,
+      });
+    }
+  }
+
+  const serviceClient = getSupabaseServiceClient();
+  let storageFileSet: Set<string> | null = null;
+  if (serviceClient) {
+    try {
+      await ensureCrestsBucketExists();
+      const { data: listed } = await serviceClient.storage.from(CRESTS_BUCKET).list('', { limit: 2000 });
+      if (Array.isArray(listed)) {
+        storageFileSet = new Set(listed.map((f: any) => String(f?.name || '')));
+      }
+    } catch {
+      storageFileSet = null;
+    }
+  }
+
+  const toFetch: Array<[string, string]> = [];
+  let skippedExisting = 0;
+  let relinkedStorage = 0;
+
+  for (const [teamId, extUrl] of candidateEntries) {
+    const existing = existingById.get(teamId);
+    if (!existing) continue;
+
+    // Never overwrite a working stored logo
+    if (existing.logoUrl) {
+      const working = existing.logoUrl.startsWith(`/${CRESTS_BUCKET}/`)
+        ? await localCrestFileExistsOnDisk(existing.logoUrl)
+        : await verifyStoredUrlReturns200(existing.logoUrl);
+      if (working) {
+        skippedExisting++;
+        continue;
+      }
+    }
+
+    // Re-link existing Storage or disk asset before hitting external URL
+    const fileName = `${teamId}.webp`;
+    const localPath = `/${CRESTS_BUCKET}/${fileName}`;
+    if (serviceClient && storageFileSet && storageFileSet.has(fileName)) {
+      const { data: pub } = serviceClient.storage.from(CRESTS_BUCKET).getPublicUrl(fileName);
+      const pubUrl = pub?.publicUrl || '';
+      if (pubUrl && (await verifyStoredUrlReturns200(pubUrl))) {
+        await client
+          .from('bb_teams')
+          .update({
+            logo_url: pubUrl,
+            logo_source: existing.logoSource || 'restored_storage',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', teamId);
+        relinkedStorage++;
+        continue;
+      }
+    } else if (!isProductionRuntime() && (await localCrestFileExistsOnDisk(localPath))) {
+      await client
+        .from('bb_teams')
+        .update({
+          logo_url: localPath,
+          logo_source: existing.logoSource || 'restored_storage',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', teamId);
+      relinkedStorage++;
+      continue;
+    }
+
+    toFetch.push([teamId, extUrl]);
+  }
+
+  const limit = Math.max(1, options?.limit ?? toFetch.length);
+  const bounded = toFetch.slice(0, limit);
+  const concurrency = Math.max(1, Math.min(6, options?.concurrency ?? 4));
+  let updated = 0;
+  let failed = 0;
+
+  for (let i = 0; i < bounded.length; i += concurrency) {
+    const batch = bounded.slice(i, i + concurrency);
+    const results = await Promise.allSettled(
+      batch.map(async ([teamId, extUrl]) => {
+        const imgBuf = await downloadVerifiedExternalImage(extUrl);
+        await resizeAndStoreTeamLogo({
+          teamId,
+          imageBuffer: imgBuf,
+          logoSource,
+          skipIfWorkingLogoExists: true,
+          targetTable: 'bb_teams',
+        });
+      })
+    );
+    for (const r of results) {
+      if (r.status === 'fulfilled') updated++;
+      else failed++;
+    }
+  }
+
+  return {
+    checked: candidateEntries.length,
+    skippedExisting,
+    relinkedStorage,
+    updated,
+    failed,
   };
 }

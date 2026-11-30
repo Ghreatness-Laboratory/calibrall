@@ -460,11 +460,11 @@ export default function LineupComparisonPanel({
                       </div>
                       <div className="text-[10.5px] text-[var(--text-3)]">
                         Recorded{' '}
-                        {new Date(rev.recordedAt).toLocaleTimeString('en-GB', {
+                        {new Date(rev.recordedAt).toLocaleTimeString([], {
                           hour: '2-digit',
                           minute: '2-digit',
-                        })}{' '}
-                        UTC
+                          hour12: false,
+                        })}
                       </div>
                     </div>
                     {rev.brierError !== undefined && (

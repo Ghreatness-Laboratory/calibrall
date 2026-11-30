@@ -60,9 +60,13 @@ function MatchesPageInner() {
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
-      const h = String(now.getUTCHours()).padStart(2, '0');
-      const m = String(now.getUTCMinutes()).padStart(2, '0');
-      setUtcTime(`${h}:${m} UTC`);
+      setUtcTime(
+        now.toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        })
+      );
     };
     updateClock();
     const id = setInterval(updateClock, 60000);
@@ -583,7 +587,7 @@ function MatchesPageInner() {
             <span>Model live</span>
           </div>
           <span className="tabular-nums font-medium" suppressHydrationWarning>
-            {utcTime || 'UTC'}
+            {utcTime || '--:--'}
           </span>
         </div>
 

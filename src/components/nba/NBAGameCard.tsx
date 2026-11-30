@@ -97,9 +97,10 @@ export default function NBAGameCard({
   const isTomorrow =
     new Date(now.getTime() + 86400000).toDateString() === kickoffDate.toDateString();
 
-  const localTime = kickoffDate.toLocaleTimeString(undefined, {
+  const localTime = kickoffDate.toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
   });
   const localDatePrefix = isToday
     ? ''
@@ -110,7 +111,7 @@ export default function NBAGameCard({
 
   const rawLeague = stats?.league || fixture.competition?.code || 'NBA';
   const leagueLabel = rawLeague === 'EUROLEAGUE' ? 'EuroLeague' : rawLeague;
-  const seasonDisplay = cleanDisplayText(fixture.seasonYear || '2026 to 2027');
+  const seasonDisplay = fixture.seasonYear || '2026-27';
 
   const baseNeedsHistory = Boolean(
     evaluation?.needsHistory ?? stats?.needsHistory ?? fixture.insufficientData
@@ -123,6 +124,7 @@ export default function NBAGameCard({
 
   const homeName = displayName(fixture.homeTeam) || fixture.homeTeam.shortName || fixture.homeTeam.name;
   const awayName = displayName(fixture.awayTeam) || fixture.awayTeam.shortName || fixture.awayTeam.name;
+  const isFinalized = isFinished || isPostponed || isCanceled;
 
   const hasFinalScores =
     (isFinished || isLive) &&
@@ -133,36 +135,44 @@ export default function NBAGameCard({
 
   const homeScoreDisplay = hasFinalScores
     ? String(fixture.homeScore)
-    : !baseNeedsHistory && stats?.homeProjected
+    : !baseNeedsHistory && stats?.homeProjected != null
     ? stats.homeProjected.toFixed(1)
     : '—';
   const awayScoreDisplay = hasFinalScores
     ? String(fixture.awayScore)
-    : !baseNeedsHistory && stats?.awayProjected
+    : !baseNeedsHistory && stats?.awayProjected != null
     ? stats.awayProjected.toFixed(1)
     : '—';
 
+  const minGamesReq = stats?.minGamesRequired ?? 6;
+  const homeGames = stats?.homeGamesPlayed ?? 0;
+  const awayGames = stats?.awayGamesPlayed ?? 0;
+
   const homeSubLine =
-    !baseNeedsHistory && stats?.homeOff && stats?.homeDef
-      ? `Avg ${stats.homeOff.toFixed(1)} for · ${stats.homeDef.toFixed(1)} against${
+    homeGames > 0 && stats?.homeOff != null && stats?.homeDef != null
+      ? `Avg ${stats.homeOff.toFixed(1)} for · ${stats.homeDef.toFixed(1)} against over ${homeGames} ${
+          homeGames === 1 ? 'game' : 'games'
+        }${
           stats.homeIsB2B
             ? ' · B2B'
             : stats.homeRestDays !== null && stats.homeRestDays !== undefined
             ? ` · ${stats.homeRestDays}d rest`
             : ''
         }`
-      : 'Needs history';
+      : `Needs history (${homeGames} of ${minGamesReq} games)`;
 
   const awaySubLine =
-    !baseNeedsHistory && stats?.awayOff && stats?.awayDef
-      ? `Avg ${stats.awayOff.toFixed(1)} for · ${stats.awayDef.toFixed(1)} against${
+    awayGames > 0 && stats?.awayOff != null && stats?.awayDef != null
+      ? `Avg ${stats.awayOff.toFixed(1)} for · ${stats.awayDef.toFixed(1)} against over ${awayGames} ${
+          awayGames === 1 ? 'game' : 'games'
+        }${
           stats.awayIsB2B
             ? ' · B2B'
             : stats.awayRestDays !== null && stats.awayRestDays !== undefined
             ? ` · ${stats.awayRestDays}d rest`
             : ''
         }`
-      : 'Needs history';
+      : `Needs history (${awayGames} of ${minGamesReq} games)`;
 
   const displayPick = selectPickForFilter(evaluation, marketGroupFilter);
   const writtenExplanation = (() => {
@@ -210,20 +220,21 @@ export default function NBAGameCard({
     return baseWrittenExplanation;
   })();
   const projTotalStr =
-    !baseNeedsHistory && stats?.projectedTotal ? stats.projectedTotal.toFixed(1) : '—';
+    !baseNeedsHistory && stats?.projectedTotal != null ? stats.projectedTotal.toFixed(1) : '—';
   const h1ProjStr =
-    !baseNeedsHistory && !stats?.needsH1History && stats?.h1ProjectedTotal
+    !baseNeedsHistory && !stats?.needsH1History && stats?.h1ProjectedTotal != null
       ? stats.h1ProjectedTotal.toFixed(1)
       : '—';
 
   const footerProjText = (() => {
+    if (baseNeedsHistory) return 'Proj — · 1H —';
     if (!displayPick) return `Proj ${projTotalStr} · 1H ${h1ProjStr}`;
     if (displayPick.marketCategory === 'home_total') {
-      const val = !baseNeedsHistory && stats?.homeProjected ? stats.homeProjected.toFixed(1) : displayPick.projectedMean.toFixed(1);
+      const val = stats?.homeProjected != null ? stats.homeProjected.toFixed(1) : displayPick.projectedMean.toFixed(1);
       return `Proj ${cleanDisplayText(homeName)} ${val}`;
     }
     if (displayPick.marketCategory === 'away_total') {
-      const val = !baseNeedsHistory && stats?.awayProjected ? stats.awayProjected.toFixed(1) : displayPick.projectedMean.toFixed(1);
+      const val = stats?.awayProjected != null ? stats.awayProjected.toFixed(1) : displayPick.projectedMean.toFixed(1);
       return `Proj ${cleanDisplayText(awayName)} ${val}`;
     }
     if (displayPick.marketCategory === 'h1_game_total') {
@@ -321,13 +332,14 @@ export default function NBAGameCard({
               crestUrl={fixture.homeTeam.crestUrl}
               fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl}
               teamName={cleanDisplayText(homeName)}
+              teamAbbr={fixture.homeTeam.tla}
               size={28}
             />
             <div className="flex flex-col min-w-0">
-              <span className="font-display text-[14px] font-semibold text-[var(--text)] leading-tight truncate">
+              <span className="font-display text-[14px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
                 {cleanDisplayText(homeName)}
               </span>
-              <span className="text-[10.5px] text-[var(--text-3)] tabular-nums truncate">
+              <span className="text-[10.5px] text-[var(--text-3)] tabular-nums leading-snug">
                 {homeSubLine}
               </span>
             </div>
@@ -344,13 +356,14 @@ export default function NBAGameCard({
               crestUrl={fixture.awayTeam.crestUrl}
               fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl}
               teamName={cleanDisplayText(awayName)}
+              teamAbbr={fixture.awayTeam.tla}
               size={28}
             />
             <div className="flex flex-col min-w-0">
-              <span className="font-display text-[14px] font-semibold text-[var(--text)] leading-tight truncate">
+              <span className="font-display text-[14px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
                 {cleanDisplayText(awayName)}
               </span>
-              <span className="text-[10.5px] text-[var(--text-3)] tabular-nums truncate">
+              <span className="text-[10.5px] text-[var(--text-3)] tabular-nums leading-snug">
                 {awaySubLine}
               </span>
             </div>
@@ -361,13 +374,76 @@ export default function NBAGameCard({
         </div>
       </div>
 
-      {/* Inset 12px projection panel */}
-      {needsHistory ? (
-        <div className="bg-[var(--surface-2)] rounded-[12px] p-3 flex items-center justify-between gap-2 text-[11.5px] border border-[var(--line)]">
+      {/* Inset 12px projection or settlement panel */}
+      {isFinalized ? (
+        stats?.storedPickSelection ? (
+          (() => {
+            const outcome = stats.pickOutcome || 'PENDING';
+            const outcomeText =
+              outcome === 'WON'
+                ? 'Won'
+                : outcome === 'LOST'
+                ? 'Lost'
+                : outcome === 'PUSH'
+                ? 'Push'
+                : outcome === 'VOID'
+                ? 'Void'
+                : 'Pending';
+            const outcomeClass =
+              outcome === 'WON'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35'
+                : outcome === 'LOST'
+                ? 'bg-[var(--danger-soft)] text-[var(--danger)] border-[var(--danger)]/35'
+                : 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35';
+            return (
+              <div className="bg-[var(--surface-2)] rounded-[12px] p-3 space-y-1.5 border border-[var(--line)]">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[var(--text-2)] font-medium">Stored pick</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${outcomeClass}`}>
+                    {outcomeText}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-[15px] font-bold text-[var(--text)]">
+                    {formatBbSelection(stats.storedPickSelection)}
+                  </span>
+                  {stats.storedPickProbability != null && (
+                    <span className="font-display text-[14px] font-bold text-[var(--accent)] tabular-nums shrink-0">
+                      {(stats.storedPickProbability * 100).toFixed(1)}%
+                    </span>
+                  )}
+                </div>
+                {stats.pickOutcomeLabel && (
+                  <div className="text-[11px] text-[var(--text-2)] tabular-nums">
+                    Result: {cleanDisplayText(stats.pickOutcomeLabel)}
+                  </div>
+                )}
+              </div>
+            );
+          })()
+        ) : (
+          <div className="bg-[var(--surface-2)] rounded-[12px] p-3 flex items-start justify-between gap-2 text-[11.5px] border border-[var(--line)]">
+            <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--text-2)] border border-[var(--line)] font-semibold text-[10.5px] shrink-0">
+              No pick was made
+            </span>
+            <span className="text-[var(--text-2)] text-right leading-snug">
+              {cleanDisplayText(
+                stats?.noPickReason ||
+                  (needsHistory
+                    ? abstentionReason
+                    : 'No market cleared pre-tipoff confidence thresholds')
+              )}
+            </span>
+          </div>
+        )
+      ) : needsHistory ? (
+        <div className="bg-[var(--surface-2)] rounded-[12px] p-3 flex items-start justify-between gap-2 text-[11.5px] border border-[var(--line)]">
           <span className="px-2.5 py-0.5 rounded-full bg-[var(--medium-soft)] text-[var(--medium)] border border-[var(--medium)]/30 font-semibold text-[10.5px] shrink-0">
             Needs history
           </span>
-          <span className="text-[var(--text-2)] truncate">{cleanDisplayText(abstentionReason)}</span>
+          <span className="text-[var(--text-2)] text-right leading-snug">
+            {cleanDisplayText(abstentionReason)}
+          </span>
         </div>
       ) : displayPick ? (
         <div className="bg-[var(--surface-2)] rounded-[12px] p-3 space-y-2 border border-[var(--line)]">
@@ -398,14 +474,12 @@ export default function NBAGameCard({
             )}
           </div>
 
-          {!isFinished && (
-            <div className="relative w-full h-1.5 bg-[var(--surface)] rounded-full overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all duration-300 bg-[var(--accent-fill)]"
-                style={{ width: `${probProgress}%` }}
-              />
-            </div>
-          )}
+          <div className="relative w-full h-1.5 bg-[var(--surface)] rounded-full overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300 bg-[var(--accent-fill)]"
+              style={{ width: `${probProgress}%` }}
+            />
+          </div>
 
           <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
             {hasRealPrice ? (

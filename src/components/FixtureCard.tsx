@@ -95,7 +95,7 @@ export default function FixtureCard({
   }, [topPrediction, isFinished, stats]);
 
   const kickoffFormatted = useMemo(() => {
-    return formatMatchTime(fixture.kickoffTime, 'Africa/Lagos');
+    return formatMatchTime(fixture.kickoffTime);
   }, [fixture.kickoffTime]);
 
   const statusBadgeText = useMemo(() => {
@@ -279,9 +279,10 @@ export default function FixtureCard({
               crestUrl={fixture.homeTeam.crestUrl}
               fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl}
               teamName={cleanDisplayText(homeName)}
+              teamAbbr={fixture.homeTeam.tla}
               size={28}
             />
-            <span className="font-display text-[15px] font-semibold text-[var(--text)] leading-tight truncate">
+            <span className="font-display text-[15px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
               {cleanDisplayText(homeName)}
             </span>
           </div>
@@ -299,9 +300,10 @@ export default function FixtureCard({
               crestUrl={fixture.awayTeam.crestUrl}
               fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl}
               teamName={cleanDisplayText(awayName)}
+              teamAbbr={fixture.awayTeam.tla}
               size={28}
             />
-            <span className="font-display text-[15px] font-semibold text-[var(--text)] leading-tight truncate">
+            <span className="font-display text-[15px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
               {cleanDisplayText(awayName)}
             </span>
           </div>

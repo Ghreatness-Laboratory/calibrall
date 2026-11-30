@@ -2261,14 +2261,15 @@ export function generateBasketballExplanation(params: {
       const shareClause = isFiniteNum(proj?.h1ShareApplied)
         ? ` (${(proj.h1ShareApplied * 100).toFixed(1)}% 1st half share)`
         : '';
-      const avgClause = hasScopedScoring
-        ? `, with ${targetTeam} averaging ${targetScored.toFixed(1)} full game pts scored vs ${oppTeam} allowing ${oppAllowed.toFixed(1)} pts`
-        : '';
+      const avgClause =
+        isFiniteNum(targetScored) && isFiniteNum(oppAllowed)
+          ? `, with ${targetTeam} averaging ${targetScored.toFixed(1)} full game pts scored vs ${oppTeam} allowing ${oppAllowed.toFixed(1)} pts`
+          : '';
       if (isFiniteNum(h1TargetMean)) {
         sentence2 = cleanDisplayText(
           `Model projects ${targetTeam} 1st half at ${h1TargetMean.toFixed(1)} pts${shareClause}${avgClause}.`
         );
-      } else if (hasScopedScoring) {
+      } else if (hasScopedScoring && isFiniteNum(targetScored) && isFiniteNum(oppAllowed)) {
         sentence2 = cleanDisplayText(
           `${targetTeam} averages ${targetScored.toFixed(1)} pts scored vs ${oppTeam} allowing ${oppAllowed.toFixed(1)} pts.`
         );
@@ -2281,14 +2282,15 @@ export function generateBasketballExplanation(params: {
         : proj?.awayMean;
       const targetStd = topPick?.projectedStd;
       const stdClause = isFiniteNum(targetStd) ? ` (std ${targetStd.toFixed(1)} pts)` : '';
-      const avgClause = hasScopedScoring
-        ? `, with ${targetTeam} averaging ${targetScored.toFixed(1)} pts scored vs ${oppTeam} allowing ${oppAllowed.toFixed(1)} pts`
-        : '';
+      const avgClause =
+        isFiniteNum(targetScored) && isFiniteNum(oppAllowed)
+          ? `, with ${targetTeam} averaging ${targetScored.toFixed(1)} pts scored vs ${oppTeam} allowing ${oppAllowed.toFixed(1)} pts`
+          : '';
       if (isFiniteNum(targetMean)) {
         sentence2 = cleanDisplayText(
           `Model projects ${targetTeam} at ${targetMean.toFixed(1)} pts${stdClause}${avgClause}.`
         );
-      } else if (hasScopedScoring) {
+      } else if (hasScopedScoring && isFiniteNum(targetScored) && isFiniteNum(oppAllowed)) {
         sentence2 = cleanDisplayText(
           `${targetTeam} averages ${targetScored.toFixed(1)} pts scored vs ${oppTeam} allowing ${oppAllowed.toFixed(1)} pts.`
         );
@@ -2300,10 +2302,12 @@ export function generateBasketballExplanation(params: {
     const h1Total = isFiniteNum(proj?.h1TotalMean) ? proj.h1TotalMean : topPick?.projectedMean;
     const h1Std = isFiniteNum(proj?.h1TotalStd) ? proj.h1TotalStd : topPick?.projectedStd;
     const stdClause = isFiniteNum(h1Std) ? `, std ${h1Std.toFixed(1)} pts` : '';
-    const hasTeamScoring = isFiniteNum(proj?.homeAvgScored) && isFiniteNum(proj?.awayAvgAllowed);
-    const avgClause = hasTeamScoring
-      ? `, with ${home} averaging ${proj.homeAvgScored.toFixed(1)} pts scored vs ${away} allowing ${proj.awayAvgAllowed.toFixed(1)} pts`
-      : '';
+    const hScored = proj?.homeAvgScored;
+    const aAllowed = proj?.awayAvgAllowed;
+    const avgClause =
+      isFiniteNum(hScored) && isFiniteNum(aAllowed)
+        ? `, with ${home} averaging ${hScored.toFixed(1)} pts scored vs ${away} allowing ${aAllowed.toFixed(1)} pts`
+        : '';
     if (
       isFiniteNum(h1Home) &&
       isFiniteNum(h1Away) &&
@@ -2321,22 +2325,25 @@ export function generateBasketballExplanation(params: {
       );
     }
   } else {
-    const hasTeamScoring = isFiniteNum(proj?.homeAvgScored) && isFiniteNum(proj?.awayAvgAllowed);
+    const hScored = proj?.homeAvgScored;
+    const aAllowed = proj?.awayAvgAllowed;
+    const hasTeamScoring = isFiniteNum(hScored) && isFiniteNum(aAllowed);
     if (hasMeans) {
       const stdClause = hasStd ? `, std ${proj.gameTotalStd.toFixed(1)} pts` : '';
-      const avgClause = hasTeamScoring
-        ? `, with ${home} averaging ${proj.homeAvgScored.toFixed(1)} pts scored vs ${away} allowing ${proj.awayAvgAllowed.toFixed(
-            1
-          )} pts`
-        : '';
+      const avgClause =
+        isFiniteNum(hScored) && isFiniteNum(aAllowed)
+          ? `, with ${home} averaging ${hScored.toFixed(1)} pts scored vs ${away} allowing ${aAllowed.toFixed(
+              1
+            )} pts`
+          : '';
       sentence2 = cleanDisplayText(
         `Model projects ${home} ${proj.homeMean.toFixed(1)} pts and ${away} ${proj.awayMean.toFixed(
           1
         )} pts (${proj.gameTotalMean.toFixed(1)} total pts${stdClause})${avgClause}.`
       );
-    } else if (hasTeamScoring) {
+    } else if (hasTeamScoring && isFiniteNum(hScored) && isFiniteNum(aAllowed)) {
       sentence2 = cleanDisplayText(
-        `${home} averages ${proj.homeAvgScored.toFixed(1)} points scored vs ${away} allowing ${proj.awayAvgAllowed.toFixed(
+        `${home} averages ${hScored.toFixed(1)} points scored vs ${away} allowing ${aAllowed.toFixed(
           1
         )} points.`
       );

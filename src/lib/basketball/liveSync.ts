@@ -24,6 +24,7 @@ import {
   recordPreTipoffBasketballPicks,
   settlePendingBasketballPicks,
 } from './settlementService';
+import { syncBasketballTeamLogosFromMap } from '@/lib/data/teamLogosService';
 
 export interface BasketballLiveSyncResult {
   enabled: boolean;
@@ -103,6 +104,7 @@ export async function syncBasketballFixturesOnly(
   const allTeams: CanonicalBasketballTeam[] = [];
   const allGames: StoredBbGame[] = [];
   const allUnresolved: Array<{ sourceName: string; sourceProvider: string; count: number }> = [];
+  const scoreboardLogoMap: Record<string, string> = {};
 
   try {
     const tNba = Date.now();
@@ -117,6 +119,7 @@ export async function syncBasketballFixturesOnly(
     allTeams.push(...nbaRes.teams);
     allGames.push(...nbaRes.games);
     allUnresolved.push(...nbaRes.unresolvedTeams);
+    Object.assign(scoreboardLogoMap, nbaRes.logoUrlsByTeamId);
     nbaGamesUpserted = nbaRes.games.length;
 
     await recordProviderCall({
@@ -170,6 +173,7 @@ export async function syncBasketballFixturesOnly(
     allTeams.push(...ncaabRes.teams);
     allGames.push(...ncaabRes.games);
     allUnresolved.push(...ncaabRes.unresolvedTeams);
+    Object.assign(scoreboardLogoMap, ncaabRes.logoUrlsByTeamId);
     ncaabGamesUpserted = ncaabRes.games.length;
 
     await recordProviderCall({
@@ -227,6 +231,12 @@ export async function syncBasketballFixturesOnly(
     totalUnresolved = allUnresolved.length;
     if (upRes.errors.length > 0) {
       errors.push(...upRes.errors);
+    }
+    if (Object.keys(scoreboardLogoMap).length > 0) {
+      await syncBasketballTeamLogosFromMap(scoreboardLogoMap, 'espn_scoreboard', {
+        concurrency: 4,
+        limit: 120,
+      }).catch(() => {});
     }
   }
 

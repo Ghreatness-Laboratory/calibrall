@@ -28,6 +28,151 @@ export function normalizeBasketballAlias(raw: string): string {
     .trim();
 }
 
+export function normalizeBasketballAbbr(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .trim();
+}
+
+const STOP_WORDS_FOR_INITIALS = new Set([
+  'OF',
+  'THE',
+  'AND',
+  'AT',
+  'FOR',
+  'BC',
+  'CB',
+  'KK',
+  'SK',
+  'BK',
+  'AC',
+  'AS',
+  'FC',
+]);
+
+function deriveFallbackAbbrFromName(name: string): string {
+  const cleanWords = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 0 && !STOP_WORDS_FOR_INITIALS.has(w));
+  if (cleanWords.length === 0) {
+    const raw = name.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    return raw.slice(0, 3) || 'BBT';
+  }
+  if (cleanWords.length === 1) {
+    return cleanWords[0].slice(0, 3);
+  }
+  if (cleanWords.length === 2) {
+    return `${cleanWords[0][0]}${cleanWords[1].slice(0, 2)}`;
+  }
+  return cleanWords
+    .slice(0, 4)
+    .map((w) => w[0])
+    .join('');
+}
+
+function lengthenCollidingCode(baseCode: string, teamName: string, used: Set<string>): string {
+  const letters = teamName
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  // 1. Try appending distinguishing characters from significant words in teamName
+  const merged = letters.join('');
+  for (let len = Math.max(baseCode.length + 1, 3); len <= Math.min(6, baseCode.length + 4); len++) {
+    for (let i = 0; i < merged.length; i++) {
+      const candidate = (baseCode + merged.slice(i, i + (len - baseCode.length))).slice(0, 6);
+      if (candidate.length > baseCode.length && !used.has(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  // 2. Try first-word prefix + subsequent word initials (e.g. BC -> BCOS / BOST)
+  if (letters.length > 0) {
+    for (let k = 2; k <= Math.min(6, letters[0].length); k++) {
+      const candidate = (letters[0].slice(0, k) + (letters[1]?.[0] || '')).slice(0, 6);
+      if (!used.has(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  // 3. Deterministic numeric suffix only as last resort
+  let n = 2;
+  while (used.has(`${baseCode}${n}`)) n++;
+  return `${baseCode}${n}`;
+}
+
+/**
+ * Resolves unique team initials/abbreviations within each league.
+ * Preserves official short codes (BYU, UGA, BC, BCU) when unique and resolves
+ * any collision within the same league by assigning a longer code.
+ */
+export function resolveUniqueTeamInitialsMap<
+  T extends { id: string; league: string; name: string; abbr?: string | null }
+>(teams: T[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const byLeague = new Map<string, T[]>();
+
+  for (const t of teams) {
+    const arr = byLeague.get(t.league) || [];
+    arr.push(t);
+    byLeague.set(t.league, arr);
+  }
+
+  for (const [, leagueTeams] of byLeague.entries()) {
+    const used = new Set<string>();
+    const rawAssignments: Array<{ team: T; base: string }> = leagueTeams.map((t) => {
+      const clean = normalizeBasketballAbbr(t.abbr);
+      return {
+        team: t,
+        base: clean || deriveFallbackAbbrFromName(t.name),
+      };
+    });
+
+    // Count occurrences of base codes in this league
+    const counts = new Map<string, number>();
+    for (const item of rawAssignments) {
+      counts.set(item.base, (counts.get(item.base) || 0) + 1);
+    }
+
+    // First assign non-colliding official codes so they stay untouched
+    for (const item of rawAssignments) {
+      if ((counts.get(item.base) || 0) === 1) {
+        out.set(item.team.id, item.base);
+        used.add(item.base);
+      }
+    }
+
+    // Resolve any colliding group deterministically (first keeps shortest if meaningful, others lengthen;
+    // if multiple have exact same base, sort deterministically by id so first keeps base unless base already used)
+    for (const item of rawAssignments) {
+      if (out.has(item.team.id)) continue;
+      if (!used.has(item.base)) {
+        out.set(item.team.id, item.base);
+        used.add(item.base);
+      } else {
+        const longer = lengthenCollidingCode(item.base, item.team.name, used);
+        out.set(item.team.id, longer);
+        used.add(longer);
+      }
+    }
+  }
+
+  return out;
+}
+
 function buildNbaCanonicalTeams(): CanonicalBasketballTeam[] {
   const defs: Array<{
     slug: string;
@@ -94,7 +239,7 @@ function buildEuroLeagueCanonicalTeams(): CanonicalBasketballTeam[] {
     aliases: Array.from(new Set([c.name, c.code, ...c.aliases])),
     provider_ids: {
       euroleague: c.code,
-      abbr: c.code,
+      abbr: normalizeBasketballAbbr(c.code),
     },
   }));
 }
@@ -115,20 +260,62 @@ function buildNcaabCanonicalTeams(): CanonicalBasketballTeam[] {
     provider_ids: {
       espn: t.espnId,
       hoopr: t.espnId,
-      ...(t.abbr ? { abbr: t.abbr } : {}),
+      ...(t.abbr ? { abbr: normalizeBasketballAbbr(t.abbr) } : {}),
     },
   }));
 }
 
-export const NBA_CANONICAL_TEAMS: CanonicalBasketballTeam[] = buildNbaCanonicalTeams();
-export const EUROLEAGUE_CANONICAL_TEAMS: CanonicalBasketballTeam[] = buildEuroLeagueCanonicalTeams();
-export const NCAAB_CANONICAL_TEAMS: CanonicalBasketballTeam[] = buildNcaabCanonicalTeams();
+function assignUniqueAbbreviations(teams: CanonicalBasketballTeam[]): CanonicalBasketballTeam[] {
+  const abbrMap = resolveUniqueTeamInitialsMap(
+    teams.map((t) => ({
+      id: t.id,
+      league: t.league,
+      name: t.name,
+      abbr: t.provider_ids.abbr,
+    }))
+  );
+  return teams.map((t) => ({
+    ...t,
+    provider_ids: {
+      ...t.provider_ids,
+      abbr: abbrMap.get(t.id) || deriveFallbackAbbrFromName(t.name),
+    },
+  }));
+}
+
+export const NBA_CANONICAL_TEAMS: CanonicalBasketballTeam[] = assignUniqueAbbreviations(buildNbaCanonicalTeams());
+export const EUROLEAGUE_CANONICAL_TEAMS: CanonicalBasketballTeam[] = assignUniqueAbbreviations(buildEuroLeagueCanonicalTeams());
+export const NCAAB_CANONICAL_TEAMS: CanonicalBasketballTeam[] = assignUniqueAbbreviations(buildNcaabCanonicalTeams());
 
 export const ALL_BASKETBALL_CANONICAL_TEAMS: CanonicalBasketballTeam[] = [
   ...NBA_CANONICAL_TEAMS,
   ...EUROLEAGUE_CANONICAL_TEAMS,
   ...NCAAB_CANONICAL_TEAMS,
 ];
+
+const CANONICAL_BY_ID = new Map<string, CanonicalBasketballTeam>(
+  ALL_BASKETBALL_CANONICAL_TEAMS.map((t) => [t.id, t])
+);
+
+export function getCanonicalBasketballAbbr(
+  league: BasketballLeague,
+  teamId?: string | null,
+  teamName?: string | null,
+  providerAbbr?: string | null
+): string {
+  if (teamId) {
+    const byId = CANONICAL_BY_ID.get(teamId);
+    if (byId?.provider_ids.abbr) return byId.provider_ids.abbr;
+  }
+  const cleanProviderAbbr = normalizeBasketballAbbr(providerAbbr);
+  if (cleanProviderAbbr) return cleanProviderAbbr;
+  if (teamName) {
+    const resolved = resolveBasketballTeam(league, { name: teamName });
+    if (resolved?.provider_ids.abbr) return resolved.provider_ids.abbr;
+    return deriveFallbackAbbrFromName(teamName);
+  }
+  return 'BBT';
+}
 
 interface LeagueLookupIndex {
   byProviderId: Map<string, CanonicalBasketballTeam>;

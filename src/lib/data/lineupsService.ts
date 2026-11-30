@@ -463,7 +463,7 @@ export function getFixtureLineupState(
   const expectedReleaseMs = kickoffMs - (60 * 60 * 1000);
   const releaseDate = new Date(expectedReleaseMs);
   const expectedReleaseTimeFormatted = !isNaN(expectedReleaseMs)
-    ? formatMatchTime(releaseDate.toISOString(), 'Africa/Lagos') + ' WAT'
+    ? formatMatchTime(releaseDate.toISOString())
     : '1 hour before kickoff';
 
   // Build Expected XIs (labeled strictly Expected XI, never lineup)

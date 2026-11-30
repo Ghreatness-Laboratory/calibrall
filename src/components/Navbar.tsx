@@ -66,9 +66,13 @@ export default function Navbar() {
     try {
       const updateTime = () => {
         const d = new Date();
-        const h = String(d.getUTCHours()).padStart(2, '0');
-        const m = String(d.getUTCMinutes()).padStart(2, '0');
-        setUtcTime(`${h}:${m} UTC`);
+        setUtcTime(
+          d.toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          })
+        );
       };
       updateTime();
       const interval = setInterval(updateTime, 60000);

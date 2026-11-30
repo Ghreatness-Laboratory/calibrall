@@ -940,20 +940,20 @@ export function getTeamAbbreviation(team: any): string {
 }
 
 /**
- * Formats match kickoff time to user's timezone (default: Africa/Lagos / WAT) (Bug 5).
- * e.g. "13:30 UTC" -> "14:30"
+ * Formats match kickoff time in 24-hour local time (or a specific timeZone if supplied).
  */
-export function formatMatchTime(kickoffUtc: string, timeZone: string = 'Africa/Lagos'): string {
+export function formatMatchTime(kickoffUtc: string, timeZone?: string): string {
   if (!kickoffUtc) return '--:--';
   try {
     const d = new Date(kickoffUtc);
     if (isNaN(d.getTime())) return '--:--';
-    return new Intl.DateTimeFormat('en-GB', {
+    const options: Intl.DateTimeFormatOptions = {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
-      timeZone: timeZone || 'Africa/Lagos',
-    }).format(d);
+      ...(timeZone ? { timeZone } : {}),
+    };
+    return new Intl.DateTimeFormat(undefined, options).format(d);
   } catch {
     return '--:--';
   }

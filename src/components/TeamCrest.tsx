@@ -10,6 +10,7 @@ interface TeamCrestProps {
   crestUrl?: string | null;
   fallbackCrestUrl?: string | null;
   teamName: string;
+  teamAbbr?: string | null;
   canonicalTeamId?: string;
   size?: number;
   className?: string;
@@ -29,6 +30,7 @@ export default function TeamCrest({
   crestUrl,
   fallbackCrestUrl,
   teamName,
+  teamAbbr,
   canonicalTeamId,
   size = 28,
   className = '',
@@ -86,14 +88,24 @@ export default function TeamCrest({
   const activeUrl = candidateIdx < imageCandidates.length ? imageCandidates[candidateIdx] : null;
 
   if (!activeUrl) {
-    const initials = getTeamInitials(teamName);
+    const cleanAbbr =
+      teamAbbr && typeof teamAbbr === 'string'
+        ? teamAbbr.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+        : '';
+    const initials = cleanAbbr || getTeamInitials(teamName);
+    const fontSizeClass =
+      initials.length >= 5
+        ? 'text-[8px]'
+        : initials.length === 4
+        ? 'text-[9px]'
+        : 'text-[10.5px]';
     return (
       <div
         style={{
           ...styleDimension,
           backgroundColor: badgeBg,
         }}
-        className={`shrink-0 rounded-full border border-[var(--line)] flex items-center justify-center text-[10.5px] font-bold text-[#EEF2F0] select-none tracking-tight ${className}`}
+        className={`shrink-0 rounded-full border border-[var(--line)] flex items-center justify-center ${fontSizeClass} font-bold text-[#EEF2F0] select-none tracking-tight ${className}`}
         title={`${teamName} crest`}
         aria-label={`${teamName} crest fallback`}
       >

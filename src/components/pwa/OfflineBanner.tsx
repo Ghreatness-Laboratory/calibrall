@@ -12,7 +12,7 @@ export default function OfflineBanner() {
     if (isOffline && !cachedTime) {
       const now = new Date();
       setCachedTime(
-        now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' UTC'
+        now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
       );
     }
   }, [isOffline, cachedTime]);

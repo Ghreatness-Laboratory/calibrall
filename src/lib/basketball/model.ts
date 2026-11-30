@@ -112,6 +112,8 @@ export interface TeamRatingState {
   recentGames240d: number;
   recentGameDates: string[]; // track dates for sliding 240d window cleanly
   lastUpdateDaysEpoch: number;
+  rawPtsForSum: number;
+  rawPtsAgainstSum: number;
   wSum: number;
   offWeightedSum: number;
   defWeightedSum: number;
@@ -169,22 +171,25 @@ export interface GameProjection {
   // Sample counts
   homeGamesPlayed: number;
   awayGamesPlayed: number;
+  homeRecentGames240d: number;
+  awayRecentGames240d: number;
+  minGamesRequired: number;
   homeH1GamesPlayed: number;
   awayH1GamesPlayed: number;
   homeRestDays: number | null;
   awayRestDays: number | null;
   homeIsB2B: boolean;
   awayIsB2B: boolean;
-  // Team ratings (raw shrunk)
+  // Team ratings (raw real unweighted scoring avg or null if 0 games)
   leagueRegTeamMean: number;
   homeOffDelta: number;
   homeDefDelta: number;
   awayOffDelta: number;
   awayDefDelta: number;
-  homeAvgScored: number;
-  homeAvgAllowed: number;
-  awayAvgScored: number;
-  awayAvgAllowed: number;
+  homeAvgScored: number | null;
+  homeAvgAllowed: number | null;
+  awayAvgScored: number | null;
+  awayAvgAllowed: number | null;
   homePaceDelta: number;
   awayPaceDelta: number;
   paceAdjustment: number;
@@ -462,11 +467,10 @@ function getEffectiveTeamSnapshot(
   targetDate: string,
   targetSeason: string,
   hp: LeagueHyperparams,
-  leagueRegMean: number,
   leagueTeamVar: number,
   leagueH1Share: number
 ) {
-  if (!team) {
+  if (!team || team.totalGames === 0) {
     return {
       totalGames: 0,
       recentGames240d: 0,
@@ -479,8 +483,8 @@ function getEffectiveTeamSnapshot(
       shrunkVar: leagueTeamVar,
       h1OffShare: leagueH1Share,
       h1DefShare: leagueH1Share,
-      avgScored: leagueRegMean,
-      avgAllowed: leagueRegMean,
+      avgScored: null as number | null,
+      avgAllowed: null as number | null,
     };
   }
 
@@ -539,8 +543,8 @@ function getEffectiveTeamSnapshot(
     shrunkVar,
     h1OffShare,
     h1DefShare,
-    avgScored: leagueRegMean + offDelta,
-    avgAllowed: leagueRegMean + defDelta,
+    avgScored: Math.round((team.rawPtsForSum / team.totalGames) * 10) / 10,
+    avgAllowed: Math.round((team.rawPtsAgainstSum / team.totalGames) * 10) / 10,
   };
 }
 
@@ -559,7 +563,6 @@ export function projectBasketballGame(
     game.game_date,
     game.season,
     hp,
-    prior.regTeamMean,
     prior.regVarH,
     prior.h1Share
   );
@@ -568,7 +571,6 @@ export function projectBasketballGame(
     game.game_date,
     game.season,
     hp,
-    prior.regTeamMean,
     prior.regVarA,
     prior.h1Share
   );
@@ -587,13 +589,28 @@ export function projectBasketballGame(
 
   let abstentionReason: string | null = null;
   if (needsHistory) {
-    abstentionReason = `Needs history (home ${homeSnap.totalGames}/${hp.minGames}, away ${awaySnap.totalGames}/${hp.minGames} recent games)`;
+    const deficits: string[] = [];
+    if (!hasEnoughHome) {
+      if (homeSnap.totalGames < hp.minGames) {
+        deficits.push(`home ${homeSnap.totalGames} of ${hp.minGames} games`);
+      } else {
+        deficits.push(`home ${homeSnap.recentGames240d} of ${hp.minRecentGames} recent games`);
+      }
+    }
+    if (!hasEnoughAway) {
+      if (awaySnap.totalGames < hp.minGames) {
+        deficits.push(`away ${awaySnap.totalGames} of ${hp.minGames} games`);
+      } else {
+        deficits.push(`away ${awaySnap.recentGames240d} of ${hp.minRecentGames} recent games`);
+      }
+    }
+    abstentionReason = `Needs history (${deficits.join(', ')})`;
   }
   let h1AbstentionReason: string | null = null;
   if (needsH1History) {
     h1AbstentionReason = needsHistory
       ? abstentionReason
-      : `Needs history (1st half sample: home ${homeSnap.h1Games}/${hp.minH1Games}, away ${awaySnap.h1Games}/${hp.minH1Games})`;
+      : `Needs history (1st half: home ${homeSnap.h1Games} of ${hp.minH1Games}, away ${awaySnap.h1Games} of ${hp.minH1Games} games)`;
   }
 
   const homeAdv = game.neutral ? 0 : prior.homeAdv;
@@ -685,6 +702,9 @@ export function projectBasketballGame(
     h1AbstentionReason,
     homeGamesPlayed: homeSnap.totalGames,
     awayGamesPlayed: awaySnap.totalGames,
+    homeRecentGames240d: homeSnap.recentGames240d,
+    awayRecentGames240d: awaySnap.recentGames240d,
+    minGamesRequired: hp.minGames,
     homeH1GamesPlayed: homeSnap.h1Games,
     awayH1GamesPlayed: awaySnap.h1Games,
     homeRestDays: homeSnap.restDays,
@@ -825,6 +845,8 @@ export function updateLeagueStateWithGame(
         recentGames240d: 0,
         recentGameDates: [],
         lastUpdateDaysEpoch: epochDays,
+        rawPtsForSum: 0,
+        rawPtsAgainstSum: 0,
         wSum: 0,
         offWeightedSum: 0,
         defWeightedSum: 0,
@@ -852,6 +874,8 @@ export function updateLeagueStateWithGame(
         recentGames240d: 0,
         recentGameDates: [],
         lastUpdateDaysEpoch: epochDays,
+        rawPtsForSum: 0,
+        rawPtsAgainstSum: 0,
         wSum: 0,
         offWeightedSum: 0,
         defWeightedSum: 0,
@@ -882,7 +906,12 @@ export function updateLeagueStateWithGame(
       regAway -
       (2 * baseMean + proj.homeOffDelta + proj.awayDefDelta + proj.awayOffDelta + proj.homeDefDelta);
 
+    const actualHomePts = Number(game.home_pts);
+    const actualAwayPts = Number(game.away_pts);
+
     homeTeam.totalGames += 1;
+    homeTeam.rawPtsForSum += actualHomePts;
+    homeTeam.rawPtsAgainstSum += actualAwayPts;
     homeTeam.lastGameDate = game.game_date;
     homeTeam.lastSeason = game.season;
     homeTeam.recentGameDates.push(game.game_date);
@@ -895,6 +924,8 @@ export function updateLeagueStateWithGame(
     homeTeam.varWeight += 1;
 
     awayTeam.totalGames += 1;
+    awayTeam.rawPtsForSum += actualAwayPts;
+    awayTeam.rawPtsAgainstSum += actualHomePts;
     awayTeam.lastGameDate = game.game_date;
     awayTeam.lastSeason = game.season;
     awayTeam.recentGameDates.push(game.game_date);
