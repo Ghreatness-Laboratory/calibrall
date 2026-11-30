@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from 'next';
-import { DM_Sans, Inter } from 'next/font/google';
 import './globals.css';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
@@ -17,20 +16,6 @@ import {
   maybeSendPaidRenewalReminderEmail,
   maybeSendTrialReminderEmail,
 } from '@/lib/notifications/trialReminders';
-
-const dmSans = DM_Sans({
-  subsets: ['latin'],
-  weight: ['600', '700'],
-  variable: '--font-dm-sans',
-  display: 'swap',
-});
-
-const inter = Inter({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-inter',
-  display: 'swap',
-});
 
 export const dynamic = 'force-dynamic';
 
@@ -109,7 +94,7 @@ export default async function RootLayout({
     : null;
 
   return (
-    <html lang="en" className={`${dmSans.variable} ${inter.variable}`} suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <head>
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />

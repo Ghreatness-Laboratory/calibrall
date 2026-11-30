@@ -70,6 +70,7 @@ import {
   syncRecentResultsAndCompleteness,
   type RecentResultsSyncResult,
 } from './resultsIngestion';
+import { getTeamLogoUrlMap, isStoredCrestUrl } from './teamLogosService';
 
 export interface ProviderHealth {
   providerName: string;
@@ -253,7 +254,7 @@ export function parseFootballDataMatch(m: any, fetchTime: string): Fixture | nul
     name: m.homeTeam?.name || homeCanon?.canonicalName || 'Home Team',
     shortName: homeCanon?.shortName || (homeLookup.found && homeLookup.data ? homeLookup.data.shortName : displayName(m.homeTeam)),
     tla: homeCanon?.tla || (homeLookup.found && homeLookup.data ? homeLookup.data.tla : getTeamAbbreviation(m.homeTeam)),
-    crestUrl: m.homeTeam?.crest || homeCanon?.crestUrl || (homeLookup.found && homeLookup.data?.crestUrl ? homeLookup.data.crestUrl : ''),
+    crestUrl: '',
     attackRating: homeLookup.found && homeLookup.data ? homeLookup.data.attackRating : undefined,
     defenseRating: homeLookup.found && homeLookup.data ? homeLookup.data.defenseRating : undefined,
     cornerAttackRating: homeLookup.found && homeLookup.data ? homeLookup.data.cornerAttackRating : undefined,
@@ -268,7 +269,7 @@ export function parseFootballDataMatch(m: any, fetchTime: string): Fixture | nul
     name: m.awayTeam?.name || awayCanon?.canonicalName || 'Away Team',
     shortName: awayCanon?.shortName || (awayLookup.found && awayLookup.data ? awayLookup.data.shortName : displayName(m.awayTeam)),
     tla: awayCanon?.tla || (awayLookup.found && awayLookup.data ? awayLookup.data.tla : getTeamAbbreviation(m.awayTeam)),
-    crestUrl: m.awayTeam?.crest || awayCanon?.crestUrl || (awayLookup.found && awayLookup.data?.crestUrl ? awayLookup.data.crestUrl : ''),
+    crestUrl: '',
     attackRating: awayLookup.found && awayLookup.data ? awayLookup.data.attackRating : undefined,
     defenseRating: awayLookup.found && awayLookup.data ? awayLookup.data.defenseRating : undefined,
     cornerAttackRating: awayLookup.found && awayLookup.data ? awayLookup.data.cornerAttackRating : undefined,
@@ -419,7 +420,7 @@ export function parseSportmonksMatch(m: any, fetchTime: string): Fixture | null 
     name: home.name || homeCanon?.canonicalName || 'Home Team',
     shortName: homeCanon?.shortName || (homeLookup.found && homeLookup.data ? homeLookup.data.shortName : displayName(home)),
     tla: homeCanon?.tla || (homeLookup.found && homeLookup.data ? homeLookup.data.tla : getTeamAbbreviation(home)),
-    crestUrl: home.image_path || homeCanon?.crestUrl || (homeLookup.found && homeLookup.data?.crestUrl ? homeLookup.data.crestUrl : ''),
+    crestUrl: '',
     attackRating: homeLookup.found && homeLookup.data ? homeLookup.data.attackRating : undefined,
     defenseRating: homeLookup.found && homeLookup.data ? homeLookup.data.defenseRating : undefined,
     cornerAttackRating: homeLookup.found && homeLookup.data ? homeLookup.data.cornerAttackRating : undefined,
@@ -434,7 +435,7 @@ export function parseSportmonksMatch(m: any, fetchTime: string): Fixture | null 
     name: away.name || awayCanon?.canonicalName || 'Away Team',
     shortName: awayCanon?.shortName || (awayLookup.found && awayLookup.data ? awayLookup.data.shortName : displayName(away)),
     tla: awayCanon?.tla || (awayLookup.found && awayLookup.data ? awayLookup.data.tla : getTeamAbbreviation(away)),
-    crestUrl: away.image_path || awayCanon?.crestUrl || (awayLookup.found && awayLookup.data?.crestUrl ? awayLookup.data.crestUrl : ''),
+    crestUrl: '',
     attackRating: awayLookup.found && awayLookup.data ? awayLookup.data.attackRating : undefined,
     defenseRating: awayLookup.found && awayLookup.data ? awayLookup.data.defenseRating : undefined,
     cornerAttackRating: awayLookup.found && awayLookup.data ? awayLookup.data.cornerAttackRating : undefined,
@@ -572,7 +573,7 @@ export function parseESPNMatch(ev: any, compCode: string, leagueMeta: typeof ESP
     name: homeComp.team?.displayName || homeComp.team?.name || homeCanon?.canonicalName || 'Home Team',
     shortName: homeCanon?.shortName || (homeLookup.found && homeLookup.data ? homeLookup.data.shortName : (homeComp.team?.shortDisplayName || homeComp.team?.name)),
     tla: homeCanon?.tla || (homeLookup.found && homeLookup.data ? homeLookup.data.tla : (homeComp.team?.abbreviation || getTeamAbbreviation(homeComp.team?.name))),
-    crestUrl: homeProviderLogo || homeCanon?.crestUrl || (homeLookup.found && homeLookup.data?.crestUrl ? homeLookup.data.crestUrl : ''),
+    crestUrl: '',
     attackRating: homeLookup.found && homeLookup.data ? homeLookup.data.attackRating : undefined,
     defenseRating: homeLookup.found && homeLookup.data ? homeLookup.data.defenseRating : undefined,
     cornerAttackRating: homeLookup.found && homeLookup.data ? homeLookup.data.cornerAttackRating : undefined,
@@ -587,7 +588,7 @@ export function parseESPNMatch(ev: any, compCode: string, leagueMeta: typeof ESP
     name: awayComp.team?.displayName || awayComp.team?.name || awayCanon?.canonicalName || 'Away Team',
     shortName: awayCanon?.shortName || (awayLookup.found && awayLookup.data ? awayLookup.data.shortName : (awayComp.team?.shortDisplayName || awayComp.team?.name)),
     tla: awayCanon?.tla || (awayLookup.found && awayLookup.data ? awayLookup.data.tla : (awayComp.team?.abbreviation || getTeamAbbreviation(awayComp.team?.name))),
-    crestUrl: awayProviderLogo || awayCanon?.crestUrl || (awayLookup.found && awayLookup.data?.crestUrl ? awayLookup.data.crestUrl : ''),
+    crestUrl: '',
     attackRating: awayLookup.found && awayLookup.data ? awayLookup.data.attackRating : undefined,
     defenseRating: awayLookup.found && awayLookup.data ? awayLookup.data.defenseRating : undefined,
     cornerAttackRating: awayLookup.found && awayLookup.data ? awayLookup.data.cornerAttackRating : undefined,
@@ -722,7 +723,7 @@ export function mapDbMatchToFixture(m: any, fetchTime: string): Fixture | null {
     name: m.home_team_name,
     shortName: homeCanon?.shortName || homeLookup?.data?.shortName || displayName(m.home_team_name),
     tla: homeCanon?.tla || homeLookup?.data?.tla || m.home_team_name.slice(0, 3).toUpperCase(),
-    crestUrl: homeCanon?.crestUrl || homeLookup?.data?.crestUrl || '',
+    crestUrl: '',
     attackRating: homeLookup?.data?.attackRating,
     defenseRating: homeLookup?.data?.defenseRating,
     cornerAttackRating: homeLookup?.data?.cornerAttackRating,
@@ -736,7 +737,7 @@ export function mapDbMatchToFixture(m: any, fetchTime: string): Fixture | null {
     name: m.away_team_name,
     shortName: awayCanon?.shortName || awayLookup?.data?.shortName || displayName(m.away_team_name),
     tla: awayCanon?.tla || awayLookup?.data?.tla || m.away_team_name.slice(0, 3).toUpperCase(),
-    crestUrl: awayCanon?.crestUrl || awayLookup?.data?.crestUrl || '',
+    crestUrl: '',
     attackRating: awayLookup?.data?.attackRating,
     defenseRating: awayLookup?.data?.defenseRating,
     cornerAttackRating: awayLookup?.data?.cornerAttackRating,
@@ -1699,8 +1700,22 @@ export class LiveFootballDataProvider implements FootballDataProvider {
           total = storedList.length;
         }
 
+        const logoUrlMap = await getTeamLogoUrlMap();
         const bundles = await loadStoredFootballPicksBatch(storedList.map(f => f.id));
-        const hydrated = storedList.map(f => this.attachStoredFootballPickToFixture(f, bundles.get(f.id)));
+        const hydrated = storedList.map(f => {
+          const withLogos: Fixture = {
+            ...f,
+            homeTeam: {
+              ...f.homeTeam,
+              crestUrl: logoUrlMap.get(f.homeTeam.id) || (isStoredCrestUrl(f.homeTeam.crestUrl) ? f.homeTeam.crestUrl : ''),
+            },
+            awayTeam: {
+              ...f.awayTeam,
+              crestUrl: logoUrlMap.get(f.awayTeam.id) || (isStoredCrestUrl(f.awayTeam.crestUrl) ? f.awayTeam.crestUrl : ''),
+            },
+          };
+          return this.attachStoredFootballPickToFixture(withLogos, bundles.get(f.id));
+        });
         const effLimit = normLimit > 0 ? normLimit : Math.max(1, total);
 
         const result: LiveFixturesResult = {
@@ -1784,8 +1799,22 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         const paged = normLimit > 0
           ? filteredAll.slice((normPage - 1) * normLimit, normPage * normLimit)
           : filteredAll;
+        const logoUrlMap = await getTeamLogoUrlMap();
         const bundles = await loadStoredFootballPicksBatch(paged.map(f => f.id));
-        const filtered = paged.map(f => this.attachStoredFootballPickToFixture(f, bundles.get(f.id)));
+        const filtered = paged.map(f => {
+          const withLogos: Fixture = {
+            ...f,
+            homeTeam: {
+              ...f.homeTeam,
+              crestUrl: logoUrlMap.get(f.homeTeam.id) || (isStoredCrestUrl(f.homeTeam.crestUrl) ? f.homeTeam.crestUrl : ''),
+            },
+            awayTeam: {
+              ...f.awayTeam,
+              crestUrl: logoUrlMap.get(f.awayTeam.id) || (isStoredCrestUrl(f.awayTeam.crestUrl) ? f.awayTeam.crestUrl : ''),
+            },
+          };
+          return this.attachStoredFootballPickToFixture(withLogos, bundles.get(f.id));
+        });
         const effLimit = normLimit > 0 ? normLimit : Math.max(1, total);
         return {
           fixtures: filtered,
@@ -1863,6 +1892,9 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         if (matchHit) {
           const converted = mapDbMatchToFixture(matchHit, new Date().toISOString());
           if (converted) {
+            const logoUrlMap = await getTeamLogoUrlMap();
+            converted.homeTeam.crestUrl = logoUrlMap.get(converted.homeTeam.id) || '';
+            converted.awayTeam.crestUrl = logoUrlMap.get(converted.awayTeam.id) || '';
             const bundles = await loadStoredFootballPicksBatch([converted.id]);
             const bundle = bundles.get(converted.id);
             if (bundle && (bundle.writtenExplanation || bundle.isHidden || bundle.voidedReason)) {

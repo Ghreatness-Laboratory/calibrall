@@ -1,7 +1,11 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { lookupTeamCrest } from '@/lib/data/teamCrests';
+
+import { getTeamInitials, getTeamBadgeColor } from '@/lib/data/teamCrestUtils';
+
+export { getTeamInitials, getTeamBadgeColor };
 
 interface TeamCrestProps {
   crestUrl?: string | null;
@@ -11,50 +15,40 @@ interface TeamCrestProps {
   className?: string;
 }
 
-export function getTeamInitials(name: string): string {
-  if (!name) return 'FC';
-  const cleaned = name
-    .replace(/\b(FC|CF|BSC|AFC|SC|FK|AC|AS|SS)\b/gi, '')
-    .trim();
-  const words = cleaned.split(/\s+/).filter(Boolean);
-  if (words.length >= 2) {
-    return (words[0][0] + words[1][0]).toUpperCase();
-  }
-  return cleaned.slice(0, 3).toUpperCase();
-}
-
-function getBadgeBg(name: string): string {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  const colors = [
-    '#253346',
-    '#3D242B',
-    '#1B3838',
-    '#3B3120',
-    '#2E2741',
-    '#1B2E3E',
-  ];
-  return colors[Math.abs(hash) % colors.length];
+function isApprovedStoredLogoUrl(url?: string | null): url is string {
+  if (!url || typeof url !== 'string') return false;
+  const clean = url.trim();
+  if (!clean) return false;
+  if (clean.startsWith('/crests/')) return true;
+  if (clean.startsWith('data:image/')) return true;
+  if (clean.includes('/storage/v1/object/public/crests/')) return true;
+  return false;
 }
 
 export default function TeamCrest({
+  crestUrl,
   teamName,
   canonicalTeamId,
   size = 28,
   className = '',
 }: TeamCrestProps) {
-  const [hasError, setHasError] = useState(false);
-
   const effectiveCrestUrl = useMemo(() => {
+    if (isApprovedStoredLogoUrl(crestUrl)) {
+      return crestUrl.trim();
+    }
     const targetId = canonicalTeamId || teamName;
     const record = lookupTeamCrest(targetId);
-    if (record) {
-      return record.verified && record.crestUrl ? record.crestUrl : null;
+    if (record && record.verified && isApprovedStoredLogoUrl(record.crestUrl)) {
+      return record.crestUrl;
     }
     return null;
-  }, [canonicalTeamId, teamName]);
+  }, [crestUrl, canonicalTeamId, teamName]);
+
+  const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [effectiveCrestUrl]);
 
   const styleDimension = {
     width: `${size}px`,
@@ -65,13 +59,18 @@ export default function TeamCrest({
     maxHeight: `${size}px`,
   };
 
+  const badgeBg = useMemo(
+    () => getTeamBadgeColor(canonicalTeamId || teamName),
+    [canonicalTeamId, teamName]
+  );
+
   if (!effectiveCrestUrl || hasError) {
     const initials = getTeamInitials(teamName);
     return (
       <div
         style={{
           ...styleDimension,
-          backgroundColor: getBadgeBg(teamName),
+          backgroundColor: badgeBg,
         }}
         className={`shrink-0 rounded-full border border-[var(--line)] flex items-center justify-center text-[10.5px] font-bold text-[#EEF2F0] select-none tracking-tight ${className}`}
         title={`${teamName} crest`}

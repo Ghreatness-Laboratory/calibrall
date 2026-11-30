@@ -29,6 +29,7 @@ export async function handleAuthMiddleware(
     pathname.startsWith('/_next/') ||
     pathname.startsWith('/icons/') ||
     pathname.startsWith('/assets/') ||
+    pathname.startsWith('/crests/') ||
     pathname === '/sw.js' ||
     pathname === '/favicon.ico' ||
     pathname === '/favicon-32x32.png' ||
@@ -113,6 +114,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|favicon-32x32.png|apple-touch-icon.png|icons/|assets/|sw.js|manifest.webmanifest).*)',
+    '/((?!_next/static|_next/image|favicon.ico|favicon-32x32.png|apple-touch-icon.png|icons/|assets/|crests/|sw.js|manifest.webmanifest).*)',
   ],
 };

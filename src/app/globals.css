@@ -1,8 +1,12 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@600;700&family=Inter:wght@400;500;600&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
+  --font-dm-sans: 'DM Sans';
+  --font-inter: 'Inter';
   --app-header-offset: calc(56px + env(safe-area-inset-top, 0px));
   --bg: #0A0E0D;
   --surface: #101614;

@@ -125,7 +125,8 @@ class LocalSupabaseQueryBuilder {
   private orderClauses: string[] = [];
   private limitCount?: number;
   private offsetCount?: number;
-  private operation: 'select' | 'delete' = 'select';
+  private operation: 'select' | 'delete' | 'update' = 'select';
+  private updatePayload: Record<string, any> | null = null;
 
   constructor(db: any, table: string) {
     this.db = db;
@@ -142,6 +143,12 @@ class LocalSupabaseQueryBuilder {
 
   delete() {
     this.operation = 'delete';
+    return this;
+  }
+
+  update(patch: Record<string, any>) {
+    this.operation = 'update';
+    this.updatePayload = patch || {};
     return this;
   }
 
@@ -337,6 +344,26 @@ class LocalSupabaseQueryBuilder {
         return Promise.resolve({ data: result, error: null }).then(resolve, reject);
       }
 
+      if (this.operation === 'update') {
+        const patch = this.updatePayload || {};
+        const keys = Object.keys(patch);
+        if (keys.length === 0) {
+          return Promise.resolve({ data: [], error: null }).then(resolve, reject);
+        }
+        const setSql = keys.map(k => `"${k}" = ?`).join(', ');
+        const setVals = keys.map(k => {
+          const val = patch[k];
+          if (val === undefined || val === null) return null;
+          if (typeof val === 'boolean') return val ? 1 : 0;
+          if (Array.isArray(val) || typeof val === 'object') return JSON.stringify(val);
+          return val;
+        });
+        const sql = `UPDATE "${this.table}" SET ${setSql} ${whereSql}`;
+        const stmt = this.db.prepare(sql);
+        const result = stmt.run(...setVals, ...params);
+        return Promise.resolve({ data: result, error: null }).then(resolve, reject);
+      }
+
       // SELECT
       let exactCount: number | null = null;
       if (this.countMode === 'exact') {
@@ -456,6 +483,8 @@ export function getLocalDatabase(): any {
           short_name TEXT,
           competition_code TEXT,
           crest_url TEXT,
+          logo_url TEXT,
+          logo_source TEXT,
           tla TEXT,
           attack_rating REAL,
           defense_rating REAL,
@@ -848,6 +877,9 @@ export function getLocalDatabase(): any {
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN reasoning_json TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN alternates_json TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE teams ADD COLUMN is_promoted INTEGER DEFAULT 0;'); } catch (_) {}
+      try { db.exec('ALTER TABLE teams ADD COLUMN logo_url TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE teams ADD COLUMN logo_source TEXT;'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_teams_competition_logo ON teams(competition_code, logo_url);'); } catch (_) {}
       try { db.exec('ALTER TABLE fixtures ADD COLUMN payload_json TEXT;'); } catch (_) {}
 
       db.exec(`
@@ -974,6 +1006,7 @@ function createNoopQueryBuilder() {
   const builder: any = {
     select: () => builder,
     delete: () => builder,
+    update: () => builder,
     upsert: () => Promise.resolve({ data: [], error: null }),
     eq: () => builder,
     neq: () => builder,
@@ -999,6 +1032,7 @@ function createMisconfiguredProdQueryBuilder(errMessage: string) {
   const builder: any = {
     select: () => builder,
     delete: () => builder,
+    update: () => builder,
     upsert: () => Promise.resolve({ data: null, error: errObj }),
     eq: () => builder,
     neq: () => builder,

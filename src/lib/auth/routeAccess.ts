@@ -34,6 +34,7 @@ export const PUBLIC_PREFIXES = [
   '/_next/',
   '/icons/',
   '/assets/',
+  '/crests/',
 ];
 
 export const PUBLIC_STATIC_FILES = new Set<string>([

@@ -13,6 +13,7 @@ import {
   History,
   Shield,
   Database,
+  Image as ImageIcon,
 } from 'lucide-react';
 import AdminOverviewSection from './AdminOverviewSection';
 import AdminUsersSection from './AdminUsersSection';
@@ -71,13 +72,22 @@ export default function AdminConsoleClient() {
           </p>
         </div>
 
-        <Link
-          href="/admin/backfill"
-          className="h-9 px-3.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] text-[12.5px] font-medium flex items-center justify-center gap-1.5 hover:border-[var(--accent)] transition-colors shrink-0"
-        >
-          <Database className="w-3.5 h-3.5 text-[var(--accent)]" />
-          <span>Backfill console</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Link
+            href="/admin/logos"
+            className="h-9 px-3.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] text-[12.5px] font-medium flex items-center justify-center gap-1.5 hover:border-[var(--accent)] transition-colors shrink-0"
+          >
+            <ImageIcon className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>Team logos</span>
+          </Link>
+          <Link
+            href="/admin/backfill"
+            className="h-9 px-3.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] text-[12.5px] font-medium flex items-center justify-center gap-1.5 hover:border-[var(--accent)] transition-colors shrink-0"
+          >
+            <Database className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>Backfill console</span>
+          </Link>
+        </div>
       </div>
 
       {/* Responsive Tab Navigation */}

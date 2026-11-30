@@ -1563,7 +1563,6 @@ class MatchesStore {
           name: string;
           short_name: string;
           competition_code: string;
-          crest_url: string | null;
           tla: string | null;
           attack_rating: number | null;
           defense_rating: number | null;
@@ -1584,7 +1583,6 @@ class MatchesStore {
               name: m.home_team_name,
               short_name: displayName(m.home_team_name),
               competition_code: m.competition_code,
-              crest_url: null,
               tla: null,
               attack_rating: null,
               defense_rating: null,
@@ -1603,7 +1601,6 @@ class MatchesStore {
               name: m.away_team_name,
               short_name: displayName(m.away_team_name),
               competition_code: m.competition_code,
-              crest_url: null,
               tla: null,
               attack_rating: null,
               defense_rating: null,

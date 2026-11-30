@@ -1,9 +1,11 @@
 // CALIBRALL: TheSportsDB Metadata & Crest Client
 // Sourced from TheSportsDB (https://www.thesportsdb.com)
-// Used for team crests and stadium metadata ONLY.
-// Respects free-tier rate limits, caches responses, and logs clubs missing crests.
+// Used for verified team crests and stadium metadata ONLY.
+// Respects rate limits, logs external calls, verifies club match (name + country + league).
 
-import { CANONICAL_TEAMS, CanonicalTeam } from '../canonicalTeams';
+import { CANONICAL_TEAMS, lookupCanonicalTeam } from '../canonicalTeams';
+import { loggedProviderFetch } from '../providerCallLogger';
+import { verifyTheSportsDbMatch } from '../teamLogosService';
 
 export interface ClubMetadata {
   teamId: string;
@@ -17,7 +19,7 @@ export interface ClubMetadata {
 export class TheSportsDbService {
   private cache: Map<string, ClubMetadata> = new Map();
   private lastCallTime = 0;
-  private minIntervalMs = 1000; // 1 request per second
+  private minIntervalMs = 1050; // Respect ~1 req/sec limit
   private clubsWithoutCrest: Set<string> = new Set();
 
   constructor() {
@@ -29,7 +31,7 @@ export class TheSportsDbService {
       this.cache.set(team.canonicalId, {
         teamId: team.canonicalId,
         teamName: team.canonicalName,
-        badgeUrl: team.crestUrl || null,
+        badgeUrl: null,
         stadiumName: team.venueName || null,
       });
       if (!team.crestUrl) {
@@ -38,40 +40,65 @@ export class TheSportsDbService {
     }
   }
 
-  public async fetchClubMetadata(teamNameOrId: string): Promise<ClubMetadata | null> {
+  public async fetchClubMetadata(teamNameOrId: string, competitionCode?: string): Promise<ClubMetadata | null> {
     const cached = this.cache.get(teamNameOrId);
-    if (cached) return cached;
+    if (cached && cached.badgeUrl) return cached;
 
     const apiKey = process.env.THESPORTSDB_API_KEY?.trim() || '123';
+    const canon = lookupCanonicalTeam(teamNameOrId, competitionCode);
+    const searchQuery = canon?.canonicalName || teamNameOrId;
 
     const now = Date.now();
     const elapsed = now - this.lastCallTime;
-    if (elapsed < this.minIntervalMs) {
-      await new Promise(r => setTimeout(r, this.minIntervalMs - elapsed));
+    if (this.lastCallTime > 0 && elapsed < this.minIntervalMs) {
+      await new Promise((r) => setTimeout(r, this.minIntervalMs - elapsed));
     }
     this.lastCallTime = Date.now();
 
     try {
-      const url = `https://www.thesportsdb.com/api/v1/json/${apiKey}/searchteams.php?t=${encodeURIComponent(teamNameOrId)}`;
-      const res = await fetch(url, {
+      const url = `https://www.thesportsdb.com/api/v1/json/${apiKey}/searchteams.php?t=${encodeURIComponent(searchQuery)}`;
+      const res = await loggedProviderFetch('thesportsdb', url, {
+        leagueCode: canon?.competitionCode || competitionCode,
+        syncMode: 'logos',
+        timeoutMs: 10_000,
         headers: { 'User-Agent': 'Calibrall/2.0 (open non-commercial statistical modeling)' },
       });
       if (!res.ok) return null;
 
-      const data = await res.json();
-      const club = data.teams?.[0];
-      if (!club) {
+      const candidates: any[] = Array.isArray(res.json?.teams) ? res.json.teams : [];
+      if (candidates.length === 0) {
+        this.clubsWithoutCrest.add(teamNameOrId);
+        return null;
+      }
+
+      let matchedClub: any = null;
+      if (canon) {
+        let bestScore = 0;
+        for (const cand of candidates) {
+          const v = verifyTheSportsDbMatch(canon, cand);
+          if (v.matched && v.score > bestScore) {
+            bestScore = v.score;
+            matchedClub = cand;
+          }
+        }
+      } else {
+        matchedClub = candidates.find(
+          (c) => String(c?.strSport || '').toLowerCase() === 'soccer' && c?.strBadge
+        ) || null;
+      }
+
+      if (!matchedClub) {
         this.clubsWithoutCrest.add(teamNameOrId);
         return null;
       }
 
       const meta: ClubMetadata = {
-        teamId: `thesportsdb_${club.idTeam}`,
-        teamName: club.strTeam,
-        badgeUrl: club.strBadge || null,
-        stadiumName: club.strStadium || null,
-        stadiumCapacity: club.intStadiumCapacity ? parseInt(club.intStadiumCapacity, 10) : null,
-        yearFormed: club.intFormedYear || null,
+        teamId: `thesportsdb_${matchedClub.idTeam}`,
+        teamName: matchedClub.strTeam,
+        badgeUrl: matchedClub.strBadge || null,
+        stadiumName: matchedClub.strStadium || null,
+        stadiumCapacity: matchedClub.intStadiumCapacity ? parseInt(matchedClub.intStadiumCapacity, 10) : null,
+        yearFormed: matchedClub.intFormedYear || null,
       };
 
       this.cache.set(teamNameOrId, meta);
