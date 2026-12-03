@@ -127,6 +127,8 @@ export interface TierRuleConfig {
   slipBuilderMaxTargetOdds: number;
   slipBuilderAllowedStyles: SlipRiskLevel[];
   slipBuilderBestPriceComparison: boolean;
+  slipScannerEnabled: boolean;
+  slipScannerDailyLimit: number | null; // null = unlimited
   summary: string;
   features: string[];
   limitations: string[];
@@ -160,6 +162,8 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     slipBuilderMaxTargetOdds: 3.0,
     slipBuilderAllowedStyles: ['safe'],
     slipBuilderBestPriceComparison: false,
+    slipScannerEnabled: false,
+    slipScannerDailyLimit: 0,
     summary:
       `Active for ${TRIAL_DAYS} days after email confirmation: fixtures, calibrated probabilities, public track record, 3 match summaries per day, and 1 slip build per day up to 3.0 odds.`,
     features: [
@@ -197,6 +201,8 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     slipBuilderMaxTargetOdds: 100.0,
     slipBuilderAllowedStyles: ['safe', 'balanced'],
     slipBuilderBestPriceComparison: false,
+    slipScannerEnabled: false,
+    slipScannerDailyLimit: 0,
     summary:
       'Unlimited match explanations, multi market comparisons, corners, disciplinary factors, and 5 Slip Builder runs per day.',
     features: [
@@ -233,11 +239,14 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     slipBuilderMaxTargetOdds: 10000.0,
     slipBuilderAllowedStyles: ['safe', 'balanced', 'bold'],
     slipBuilderBestPriceComparison: true,
+    slipScannerEnabled: true,
+    slipScannerDailyLimit: 5,
     summary:
-      'Complete access to every statistical breakdown, calibration curve, unlimited Slip Builder up to 10,000 odds with Safe, Balanced & Bold risk and bookmaker price comparison, and API workflow.',
+      'Complete access to every statistical breakdown, calibration curve, unlimited Slip Builder up to 10,000 odds with Safe, Balanced & Bold risk and bookmaker price comparison, Bet Slip Scanner (5 scans/day), and API workflow.',
     features: [
       'Everything in Pro access',
       'Unlimited Slip Builder runs (Safe, Balanced & Bold risk, targets up to 10,000)',
+      'Bet Slip Scanner (5 screenshot or text scans per day)',
       'Best price comparison across stored bookmakers',
       'Full Poisson matrix & alternates',
       'Priority calibration audit access',
@@ -245,6 +254,22 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     limitations: [],
   },
 };
+
+export const SLIP_SCANNER_CONFIG = {
+  requiredTier: 'premium' as AccountTierId,
+  defaultDailyScanLimit: 5,
+  adminUnlimited: true,
+  maxImageBytesClient: 1_500_000,
+  maxImageBytesServer: 2_500_000,
+} as const;
+
+export interface SlipScannerTierPolicy {
+  tier: AccountTierId;
+  isAdmin: boolean;
+  enabled: boolean;
+  requiredTier: AccountTierId;
+  dailyScanLimit: number | null; // null = unlimited
+}
 
 export const ADMIN_OVERRIDE_RULE = {
   role: 'admin' as const,
@@ -257,9 +282,37 @@ export const ADMIN_OVERRIDE_RULE = {
   slipBuilderMaxTargetOdds: 10000.0,
   slipBuilderAllowedStyles: ['safe', 'balanced', 'bold'] as SlipRiskLevel[],
   slipBuilderBestPriceComparison: true,
+  slipScannerEnabled: true,
+  slipScannerDailyLimit: null as number | null,
   description:
     'Admin accounts permanently receive Premium access across every page, market, league, and sport with no expiry.',
 };
+
+export function getSlipScannerTierPolicy(
+  tier: AccountTierId | string | undefined,
+  isAdmin: boolean = false
+): SlipScannerTierPolicy {
+  const effectiveTier: AccountTierId = isAdmin
+    ? ADMIN_OVERRIDE_RULE.effectiveTier
+    : tier === 'premium' || tier === 'pro'
+    ? tier
+    : 'free';
+  const cfg = TIER_RULES[effectiveTier];
+  const enabled = isAdmin ? ADMIN_OVERRIDE_RULE.slipScannerEnabled : cfg.slipScannerEnabled;
+  const dailyScanLimit = isAdmin
+    ? ADMIN_OVERRIDE_RULE.slipScannerDailyLimit
+    : enabled
+    ? cfg.slipScannerDailyLimit
+    : 0;
+
+  return {
+    tier: effectiveTier,
+    isAdmin,
+    enabled,
+    requiredTier: SLIP_SCANNER_CONFIG.requiredTier,
+    dailyScanLimit,
+  };
+}
 
 export function getSlipBuilderTierPolicy(
   tier: AccountTierId | string | undefined,

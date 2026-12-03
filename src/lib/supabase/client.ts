@@ -831,6 +831,27 @@ export function getLocalDatabase(): any {
           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
           UNIQUE(user_id, usage_date)
         );
+        CREATE TABLE IF NOT EXISTS slip_scan_usage (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          usage_date TEXT NOT NULL,
+          scan_count INTEGER NOT NULL DEFAULT 0,
+          last_scan_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(user_id, usage_date)
+        );
+        CREATE TABLE IF NOT EXISTS scanned_slips (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          bookmaker_name TEXT,
+          total_odds_read REAL,
+          total_odds_recomputed REAL,
+          stake REAL,
+          legs_json TEXT NOT NULL,
+          confirmed_for_stage2 INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS local_auth_users (
           id TEXT PRIMARY KEY,
           email TEXT UNIQUE NOT NULL,
@@ -850,6 +871,8 @@ export function getLocalDatabase(): any {
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_daily_slip_sets_date ON daily_slip_sets(slip_date DESC, target_odds ASC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_daily_slip_sets_status ON daily_slip_sets(status);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_slip_build_usage_user_date ON slip_build_usage(user_id, usage_date);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_slip_scan_usage_user_date ON slip_scan_usage(user_id, usage_date);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_scanned_slips_user_created ON scanned_slips(user_id, created_at DESC);'); } catch (_) {}
 
       // Ensure columns exist on older tables
       try { db.exec('ALTER TABLE profiles ADD COLUMN pending_tier TEXT;'); } catch (_) {}

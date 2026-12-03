@@ -15,7 +15,7 @@ import {
   normalizeSelectedCompetitionIds,
 } from '@/lib/data/competitionSearch';
 import { DayFilterType } from '@/lib/utils/dateWindow';
-import { SlidersHorizontal, AlertCircle, Info, ChevronRight, Layers } from 'lucide-react';
+import { SlidersHorizontal, AlertCircle, Info, ChevronRight, Layers, Camera } from 'lucide-react';
 import {
   formatOdds,
   formatSelectionName,
@@ -590,13 +590,22 @@ export default function PredictionsPage() {
           </p>
         </div>
 
-        <Link
-          href="/slips"
-          className="min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]/80 flex items-center gap-1.5 transition-colors touch-press shrink-0 whitespace-nowrap"
-        >
-          <Layers className="w-3.5 h-3.5" strokeWidth={2} />
-          <span>Build a slip</span>
-        </Link>
+        <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+          <Link
+            href="/slip-scan"
+            className="min-h-[44px] px-3 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent)] flex items-center gap-1.5 transition-colors touch-press shrink-0 whitespace-nowrap"
+          >
+            <Camera className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={2} />
+            <span>Scan a slip</span>
+          </Link>
+          <Link
+            href="/slips"
+            className="min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]/80 flex items-center gap-1.5 transition-colors touch-press shrink-0 whitespace-nowrap"
+          >
+            <Layers className="w-3.5 h-3.5" strokeWidth={2} />
+            <span>Build a slip</span>
+          </Link>
+        </div>
       </div>
 
       {/* Notices */}

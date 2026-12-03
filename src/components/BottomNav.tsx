@@ -45,7 +45,8 @@ export default function BottomNav() {
     pathname.startsWith('/predictions') ||
     pathname.startsWith('/picks') ||
     pathname.startsWith('/markets') ||
-    pathname.startsWith('/slips');
+    pathname.startsWith('/slips') ||
+    pathname.startsWith('/slip-scan');
   const isRecordActive = pathname.startsWith('/performance') || pathname.startsWith('/record');
   const isSavedActive = pathname.startsWith('/saved');
   const isAccountActive =
