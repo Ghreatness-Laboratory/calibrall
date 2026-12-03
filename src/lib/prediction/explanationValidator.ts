@@ -166,6 +166,11 @@ export function compareFootballPicksByRank(a: MarketPrediction, b: MarketPredict
     if (Math.abs(evDiff) > 1e-6) return evDiff;
   }
 
+  if (a.marketChoiceScore !== undefined && b.marketChoiceScore !== undefined) {
+    const mcDiff = b.marketChoiceScore - a.marketChoiceScore;
+    if (Math.abs(mcDiff) > 1e-6) return mcDiff;
+  }
+
   const aProb = a.calibratedProbability ?? a.modelProbability ?? 0;
   const bProb = b.calibratedProbability ?? b.modelProbability ?? 0;
   if (Math.abs(bProb - aProb) > 1e-6) return bProb - aProb;

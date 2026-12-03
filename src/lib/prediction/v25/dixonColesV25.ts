@@ -186,12 +186,13 @@ export class DixonColesV25Engine {
   public static computeCovariateRates(
     baseHomeXg: number,
     baseAwayXg: number,
-    features: V25FixtureFeatures
+    features: V25FixtureFeatures,
+    skipLegacyH2H: boolean = false
   ): { lambda: number; mu: number } {
     const c = COVARIATE_COEFFICIENTS;
 
     // Home rate modifiers
-    const homeH2hMod = c.h2hGoalDiff * (features.h2h.shrunkGoalDiff);
+    const homeH2hMod = skipLegacyH2H ? 0 : c.h2hGoalDiff * (features.h2h.shrunkGoalDiff);
     const homeAdvMod = c.teamHomeAdvantage * (features.homeAdvantage.shrunkHomeAdvantage - 1.0);
     const homeFormMod = c.formMomentum * features.homeForm.momentumScore;
     const homeFatigueMod = c.fatigueDiscount * features.homeFatigue.fatiguePenaltyScore;
@@ -200,7 +201,7 @@ export class DixonColesV25Engine {
     const homeStrikerMod = c.strikerFinishing * features.homeStriker.netStrikerMatchupEdge;
 
     // Away rate modifiers
-    const awayH2hMod = -c.h2hGoalDiff * (features.h2h.shrunkGoalDiff);
+    const awayH2hMod = skipLegacyH2H ? 0 : -c.h2hGoalDiff * (features.h2h.shrunkGoalDiff);
     const awayFormMod = c.formMomentum * features.awayForm.momentumScore;
     const awayFatigueMod = c.fatigueDiscount * features.awayFatigue.fatiguePenaltyScore;
     const awayAbsenceMod = c.missingAttackerXg * features.awayAbsences.missingXgShare;

@@ -8,6 +8,7 @@ import {
   ExplanationDriverTile,
   Fixture,
   FixtureContext,
+  H2HPanelData,
   MarketBoardEntry,
   MarketBoardReason,
   MarketPrediction,
@@ -235,6 +236,22 @@ export function buildFootballMarketBoard(params: {
         scopedLabel.marketScope !== 'Match corners' &&
         scopedLabel.marketScope !== 'Match cards' &&
         scopedLabel.marketName.toLowerCase().includes('team '));
+    const probWithoutH2H = isFiniteNum(p.baselineProbabilityWithoutH2H)
+      ? Number(p.baselineProbabilityWithoutH2H.toFixed(4))
+      : isFiniteNum(calProb)
+      ? Number(calProb.toFixed(4))
+      : null;
+    const probWithH2H = isFiniteNum(p.h2hAdjustedProbability)
+      ? Number(p.h2hAdjustedProbability.toFixed(4))
+      : isFiniteNum(calProb)
+      ? Number(calProb.toFixed(4))
+      : null;
+    const deltaH2H = isFiniteNum(p.h2hDelta)
+      ? Number(p.h2hDelta.toFixed(4))
+      : probWithoutH2H !== null && probWithH2H !== null
+      ? Number((probWithH2H - probWithoutH2H).toFixed(4))
+      : 0;
+
     entries.push({
       marketCode: p.marketCode,
       marketName: p.marketName ? cleanDisplayText(p.marketName) : scopedLabel.marketName,
@@ -248,6 +265,10 @@ export function buildFootballMarketBoard(params: {
       isExperimental: classification.isExperimental,
       experimentalLabel: classification.experimentalLabel,
       reasonNotRecommended: classification.reasonNotRecommended,
+      probabilityWithoutH2H: probWithoutH2H,
+      probabilityWithH2H: probWithH2H,
+      h2hDelta: deltaH2H,
+      h2hPromoted: Boolean(p.h2hPromotedForMarket),
     });
   }
 
@@ -987,6 +1008,9 @@ export function generateFootballExplanation(params: {
     topPick: MarketPrediction | null;
     predictions: MarketPrediction[];
     noRecommendationReason?: string;
+    h2hPanel?: H2HPanelData;
+    activeH2HMode?: 'baseline' | 'h2h';
+    shadowH2HTopPick?: MarketPrediction | null;
   };
   context?: FixtureContext;
   headlineSelectionReason?: string;
@@ -1657,6 +1681,16 @@ export function generateFootballExplanation(params: {
     contextDrivers.push(`moderate sample depth (${homeSamples} vs ${awaySamples} matches)`);
   }
 
+  if (
+    topPick?.h2hConflictDetected &&
+    topPick.h2hConflictReason &&
+    (evaluation.activeH2HMode === 'h2h' || topPick.evidence?.h2h?.activeMode === 'h2h') &&
+    family !== 'cards' &&
+    family !== 'corners'
+  ) {
+    contextDrivers.push(cleanDisplayText(topPick.h2hConflictReason).replace(/\.$/, ''));
+  }
+
   let sentence3Context = '';
   if (contextDrivers.length > 0) {
     const joined = contextDrivers.slice(0, 3).join('; ');
@@ -1893,11 +1927,93 @@ export function generateFootballExplanation(params: {
     isThinHistory: false,
   });
 
+  const refPredForH2H = topPick || (evaluation.predictions && evaluation.predictions[0]) || null;
+  const evH2H = refPredForH2H?.evidence?.h2h;
+  const resolvedMeetingsCount =
+    evaluation.h2hPanel?.meetingsCount ?? evH2H?.meetingsCount ?? h2hMeetingsCount;
+  const minMeetingsReq = evaluation.h2hPanel?.minMeetings ?? 3;
+  const resolvedSufficientH2H = resolvedMeetingsCount >= minMeetingsReq;
+  const resolvedMode: 'baseline' | 'h2h' =
+    evaluation.h2hPanel?.activeMode ?? evaluation.activeH2HMode ?? evH2H?.activeMode ?? 'baseline';
+
+  const derivedH2HPanel: H2HPanelData = evaluation.h2hPanel
+    ? {
+        ...evaluation.h2hPanel,
+        resultsSummary: cleanDisplayText(evaluation.h2hPanel.resultsSummary),
+        sameVenueSummary: evaluation.h2hPanel.sameVenueSummary
+          ? cleanDisplayText(evaluation.h2hPanel.sameVenueSummary)
+          : undefined,
+        effectLine: cleanDisplayText(evaluation.h2hPanel.effectLine),
+        conflictRiskLine: evaluation.h2hPanel.conflictRiskLine
+          ? cleanDisplayText(evaluation.h2hPanel.conflictRiskLine)
+          : undefined,
+      }
+    : {
+        meetingsCount: resolvedMeetingsCount,
+        minMeetings: minMeetingsReq,
+        sufficientHistory: resolvedSufficientH2H,
+        resultsSummary: cleanDisplayText(
+          evH2H?.resultsSummary ||
+            (resolvedMeetingsCount > 0
+              ? `${resolvedMeetingsCount} recent ${resolvedMeetingsCount === 1 ? 'meeting' : 'meetings'}`
+              : '0 meetings in the last 5 years')
+        ),
+        sameVenueSummary: evH2H?.sameVenueSummary
+          ? cleanDisplayText(evH2H.sameVenueSummary)
+          : undefined,
+        avgTotalGoals:
+          evH2H?.avgTotalGoals !== undefined
+            ? evH2H.avgTotalGoals
+            : h2hMeetingsCount > 0
+            ? h2hAvgTotalGoals
+            : null,
+        avgTotalCorners: evH2H?.avgTotalCorners ?? h2hAvgTotalCorners,
+        avgTotalCards: evH2H?.avgTotalCards ?? h2hAvgTotalCards,
+        bttsRate: evH2H?.bttsRate ?? null,
+        over15Rate: evH2H?.over15Rate ?? null,
+        over25Rate: evH2H?.over25Rate ?? null,
+        over35Rate: evH2H?.over35Rate ?? null,
+        weightStrength: !resolvedSufficientH2H
+          ? 'none'
+          : ((evH2H?.weightStrength as H2HPanelData['weightStrength']) || 'none'),
+        effectLine: !resolvedSufficientH2H
+          ? 'Not enough meetings to use H2H'
+          : cleanDisplayText(
+              evH2H?.effectLine ||
+                (refPredForH2H && isFiniteNum(calProb)
+                  ? `H2H weight on this pick: none, kept at ${pct(calProb)}`
+                  : 'H2H weight on this pick: none')
+            ),
+        conflictDetected: Boolean(refPredForH2H?.h2hConflictDetected),
+        conflictRiskLine: refPredForH2H?.h2hConflictReason
+          ? cleanDisplayText(refPredForH2H.h2hConflictReason)
+          : undefined,
+        activeMode: resolvedMode,
+        baselineProbWithoutH2H: refPredForH2H?.baselineProbabilityWithoutH2H,
+        h2hProbWithH2H: refPredForH2H?.h2hAdjustedProbability,
+      };
+
+  const shadowPick = evaluation.shadowH2HTopPick;
+  const h2hShadowSummary =
+    shadowPick !== undefined
+      ? {
+          activeMode: resolvedMode,
+          baselineHeadline: topPick ? cleanDisplayText(topPick.selection) : undefined,
+          h2hHeadline: shadowPick ? cleanDisplayText(shadowPick.selection) : undefined,
+          changedByH2H: Boolean(
+            (topPick?.marketCode || null) !== (shadowPick?.marketCode || null)
+          ),
+          meetingsCount: resolvedMeetingsCount,
+        }
+      : undefined;
+
   let output: WrittenMatchExplanation = {
     oneLineSummary: splitFirstSentence(sentence1) || sentence1,
     fullSummary,
     driverTiles,
     marketBoard,
+    h2hPanel: derivedH2HPanel,
+    h2hShadowSummary,
     headlineSelectionReason: headlineReason,
     activePickMarketCode: topPick?.marketCode,
     activePickMarketScope: topMarketScope,
@@ -1991,6 +2107,8 @@ export function syncSlateExplanations<
           fullSummary: '',
           driverTiles: [],
           marketBoard: [],
+          h2hPanel: undefined,
+          h2hShadowSummary: undefined,
           reasoning: {},
           alternates: [],
           tierLocked: true,

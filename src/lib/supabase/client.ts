@@ -838,6 +838,12 @@ export function getLocalDatabase(): any {
           display_name TEXT,
           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS h2h_league_settings (
+          competition_code TEXT PRIMARY KEY,
+          mode TEXT NOT NULL DEFAULT 'baseline',
+          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_by TEXT
+        );
       `);
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_explanation_issues_detected ON explanation_issues(detected_at DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_explanation_issues_fixture ON explanation_issues(fixture_id);'); } catch (_) {}

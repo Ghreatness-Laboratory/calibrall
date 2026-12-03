@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AdminPickItem, PaginationControls, formatAdminDate } from './adminTypes';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import AdminH2HShadowPanel from './AdminH2HShadowPanel';
 
 interface BackfillSummary {
   footballMatches: number;
@@ -156,6 +157,7 @@ export default function AdminContentModelSection() {
 
   return (
     <div className="space-y-4">
+      <AdminH2HShadowPanel />
       {/* Sync Controls & Backfill Tool Card */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3">

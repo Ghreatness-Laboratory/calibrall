@@ -14,6 +14,7 @@ import {
   VerifiedMatchOdds,
   MultiGoalsMeta,
   GoalRunsMeta,
+  H2HPanelData,
 } from '@/types';
 import { FeatureLayerEngine, V25FixtureFeatures } from './featureLayer';
 import { DixonColesV25Engine, V25ScorelineMatrix, COVARIATE_COEFFICIENTS } from './dixonColesV25';

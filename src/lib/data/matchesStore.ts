@@ -2718,8 +2718,8 @@ class MatchesStore {
       return matchesAB || matchesBA;
     });
 
-    // Limit to the last 6 meetings within 5 seasons
-    const recent6Matches = h2hMatches.slice(0, 6);
+    // Limit to the last 8 meetings within 5 seasons across all competitions
+    const recent8Matches = h2hMatches.slice(0, 8);
 
     let winsA = 0;
     let draws = 0;
@@ -2736,9 +2736,27 @@ class MatchesStore {
     let sumShotsOnTarget = 0;
     let sotMatchesCount = 0;
     let bttsHitCount = 0;
+    let over15GoalsCount = 0;
     let over25GoalsCount = 0;
+    let over35GoalsCount = 0;
 
-    const meetings = recent6Matches.map(m => {
+    let sameVenueN = 0;
+    let sameVenueWinsA = 0;
+    let sameVenueDraws = 0;
+    let sameVenueWinsB = 0;
+    let sameVenueGoalsA = 0;
+    let sameVenueGoalsB = 0;
+
+    let reverseVenueN = 0;
+    let reverseVenueWinsA = 0;
+    let reverseVenueDraws = 0;
+    let reverseVenueWinsB = 0;
+    let reverseVenueGoalsA = 0;
+    let reverseVenueGoalsB = 0;
+
+    const refereeSet = new Set<string>();
+
+    const meetings = recent8Matches.map(m => {
       const isAHome = this.matchSideForTeam(m, resA.idVariants, normA) === 'home';
 
       const homeGoals = m.home_score ?? 0;
@@ -2755,8 +2773,31 @@ class MatchesStore {
       else if (scoreA === scoreB) draws++;
       else winsB++;
 
-      if (homeGoals >= 1 && awayGoals >= 1) bttsHitCount++;
-      if (totalGoals > 2.5) over25GoalsCount++;
+      if (isAHome) {
+        sameVenueN++;
+        sameVenueGoalsA += scoreA;
+        sameVenueGoalsB += scoreB;
+        if (scoreA > scoreB) sameVenueWinsA++;
+        else if (scoreA === scoreB) sameVenueDraws++;
+        else sameVenueWinsB++;
+      } else {
+        reverseVenueN++;
+        reverseVenueGoalsA += scoreA;
+        reverseVenueGoalsB += scoreB;
+        if (scoreA > scoreB) reverseVenueWinsA++;
+        else if (scoreA === scoreB) reverseVenueDraws++;
+        else reverseVenueWinsB++;
+      }
+
+      const bttsHit = homeGoals >= 1 && awayGoals >= 1;
+      const over15Goals = totalGoals > 1.5;
+      const over25Goals = totalGoals > 2.5;
+      const over35Goals = totalGoals > 3.5;
+
+      if (bttsHit) bttsHitCount++;
+      if (over15Goals) over15GoalsCount++;
+      if (over25Goals) over25GoalsCount++;
+      if (over35Goals) over35GoalsCount++;
 
       // Corners
       const homeCorners = m.home_corners ?? null;
@@ -2813,6 +2854,9 @@ class MatchesStore {
         cardMatchesCount++;
       }
 
+      const refereeName = typeof m.referee === 'string' && m.referee.trim().length > 0 ? m.referee.trim() : null;
+      if (refereeName) refereeSet.add(refereeName);
+
       const winner: 'home' | 'away' | 'draw' = homeGoals > awayGoals ? 'home' : homeGoals < awayGoals ? 'away' : 'draw';
       const compMeta = COMPETITIONS.find(c => c.code === m.competition_code);
       const competitionName = compMeta?.name || (m.competition_code === 'CL' ? 'UEFA Champions League' : m.competition_code === 'SA' ? 'Serie A' : m.competition_code);
@@ -2825,7 +2869,13 @@ class MatchesStore {
         awayTeam: displayName(m.away_team_name) || m.away_team_name,
         homeGoals,
         awayGoals,
+        scoreA,
+        scoreB,
         totalGoals,
+        bttsHit,
+        over15Goals,
+        over25Goals,
+        over35Goals,
         homeHalfTimeGoals,
         awayHalfTimeGoals,
         totalHalfTimeGoals,
@@ -2846,6 +2896,7 @@ class MatchesStore {
         homeRedCards,
         awayRedCards,
         totalCards,
+        referee: refereeName,
         competitionCode: m.competition_code,
         competitionName,
         isHomeForA: isAHome,
@@ -2854,8 +2905,10 @@ class MatchesStore {
     });
 
     const n = meetings.length;
-    const sampleWeight = n === 0 ? 0 : Math.min(0.20, n / (n + 15));
+    const sampleWeight = n === 0 ? 0 : Math.min(0.45, n / (n + 10));
     const avgGoalDiff = n > 0 ? Number(((totalGoalsA - totalGoalsB) / n).toFixed(2)) : 0.0;
+    const avgGoalsA = n > 0 ? Number((totalGoalsA / n).toFixed(2)) : 0.0;
+    const avgGoalsB = n > 0 ? Number((totalGoalsB / n).toFixed(2)) : 0.0;
     const avgTotalGoals = n > 0 ? Number((sumTotalGoals / n).toFixed(2)) : 0.0;
     const avgTotalCorners = cornerMatchesCount > 0 ? Number((sumCorners / cornerMatchesCount).toFixed(2)) : null;
     const avgTotalCards = cardMatchesCount > 0 ? Number((sumCards / cardMatchesCount).toFixed(2)) : null;
@@ -2879,6 +2932,8 @@ class MatchesStore {
       lastVenueMeeting && (lastVenueMeeting.homeGoals < lastVenueMeeting.awayGoals)
     );
 
+    const meetingNoun = n === 1 ? 'meeting' : 'meetings';
+
     return {
       totalMeetings: h2hMatches.length,
       filteredRecentCount: n,
@@ -2886,9 +2941,27 @@ class MatchesStore {
       winsA,
       draws,
       winsB,
+      sameVenue: {
+        n: sameVenueN,
+        winsA: sameVenueWinsA,
+        draws: sameVenueDraws,
+        winsB: sameVenueWinsB,
+        avgGoalDiff: sameVenueN > 0 ? Number(((sameVenueGoalsA - sameVenueGoalsB) / sameVenueN).toFixed(2)) : 0,
+        avgTotalGoals: sameVenueN > 0 ? Number(((sameVenueGoalsA + sameVenueGoalsB) / sameVenueN).toFixed(2)) : 0,
+      },
+      reverseVenue: {
+        n: reverseVenueN,
+        winsA: reverseVenueWinsA,
+        draws: reverseVenueDraws,
+        winsB: reverseVenueWinsB,
+        avgGoalDiff: reverseVenueN > 0 ? Number(((reverseVenueGoalsA - reverseVenueGoalsB) / reverseVenueN).toFixed(2)) : 0,
+        avgTotalGoals: reverseVenueN > 0 ? Number(((reverseVenueGoalsA + reverseVenueGoalsB) / reverseVenueN).toFixed(2)) : 0,
+      },
       sampleWeight: Number(sampleWeight.toFixed(3)),
-      weightDescription: `Secondary feature (${n} meetings within 5 seasons, weight ${(sampleWeight * 100).toFixed(1)}%, heavy Bayesian shrinkage applied)`,
+      weightDescription: `H2H context (${n} ${meetingNoun} within 5 seasons, weight ${(sampleWeight * 100).toFixed(1)}%, shrinkage applied)`,
       avgGoalDifference: avgGoalDiff,
+      avgGoalsA,
+      avgGoalsB,
       avgTotalGoals,
       avgTotalCorners,
       cornerMatchesCount,
@@ -2897,7 +2970,14 @@ class MatchesStore {
       avgTotalShots,
       avgTotalShotsOnTarget,
       bttsHitCount,
+      over15GoalsCount,
       over25GoalsCount,
+      over35GoalsCount,
+      bttsRate: n > 0 ? Number((bttsHitCount / n).toFixed(3)) : null,
+      over15Rate: n > 0 ? Number((over15GoalsCount / n).toFixed(3)) : null,
+      over25Rate: n > 0 ? Number((over25GoalsCount / n).toFixed(3)) : null,
+      over35Rate: n > 0 ? Number((over35GoalsCount / n).toFixed(3)) : null,
+      referees: Array.from(refereeSet),
       lastMeetingWinner,
       venueContradictionFlag,
     };

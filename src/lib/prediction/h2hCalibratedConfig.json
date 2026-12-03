@@ -1,0 +1,35 @@
+{
+  "generatedAt": "2026-12-03T00:00:00.000Z",
+  "version": "h2h-v1.0",
+  "defaultMode": "baseline",
+  "minMeetings": 3,
+  "maxMeetings": 8,
+  "lookbackYears": 5,
+  "maxProbShiftCap": 0.14,
+  "familyWeightsByGroup": {
+    "UK_WITH_REF": {
+      "result": { "kappa": 8, "weight": 0.0, "maxProbShift": 0.14, "conflictPenaltyScale": 0.35, "minMeetings": 3 },
+      "goal_totals": { "kappa": 6, "weight": 0.35, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 },
+      "btts": { "kappa": 6, "weight": 0.35, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 },
+      "corners": { "kappa": 5, "weight": 0.45, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 },
+      "cards": { "kappa": 5, "weight": 0.45, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 }
+    },
+    "EURO_NO_REF": {
+      "result": { "kappa": 8, "weight": 0.0, "maxProbShift": 0.14, "conflictPenaltyScale": 0.35, "minMeetings": 3 },
+      "goal_totals": { "kappa": 6, "weight": 0.35, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 },
+      "btts": { "kappa": 6, "weight": 0.35, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 },
+      "corners": { "kappa": 5, "weight": 0.45, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 },
+      "cards": { "kappa": 5, "weight": 0.45, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 }
+    },
+    "EXTRA_GOALS_ONLY": {
+      "result": { "kappa": 8, "weight": 0.0, "maxProbShift": 0.14, "conflictPenaltyScale": 0.35, "minMeetings": 3 },
+      "goal_totals": { "kappa": 6, "weight": 0.35, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 },
+      "btts": { "kappa": 6, "weight": 0.35, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 },
+      "corners": { "kappa": 5, "weight": 0.0, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 },
+      "cards": { "kappa": 5, "weight": 0.0, "maxProbShift": 0.12, "conflictPenaltyScale": 0.25, "minMeetings": 3 }
+    }
+  },
+  "overallMarketSummary": {},
+  "leagueMarketPromotions": {},
+  "leagueResults": {}
+}

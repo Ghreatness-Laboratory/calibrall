@@ -559,6 +559,86 @@ export default function WhyThisPickSheet({
                 </div>
               )}
 
+              {explanation.h2hPanel && (
+                <div
+                  data-testid="head-to-head-tile"
+                  className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-semibold text-[var(--text)]">
+                      Head to head
+                    </span>
+                    <span className="text-[10.5px] text-[var(--text-3)] tabular-nums">
+                      {explanation.h2hPanel.meetingsCount}{' '}
+                      {explanation.h2hPanel.meetingsCount === 1 ? 'meeting' : 'meetings'}
+                    </span>
+                  </div>
+
+                  {explanation.h2hPanel.sufficientHistory ? (
+                    <>
+                      <div className="text-[12px] font-medium text-[var(--text)] leading-snug">
+                        {cleanDisplayText(explanation.h2hPanel.resultsSummary)}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[var(--text-2)] tabular-nums">
+                        {explanation.h2hPanel.avgTotalGoals !== null &&
+                          explanation.h2hPanel.avgTotalGoals !== undefined && (
+                            <span>
+                              Avg {explanation.h2hPanel.avgTotalGoals.toFixed(2)} goals
+                            </span>
+                          )}
+                        {explanation.h2hPanel.bttsRate !== null &&
+                          explanation.h2hPanel.bttsRate !== undefined && (
+                            <span>
+                              BTTS {(explanation.h2hPanel.bttsRate * 100).toFixed(0)}%
+                            </span>
+                          )}
+                        {explanation.h2hPanel.avgTotalCorners !== null &&
+                          explanation.h2hPanel.avgTotalCorners !== undefined && (
+                            <span>
+                              {explanation.h2hPanel.avgTotalCorners.toFixed(1)} corners
+                            </span>
+                          )}
+                        {explanation.h2hPanel.avgTotalCards !== null &&
+                          explanation.h2hPanel.avgTotalCards !== undefined && (
+                            <span>
+                              {explanation.h2hPanel.avgTotalCards.toFixed(1)} cards
+                            </span>
+                          )}
+                      </div>
+                      {explanation.h2hPanel.sameVenueSummary && (
+                        <div className="text-[10.5px] text-[var(--text-3)] leading-snug">
+                          {cleanDisplayText(explanation.h2hPanel.sameVenueSummary)}
+                        </div>
+                      )}
+                      {explanation.h2hPanel.conflictDetected &&
+                        explanation.h2hPanel.conflictRiskLine && (
+                          <div className="text-[11px] font-medium text-[var(--medium)] leading-snug">
+                            {cleanDisplayText(explanation.h2hPanel.conflictRiskLine)}
+                          </div>
+                        )}
+                      <div className="text-[11px] text-[var(--accent)] font-medium leading-snug tabular-nums">
+                        {cleanDisplayText(explanation.h2hPanel.effectLine)}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {explanation.h2hPanel.meetingsCount > 0 && (
+                        <div className="text-[11.5px] text-[var(--text-2)] leading-snug">
+                          {cleanDisplayText(explanation.h2hPanel.resultsSummary)}
+                          {explanation.h2hPanel.avgTotalGoals !== null &&
+                          explanation.h2hPanel.avgTotalGoals !== undefined
+                            ? ` · Avg ${explanation.h2hPanel.avgTotalGoals.toFixed(2)} goals`
+                            : ''}
+                        </div>
+                      )}
+                      <div className="text-[11.5px] text-[var(--text-3)] leading-snug">
+                        Not enough meetings to use H2H
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {explanation.alternates && explanation.alternates.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-[12px] font-semibold text-[var(--text-2)]">
@@ -599,50 +679,72 @@ export default function WhyThisPickSheet({
                     </span>
                   </div>
                   <div className="max-h-[280px] overflow-y-auto border border-[var(--line)] rounded-[12px] divide-y divide-[var(--line)] bg-[var(--surface-2)]">
-                    {marketBoard.map((entry) => (
-                      <div
-                        key={entry.marketCode}
-                        data-testid={`market-board-row-${entry.marketCode}`}
-                        className="px-3 py-2.5 flex items-start justify-between gap-2.5"
-                      >
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[12.5px] font-semibold text-[var(--text)] break-words leading-snug">
-                              {cleanDisplayText(entry.selection)}
-                            </span>
-                            {entry.isExperimental && (
-                              <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] border border-[var(--medium)]/30">
-                                Experimental
+                    {marketBoard.map((entry) => {
+                      const hasDualH2H =
+                        entry.probabilityWithoutH2H !== null &&
+                        entry.probabilityWithoutH2H !== undefined &&
+                        entry.probabilityWithH2H !== null &&
+                        entry.probabilityWithH2H !== undefined;
+                      const delta = entry.h2hDelta ?? 0;
+                      const deltaStr =
+                        Math.abs(delta) >= 0.002
+                          ? delta > 0
+                            ? `+${(delta * 100).toFixed(1)}%`
+                            : `\u2212${(Math.abs(delta) * 100).toFixed(1)}%`
+                          : null;
+
+                      return (
+                        <div
+                          key={entry.marketCode}
+                          data-testid={`market-board-row-${entry.marketCode}`}
+                          className="px-3 py-2.5 flex items-start justify-between gap-2.5"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[12.5px] font-semibold text-[var(--text)] break-words leading-snug">
+                                {cleanDisplayText(entry.selection)}
                               </span>
+                              {entry.isExperimental && (
+                                <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] border border-[var(--medium)]/30">
+                                  Experimental
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10.5px] text-[var(--text-3)] leading-snug">
+                              {cleanDisplayText(entry.marketScope || entry.marketName)}
+                            </div>
+                            {hasDualH2H && (
+                              <div className="text-[10.5px] text-[var(--text-2)] tabular-nums leading-snug">
+                                Without H2H {(entry.probabilityWithoutH2H! * 100).toFixed(1)}% · With H2H{' '}
+                                {(entry.probabilityWithH2H! * 100).toFixed(1)}%
+                                {deltaStr ? ` (${deltaStr})` : ''}
+                              </div>
+                            )}
+                            {!entry.recommended && entry.reasonNotRecommended && (
+                              <div className="text-[10.5px] text-[var(--text-2)] leading-snug">
+                                {cleanDisplayText(entry.reasonNotRecommended)}
+                              </div>
                             )}
                           </div>
-                          <div className="text-[10.5px] text-[var(--text-3)] leading-snug">
-                            {cleanDisplayText(entry.marketScope || entry.marketName)}
-                          </div>
-                          {!entry.recommended && entry.reasonNotRecommended && (
-                            <div className="text-[10.5px] text-[var(--text-2)] leading-snug">
-                              {cleanDisplayText(entry.reasonNotRecommended)}
+                          <div className="text-right shrink-0 space-y-0.5">
+                            <div className="font-display text-[13px] font-bold text-[var(--accent)] tabular-nums">
+                              {entry.calibratedProbability !== null && entry.calibratedProbability !== undefined
+                                ? `${(entry.calibratedProbability * 100).toFixed(1)}%`
+                                : '—'}
                             </div>
-                          )}
-                        </div>
-                        <div className="text-right shrink-0 space-y-0.5">
-                          <div className="font-display text-[13px] font-bold text-[var(--accent)] tabular-nums">
-                            {entry.calibratedProbability !== null && entry.calibratedProbability !== undefined
-                              ? `${(entry.calibratedProbability * 100).toFixed(1)}%`
-                              : '—'}
+                            <span
+                              className={`inline-block px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold border ${
+                                entry.recommended
+                                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/30'
+                                  : 'bg-[var(--surface)] text-[var(--text-3)] border-[var(--line)]'
+                              }`}
+                            >
+                              {entry.recommended ? 'Recommended' : 'Not recommended'}
+                            </span>
                           </div>
-                          <span
-                            className={`inline-block px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold border ${
-                              entry.recommended
-                                ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/30'
-                                : 'bg-[var(--surface)] text-[var(--text-3)] border-[var(--line)]'
-                            }`}
-                          >
-                            {entry.recommended ? 'Recommended' : 'Not recommended'}
-                          </span>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

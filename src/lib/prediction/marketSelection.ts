@@ -19,7 +19,8 @@ import {
   AttackingDefendingMatchup,
   SituationalPatternInsight,
   SimilarFixturesComparison,
-  SubstituteOption
+  SubstituteOption,
+  H2HPanelData,
 } from '@/types';
 import { 
   poissonProb,
@@ -83,6 +84,9 @@ export interface EvaluatedFixtureResult {
   goalMarginDistribution?: GoalMarginDistribution;
   attackingDefendingMatchup?: AttackingDefendingMatchup;
   situationalPatterns?: SituationalPatternInsight[];
+  h2hPanel?: H2HPanelData;
+  activeH2HMode?: 'baseline' | 'h2h';
+  shadowH2HTopPick?: MarketPrediction | null;
 }
 
 interface RawCandidateConfig {
@@ -208,6 +212,9 @@ export function evaluateFixtureMarkets(
       attackingDefendingMatchup,
       situationalPatterns,
       goalMarginDistribution: calculateGoalMarginDistribution(v25Result.scorelineMatrix.matrix, (context.homeAttackRating >= context.awayAttackRating)),
+      h2hPanel: v25Result.h2hPanel,
+      activeH2HMode: v25Result.activeH2HMode,
+      shadowH2HTopPick: v25Result.shadowH2HTopPick,
     };
   }
 

@@ -6,6 +6,7 @@ import {
   ExplanationDriverTile,
   Fixture,
   FixtureContext,
+  H2HPanelData,
   MarketBoardEntry,
   WrittenMatchAlternate,
   WrittenMatchExplanation,
@@ -58,7 +59,7 @@ export interface StoredFootballPickBundle {
   recordedAt: string | null;
 }
 
-export const CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION = 'v2.5.7';
+export const CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION = 'v2.5.8';
 
 function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
   if (!row || !row.fixture_id) return null;
@@ -87,6 +88,8 @@ function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
         driverTiles?: ExplanationDriverTile[];
         headlineSelectionReason?: string;
         marketBoard?: MarketBoardEntry[];
+        h2hPanel?: H2HPanelData;
+        h2hShadowSummary?: WrittenMatchExplanation['h2hShadowSummary'];
         activePickMarketScope?: string;
         serverStats?: Fixture['serverStats'];
         noRecommendationReason?: string;
@@ -153,6 +156,8 @@ function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
     fullSummary,
     driverTiles: Array.isArray(meta?.driverTiles) ? meta!.driverTiles : undefined,
     marketBoard: Array.isArray(meta?.marketBoard) ? meta!.marketBoard : undefined,
+    h2hPanel: meta?.h2hPanel,
+    h2hShadowSummary: meta?.h2hShadowSummary,
     headlineSelectionReason: meta?.headlineSelectionReason,
     activePickMarketCode: activeCode,
     activePickMarketScope: activeMarketScope,
@@ -447,6 +452,8 @@ export function buildFootballPickDbRow(params: {
       _meta: {
         driverTiles: generated.driverTiles || [],
         marketBoard: generated.marketBoard || [],
+        h2hPanel: generated.h2hPanel || undefined,
+        h2hShadowSummary: generated.h2hShadowSummary || undefined,
         headlineSelectionReason: generated.headlineSelectionReason || undefined,
         activePickMarketScope: generated.activePickMarketScope || undefined,
         serverStats: fixture.serverStats || undefined,

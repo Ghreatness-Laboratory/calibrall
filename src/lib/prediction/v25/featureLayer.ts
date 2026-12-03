@@ -317,7 +317,7 @@ export class FeatureLayerEngine {
     // 11. Disciplinary profile
     const discipline = this.computeDiscipline(context, isDerby);
 
-    // 12. Contextual H2H with heavy shrinkage (kappa = 15)
+    // 12. Contextual H2H across any competition (last 5y, max 8 meetings) with recency, venue, and manager/squad shrinkage
     const h2hData = matchesStore.getHeadToHeadMeetingsSync(context.homeTeamName, context.awayTeamName, context.kickoffTime);
     const mappedMeetings: H2HMeetingRecord[] = h2hData.meetings.map(m => ({
       date: m.date,
@@ -327,13 +327,33 @@ export class FeatureLayerEngine {
       awayTeam: m.awayTeam,
       homeGoals: m.homeGoals,
       awayGoals: m.awayGoals,
-      isSimilarManagerContext: true,
+      isHomeForA: m.isHomeForA,
+      homeCorners: m.homeCorners,
+      awayCorners: m.awayCorners,
+      totalCorners: m.totalCorners,
+      totalCards: m.totalCards,
+      referee: m.referee,
+      isSimilarManagerContext: !(managerMatchup.isHomeNewManager || managerMatchup.isAwayNewManager),
     }));
+    const totalExpectedCorners =
+      (context.expectedCornersHome || 0) + (context.expectedCornersAway || 0) > 0
+        ? (context.expectedCornersHome || 0) + (context.expectedCornersAway || 0)
+        : 9.8;
     const h2hContext = evaluateContextualH2H(
       context.homeTeamName,
       context.awayTeamName,
       mappedMeetings,
-      context.homeXg - context.awayXg
+      context.homeXg - context.awayXg,
+      {
+        kickoffTime: context.kickoffTime,
+        expectedHomeXg: context.homeXg,
+        expectedAwayXg: context.awayXg,
+        expectedCorners: totalExpectedCorners,
+        expectedCards: discipline.expectedTotalBookings > 0 ? discipline.expectedTotalBookings : context.expectedCards,
+        referee: context.referee || discipline.refereeName,
+        homeManagerAppointedDate: managerMatchup.homeManager?.appointedDate,
+        awayManagerAppointedDate: managerMatchup.awayManager?.appointedDate,
+      }
     );
 
     // 13. External licensed benchmark comparison

@@ -270,6 +270,7 @@ export interface FixtureContext {
   foulsSampleCount?: number | null;
   halfTimeSampleCount?: number;
   goalEvents?: ProviderGoalEvent[];
+  h2hModeOverride?: 'baseline' | 'h2h';
 }
 
 export interface WrittenMatchAlternate {
@@ -305,6 +306,32 @@ export interface MarketBoardEntry {
   isExperimental?: boolean;
   experimentalLabel?: string;
   reasonNotRecommended?: MarketBoardReason;
+  probabilityWithoutH2H?: number | null;
+  probabilityWithH2H?: number | null;
+  h2hDelta?: number | null;
+  h2hPromoted?: boolean;
+}
+
+export interface H2HPanelData {
+  meetingsCount: number;
+  minMeetings: number;
+  sufficientHistory: boolean;
+  resultsSummary: string;
+  sameVenueSummary?: string;
+  avgTotalGoals: number | null;
+  avgTotalCorners?: number | null;
+  avgTotalCards?: number | null;
+  bttsRate?: number | null;
+  over15Rate?: number | null;
+  over25Rate?: number | null;
+  over35Rate?: number | null;
+  weightStrength: 'none' | 'light' | 'moderate' | 'strong';
+  effectLine: string;
+  conflictDetected: boolean;
+  conflictRiskLine?: string;
+  activeMode: 'baseline' | 'h2h';
+  baselineProbWithoutH2H?: number;
+  h2hProbWithH2H?: number;
 }
 
 export interface GoalRunsMeta {
@@ -326,6 +353,14 @@ export interface WrittenMatchExplanation {
   alternates: WrittenMatchAlternate[];
   marketBoard?: MarketBoardEntry[];
   driverTiles?: ExplanationDriverTile[];
+  h2hPanel?: H2HPanelData;
+  h2hShadowSummary?: {
+    activeMode: 'baseline' | 'h2h';
+    baselineHeadline?: string;
+    h2hHeadline?: string;
+    changedByH2H: boolean;
+    meetingsCount: number;
+  };
   headlineSelectionReason?: string;
   activePickMarketCode?: string;
   activePickMarketScope?: string;
@@ -712,6 +747,16 @@ export interface MarketPrediction {
   writtenExplanation?: WrittenMatchExplanation;
   driverTiles?: ExplanationDriverTile[];
   headlineSelectionReason?: string;
+  baselineProbabilityWithoutH2H?: number;
+  h2hAdjustedProbability?: number;
+  h2hDelta?: number;
+  h2hWeightApplied?: number;
+  h2hSupportScore?: number;
+  h2hConflictDetected?: boolean;
+  h2hConflictReason?: string;
+  h2hEffectLine?: string;
+  h2hPromotedForMarket?: boolean;
+  marketChoiceScore?: number;
 }
 
 export interface PickEvidence {
@@ -750,6 +795,19 @@ export interface PickEvidence {
     shrunkGoalDiff: number;
     weightApplied: number;
     summary: string;
+    effectLine?: string;
+    weightStrength?: string;
+    resultsSummary?: string;
+    sameVenueSummary?: string;
+    avgTotalGoals?: number | null;
+    avgTotalCorners?: number | null;
+    avgTotalCards?: number | null;
+    bttsRate?: number | null;
+    over15Rate?: number | null;
+    over25Rate?: number | null;
+    over35Rate?: number | null;
+    sufficientHistory?: boolean;
+    activeMode?: 'baseline' | 'h2h';
   };
   derby: {
     isDerby: boolean;
