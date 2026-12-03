@@ -365,6 +365,18 @@ export default function FixtureCard({
               </span>
             )}
           </div>
+          {topPrediction.confidenceTier === 'LOW' && (
+            <p className="text-[11px] font-medium text-[var(--medium)] leading-snug">
+              {cleanDisplayText(
+                `Low tier reason: ${
+                  topPrediction.confidenceReason ||
+                  activeExplanation?.confidenceReason ||
+                  activeExplanation?.reasoning?.topPick?.confidenceReason ||
+                  'uncertainty cap or limited sample depth'
+                }`
+              )}
+            </p>
+          )}
 
           {/* Pick title + probability ± interval */}
           <div className="flex items-baseline justify-between gap-2">

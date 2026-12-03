@@ -1220,16 +1220,22 @@ export function generateFootballExplanation(params: {
       derivedConfidenceReason = cleanDisplayText(`only ${plural(homeSamples, 'recent match', 'recent matches')} for ${home}`);
     } else if (awaySamples !== null && awaySamples < 10) {
       derivedConfidenceReason = cleanDisplayText(`only ${plural(awaySamples, 'recent match', 'recent matches')} for ${away}`);
+    } else if (topPick.isSpeculative) {
+      derivedConfidenceReason = cleanDisplayText('speculative league gate until sample stabilizes');
     } else if (isFiniteNum(topPick.uncertaintySpread) && topPick.uncertaintySpread > 0.075) {
       derivedConfidenceReason = cleanDisplayText(
-        `uncertainty spread ±${(topPick.uncertaintySpread * 100).toFixed(1)}%`
+        `uncertainty cap exceeded (±${(topPick.uncertaintySpread * 100).toFixed(1)}% spread)`
       );
     } else if (isFiniteNum(topPick.dataCompletenessScore) && topPick.dataCompletenessScore < 0.65) {
       derivedConfidenceReason = cleanDisplayText(
-        `data coverage ${Math.round(topPick.dataCompletenessScore * 100)}%`
+        `limited data coverage (${Math.round(topPick.dataCompletenessScore * 100)}%)`
       );
     } else if (Array.isArray(topPick.riskFlags) && topPick.riskFlags.length > 0) {
       derivedConfidenceReason = cleanDisplayText(topPick.riskFlags[0]);
+    } else if (calProb !== undefined && calProb < 0.55) {
+      derivedConfidenceReason = cleanDisplayText(`calibrated probability ${(calProb * 100).toFixed(1)}% below 55.0%`);
+    } else {
+      derivedConfidenceReason = cleanDisplayText('elevated projection variance or uncertainty cap');
     }
   }
 

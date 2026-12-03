@@ -519,9 +519,13 @@ export default function WhyThisPickSheet({
                 {cleanDisplayText(explanation.headlineSelectionReason)}
               </p>
             )}
-            {confidenceTier === 'LOW' && confidenceReason && (
+            {confidenceTier === 'LOW' && (
               <p className="text-[12px] text-[var(--danger)] font-medium">
-                {cleanDisplayText(`Confidence note: ${confidenceReason}.`)}
+                {cleanDisplayText(
+                  `Confidence note: ${
+                    confidenceReason || 'uncertainty cap or limited sample depth'
+                  }.`
+                )}
               </p>
             )}
             {showCalibrationComparison && (

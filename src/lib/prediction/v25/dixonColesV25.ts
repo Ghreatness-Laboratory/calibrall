@@ -588,7 +588,7 @@ export class DixonColesV25Engine {
     const alpha = overdispersionAlpha ??
       getLeagueCalibratedConfig(features.competitionCode)?.cards?.overdispersionAlpha ??
       0.045;
-    const lines = [2.5, 3.5, 4.5, 5.5];
+    const lines = [2.5, 3.5, 4.5, 5.5, 6.5];
     const overUnderLines: Record<number, { over: number; under: number }> = {};
 
     lines.forEach(l => {

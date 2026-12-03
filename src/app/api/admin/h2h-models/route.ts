@@ -12,6 +12,7 @@ import { getCanonicalLeagueKey } from '@/lib/prediction/calibratedParams';
 import { getLocalDatabase, isProductionRuntime } from '@/lib/supabase/client';
 import { getFootballDataProvider } from '@/lib/data/provider';
 import { DixonColesV25Evaluator } from '@/lib/prediction/v25/v25Evaluator';
+import { computeForwardH2HComparison } from '@/lib/prediction/h2hForwardEval';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -99,6 +100,8 @@ export async function GET(request: Request) {
       // Non-fatal if fixture preview unavailable
     }
 
+    const forwardComparison = await computeForwardH2HComparison();
+
     return NextResponse.json(
       {
         version: cfg.version,
@@ -110,6 +113,9 @@ export async function GET(request: Request) {
         maxProbShiftCap: cfg.maxProbShiftCap,
         familyWeightsByGroup: cfg.familyWeightsByGroup,
         overallMarketSummary: cfg.overallMarketSummary,
+        groupMarketPromotions: cfg.groupMarketPromotions || {},
+        rerank: cfg.rerank || null,
+        forwardComparison,
         leagues,
         shadowPreview,
       },

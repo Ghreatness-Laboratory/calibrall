@@ -42,6 +42,7 @@ import {
 import {
   getH2HCalibratedConfig,
   getH2HFamilyParams,
+  getH2HRerankConfig,
   getLeagueH2HModeSync,
   isH2HPromotedForLeagueMarket,
 } from '../h2hConfigStore';
@@ -314,7 +315,7 @@ function buildH2HPanelData(
 export class DixonColesV25Evaluator {
   public static evaluateFixture(
     context: FixtureContext,
-    options?: { isShadow?: boolean }
+    options?: { isShadow?: boolean; isBaselineRef?: boolean }
   ): V25EvaluatedFixtureResult {
     const activeH2HMode: 'baseline' | 'h2h' =
       context.h2hModeOverride ?? getLeagueH2HModeSync(context.competitionCode);
@@ -353,12 +354,17 @@ export class DixonColesV25Evaluator {
     const h2hBundle = features.h2hContext?.bundle;
     const hasSufficientH2H = Boolean(h2hBundle && h2hBundle.meetingsCount >= minH2HMeetings);
 
-    // 2. Covariate-adjusted lambda and mu (skip legacy fixed 0.08 H2H when upgraded H2H mode is active with sufficient meetings)
+    // 2. Covariate-adjusted lambda and mu (skip legacy fixed 0.08 H2H only when H2H result model is promoted with weight > 0)
+    const skipLegacyH2H =
+      activeH2HMode === 'h2h' &&
+      hasSufficientH2H &&
+      isH2HPromotedForLeagueMarket(context.competitionCode, '1X2_HOME', 'result') &&
+      getH2HFamilyParams(context.competitionCode, 'result').weight > 0;
     const { lambda, mu } = DixonColesV25Engine.computeCovariateRates(
       context.homeXg,
       context.awayXg,
       features,
-      activeH2HMode === 'h2h' && hasSufficientH2H
+      skipLegacyH2H
     );
 
     // 2b. League parameters and separate 1H/2H team goal rates
@@ -526,7 +532,7 @@ export class DixonColesV25Evaluator {
         });
       }
 
-      if (activeH2HMode === 'h2h' && hasSufficientH2H && h2hAdj) {
+      if (activeH2HMode === 'h2h' && hasSufficientH2H && h2hPromoted && h2hAdj) {
         calProb = h2hAdj.adjustedProb;
         if (cand.marketOdds && cand.marketOdds > 1.0 && deviggedMarketProb !== undefined) {
           skillVsDeviggedMarket = Number((calProb - deviggedMarketProb).toFixed(4));
@@ -597,7 +603,7 @@ export class DixonColesV25Evaluator {
         riskEval,
         cand.optionType
       );
-      if (activeH2HMode === 'h2h' && hasSufficientH2H && h2hAdj?.conflictDetected) {
+      if (activeH2HMode === 'h2h' && hasSufficientH2H && h2hPromoted && h2hAdj?.conflictDetected) {
         if (confAssessment.confidenceTier === 'HIGH') {
           confAssessment.confidenceTier = 'MEDIUM';
         } else if (confAssessment.confidenceTier === 'MEDIUM') {
@@ -637,6 +643,12 @@ export class DixonColesV25Evaluator {
           confidenceReasonText = cleanDisplayText(`only ${awaySamples} recent matches for ${awayCleanName}`);
         } else if (confAssessment.confidenceReasons.length > 0) {
           confidenceReasonText = cleanDisplayText(confAssessment.confidenceReasons[0]);
+        } else if (uncertaintySpread > 0.075) {
+          confidenceReasonText = cleanDisplayText(`uncertainty cap exceeded (±${(uncertaintySpread * 100).toFixed(1)}% spread)`);
+        } else if (riskEval.flags.length > 0) {
+          confidenceReasonText = cleanDisplayText(riskEval.flags[0]);
+        } else {
+          confidenceReasonText = cleanDisplayText(`elevated projection variance (±${(uncertaintySpread * 100).toFixed(1)}% spread)`);
         }
       } else if (confAssessment.confidenceReasons.length > 0) {
         confidenceReasonText = cleanDisplayText(confAssessment.confidenceReasons[0]);
@@ -1005,17 +1017,7 @@ export class DixonColesV25Evaluator {
         h2hConflictReason: h2hAdj?.conflictRiskLine ? cleanDisplayText(h2hAdj.conflictRiskLine) : undefined,
         h2hEffectLine: h2hAdj?.effectLine ? cleanDisplayText(h2hAdj.effectLine) : undefined,
         h2hPromotedForMarket: h2hPromoted,
-        marketChoiceScore:
-          activeH2HMode === 'h2h' && hasSufficientH2H && h2hAdj
-            ? Number(
-                (
-                  calProb +
-                  Math.max(-0.05, Math.min(0.25, edgeOverBaseline)) * 0.40 +
-                  h2hAdj.supportScore * 0.12 +
-                  (h2hAdj.conflictDetected ? -0.18 : 0)
-                ).toFixed(5)
-              )
-            : undefined,
+        marketChoiceScore: undefined,
       };
 
       processed.push(prediction);
@@ -1201,6 +1203,88 @@ export class DixonColesV25Evaluator {
     // qualified real-odds +EV picks rank first by EV descending; unpriced picks rank by calibratedProbability descending.
     const eligibleTopPicks = [...ladderWinners.values(), ...nonLadderEligible].sort(compareFootballPicksByRank);
 
+    // Guarded H2H headline re-ranking:
+    // A baseline headline pick may be replaced only if the new pick has a calibrated probability
+    // within maxProbDrop (3pp) of the old one OR a clearly higher lift (>= minLiftGainForLowerProb),
+    // and NEVER by a lower-probability pick just because H2H "supports" it.
+    if (
+      activeH2HMode === 'h2h' &&
+      hasSufficientH2H &&
+      !options?.isBaselineRef &&
+      eligibleTopPicks.length > 0
+    ) {
+      const rerankCfg = getH2HRerankConfig();
+      const baselineRef = DixonColesV25Evaluator.evaluateFixture(
+        { ...context, h2hModeOverride: 'baseline' },
+        { isShadow: true, isBaselineRef: true }
+      );
+      const oldPick = baselineRef.topPick;
+      if (oldPick) {
+        const oldProb = oldPick.calibratedProbability ?? oldPick.modelProbability;
+        const oldLift = oldPick.edgeOverBaseline ?? 0;
+        const oldSurvivorIdx = eligibleTopPicks.findIndex(p => p.marketCode === oldPick.marketCode);
+        const oldSurvivor = oldSurvivorIdx >= 0 ? eligibleTopPicks[oldSurvivorIdx] : null;
+
+        let challenger = eligibleTopPicks[0];
+        if (challenger.marketCode === oldPick.marketCode) {
+          const oldHasEv = Boolean(oldSurvivor?.marketOdds && (oldSurvivor.expectedValue ?? 0) > 0);
+          const promotedBetterLift = eligibleTopPicks.find(p => {
+            if (p.marketCode === oldPick.marketCode) return false;
+            if (!p.h2hPromotedForMarket || (p.h2hDelta ?? 0) <= 0) return false;
+            const pHasEv = Boolean(p.marketOdds && (p.expectedValue ?? 0) > 0);
+            if (oldHasEv && !pHasEv) return false;
+            if (oldHasEv && pHasEv && (p.expectedValue ?? 0) <= (oldSurvivor?.expectedValue ?? 0)) return false;
+            const pProb = p.calibratedProbability ?? p.modelProbability;
+            const pLift = p.edgeOverBaseline ?? 0;
+            const probDrop = oldProb - pProb;
+            const liftGain = pLift - oldLift;
+            return (
+              (probDrop <= rerankCfg.maxProbDrop + 1e-6 && liftGain >= rerankCfg.minLiftGainForLowerProb) ||
+              (pProb >= oldProb - 1e-6 && pLift > oldLift)
+            );
+          });
+          if (promotedBetterLift) {
+            const idx = eligibleTopPicks.indexOf(promotedBetterLift);
+            eligibleTopPicks.splice(idx, 1);
+            eligibleTopPicks.unshift(promotedBetterLift);
+            challenger = promotedBetterLift;
+          }
+        }
+
+        if (challenger.marketCode !== oldPick.marketCode && oldSurvivor) {
+          const newProb = challenger.calibratedProbability ?? challenger.modelProbability;
+          const newLift = challenger.edgeOverBaseline ?? 0;
+          const probDrop = oldProb - newProb;
+          const liftGain = newLift - oldLift;
+
+          const hasRealEvEdge = Boolean(
+            challenger.marketOdds &&
+              (challenger.expectedValue ?? 0) > (oldSurvivor.expectedValue ?? 0)
+          );
+          const hasPromotedHigherLift = Boolean(
+            challenger.h2hPromotedForMarket &&
+              (challenger.h2hDelta ?? 0) > 0 &&
+              liftGain >= rerankCfg.minLiftGainForLowerProb
+          );
+
+          const passesGuard =
+            newProb >= oldProb - 1e-6 ||
+            ((hasRealEvEdge || hasPromotedHigherLift) &&
+              (probDrop <= rerankCfg.maxProbDrop + 1e-6 ||
+                liftGain >= rerankCfg.minLiftGainForLowerProb));
+
+          if (!passesGuard) {
+            eligibleTopPicks.splice(oldSurvivorIdx, 1);
+            eligibleTopPicks.unshift(oldSurvivor);
+          } else if (newProb < oldProb - 0.0025 && hasPromotedHigherLift && !challenger.headlineSelectionReason) {
+            challenger.headlineSelectionReason = cleanDisplayText(
+              `Selected ahead of higher probability alternates because H2H adjusted lift over baseline (+${(newLift * 100).toFixed(1)}% vs +${(oldLift * 100).toFixed(1)}%) clears the replacement rule.`
+            );
+          }
+        }
+      }
+    }
+
     // Zero rankingScore on non-eligible or defeated ladder rungs, then assign strictly ordered rankingScore to eligible winners
     processed.forEach(p => { p.rankingScore = 0; });
     eligibleTopPicks.forEach((p, idx) => {
@@ -1218,7 +1302,7 @@ export class DixonColesV25Evaluator {
       const higherProbAlt = eligibleTopPicks.slice(1).find(
         (alt) => (alt.calibratedProbability ?? alt.modelProbability) > topProb + 0.0025
       );
-      if (higherProbAlt && topPick.marketOdds && (topPick.expectedValue ?? 0) > 0) {
+      if (higherProbAlt && topPick.marketOdds && (topPick.expectedValue ?? 0) > 0 && !topPick.headlineSelectionReason) {
         topPick.headlineSelectionReason = `Selected ahead of higher probability alternates because verified bookmaker odds (${topPick.marketOdds.toFixed(2)}) yield +${((topPick.expectedValue ?? 0) * 100).toFixed(1)}% expected value.`;
       }
 
@@ -1679,11 +1763,11 @@ export class DixonColesV25Evaluator {
       });
     }
 
-    // 8. Total & Disciplinary Cards (Negative Binomial across [2.5, 3.5, 4.5, 5.5])
+    // 8. Total & Disciplinary Cards (Negative Binomial across [2.5, 3.5, 4.5, 5.5, 6.5])
     if (cap.hasCards && features.discipline.expectedTotalBookings > 0) {
       const cards = DixonColesV25Engine.calculateCards(features);
       const refReason = features.discipline.refereeExplanation;
-      [2.5, 3.5, 4.5, 5.5].forEach(kLine => {
+      [2.5, 3.5, 4.5, 5.5, 6.5].forEach(kLine => {
         const dist = cards.overUnderLines[kLine];
         const codeSuf = String(kLine).replace('.', '');
         if (dist) {

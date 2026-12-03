@@ -181,9 +181,12 @@ export class ConfidenceEngine {
       } else {
         tier = 'LOW';
         if (calibratedProb < 0.48) confidenceReasons.push(`calibrated probability ${(calibratedProb * 100).toFixed(1)}% below 48.0%`);
-        if (uncertaintySpread > 0.085) confidenceReasons.push(`uncertainty spread ±${(uncertaintySpread * 100).toFixed(1)}% above 8.5%`);
-        if (dataCompleteness < 0.65) confidenceReasons.push(`data coverage ${Math.round(dataCompleteness * 100)}% below 65%`);
+        if (uncertaintySpread > 0.085) confidenceReasons.push(`uncertainty spread ±${(uncertaintySpread * 100).toFixed(1)}% above 8.5% cap`);
+        if (dataCompleteness < 0.65) confidenceReasons.push(`limited history or data coverage ${Math.round(dataCompleteness * 100)}%`);
         if (riskEvaluation.downgradesCount > 1) confidenceReasons.push(`${riskEvaluation.downgradesCount} active risk flags`);
+        if (confidenceReasons.length === 0) {
+          confidenceReasons.push(`elevated variance or uncertainty cap (±${(uncertaintySpread * 100).toFixed(1)}%)`);
+        }
       }
     } else if (
       isTeamNewsEnabled() &&
@@ -208,13 +211,27 @@ export class ConfidenceEngine {
         confidenceReasons.push('capped at Medium without confirmed team news');
       }
     } else {
-      tier = 'LOW';
-      if (calibratedProb < 0.55) confidenceReasons.push(`calibrated probability ${(calibratedProb * 100).toFixed(1)}% below 55.0%`);
-      if (uncertaintySpread > 0.075) confidenceReasons.push(`uncertainty spread ±${(uncertaintySpread * 100).toFixed(1)}% above 7.5%`);
-      if (dataCompleteness < 0.65) confidenceReasons.push(`data coverage ${Math.round(dataCompleteness * 100)}% below 65%`);
-      if (riskEvaluation.downgradesCount > 1) confidenceReasons.push(`${riskEvaluation.downgradesCount} active risk flags`);
-      if (isAsianHandicap && riskEvaluation.hasVenueH2HContradiction) confidenceReasons.push('contradicting venue head to head history');
-      if (riskEvaluation.hasAdverseFormGap) confidenceReasons.push('adverse recent form gap');
+      const explicitLowReasons: string[] = [];
+      if (calibratedProb < 0.55) explicitLowReasons.push(`calibrated probability ${(calibratedProb * 100).toFixed(1)}% below 55.0%`);
+      if (uncertaintySpread > 0.075) explicitLowReasons.push(`uncertainty cap exceeded (±${(uncertaintySpread * 100).toFixed(1)}% spread above 7.5%)`);
+      if (dataCompleteness < 0.65) explicitLowReasons.push(`limited history or data coverage (${Math.round(dataCompleteness * 100)}% below 65%)`);
+      if (riskEvaluation.downgradesCount > 1) explicitLowReasons.push(`${riskEvaluation.downgradesCount} active match risk flags`);
+      if (isAsianHandicap && riskEvaluation.hasVenueH2HContradiction) explicitLowReasons.push('contradicting venue head to head history');
+      if (riskEvaluation.hasAdverseFormGap) explicitLowReasons.push('adverse recent form gap');
+
+      if (calibratedProb >= 0.70 && explicitLowReasons.length === 0) {
+        tier = 'MEDIUM';
+        if (!isTeamNewsEnabled()) {
+          confidenceReasons.push('capped at Medium without confirmed team news');
+        }
+      } else {
+        tier = 'LOW';
+        if (explicitLowReasons.length > 0) {
+          confidenceReasons.push(...explicitLowReasons);
+        } else {
+          confidenceReasons.push(`uncertainty cap (±${(uncertaintySpread * 100).toFixed(1)}% spread)`);
+        }
+      }
     }
 
     // MANDATORY CAP: No High tier allowed when team news is absent or on experimental goal_runs market

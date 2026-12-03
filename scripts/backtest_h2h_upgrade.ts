@@ -79,11 +79,26 @@ interface CausalSample {
     totals_o35: { baseProb: number; outcome: 0 | 1 };
     btts: { baseProb: number; outcome: 0 | 1 };
     corners_o95?: { baseProb: number; outcome: 0 | 1 };
+    cards_o25?: { baseProb: number; outcome: 0 | 1 };
+    cards_o35?: { baseProb: number; outcome: 0 | 1 };
     cards_o45?: { baseProb: number; outcome: 0 | 1 };
+    cards_o55?: { baseProb: number; outcome: 0 | 1 };
+    cards_o65?: { baseProb: number; outcome: 0 | 1 };
   };
 }
 
-type EvalMarketKey = 'result_1x2' | 'totals_o15' | 'totals_o25' | 'totals_o35' | 'btts' | 'corners_o95' | 'cards_o45';
+type EvalMarketKey =
+  | 'result_1x2'
+  | 'totals_o15'
+  | 'totals_o25'
+  | 'totals_o35'
+  | 'btts'
+  | 'corners_o95'
+  | 'cards_o25'
+  | 'cards_o35'
+  | 'cards_o45'
+  | 'cards_o55'
+  | 'cards_o65';
 
 const MARKET_KEY_TO_FAMILY: Record<EvalMarketKey, H2HMarketFamily> = {
   result_1x2: 'result',
@@ -92,7 +107,11 @@ const MARKET_KEY_TO_FAMILY: Record<EvalMarketKey, H2HMarketFamily> = {
   totals_o35: 'goal_totals',
   btts: 'btts',
   corners_o95: 'corners',
+  cards_o25: 'cards',
+  cards_o35: 'cards',
   cards_o45: 'cards',
+  cards_o55: 'cards',
+  cards_o65: 'cards',
 };
 
 function normNameKey(name: string): string {
@@ -405,7 +424,15 @@ function adjustSampleMarketProb(
             ? sample.markets.btts
             : market === 'corners_o95'
               ? sample.markets.corners_o95
-              : sample.markets.cards_o45;
+              : market === 'cards_o25'
+                ? sample.markets.cards_o25
+                : market === 'cards_o35'
+                  ? sample.markets.cards_o35
+                  : market === 'cards_o45'
+                    ? sample.markets.cards_o45
+                    : market === 'cards_o55'
+                      ? sample.markets.cards_o55
+                      : sample.markets.cards_o65;
 
   if (!mData) {
     return { baseProb: 0.5, h2hProb: 0.5, outcome: 0, hasH2H: false };
@@ -422,7 +449,15 @@ function adjustSampleMarketProb(
             ? 'BTTS_YES'
             : market === 'corners_o95'
               ? 'CORNERS_O95'
-              : 'CARDS_O45';
+              : market === 'cards_o25'
+                ? 'CARDS_O25'
+                : market === 'cards_o35'
+                  ? 'CARDS_O35'
+                  : market === 'cards_o45'
+                    ? 'CARDS_O45'
+                    : market === 'cards_o55'
+                      ? 'CARDS_O55'
+                      : 'CARDS_O65';
 
   const adj = computeH2HMarketAdjustment({
     marketCode: code,
@@ -487,7 +522,7 @@ function fitFamilyWeightsOnTrain(
       for (const sample of eligibleBase) {
         for (const mk of relevantMarkets) {
           if (mk === 'corners_o95' && !sample.markets.corners_o95) continue;
-          if (mk === 'cards_o45' && !sample.markets.cards_o45) continue;
+          if (mk.startsWith('cards_o') && !(sample.markets as any)[mk]) continue;
           const res = adjustSampleMarketProb(sample, mk, candidate);
           if (!Number.isFinite(res.h2hProb)) continue;
           totalLoss += binaryLogLoss(res.h2hProb, res.outcome) + 0.5 * binaryBrier(res.h2hProb, res.outcome);
@@ -679,12 +714,18 @@ async function main() {
         cornersProb95 = clampNumber(1 - pUnder95, 0.05, 0.94);
       }
 
-      let cardsProb45: number | undefined;
-      if (hasCards) {
-        let pUnder45 = 0;
-        for (let k = 0; k <= 4; k++) pUnder45 += negBinomialProb(expCards, k, cardsAlpha);
-        cardsProb45 = clampNumber(1 - pUnder45, 0.05, 0.94);
-      }
+      const calcCardsOverProb = (line: number): number | undefined => {
+        if (!hasCards) return undefined;
+        let pUnder = 0;
+        for (let k = 0; k <= Math.floor(line); k++) pUnder += negBinomialProb(expCards, k, cardsAlpha);
+        return clampNumber(1 - pUnder, 0.02, 0.98);
+      };
+
+      const cardsProb25 = calcCardsOverProb(2.5);
+      const cardsProb35 = calcCardsOverProb(3.5);
+      const cardsProb45 = calcCardsOverProb(4.5);
+      const cardsProb55 = calcCardsOverProb(5.5);
+      const cardsProb65 = calcCardsOverProb(6.5);
 
       const totGoals = m.home_score + m.away_score;
       const actualOutcome: 0 | 1 | 2 = m.home_score > m.away_score ? 0 : m.home_score === m.away_score ? 1 : 2;
@@ -713,8 +754,20 @@ async function main() {
           corners_o95: hasCorners && cornersProb95 !== undefined
             ? { baseProb: cornersProb95, outcome: totalCorners! > 9.5 ? 1 : 0 }
             : undefined,
+          cards_o25: hasCards && cardsProb25 !== undefined
+            ? { baseProb: cardsProb25, outcome: totalCards! > 2.5 ? 1 : 0 }
+            : undefined,
+          cards_o35: hasCards && cardsProb35 !== undefined
+            ? { baseProb: cardsProb35, outcome: totalCards! > 3.5 ? 1 : 0 }
+            : undefined,
           cards_o45: hasCards && cardsProb45 !== undefined
             ? { baseProb: cardsProb45, outcome: totalCards! > 4.5 ? 1 : 0 }
+            : undefined,
+          cards_o55: hasCards && cardsProb55 !== undefined
+            ? { baseProb: cardsProb55, outcome: totalCards! > 5.5 ? 1 : 0 }
+            : undefined,
+          cards_o65: hasCards && cardsProb65 !== undefined
+            ? { baseProb: cardsProb65, outcome: totalCards! > 6.5 ? 1 : 0 }
             : undefined,
         },
       });
@@ -829,8 +882,20 @@ async function main() {
     }
   }
 
-  // Evaluate overall & per-league held-out metrics
-  const evalMarkets: EvalMarketKey[] = ['result_1x2', 'totals_o15', 'totals_o25', 'totals_o35', 'btts', 'corners_o95', 'cards_o45'];
+  // Evaluate overall, per-group & per-league held-out metrics
+  const evalMarkets: EvalMarketKey[] = [
+    'result_1x2',
+    'totals_o15',
+    'totals_o25',
+    'totals_o35',
+    'btts',
+    'corners_o95',
+    'cards_o25',
+    'cards_o35',
+    'cards_o45',
+    'cards_o55',
+    'cards_o65',
+  ];
   const overallMarketSummary: Record<string, H2HMarketEvaluationMetric> = {};
 
   for (const mk of evalMarkets) {
@@ -842,7 +907,7 @@ async function main() {
 
     for (const s of heldOutSamples) {
       if (mk === 'corners_o95' && !s.markets.corners_o95) continue;
-      if (mk === 'cards_o45' && !s.markets.cards_o45) continue;
+      if (mk.startsWith('cards_o') && !(s.markets as any)[mk]) continue;
       const fp = familyWeightsByGroup[s.leagueGroup][fam];
       const r = adjustSampleMarketProb(s, mk, fp);
       baseProbs.push(r.baseProb);
@@ -861,6 +926,44 @@ async function main() {
       `Brier: ${m.baselineBrier.toFixed(5)} -> ${m.h2hBrier.toFixed(5)} (diff=${m.brierImprovement.toFixed(6)}, 95%CI=[${m.brierCi95Lower.toFixed(6)}, ${m.brierCi95Upper.toFixed(6)}])  ` +
       `LL: ${m.baselineLogLoss.toFixed(5)} -> ${m.h2hLogLoss.toFixed(5)}  ECE: ${m.baselineEce.toFixed(5)} -> ${m.h2hEce.toFixed(5)}  promoted=${m.promoted}`
     );
+  }
+
+  // Group-level held-out evaluation (e.g., UK_WITH_REF, EURO_NO_REF, EXTRA_GOALS_ONLY)
+  const groupMarketPromotions = {} as Record<H2HLeagueGroup, Record<string, H2HMarketEvaluationMetric>>;
+  console.log('\nHeld-Out Group Market Summary:');
+  for (const grp of groups) {
+    groupMarketPromotions[grp] = {};
+    const grpSamples = heldOutSamples.filter(s => s.leagueGroup === grp);
+    console.log(`  [${grp}] (N=${grpSamples.length})`);
+    for (const mk of evalMarkets) {
+      const fam = MARKET_KEY_TO_FAMILY[mk];
+      const baseProbs: number[] = [];
+      const h2hProbs: number[] = [];
+      const outcomes: (0 | 1)[] = [];
+      const hasMinH2H: boolean[] = [];
+
+      for (const s of grpSamples) {
+        if (mk === 'corners_o95' && !s.markets.corners_o95) continue;
+        if (mk.startsWith('cards_o') && !(s.markets as any)[mk]) continue;
+        const fp = familyWeightsByGroup[grp][fam];
+        const r = adjustSampleMarketProb(s, mk, fp);
+        baseProbs.push(r.baseProb);
+        h2hProbs.push(r.h2hProb);
+        outcomes.push(r.outcome);
+        hasMinH2H.push(r.hasH2H);
+      }
+
+      if (baseProbs.length === 0) continue;
+      const metric = evaluateBinaryMetricSet(baseProbs, h2hProbs, outcomes, hasMinH2H, mk, fam, grp);
+      groupMarketPromotions[grp][mk] = metric;
+      if (fam === 'cards' || metric.promoted) {
+        console.log(
+          `    ${mk.padEnd(12)} N=${String(metric.samples).padStart(5)} (H2H>=3: ${String(metric.matchesWithMinH2H).padStart(5)})  ` +
+          `Brier diff=${metric.brierImprovement.toFixed(6)} 95%CI=[${metric.brierCi95Lower.toFixed(6)}, ${metric.brierCi95Upper.toFixed(6)}]  ` +
+          `LL diff=${metric.logLossImprovement.toFixed(6)}  ECE: ${metric.baselineEce.toFixed(5)}->${metric.h2hEce.toFixed(5)}  promoted=${metric.promoted}`
+        );
+      }
+    }
   }
 
   // Per-league promotions & results
@@ -889,7 +992,7 @@ async function main() {
 
       for (const s of list) {
         if (mk === 'corners_o95' && !s.markets.corners_o95) continue;
-        if (mk === 'cards_o45' && !s.markets.cards_o45) continue;
+        if (mk.startsWith('cards_o') && !(s.markets as any)[mk]) continue;
         const fp = familyWeightsByGroup[s.leagueGroup][fam];
         const r = adjustSampleMarketProb(s, mk, fp);
         baseProbs.push(r.baseProb);
@@ -901,7 +1004,9 @@ async function main() {
       if (baseProbs.length === 0) continue;
       const metric = evaluateBinaryMetricSet(baseProbs, h2hProbs, outcomes, hasMinH2H, mk, fam, group);
       leagueMarketPromotions[leagueCode][mk] = metric;
-      if (metric.promoted) promotedMarkets.push(mk);
+      // Reflect effective promoted cards-over-lines in promoted groups
+      const groupPromoted = Boolean(groupMarketPromotions[group]?.[mk]?.promoted);
+      if (fam === 'cards' && groupPromoted) promotedMarkets.push(mk);
       else keptBaselineMarkets.push(mk);
     }
 
@@ -917,14 +1022,20 @@ async function main() {
 
   const outConfig: H2HCalibratedConfigFile = {
     generatedAt: new Date().toISOString(),
-    version: 'h2h-v1.0',
+    version: 'h2h-v1.1',
     defaultMode: 'baseline',
     minMeetings: 3,
     maxMeetings: 8,
     lookbackYears: 5,
     maxProbShiftCap: 0.14,
+    rerank: {
+      maxProbDrop: 0.03,
+      minLiftGainForLowerProb: 0.08,
+      allowLowerProbFromH2HSupportOnly: false,
+    },
     familyWeightsByGroup,
     overallMarketSummary,
+    groupMarketPromotions,
     leagueMarketPromotions,
     leagueResults,
   };

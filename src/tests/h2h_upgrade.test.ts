@@ -318,7 +318,7 @@ async function runTests() {
     console.log('✓ PASS [Shrinkage & Min Threshold]: shrinkage grows with n, cap respected, n<3 applies 0 shift');
   }
 
-  // 3. Real SQLite Case Study: St Johnstone vs St Mirren (SC0)
+  // 3. Real SQLite Case Study: St Johnstone vs St Mirren (SC0) returns to baseline probability & tier
   {
     const refKickoff = '2026-12-03T15:00:00Z';
     const sjH2H = matchesStore.getHeadToHeadMeetingsSync('St Johnstone', 'St Mirren', refKickoff);
@@ -356,17 +356,16 @@ async function runTests() {
     const dc1xBase = baseRes.predictions.find(p => p.marketCode === 'DC_1X');
     const dc1xH2H = h2hRes.predictions.find(p => p.marketCode === 'DC_1X');
     assert(dc1xBase && dc1xH2H, 'DC_1X candidate must exist');
-    assert.strictEqual(dc1xH2H.h2hConflictDetected, true, 'Conflict Rule must trigger for St Johnstone or draw against St Mirren');
-    assert((dc1xH2H.h2hDelta ?? 0) < -0.03, `Expected DC_1X to drop >3pp, got delta=${dc1xH2H.h2hDelta}`);
-    assert((dc1xH2H.calibratedProbability ?? 1) < (dc1xBase.calibratedProbability ?? 0), 'DC_1X prob must decrease under H2H');
-    assert(dc1xH2H.h2hConflictReason?.includes('St Mirren won'), 'Conflict risk line must explain St Mirren recent wins');
-    assert.notStrictEqual(h2hRes.topPick?.marketCode, 'DC_1X', 'DC_1X must not remain headline after conflict re-ranking');
+    assert.strictEqual(dc1xH2H.h2hConflictDetected, false, 'Conflict penalty must NOT apply to unpromoted result/DC markets');
+    assert.strictEqual(dc1xH2H.h2hDelta ?? 0, 0, 'Unpromoted DC_1X must have 0 H2H probability delta');
+    assert.strictEqual(dc1xH2H.calibratedProbability, dc1xBase.calibratedProbability, 'DC_1X must keep exact baseline probability');
+    assert.strictEqual(dc1xH2H.confidenceTier, dc1xBase.confidenceTier, 'DC_1X must keep exact baseline tier');
+    assert.strictEqual(h2hRes.topPick?.marketCode, baseRes.topPick?.marketCode, 'SC0 headline must match baseline when unpromoted');
 
     assert(h2hRes.h2hPanel?.sufficientHistory === true);
     assert((h2hRes.h2hPanel?.meetingsCount ?? 0) >= 6);
     assert(!hasDisallowedPunctuation(h2hRes.h2hPanel?.effectLine), `h2hPanel.effectLine must have zero hyphens/underscores: ${h2hRes.h2hPanel?.effectLine}`);
     assert(!hasDisallowedPunctuation(h2hRes.h2hPanel?.resultsSummary), `h2hPanel.resultsSummary must have zero hyphens/underscores: ${h2hRes.h2hPanel?.resultsSummary}`);
-    assert(!hasDisallowedPunctuation(h2hRes.h2hPanel?.conflictRiskLine), `h2hPanel.conflictRiskLine must have zero hyphens/underscores: ${h2hRes.h2hPanel?.conflictRiskLine}`);
 
     // Dual With / Without H2H Market Board + Tier Redaction check
     const board = buildFootballMarketBoard({
@@ -377,11 +376,10 @@ async function runTests() {
     assert(board.length > 0, 'Market board should be non-empty');
     const boardDc1x = board.find(b => b.marketCode === 'DC_1X');
     if (boardDc1x) {
-      assert(
-        typeof boardDc1x.probabilityWithoutH2H === 'number' &&
-          typeof boardDc1x.probabilityWithH2H === 'number' &&
-          boardDc1x.probabilityWithH2H < boardDc1x.probabilityWithoutH2H,
-        'Market board must show lower With H2H probability than Without H2H on conflicted DC_1X'
+      assert.strictEqual(
+        boardDc1x.probabilityWithH2H,
+        boardDc1x.probabilityWithoutH2H,
+        'Market board must keep unpromoted DC_1X equal With/Without H2H'
       );
     }
 
@@ -416,18 +414,28 @@ async function runTests() {
     assert(Boolean(proRedacted.h2hPanel), 'Pro tier must keep Head to head panel');
     assert.strictEqual(freeRedacted.h2hPanel, undefined, 'Free tier must redact Head to head panel');
     console.log(
-      `✓ PASS [St Johnstone vs St Mirren]: n=${h2hRes.h2hPanel?.meetingsCount}, DC_1X ${(dc1xBase.calibratedProbability! * 100).toFixed(1)}% -> ${(dc1xH2H.calibratedProbability! * 100).toFixed(1)}%, H2H topPick=${h2hRes.topPick?.selection}`
+      `✓ PASS [St Johnstone vs St Mirren]: n=${h2hRes.h2hPanel?.meetingsCount}, DC_1X ${(dc1xBase.calibratedProbability! * 100).toFixed(1)}% (${dc1xBase.confidenceTier}) unchanged under H2H`
     );
   }
 
-  // 4. Config Integrity, Promotion Rules, Shadow Mode Default, Disabled Cards Under
+  // 4. Config Integrity, Cards Lines 2.5-6.5 Promotions, Shadow Mode Default, Guarded Re-ranking
   {
     const cfg = getH2HCalibratedConfig();
     assert.strictEqual(cfg.defaultMode, 'baseline', 'Config must default to baseline shadow mode');
-    assert.strictEqual(cfg.overallMarketSummary.cards_o45.promoted, true, 'Global cards_o45 should be promoted per walk-forward CI');
-    assert(cfg.overallMarketSummary.cards_o45.brierCi95Lower > 0, 'Promoted global cards_o45 must have positive bootstrap CI lower bound');
-    assert.strictEqual(cfg.overallMarketSummary.result_1x2.promoted, false, 'Global result_1x2 CI includes zero and must not be promoted');
+    assert.strictEqual(cfg.overallMarketSummary.cards_o25.promoted, false, 'Global cards_o25 must not be promoted when CI crosses 0');
+    assert.strictEqual(cfg.overallMarketSummary.cards_o35.promoted, true, 'Global cards_o35 must be promoted per walk-forward CI');
+    assert.strictEqual(cfg.overallMarketSummary.cards_o45.promoted, true, 'Global cards_o45 must be promoted per walk-forward CI');
+    assert.strictEqual(cfg.overallMarketSummary.cards_o55.promoted, false, 'Global cards_o55 must not be promoted when ECE worsens');
+    assert.strictEqual(cfg.overallMarketSummary.cards_o65.promoted, false, 'Global cards_o65 must not be promoted when CI crosses 0');
+    assert.strictEqual(cfg.overallMarketSummary.result_1x2.promoted, false, 'Global result_1x2 must not be promoted');
+    assert.strictEqual(cfg.overallMarketSummary.totals_o25.promoted, false, 'Global totals_o25 must not be promoted');
+    assert.strictEqual(cfg.overallMarketSummary.btts.promoted, false, 'Global btts must not be promoted');
+    assert.strictEqual(cfg.overallMarketSummary.corners_o95.promoted, false, 'Global corners_o95 must not be promoted');
+
+    assert.strictEqual(isH2HPromotedForLeagueMarket('G1', 'CARDS_O35', 'cards'), true, 'G1 cards_o35 must report promoted');
     assert.strictEqual(isH2HPromotedForLeagueMarket('G1', 'CARDS_O45', 'cards'), true, 'G1 cards_o45 must report promoted');
+    assert.strictEqual(isH2HPromotedForLeagueMarket('G1', 'CARDS_O25', 'cards'), false, 'G1 cards_o25 must stay unpromoted');
+    assert.strictEqual(isH2HPromotedForLeagueMarket('E0', 'CARDS_O45', 'cards'), false, 'UK_WITH_REF cards_o45 must stay unpromoted when group CI includes 0');
     assert.strictEqual(isH2HPromotedForLeagueMarket('PL', 'TOTAL_GOALS_O25', 'goal_totals'), false, 'PL totals_o25 must remain unpromoted');
     assert.strictEqual(mapMarketCodeToH2HFamily('CARDS_U45'), 'cards');
     assert.strictEqual(
@@ -448,9 +456,63 @@ async function runTests() {
       assert.strictEqual(getLeagueH2HModeSync(testLeague), 'baseline', 'Cleanup must restore baseline mode');
     }
 
-    const e0CardsParams = getH2HFamilyParams('E0', 'cards');
-    assert(e0CardsParams.weight > 0, 'Fitted UK_WITH_REF cards weight should be > 0');
-    console.log('✓ PASS [Backtest Config, Shadow Switch & Gating]: defaults=baseline, cards_o45 promoted, cards_under disabled');
+    const sp1CardsParams = getH2HFamilyParams('SP1', 'cards');
+    assert(sp1CardsParams.weight > 0, 'Fitted EURO_NO_REF cards weight should be > 0');
+    console.log('✓ PASS [Backtest Config, Cards 2.5-6.5 & Gating]: defaults=baseline, EURO cards_o35 & cards_o45 promoted');
+  }
+
+  // 5. LOW Tier Reason Guarantee (>=70%) & Forward Settled Brier/LogLoss Aggregation
+  {
+    const { ConfidenceEngine } = await import('../lib/prediction/v25/confidenceEngine');
+    const { aggregateForwardComparisonSamples, gradeBinaryOutcome } = await import('../lib/prediction/h2hForwardEval');
+
+    const conf = ConfidenceEngine.evaluateConfidence(
+      0.716,
+      0.088, // uncertainty cap exceeded -> triggers LOW
+      0.85,
+      0.06,
+      {
+        flags: [],
+        downgradesCount: 0,
+        hasVenueH2HContradiction: false,
+        hasAdverseFormGap: false,
+        hasKeyAbsences: false,
+        hasScheduleCongestion: false,
+        hasDerbyRivalry: false,
+        hasNewManager: false,
+        hasMissingLineup: false,
+      },
+      'double_chance'
+    );
+    assert.strictEqual(conf.confidenceTier, 'LOW');
+    assert(conf.confidenceReasons.length > 0, '71.6% pick labelled LOW must include explicit stated reason');
+
+    assert.strictEqual(
+      gradeBinaryOutcome('CARDS_O35', { homeScore: 1, awayScore: 0, homeYellowCards: 3, awayYellowCards: 1 }),
+      1
+    );
+    assert.strictEqual(
+      gradeBinaryOutcome('CARDS_O35', { homeScore: 1, awayScore: 0, homeYellowCards: null, awayYellowCards: null }),
+      null,
+      'Must return null instead of guessing when real card stats are missing'
+    );
+    const emptyFwd = aggregateForwardComparisonSamples([], 12);
+    assert.strictEqual(emptyFwd.settledCount, 0);
+    assert.strictEqual(emptyFwd.baselineBrier, null);
+    assert.strictEqual(emptyFwd.h2hBrier, null);
+
+    const sampleFwd = aggregateForwardComparisonSamples(
+      [
+        { fixtureId: 'f1', competitionCode: 'SP1', marketCode: 'CARDS_O35', selection: 'Over 3.5 cards', outcome: 1, baselineProb: 0.72, h2hProb: 0.76 },
+        { fixtureId: 'f2', competitionCode: 'SP1', marketCode: 'DC_1X', selection: 'Home or Draw', outcome: 1, baselineProb: 0.80, h2hProb: 0.80 },
+      ],
+      10
+    );
+    assert.strictEqual(sampleFwd.settledCount, 2);
+    assert.strictEqual(sampleFwd.cardsSettledCount, 1);
+    assert(sampleFwd.h2hBrier! < sampleFwd.baselineBrier!, 'Improved H2H cards prob must lower forward Brier');
+    assert(sampleFwd.h2hLogLoss! < sampleFwd.baselineLogLoss!, 'Improved H2H cards prob must lower forward log loss');
+    console.log('✓ PASS [LOW Tier Reasons & Forward Brier/LogLoss]: verified explicit reason + real settled scoring');
   }
 
   console.log('--- ALL HEAD-TO-HEAD (H2H) UPGRADE TESTS PASSED ---');

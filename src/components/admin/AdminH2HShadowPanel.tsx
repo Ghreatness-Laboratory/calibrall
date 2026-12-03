@@ -49,6 +49,26 @@ interface ShadowPreviewRow {
   conflictReason?: string;
 }
 
+interface ForwardComparisonSummary {
+  settledCount: number;
+  pendingCount: number;
+  cardsSettledCount: number;
+  changedHeadlineSettledCount: number;
+  baselineBrier: number | null;
+  h2hBrier: number | null;
+  brierDelta: number | null;
+  baselineLogLoss: number | null;
+  h2hLogLoss: number | null;
+  logLossDelta: number | null;
+  baselineHitRate: number | null;
+  h2hHitRate: number | null;
+  cardsBaselineBrier: number | null;
+  cardsH2HBrier: number | null;
+  cardsBaselineLogLoss: number | null;
+  cardsH2HLogLoss: number | null;
+  lastSettledAt: string | null;
+}
+
 export default function AdminH2HShadowPanel() {
   const [loading, setLoading] = useState(true);
   const [savingLeague, setSavingLeague] = useState<string | null>(null);
@@ -56,6 +76,7 @@ export default function AdminH2HShadowPanel() {
   const [overall, setOverall] = useState<Record<string, MarketMetric>>({});
   const [leagues, setLeagues] = useState<LeagueRow[]>([]);
   const [shadowPreview, setShadowPreview] = useState<ShadowPreviewRow[]>([]);
+  const [forwardComparison, setForwardComparison] = useState<ForwardComparisonSummary | null>(null);
   const [showOnlyChanged, setShowOnlyChanged] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -67,6 +88,7 @@ export default function AdminH2HShadowPanel() {
       setOverall(json.overallMarketSummary || {});
       setLeagues(Array.isArray(json.leagues) ? json.leagues : []);
       setShadowPreview(Array.isArray(json.shadowPreview) ? json.shadowPreview : []);
+      setForwardComparison(json.forwardComparison || null);
     } catch (err: any) {
       setNotice({ type: 'err', text: cleanDisplayText(err?.message || 'Unable to load H2H model metrics.') });
     } finally {
@@ -150,6 +172,89 @@ export default function AdminH2HShadowPanel() {
             <AlertCircle className="w-4 h-4 shrink-0" />
           )}
           <span>{notice.text}</span>
+        </div>
+      )}
+
+      {forwardComparison && (
+        <div className="p-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-3)]">
+              Forward settled comparison (Baseline vs H2H adjusted)
+            </div>
+            <div className="text-[11px] text-[var(--text-2)] tabular-nums">
+              Settled: {forwardComparison.settledCount} · Pending: {forwardComparison.pendingCount}
+              {forwardComparison.cardsSettledCount > 0
+                ? ` · Cards settled: ${forwardComparison.cardsSettledCount}`
+                : ''}
+            </div>
+          </div>
+
+          {forwardComparison.settledCount > 0 &&
+          forwardComparison.baselineBrier !== null &&
+          forwardComparison.h2hBrier !== null &&
+          forwardComparison.baselineLogLoss !== null &&
+          forwardComparison.h2hLogLoss !== null ? (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[12px]">
+              <div className="p-2.5 rounded-[8px] bg-[var(--surface)] border border-[var(--border)]">
+                <div className="text-[11px] text-[var(--text-3)]">Baseline Brier</div>
+                <div className="text-[14px] font-semibold text-[var(--text)] tabular-nums mt-0.5">
+                  {forwardComparison.baselineBrier.toFixed(5)}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-[8px] bg-[var(--surface)] border border-[var(--border)]">
+                <div className="text-[11px] text-[var(--text-3)]">H2H adjusted Brier</div>
+                <div className="text-[14px] font-semibold text-[var(--text)] tabular-nums mt-0.5">
+                  {forwardComparison.h2hBrier.toFixed(5)}{' '}
+                  {forwardComparison.brierDelta !== null && (
+                    <span
+                      className={`text-[11px] font-medium ${
+                        forwardComparison.brierDelta > 0
+                          ? 'text-[var(--accent)]'
+                          : forwardComparison.brierDelta < 0
+                          ? 'text-[var(--danger)]'
+                          : 'text-[var(--text-3)]'
+                      }`}
+                    >
+                      ({forwardComparison.brierDelta >= 0 ? '+' : '\u2212'}
+                      {Math.abs(forwardComparison.brierDelta).toFixed(5)})
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-[8px] bg-[var(--surface)] border border-[var(--border)]">
+                <div className="text-[11px] text-[var(--text-3)]">Baseline log loss</div>
+                <div className="text-[14px] font-semibold text-[var(--text)] tabular-nums mt-0.5">
+                  {forwardComparison.baselineLogLoss.toFixed(5)}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-[8px] bg-[var(--surface)] border border-[var(--border)]">
+                <div className="text-[11px] text-[var(--text-3)]">H2H adjusted log loss</div>
+                <div className="text-[14px] font-semibold text-[var(--text)] tabular-nums mt-0.5">
+                  {forwardComparison.h2hLogLoss.toFixed(5)}{' '}
+                  {forwardComparison.logLossDelta !== null && (
+                    <span
+                      className={`text-[11px] font-medium ${
+                        forwardComparison.logLossDelta > 0
+                          ? 'text-[var(--accent)]'
+                          : forwardComparison.logLossDelta < 0
+                          ? 'text-[var(--danger)]'
+                          : 'text-[var(--text-3)]'
+                      }`}
+                    >
+                      ({forwardComparison.logLossDelta >= 0 ? '+' : '\u2212'}
+                      {Math.abs(forwardComparison.logLossDelta).toFixed(5)})
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="text-[12px] text-[var(--text-2)]">
+              {cleanDisplayText(
+                `No settled forward football picks recorded yet (${forwardComparison.pendingCount} pending). Brier and log loss scores populate automatically as tracked games settle.`
+              )}
+            </p>
+          )}
         </div>
       )}
 

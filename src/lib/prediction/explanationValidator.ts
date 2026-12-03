@@ -166,11 +166,6 @@ export function compareFootballPicksByRank(a: MarketPrediction, b: MarketPredict
     if (Math.abs(evDiff) > 1e-6) return evDiff;
   }
 
-  if (a.marketChoiceScore !== undefined && b.marketChoiceScore !== undefined) {
-    const mcDiff = b.marketChoiceScore - a.marketChoiceScore;
-    if (Math.abs(mcDiff) > 1e-6) return mcDiff;
-  }
-
   const aProb = a.calibratedProbability ?? a.modelProbability ?? 0;
   const bProb = b.calibratedProbability ?? b.modelProbability ?? 0;
   if (Math.abs(bProb - aProb) > 1e-6) return bProb - aProb;
@@ -558,6 +553,7 @@ export function buildSafeFallbackExplanation(params: {
   selection?: string | null;
   probability?: number | null;
   tier?: ConfidenceTier | string | null;
+  confidenceReason?: string | null;
   noRecommendationReason?: string | null;
 }): { oneLineSummary: string; fullSummary: string } {
   const home = cleanDisplayText(params.homeTeam);
@@ -575,8 +571,11 @@ export function buildSafeFallbackExplanation(params: {
   const sel = cleanDisplayText(params.selection);
   const pctText = `${(params.probability * 100).toFixed(1)}%`;
   const tierWord = tierToWord(params.tier);
+  const cleanReason = params.confidenceReason ? cleanDisplayText(params.confidenceReason) : '';
+  const tierClause =
+    tierWord === 'Low' && cleanReason ? `Low confidence: ${cleanReason}` : `${tierWord} confidence`;
   const s1 = cleanDisplayText(
-    `Model recommends ${sel} at ${pctText} (${tierWord} confidence) for ${home} vs ${away}.`
+    `Model recommends ${sel} at ${pctText} (${tierClause}) for ${home} vs ${away}.`
   );
   const s2 = cleanDisplayText(
     'Supporting breakdown is held back pending consistency validation.'
@@ -859,6 +858,7 @@ export function validateExplanationConsistency(params: {
     selection: activePick?.selection || null,
     probability: activePick?.probability ?? null,
     tier: activePick?.confidenceTier ?? explanation.confidenceTier ?? null,
+    confidenceReason: explanation.confidenceReason ?? explanation.reasoning?.topPick?.confidenceReason ?? null,
     noRecommendationReason: explanation.reasoning?.reason || null,
   });
 

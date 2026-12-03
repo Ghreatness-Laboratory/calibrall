@@ -1010,7 +1010,27 @@ export function computeH2HMarketAdjustment(params: {
   const shrinkage = effectiveN / (effectiveN + kappa);
   const shrunkResidual = shrinkage * dir.signedResidual;
 
-  // Conflict rule detection (even if league-market wasn't promoted globally, conflict detection can flag risk!)
+  // Apply H2H adjustments and conflict-rule penalties ONLY when the (league, market)
+  // passed walk-forward backtest promotion AND fitted weight > 0.
+  const applyResidualShift = promotedForLeagueMarket && familyParams.weight > 0;
+  if (!applyResidualShift) {
+    return {
+      baselineProb,
+      adjustedProb: baselineProb,
+      delta: 0,
+      shrinkage: Number(shrinkage.toFixed(3)),
+      weightApplied: 0,
+      weightStrength: 'none',
+      supportScore: 0,
+      conflictDetected: false,
+      effectLine: cleanDisplayText(
+        `H2H weight on this pick: none, kept at ${(baselineProb * 100).toFixed(1)}%`
+      ),
+      sufficientHistory: true,
+    };
+  }
+
+  // Conflict rule detection applies only to promoted H2H markets with weight > 0
   const strongRecordConflict =
     dir.isResultSidePick &&
     ((dir.opposingCount >= 5 && dir.opposingWins >= 4) ||
@@ -1030,30 +1050,7 @@ export function computeH2HMarketAdjustment(params: {
     1
   );
 
-  // Apply residual shift if (league, market) was promoted by held-out backtest AND weight > 0;
-  // independently allow the Conflict Rule penalty to fire whenever H2H strongly contradicts a result pick.
-  const applyResidualShift = promotedForLeagueMarket && familyParams.weight > 0;
-
-  if (!applyResidualShift && !conflictDetected) {
-    return {
-      baselineProb,
-      adjustedProb: baselineProb,
-      delta: 0,
-      shrinkage: Number(shrinkage.toFixed(3)),
-      weightApplied: 0,
-      weightStrength: 'none',
-      supportScore: Number(supportScore.toFixed(3)),
-      conflictDetected: false,
-      effectLine: cleanDisplayText(
-        `H2H weight on this pick: none, kept at ${(baselineProb * 100).toFixed(1)}%`
-      ),
-      sufficientHistory: true,
-    };
-  }
-
-  let logitShift = applyResidualShift
-    ? familyParams.weight * shrunkResidual * dir.residualScale
-    : 0;
+  let logitShift = familyParams.weight * shrunkResidual * dir.residualScale;
   if (conflictDetected) {
     // Conflict penalty nudges opposing favored side downward proportionally to the excess H2H loss streak
     const streakShare = dir.opposingCount > 0 ? dir.opposingWins / dir.opposingCount : 0.75;

@@ -57,7 +57,13 @@ export interface H2HCalibratedConfigFile {
   maxProbShiftCap: number;
   familyWeightsByGroup: Record<H2HLeagueGroup, Record<H2HMarketFamily, H2HFamilyParams>>;
   overallMarketSummary: Record<string, H2HMarketEvaluationMetric>;
+  groupMarketPromotions?: Record<H2HLeagueGroup, Record<string, H2HMarketEvaluationMetric>>;
   leagueMarketPromotions: Record<string, Record<string, H2HMarketEvaluationMetric>>;
+  rerank?: {
+    maxProbDrop: number;
+    minLiftGainForLowerProb: number;
+    allowLowerProbFromH2HSupportOnly?: boolean;
+  };
   leagueResults: Record<
     string,
     {
@@ -77,6 +83,18 @@ export function getH2HCalibratedConfig(): H2HCalibratedConfigFile {
   return CONFIG;
 }
 
+export function getH2HRerankConfig(): {
+  maxProbDrop: number;
+  minLiftGainForLowerProb: number;
+  allowLowerProbFromH2HSupportOnly: boolean;
+} {
+  return {
+    maxProbDrop: CONFIG.rerank?.maxProbDrop ?? 0.03,
+    minLiftGainForLowerProb: CONFIG.rerank?.minLiftGainForLowerProb ?? 0.08,
+    allowLowerProbFromH2HSupportOnly: CONFIG.rerank?.allowLowerProbFromH2HSupportOnly ?? false,
+  };
+}
+
 export function getH2HFamilyParams(
   compCode?: string | null,
   family?: H2HMarketFamily | null
@@ -94,9 +112,18 @@ export function getH2HFamilyParams(
   };
 }
 
+function mapCardsCodeToEvalKey(code: string): string | null {
+  if (code === 'CARDS_O25') return 'cards_o25';
+  if (code === 'CARDS_O35') return 'cards_o35';
+  if (code === 'CARDS_O45') return 'cards_o45';
+  if (code === 'CARDS_O55') return 'cards_o55';
+  if (code === 'CARDS_O65') return 'cards_o65';
+  return null;
+}
+
 /**
  * Checks whether the walk-forward held-out backtest promoted H2H for a given (league, market).
- * Checks exact marketCode first, then canonical market key / family mapping.
+ * Strictly applies H2H adjustments ONLY to promoted cards-over lines in promoted groups where fitted weight > 0.
  */
 export function isH2HPromotedForLeagueMarket(
   compCode?: string | null,
@@ -105,51 +132,37 @@ export function isH2HPromotedForLeagueMarket(
 ): boolean {
   const canon = getCanonicalLeagueKey(compCode);
   if (!canon) return false;
-  const leaguePromos = CONFIG.leagueMarketPromotions?.[canon];
-  if (!leaguePromos) return false;
-
+  const caps = getLeagueCapabilities(canon);
+  const grp = caps.leagueGroup as H2HLeagueGroup;
   const code = (marketCode || '').toUpperCase();
-  // Map specific market codes onto backtest evaluation keys
-  let evalKey: string | null = null;
-  if (code.startsWith('1X2_') || code.startsWith('DC_') || code.startsWith('DNB_') || code.startsWith('AH_') || code.startsWith('SECOND_HALF_')) {
-    evalKey = 'result_1x2';
-  } else if (code === 'BTTS_YES' || code === 'BTTS_NO') {
-    evalKey = 'btts';
-  } else if (code === 'TOTAL_GOALS_O15' || code === 'TOTAL_GOALS_U15') {
-    evalKey = 'totals_o15';
-  } else if (code === 'TOTAL_GOALS_O25' || code === 'TOTAL_GOALS_U25') {
-    evalKey = 'totals_o25';
-  } else if (code === 'TOTAL_GOALS_O35' || code === 'TOTAL_GOALS_U35') {
-    evalKey = 'totals_o35';
-  } else if (code.startsWith('CORNERS_') || code.startsWith('TEAM_CORNERS_') || code.startsWith('CORNER_HC_')) {
-    evalKey = 'corners_o95';
-  } else if (code.startsWith('CARDS_') || code.startsWith('TEAM_BOOKINGS_') || code.startsWith('BOOKING_')) {
-    evalKey = 'cards_o45';
-  } else if (family === 'goal_totals') {
-    evalKey = 'totals_o25';
-  } else if (family === 'btts') {
-    evalKey = 'btts';
-  } else if (family === 'corners') {
-    evalKey = 'corners_o95';
-  } else if (family === 'cards') {
-    evalKey = 'cards_o45';
-  } else if (family === 'result') {
-    evalKey = 'result_1x2';
+
+  // Disabled under cards markets and team/booking-point variants remain inactive
+  if (code.startsWith('CARDS_U') || code.startsWith('TEAM_BOOKINGS_') || code.startsWith('BOOKING_')) {
+    return false;
   }
 
-  if (evalKey && leaguePromos[evalKey]) {
+  // Only cards over markets passed walk-forward validation (results, goal totals, BTTS, corners did not)
+  const isCardsCode = code.startsWith('CARDS_O');
+  if (!isCardsCode && family !== 'cards') {
+    return false;
+  }
+  if (!caps.hasCards) return false;
+
+  const cardsParams = getH2HFamilyParams(canon, 'cards');
+  if (!cardsParams || cardsParams.weight <= 0) return false;
+
+  const evalKey = isCardsCode ? mapCardsCodeToEvalKey(code) : 'cards_o45';
+  if (!evalKey) return false;
+
+  const groupPromos = CONFIG.groupMarketPromotions?.[grp];
+  if (groupPromos && groupPromos[evalKey]) {
+    return Boolean(groupPromos[evalKey].promoted);
+  }
+
+  // Fallback when groupMarketPromotions hasn't been populated yet: require global + league promotion
+  const leaguePromos = CONFIG.leagueMarketPromotions?.[canon];
+  if (leaguePromos && leaguePromos[evalKey]) {
     return Boolean(leaguePromos[evalKey].promoted);
-  }
-  if (leaguePromos[code]) {
-    return Boolean(leaguePromos[code].promoted);
-  }
-  // If league totals family has any promoted total line (e.g. o15 or o25), allow sibling goal_totals lines only if majority promoted
-  if (family === 'goal_totals') {
-    const totalKeys = ['totals_o15', 'totals_o25', 'totals_o35'].filter(k => leaguePromos[k]);
-    if (totalKeys.length > 0) {
-      const promotedCount = totalKeys.filter(k => leaguePromos[k].promoted).length;
-      return promotedCount >= 2 || Boolean(leaguePromos['totals_o25']?.promoted);
-    }
   }
   return false;
 }

@@ -141,6 +141,16 @@ export default function ExplanationCard({ prediction, noRecommendationReason }: 
           <p className={`text-[12.5px] text-[var(--text-2)] leading-[1.5] ${expandedSummary ? '' : 'line-clamp-3'}`}>
             {summaryText}
           </p>
+          {confidenceTier === 'LOW' && (
+            <p className="text-[11.5px] font-medium text-[var(--medium)] mt-1.5">
+              {cleanDisplayText(
+                `Low tier reason: ${
+                  prediction.confidenceReason ||
+                  'uncertainty cap or limited sample depth'
+                }`
+              )}
+            </p>
+          )}
           {summaryText.length > 140 && (
             <button
               type="button"
