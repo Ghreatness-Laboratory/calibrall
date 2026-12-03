@@ -32,6 +32,19 @@ import { getCalibratedParams, getLeagueCalibratedConfig, getLeagueCapabilities }
 import { checkMarketGating } from '../marketGating';
 import { devigCompleteMarket } from '../oddsEngine';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
+import {
+  classifyWeightStrength,
+  computeH2HMarketAdjustment,
+  DEFAULT_H2H_MIN_MEETINGS,
+  H2HMarketAdjustmentResult,
+  mapMarketCodeToH2HFamily,
+} from '../h2hEngine';
+import {
+  getH2HCalibratedConfig,
+  getH2HFamilyParams,
+  getLeagueH2HModeSync,
+  isH2HPromotedForLeagueMarket,
+} from '../h2hConfigStore';
 
 export const PICK_CONFIDENCE_THRESHOLD = 0.70;
 export const MULTI_GOALS_HIGH_THRESHOLD = 0.60;
@@ -224,8 +237,88 @@ function resolveExactDeviggedProb(
   return Math.max(0.02, Math.min(0.98, (1 / marketOdds) / 1.05));
 }
 
+function buildH2HPanelData(
+  features: V25FixtureFeatures,
+  activeH2HMode: 'baseline' | 'h2h',
+  refPred: MarketPrediction | null,
+  context: FixtureContext
+): H2HPanelData {
+  const cfg = getH2HCalibratedConfig();
+  const minMeetings = cfg.minMeetings ?? DEFAULT_H2H_MIN_MEETINGS;
+  const bundle = features.h2hContext?.bundle;
+  const meetingsCount = bundle?.meetingsCount ?? features.h2h.meetingsCount ?? 0;
+  const sufficientHistory = meetingsCount >= minMeetings;
+
+  const homeDisp = displayName(context.homeTeamName);
+  const resultsSummary = cleanDisplayText(
+    bundle?.resultsSummaryText ||
+      (meetingsCount > 0
+        ? `${meetingsCount} ${meetingsCount === 1 ? 'meeting' : 'meetings'} (${features.h2h.homeWins}W ${features.h2h.draws}D ${features.h2h.awayWins}L)`
+        : '0 meetings in the last 5 years')
+  );
+
+  const sameVenueSummary =
+    bundle && bundle.sameVenue.n > 0
+      ? cleanDisplayText(
+          `At ${homeDisp}: ${bundle.sameVenue.winsHome}W ${bundle.sameVenue.draws}D ${bundle.sameVenue.winsAway}L in ${bundle.sameVenue.n} ${bundle.sameVenue.n === 1 ? 'meeting' : 'meetings'}`
+        )
+      : undefined;
+
+  const avgTotalGoals =
+    bundle && meetingsCount > 0 ? Number(bundle.avgTotalGoals.toFixed(2)) : null;
+  const avgTotalCorners =
+    bundle && bundle.cornerMeetingsCount > 0 && bundle.avgTotalCorners !== null
+      ? Number(bundle.avgTotalCorners.toFixed(2))
+      : null;
+  const avgTotalCards =
+    bundle && bundle.cardMeetingsCount > 0 && bundle.avgTotalCards !== null
+      ? Number(bundle.avgTotalCards.toFixed(2))
+      : null;
+
+  const refProb = refPred ? (refPred.calibratedProbability ?? refPred.modelProbability) : null;
+  const weightStrength = !sufficientHistory
+    ? 'none'
+    : classifyWeightStrength(refPred?.h2hWeightApplied ?? 0, Boolean(refPred?.h2hConflictDetected));
+  const effectLine = !sufficientHistory
+    ? 'Not enough meetings to use H2H'
+    : cleanDisplayText(
+        refPred?.h2hEffectLine ||
+          (refProb !== null
+            ? `H2H weight on this pick: none, kept at ${(refProb * 100).toFixed(1)}%`
+            : 'H2H weight on this pick: none')
+      );
+
+  return {
+    meetingsCount,
+    minMeetings,
+    sufficientHistory,
+    resultsSummary,
+    sameVenueSummary,
+    avgTotalGoals,
+    avgTotalCorners,
+    avgTotalCards,
+    bttsRate: bundle?.bttsRate ?? null,
+    over15Rate: bundle?.over15Rate ?? null,
+    over25Rate: bundle?.over25Rate ?? null,
+    over35Rate: bundle?.over35Rate ?? null,
+    weightStrength,
+    effectLine,
+    conflictDetected: Boolean(refPred?.h2hConflictDetected),
+    conflictRiskLine: refPred?.h2hConflictReason ? cleanDisplayText(refPred.h2hConflictReason) : undefined,
+    activeMode: activeH2HMode,
+    baselineProbWithoutH2H: refPred?.baselineProbabilityWithoutH2H,
+    h2hProbWithH2H: refPred?.h2hAdjustedProbability,
+  };
+}
+
 export class DixonColesV25Evaluator {
-  public static evaluateFixture(context: FixtureContext): V25EvaluatedFixtureResult {
+  public static evaluateFixture(
+    context: FixtureContext,
+    options?: { isShadow?: boolean }
+  ): V25EvaluatedFixtureResult {
+    const activeH2HMode: 'baseline' | 'h2h' =
+      context.h2hModeOverride ?? getLeagueH2HModeSync(context.competitionCode);
+
     // 0. HARD RULE: If a fixture has no real team-strength input or data is stale (> 21 days), abstains.
     if (context.insufficientData || context.hasRealTeamStrength === false || context.noRecommendationReason?.startsWith('Data out of date')) {
       const features = FeatureLayerEngine.computeFixtureFeatures(context);
@@ -247,17 +340,25 @@ export class DixonColesV25Evaluator {
         alternativePicks: [],
         noRecommendationReason: context.noRecommendationReason ? cleanDisplayText(context.noRecommendationReason) : fallbackReason,
         dataCompletenessScore: 0,
+        h2hPanel: buildH2HPanelData(features, activeH2HMode, null, context),
+        activeH2HMode,
+        shadowH2HTopPick: null,
       };
     }
 
     // 1. Pre-kickoff features (Zero temporal leakage)
     const features = FeatureLayerEngine.computeFixtureFeatures(context);
+    const h2hCfg = getH2HCalibratedConfig();
+    const minH2HMeetings = h2hCfg.minMeetings ?? DEFAULT_H2H_MIN_MEETINGS;
+    const h2hBundle = features.h2hContext?.bundle;
+    const hasSufficientH2H = Boolean(h2hBundle && h2hBundle.meetingsCount >= minH2HMeetings);
 
-    // 2. Covariate-adjusted lambda and mu
+    // 2. Covariate-adjusted lambda and mu (skip legacy fixed 0.08 H2H when upgraded H2H mode is active with sufficient meetings)
     const { lambda, mu } = DixonColesV25Engine.computeCovariateRates(
       context.homeXg,
       context.awayXg,
-      features
+      features,
+      activeH2HMode === 'h2h' && hasSufficientH2H
     );
 
     // 2b. League parameters and separate 1H/2H team goal rates
@@ -405,6 +506,42 @@ export class DixonColesV25Evaluator {
         skillVsDeviggedMarket = null;
       }
 
+      // Per-market H2H residual adjustment & Conflict Rule evaluation
+      const baselineProbWithoutH2H = Number(calProb.toFixed(4));
+      const h2hFamily = mapMarketCodeToH2HFamily(cand.marketCode);
+      const h2hPromoted = Boolean(
+        h2hFamily && isH2HPromotedForLeagueMarket(context.competitionCode, cand.marketCode, h2hFamily)
+      );
+      let h2hAdj: H2HMarketAdjustmentResult | null = null;
+      if (h2hBundle && h2hFamily) {
+        const familyParams = getH2HFamilyParams(context.competitionCode, h2hFamily);
+        h2hAdj = computeH2HMarketAdjustment({
+          marketCode: cand.marketCode,
+          baselineProb: baselineProbWithoutH2H,
+          bundle: h2hBundle,
+          homeTeam: context.homeTeamName,
+          awayTeam: context.awayTeamName,
+          familyParams,
+          promotedForLeagueMarket: h2hPromoted,
+        });
+      }
+
+      if (activeH2HMode === 'h2h' && hasSufficientH2H && h2hAdj) {
+        calProb = h2hAdj.adjustedProb;
+        if (cand.marketOdds && cand.marketOdds > 1.0 && deviggedMarketProb !== undefined) {
+          skillVsDeviggedMarket = Number((calProb - deviggedMarketProb).toFixed(4));
+        }
+        if (h2hAdj.conflictDetected) {
+          if (!riskEval.hasVenueH2HContradiction) {
+            riskEval.downgradesCount += 1;
+            riskEval.hasVenueH2HContradiction = true;
+          }
+          if (h2hAdj.conflictRiskLine && !riskEval.flags.includes(h2hAdj.conflictRiskLine)) {
+            riskEval.flags.unshift(h2hAdj.conflictRiskLine);
+          }
+        }
+      }
+
       // Expected Value (p * odds - 1, or exact AH settlement when quarter/push applies) — strictly null without real odds
       let ev: number | null = null;
       let edge: number | undefined = undefined;
@@ -460,6 +597,16 @@ export class DixonColesV25Evaluator {
         riskEval,
         cand.optionType
       );
+      if (activeH2HMode === 'h2h' && hasSufficientH2H && h2hAdj?.conflictDetected) {
+        if (confAssessment.confidenceTier === 'HIGH') {
+          confAssessment.confidenceTier = 'MEDIUM';
+        } else if (confAssessment.confidenceTier === 'MEDIUM') {
+          confAssessment.confidenceTier = 'LOW';
+        }
+        if (h2hAdj.conflictRiskLine) {
+          confAssessment.confidenceReasons.unshift(h2hAdj.conflictRiskLine);
+        }
+      }
 
       // Multi goals & Goal runs league/experimental speculative overrides
       const candThreshold = getConfidenceThresholdForOption(cand.optionType);
@@ -705,10 +852,29 @@ export class DixonColesV25Evaluator {
           explanation: cleanDisplayText(features.discipline.refereeExplanation),
         },
         h2h: {
-          meetingsCount: h2hMeetingsCount,
+          meetingsCount: h2hBundle?.meetingsCount ?? h2hMeetingsCount,
           shrunkGoalDiff: Number(features.h2h.shrunkGoalDiff.toFixed(3)),
-          weightApplied: COVARIATE_COEFFICIENTS.h2hGoalDiff,
+          weightApplied: activeH2HMode === 'h2h' && hasSufficientH2H && h2hAdj
+            ? h2hAdj.weightApplied
+            : COVARIATE_COEFFICIENTS.h2hGoalDiff,
           summary: h2hSummaryText,
+          effectLine: h2hAdj?.effectLine,
+          weightStrength: h2hAdj?.weightStrength ?? 'none',
+          resultsSummary: h2hBundle?.resultsSummaryText,
+          sameVenueSummary: h2hBundle && h2hBundle.sameVenue.n > 0
+            ? cleanDisplayText(
+                `At ${displayName(context.homeTeamName)}: ${h2hBundle.sameVenue.winsHome}W ${h2hBundle.sameVenue.draws}D ${h2hBundle.sameVenue.winsAway}L in ${h2hBundle.sameVenue.n} ${h2hBundle.sameVenue.n === 1 ? 'meeting' : 'meetings'}`
+              )
+            : undefined,
+          avgTotalGoals: h2hBundle && h2hBundle.meetingsCount > 0 ? Number(h2hBundle.avgTotalGoals.toFixed(2)) : null,
+          avgTotalCorners: h2hBundle && h2hBundle.cornerMeetingsCount > 0 && h2hBundle.avgTotalCorners !== null ? Number(h2hBundle.avgTotalCorners.toFixed(2)) : null,
+          avgTotalCards: h2hBundle && h2hBundle.cardMeetingsCount > 0 && h2hBundle.avgTotalCards !== null ? Number(h2hBundle.avgTotalCards.toFixed(2)) : null,
+          bttsRate: h2hBundle?.bttsRate ?? null,
+          over15Rate: h2hBundle?.over15Rate ?? null,
+          over25Rate: h2hBundle?.over25Rate ?? null,
+          over35Rate: h2hBundle?.over35Rate ?? null,
+          sufficientHistory: hasSufficientH2H,
+          activeMode: activeH2HMode,
         },
         derby: {
           isDerby: features.isDerby,
@@ -830,6 +996,26 @@ export class DixonColesV25Evaluator {
         multiGoalsMeta: multiGoalsMetaWithHits,
         goalRunsMeta: goalRunsMetaUpdated,
         priceSource: cand.priceSource,
+        baselineProbabilityWithoutH2H: baselineProbWithoutH2H,
+        h2hAdjustedProbability: h2hAdj ? h2hAdj.adjustedProb : baselineProbWithoutH2H,
+        h2hDelta: h2hAdj ? h2hAdj.delta : 0,
+        h2hWeightApplied: h2hAdj ? h2hAdj.weightApplied : 0,
+        h2hSupportScore: h2hAdj ? h2hAdj.supportScore : 0,
+        h2hConflictDetected: Boolean(h2hAdj?.conflictDetected),
+        h2hConflictReason: h2hAdj?.conflictRiskLine ? cleanDisplayText(h2hAdj.conflictRiskLine) : undefined,
+        h2hEffectLine: h2hAdj?.effectLine ? cleanDisplayText(h2hAdj.effectLine) : undefined,
+        h2hPromotedForMarket: h2hPromoted,
+        marketChoiceScore:
+          activeH2HMode === 'h2h' && hasSufficientH2H && h2hAdj
+            ? Number(
+                (
+                  calProb +
+                  Math.max(-0.05, Math.min(0.25, edgeOverBaseline)) * 0.40 +
+                  h2hAdj.supportScore * 0.12 +
+                  (h2hAdj.conflictDetected ? -0.18 : 0)
+                ).toFixed(5)
+              )
+            : undefined,
       };
 
       processed.push(prediction);
@@ -1037,12 +1223,14 @@ export class DixonColesV25Evaluator {
       }
 
       const fam = getMarketFamily(topPick.optionType, topPick.marketCode, topPick.marketCategory);
-      marketMonitor.recordRecommendation(
-        context.fixtureId,
-        fam,
-        topPick.marketCode,
-        topPick.selection
-      );
+      if (!options?.isShadow) {
+        marketMonitor.recordRecommendation(
+          context.fixtureId,
+          fam,
+          topPick.marketCode,
+          topPick.selection
+        );
+      }
 
       const pickedCategories = new Set<string>([topPick.marketCategory]);
       const pickedEquivKeys = new Set<string>([getEquivalentCanonicalKey(topPick.marketCode, topPick.selection)]);
@@ -1116,6 +1304,27 @@ export class DixonColesV25Evaluator {
       return (b.calibratedProbability ?? b.modelProbability) - (a.calibratedProbability ?? a.modelProbability);
     });
 
+    const h2hPanel = buildH2HPanelData(
+      features,
+      activeH2HMode,
+      topPick || processed[0] || null,
+      context
+    );
+
+    let shadowH2HTopPick: MarketPrediction | null | undefined = undefined;
+    if (!options?.isShadow && context.h2hModeOverride === undefined) {
+      if (activeH2HMode === 'baseline') {
+        shadowH2HTopPick = DixonColesV25Evaluator.evaluateFixture(
+          { ...context, h2hModeOverride: 'h2h' },
+          { isShadow: true }
+        ).topPick;
+      } else {
+        shadowH2HTopPick = topPick;
+      }
+    } else if (context.h2hModeOverride === 'h2h') {
+      shadowH2HTopPick = topPick;
+    }
+
     return {
       engineVersion: 'v25.0',
       fixtureId: context.fixtureId,
@@ -1126,6 +1335,9 @@ export class DixonColesV25Evaluator {
       alternativePicks,
       noRecommendationReason,
       dataCompletenessScore: features.dataCompletenessScore,
+      h2hPanel,
+      activeH2HMode,
+      shadowH2HTopPick,
     };
   }
 
