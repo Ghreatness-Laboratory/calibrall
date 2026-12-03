@@ -58,6 +58,9 @@ export interface V25EvaluatedFixtureResult {
   alternativePicks: MarketPrediction[];
   noRecommendationReason?: string;
   dataCompletenessScore: number;
+  h2hPanel?: H2HPanelData;
+  activeH2HMode?: 'baseline' | 'h2h';
+  shadowH2HTopPick?: MarketPrediction | null;
 }
 
 interface RawOptionCandidate {
