@@ -1,5 +1,20 @@
 'use client';
 
+export type ClientSlipImageErrorCode =
+  | 'UNSUPPORTED_IMAGE_TYPE'
+  | 'IMAGE_TOO_LARGE'
+  | 'IMAGE_DECODE_ERROR';
+
+export class ClientSlipImageError extends Error {
+  code: ClientSlipImageErrorCode;
+
+  constructor(code: ClientSlipImageErrorCode, message: string) {
+    super(message);
+    this.name = 'ClientSlipImageError';
+    this.code = code;
+  }
+}
+
 export interface CompressedSlipImage {
   base64: string;
   mimeType: 'image/webp' | 'image/jpeg' | 'image/png';
@@ -10,6 +25,10 @@ export interface CompressedSlipImage {
 }
 
 const ACCEPTED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+const MAX_UPLOAD_WIDTH_PX = 1280;
+const PRIMARY_JPEG_QUALITY = 0.8;
+const MAX_HARD_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_CANVAS_HEIGHT_PX = 8192;
 
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -19,7 +38,8 @@ function blobToBase64(blob: Blob): Promise<string> {
       const commaIdx = result.indexOf(',');
       resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
     };
-    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.onerror = () =>
+      reject(new ClientSlipImageError('IMAGE_DECODE_ERROR', 'Could not read image file. Please try another file.'));
     reader.readAsDataURL(blob);
   });
 }
@@ -34,7 +54,12 @@ function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('Could not decode image. Please use PNG, JPG, or WebP.'));
+      reject(
+        new ClientSlipImageError(
+          'UNSUPPORTED_IMAGE_TYPE',
+          'Unsupported image type. Please upload a PNG, JPG, or WebP screenshot.'
+        )
+      );
     };
     img.src = url;
   });
@@ -47,44 +72,41 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality: numb
 }
 
 /**
- * Compresses and resizes PNG, JPG, or WebP bet slip images on the client so
- * every upload stays safely under 1.5 MB (well below Vercel's ~4.5 MB limit).
+ * Resizes slip images to max width 1280px and encodes as JPEG quality 0.8 before upload,
+ * reducing Gemini payload/tokens and latency while keeping legs sharp.
  */
 export async function compressSlipImageClient(
   file: Blob,
   maxBytes: number = 1_500_000
 ): Promise<CompressedSlipImage> {
-  const mime = (file.type || '').toLowerCase();
+  const mime = (file.type || '').toLowerCase().trim();
   if (mime && !ACCEPTED_MIME_TYPES.has(mime)) {
-    throw new Error('Unsupported file format. Please upload PNG, JPG, or WebP.');
+    throw new ClientSlipImageError(
+      'UNSUPPORTED_IMAGE_TYPE',
+      'Unsupported image type. Please upload a PNG, JPG, or WebP screenshot.'
+    );
+  }
+
+  if (file.size > MAX_HARD_FILE_BYTES) {
+    throw new ClientSlipImageError(
+      'IMAGE_TOO_LARGE',
+      'This image is too large (max 2.5 MB). Crop or pick a smaller screenshot, or paste the legs instead.'
+    );
   }
 
   const img = await loadImageFromBlob(file);
-  const origW = img.naturalWidth || img.width || 1200;
+  const origW = img.naturalWidth || img.width || 1280;
   const origH = img.naturalHeight || img.height || 1600;
 
-  // Keep sharp legible text for small/medium receipts that already fit under maxBytes
-  if (
-    file.size > 0 &&
-    file.size <= maxBytes &&
-    Math.max(origW, origH) <= 2200 &&
-    (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/webp')
-  ) {
-    return {
-      base64: await blobToBase64(file),
-      mimeType: mime === 'image/png' ? 'image/png' : mime === 'image/webp' ? 'image/webp' : 'image/jpeg',
-      byteLength: file.size,
-      width: origW,
-      height: origH,
-      wasCompressed: false,
-    };
-  }
+  const widthScale = Math.min(1, MAX_UPLOAD_WIDTH_PX / Math.max(1, origW));
+  const maxHeightScale = origH * widthScale > MAX_CANVAS_HEIGHT_PX ? MAX_CANVAS_HEIGHT_PX / origH : 1;
+  const baseScale = Math.min(widthScale, maxHeightScale);
 
-  const maxDimCandidates = [2000, 1600, 1280, 1024];
-  const qualityCandidates = [0.88, 0.78, 0.68, 0.56];
+  const widthCandidates = [1, 0.85, 0.72];
+  const qualityCandidates = [PRIMARY_JPEG_QUALITY, 0.72, 0.62];
 
-  for (const maxDim of maxDimCandidates) {
-    const scale = Math.min(1, maxDim / Math.max(origW, origH));
+  for (const wFactor of widthCandidates) {
+    const scale = baseScale * wFactor;
     const targetW = Math.max(1, Math.round(origW * scale));
     const targetH = Math.max(1, Math.round(origH * scale));
 
@@ -93,24 +115,16 @@ export async function compressSlipImageClient(
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      throw new Error('Canvas compression unavailable in this browser.');
+      throw new ClientSlipImageError(
+        'IMAGE_DECODE_ERROR',
+        'Something went wrong preparing the image. Try again, or paste the legs.'
+      );
     }
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(img, 0, 0, targetW, targetH);
 
     for (const q of qualityCandidates) {
-      const webpBlob = await canvasToBlob(canvas, 'image/webp', q);
-      if (webpBlob && webpBlob.size <= maxBytes) {
-        return {
-          base64: await blobToBase64(webpBlob),
-          mimeType: 'image/webp',
-          byteLength: webpBlob.size,
-          width: targetW,
-          height: targetH,
-          wasCompressed: true,
-        };
-      }
       const jpegBlob = await canvasToBlob(canvas, 'image/jpeg', q);
       if (jpegBlob && jpegBlob.size <= maxBytes) {
         return {
@@ -125,5 +139,8 @@ export async function compressSlipImageClient(
     }
   }
 
-  throw new Error('Image remains larger than 1.5 MB after compression. Please crop the slip tighter.');
+  throw new ClientSlipImageError(
+    'IMAGE_TOO_LARGE',
+    'This image is too large (max 1.5 MB). Crop or pick a smaller screenshot, or paste the legs instead.'
+  );
 }

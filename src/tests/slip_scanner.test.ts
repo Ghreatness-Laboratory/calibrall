@@ -11,8 +11,15 @@ import {
   clearVisionExtractionCacheForTests,
   computeImageSha256,
   extractBetSlipWithGeminiVision,
+  normalizeSlipImageServer,
+  redactSecrets,
   SlipVisionError,
 } from '../lib/slips/geminiVisionExtractor';
+import {
+  classifySlipScanResponseError,
+  SLIP_SCAN_ERROR_MESSAGES,
+} from '../lib/slips/slipErrorClassifier';
+import { getRecentProviderCalls } from '../lib/data/providerCallLogger';
 import {
   deleteAllUserSavedScannedSlips,
   getSlipScanUsageToday,
@@ -415,7 +422,10 @@ async function main() {
   }
 
   let liveVisionTested = false;
-  if (process.env.GEMINI_API_KEY?.trim()) {
+  if (
+    process.env.GEMINI_API_KEY?.trim() &&
+    process.env.GEMINI_API_KEY.trim() !== 'MY_GEMINI_API_KEY'
+  ) {
     liveVisionTested = true;
     for (const img of sampleImages) {
       const t0 = performance.now();
@@ -425,14 +435,16 @@ async function main() {
       });
       scanDurationsMs.push(performance.now() - t0);
       assert.ok(res.legs.length >= 2, `Expected legs extracted from ${img.name}`);
-      // Repeat call must hit SHA-256 cache without second API call
       const cachedRes = await extractBetSlipWithGeminiVision({
         imageBuffer: img.buf,
         mimeType: 'image/png',
       });
       assert.equal(cachedRes.cacheHit, true);
+      assert.equal(cachedRes.geminiCallsUsed, 0);
     }
   } else {
+    const prevKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
     let missingErr: unknown = null;
     try {
       await extractBetSlipWithGeminiVision({
@@ -441,10 +453,166 @@ async function main() {
       });
     } catch (err) {
       missingErr = err;
+    } finally {
+      if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
     }
     assert.ok(missingErr instanceof SlipVisionError);
     assert.equal(missingErr.code, 'GEMINI_API_KEY_MISSING');
+    assert.equal(missingErr.status, 503);
   }
+
+  // 4b. Verify 1280px JPEG normalization, 429 retry/backoff, SHA-256 caching, schema parsing, error classification & log redaction
+  clearVisionExtractionCacheForTests();
+  const wideSlipPng = await sharp({
+    create: { width: 1800, height: 2400, channels: 3, background: { r: 255, g: 255, b: 255 } },
+  })
+    .png()
+    .toBuffer();
+  const normalizedWide = await normalizeSlipImageServer(wideSlipPng);
+  assert.equal(normalizedWide.mimeType, 'image/jpeg');
+  assert.equal(normalizedWide.width, 1280);
+  assert.ok(normalizedWide.buffer.byteLength < wideSlipPng.byteLength || normalizedWide.buffer.byteLength < 500_000);
+
+  let badFileErr: unknown = null;
+  try {
+    await normalizeSlipImageServer(Buffer.from('not-a-valid-image-file'));
+  } catch (err) {
+    badFileErr = err;
+  }
+  assert.ok(badFileErr instanceof SlipVisionError);
+  assert.equal(badFileErr.code, 'UNSUPPORTED_IMAGE_TYPE');
+  assert.equal(badFileErr.status, 400);
+
+  let attemptCounter = 0;
+  let capturedConfig: Record<string, any> | null = null;
+  const sporty7Legs = [
+    ['Arsenal', 'Chelsea', 'O/U 2.5', 'Over 1.5', 1.15],
+    ['Liverpool', 'Man City', 'Double Chance', '1X', 1.12],
+    ['Barcelona', 'Real Madrid', 'GG/NG', 'GG', 1.35],
+    ['Bayern Munich', 'Dortmund', 'O/U 1.5', 'Over 1.5', 1.11],
+    ['PSG', 'Marseille', '1X2', '1', 1.25],
+    ['Inter', 'Milan', 'Double Chance', '1X', 1.16],
+    ['Napoli', 'Juventus', 'Multi Goals', '1-4', 1.12],
+  ].map(([homeTeam, awayTeam, rawMarketText, selection, odds]) => ({
+    homeTeam,
+    awayTeam,
+    league: 'Test League',
+    kickoffDateTime: '2026-12-05 18:00',
+    rawMarketText,
+    selection,
+    line: null,
+    odds,
+    unreadableReason: null,
+    confidence: { teams: 0.95, market: 0.95, selection: 0.95, line: 0.9, odds: 0.95, dateLeague: 0.85 },
+  }));
+
+  const retriedRes = await extractBetSlipWithGeminiVision({
+    imageBuffer: wideSlipPng,
+    mimeType: 'image/png',
+    _retryDelayMs: 5,
+    _generateContentFn: async (req) => {
+      attemptCounter++;
+      capturedConfig = req.config;
+      assert.equal(req.model, 'gemini-4-hydrogen');
+      assert.equal('temperature' in req.config, false);
+      assert.equal('topP' in req.config, false);
+      assert.equal('topK' in req.config, false);
+      assert.equal('candidateCount' in req.config, false);
+      if (attemptCounter === 1) {
+        const quotaErr: any = new Error('{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}');
+        quotaErr.status = 429;
+        throw quotaErr;
+      }
+      return {
+        text: JSON.stringify({
+          bookmakerName: 'SportyBet',
+          totalOdds: 2.07,
+          stake: 1000,
+          containsBookingCodeOnly: false,
+          legs: sporty7Legs,
+        }),
+      };
+    },
+  });
+  assert.equal(attemptCounter, 2);
+  assert.equal(retriedRes.cacheHit, false);
+  assert.equal(retriedRes.geminiCallsUsed, 2);
+  assert.equal(retriedRes.legs.length, 7);
+  assert.equal(retriedRes.totalOddsRead, 2.07);
+  assert.ok(capturedConfig);
+
+  // Repeat call on identical slip image must hit SHA-256 cache with 0 Gemini calls
+  const secondScanSameSlip = await extractBetSlipWithGeminiVision({
+    imageBuffer: wideSlipPng,
+    mimeType: 'image/png',
+    _generateContentFn: async () => {
+      throw new Error('Should not be called on cache hit');
+    },
+  });
+  assert.equal(secondScanSameSlip.cacheHit, true);
+  assert.equal(secondScanSameSlip.geminiCallsUsed, 0);
+  assert.equal(secondScanSameSlip.legs.length, 7);
+
+  // Double 429 maps to GEMINI_QUOTA_EXCEEDED (429)
+  clearVisionExtractionCacheForTests();
+  let double429Err: unknown = null;
+  try {
+    await extractBetSlipWithGeminiVision({
+      imageBuffer: sampleImages[1].buf,
+      mimeType: 'image/png',
+      _retryDelayMs: 5,
+      _generateContentFn: async () => {
+        const e: any = new Error('RESOURCE_EXHAUSTED');
+        e.status = 429;
+        throw e;
+      },
+    });
+  } catch (err) {
+    double429Err = err;
+  }
+  assert.ok(double429Err instanceof SlipVisionError);
+  assert.equal(double429Err.status, 429);
+  assert.equal(double429Err.code, 'GEMINI_QUOTA_EXCEEDED');
+
+  // 400 API_KEY_INVALID maps to GEMINI_AUTH_ERROR (503) and redacts keys in logs
+  clearVisionExtractionCacheForTests();
+  let authErr: unknown = null;
+  try {
+    await extractBetSlipWithGeminiVision({
+      imageBuffer: sampleImages[2].buf,
+      mimeType: 'image/png',
+      _retryDelayMs: 5,
+      _generateContentFn: async () => {
+        const e: any = new Error(
+          '{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"API key not valid AIzaSyTestFakeKey123456","details":[{"reason":"API_KEY_INVALID"}]}}'
+        );
+        e.status = 400;
+        throw e;
+      },
+    });
+  } catch (err) {
+    authErr = err;
+  }
+  assert.ok(authErr instanceof SlipVisionError);
+  assert.equal(authErr.code, 'GEMINI_AUTH_ERROR');
+  assert.equal(authErr.status, 503);
+  assert.equal(redactSecrets('key=AIzaSyTestFakeKey123456').includes('AIzaSy'), false);
+
+  const recentLogs = await getRecentProviderCalls(10);
+  const geminiLogs = recentLogs.filter((l) => l.provider === 'gemini_vision');
+  assert.ok(geminiLogs.length >= 3);
+  for (const log of geminiLogs) {
+    assert.equal(log.responseBody.includes('AIzaSyTestFakeKey123456'), false);
+  }
+
+  // Distinct user-facing error message assertions
+  assert.equal(classifySlipScanResponseError({ status: 422, code: 'UNREADABLE_SLIP' }), SLIP_SCAN_ERROR_MESSAGES.UNREADABLE);
+  assert.equal(classifySlipScanResponseError({ status: 429, code: 'GEMINI_QUOTA_EXCEEDED' }), SLIP_SCAN_ERROR_MESSAGES.QUOTA_OR_RATE_LIMIT);
+  assert.equal(classifySlipScanResponseError({ status: 503, code: 'GEMINI_AUTH_ERROR' }), SLIP_SCAN_ERROR_MESSAGES.SERVER_OR_NETWORK);
+  assert.equal(classifySlipScanResponseError({ status: 413, code: 'IMAGE_TOO_LARGE' }), SLIP_SCAN_ERROR_MESSAGES.TOO_LARGE_SERVER);
+  assert.equal(classifySlipScanResponseError({ status: 400, code: 'UNSUPPORTED_IMAGE_TYPE' }), SLIP_SCAN_ERROR_MESSAGES.UNSUPPORTED_TYPE);
+  clearVisionExtractionCacheForTests();
+
 
   // 5. Privacy & Quota Persistence Verification (isolated test user cleaned up immediately)
   const testUserId = 'test_slip_scanner_user_isolated';
@@ -502,6 +670,7 @@ async function main() {
   if (db) {
     db.prepare('DELETE FROM slip_scan_usage WHERE user_id = ?').run(testUserId);
     db.prepare('DELETE FROM scanned_slips WHERE user_id = ?').run(testUserId);
+    db.prepare("DELETE FROM provider_call_logs WHERE provider = 'gemini_vision' AND response_body LIKE '%Test%' OR (provider = 'gemini_vision' AND response_body LIKE '%1280x1707%') OR (provider = 'gemini_vision' AND error = 'GEMINI_API_KEY_MISSING') OR (provider = 'gemini_vision' AND response_body LIKE '%RESOURCE_EXHAUSTED%') OR (provider = 'gemini_vision' AND response_body LIKE '%REDACTED_KEY%')").run();
   }
 
   const fieldAccuracyPct = ((totalFieldsCorrect / totalFieldsChecked) * 100).toFixed(1);

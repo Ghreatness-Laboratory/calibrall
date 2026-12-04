@@ -27,6 +27,11 @@ import { useAuth } from '@/lib/context/AuthContext';
 import { SLIP_SCANNER_CONFIG, getSlipScannerTierPolicy } from '@/lib/tiers';
 import { compressSlipImageClient } from '@/lib/slips/clientImageCompress';
 import {
+  classifySlipScanResponseError,
+  classifySlipScanThrownError,
+  SLIP_SCAN_ERROR_MESSAGES,
+} from '@/lib/slips/slipErrorClassifier';
+import {
   formatSlipScopedSelectionLabel,
   mapBookmakerMarketToCanonical,
 } from '@/lib/slips/marketDictionary';
@@ -449,12 +454,39 @@ export default function SlipScannerClient() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
   const inputCardRef = useRef<HTMLDivElement | null>(null);
   const focusUndoSnapshotRef = useRef<{ snapshot: ScannedSlipLeg[]; pushed: boolean } | null>(null);
 
+  const clearTransientScanState = useCallback(() => {
+    setErrorMessage(null);
+    setNoticeMessage(null);
+    setIsScanning(false);
+    setBookmakerName('');
+    setTotalOddsRead(null);
+    setStakeRead(null);
+    setLegs([]);
+    setEditHistory([]);
+    setHasScanResult(false);
+    setEditorExpandedWithResults(false);
+    setScanAlreadyCharged(false);
+    setStage2Analysis(null);
+    setStage2Toggles({});
+    setConfirmedLegsSnapshot([]);
+  }, []);
+
   useEffect(() => {
     setMounted(true);
-  }, []);
+    clearTransientScanState();
+
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        clearTransientScanState();
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, [clearTransientScanState]);
 
   useEffect(() => {
     if (!deleteSheetOpen) return;
@@ -510,7 +542,24 @@ export default function SlipScannerClient() {
     });
   };
 
+  const switchInputMode = useCallback((nextMode: 'image' | 'text' | 'manual') => {
+    setErrorMessage(null);
+    setNoticeMessage(null);
+    setInputMode(nextMode);
+  }, []);
+
+  const handlePasteTextInstead = useCallback(() => {
+    setErrorMessage(null);
+    setNoticeMessage(null);
+    setInputMode('text');
+    requestAnimationFrame(() => {
+      inputCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      textAreaRef.current?.focus();
+    });
+  }, []);
+
   const applyExtractionResult = (data: SlipExtractionResult) => {
+    setErrorMessage(null);
     setBookmakerName(data.bookmakerName || '');
     setTotalOddsRead(data.totalOddsRead);
     setStakeRead(data.stake);
@@ -531,7 +580,8 @@ export default function SlipScannerClient() {
       setNoticeMessage(data.bookingCodeMessage);
     } else if (data.legs.length === 0) {
       if (data.sourceMode === 'image') {
-        setErrorMessage('Could not read this slip, try a sharper photo');
+        setHasScanResult(false);
+        setErrorMessage(SLIP_SCAN_ERROR_MESSAGES.UNREADABLE);
       } else {
         setNoticeMessage('No readable legs found. Edit or add legs manually below.');
       }
@@ -544,12 +594,18 @@ export default function SlipScannerClient() {
 
   const handleImageBlob = useCallback(
     async (blob: Blob) => {
-      if (!quota.enabled) {
-        setErrorMessage('Bet Slip Scanner requires Premium access.');
-        return;
-      }
       setErrorMessage(null);
       setNoticeMessage(null);
+      setHasScanResult(false);
+      setLegs([]);
+      setStage2Analysis(null);
+      setStage2Toggles({});
+      setConfirmedLegsSnapshot([]);
+
+      if (!quota.enabled) {
+        setErrorMessage(SLIP_SCAN_ERROR_MESSAGES.PREMIUM_REQUIRED);
+        return;
+      }
       setIsScanning(true);
 
       try {
@@ -566,16 +622,17 @@ export default function SlipScannerClient() {
         const json = await res.json().catch(() => ({}));
         if (!res.ok) {
           if (json?.quota) setQuota(json.quota);
-          if (res.status === 401 || res.status === 403 || res.status === 429) {
-            setErrorMessage(json?.error || `Scan unavailable (${res.status}).`);
-          } else {
-            setErrorMessage('Could not read this slip, try a sharper photo');
-          }
+          setErrorMessage(
+            classifySlipScanResponseError({
+              status: res.status,
+              code: typeof json?.code === 'string' ? json.code : null,
+            })
+          );
           return;
         }
         applyExtractionResult(json as SlipExtractionResult);
-      } catch {
-        setErrorMessage('Could not read this slip, try a sharper photo');
+      } catch (err: unknown) {
+        setErrorMessage(classifySlipScanThrownError(err));
       } finally {
         setIsScanning(false);
       }
@@ -585,12 +642,12 @@ export default function SlipScannerClient() {
 
   const handleTextSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMessage(null);
+    setNoticeMessage(null);
     if (!textInput.trim()) {
       setErrorMessage('Paste at least one leg line first.');
       return;
     }
-    setErrorMessage(null);
-    setNoticeMessage(null);
     setIsScanning(true);
 
     try {
@@ -602,12 +659,18 @@ export default function SlipScannerClient() {
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (json?.quota) setQuota(json.quota);
-        setErrorMessage(json?.error || 'Could not parse pasted text.');
+        setErrorMessage(
+          res.status === 429
+            ? SLIP_SCAN_ERROR_MESSAGES.QUOTA_OR_RATE_LIMIT
+            : res.status >= 500
+            ? SLIP_SCAN_ERROR_MESSAGES.SERVER_OR_NETWORK
+            : 'Could not parse pasted text.'
+        );
         return;
       }
       applyExtractionResult(json as SlipExtractionResult);
     } catch {
-      setErrorMessage('Network error while parsing pasted slip text.');
+      setErrorMessage(SLIP_SCAN_ERROR_MESSAGES.SERVER_OR_NETWORK);
     } finally {
       setIsScanning(false);
     }
@@ -1173,21 +1236,32 @@ export default function SlipScannerClient() {
         </div>
       )}
 
-      {/* Compact Merged Privacy & Booking Code Notice */}
+      {/* Compact Collapsed Privacy Note */}
       <div
         data-testid="slip-scan-notice-box"
-        className="bg-[var(--surface)] rounded-[12px] px-3 py-2 text-[12px] text-[var(--text-2)] min-w-0 max-w-full"
+        className="bg-[var(--surface)] rounded-[12px] px-2.5 sm:px-3 py-2 text-[11.5px] sm:text-[12px] text-[var(--text-2)] min-w-0 max-w-full"
       >
         <div className="flex items-start justify-between gap-2 min-w-0">
-          <div className="flex items-start gap-2 min-w-0 flex-1">
+          <div className="flex items-start gap-1.5 sm:gap-2 min-w-0 flex-1">
             <ShieldCheck className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
-            <span className={noticeExpanded ? 'leading-[1.45] break-words' : 'truncate leading-[1.45]'}>
-              Slip images are deleted right after reading. Booking codes can&apos;t be read, so upload the legs view or paste the legs.
-            </span>
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis sm:whitespace-normal">
+                Slip images are deleted right after reading
+              </p>
+              {noticeExpanded && (
+                <p
+                  data-testid="slip-scan-notice-details"
+                  className="text-[11.5px] leading-[1.45] text-[var(--text-2)] break-words"
+                >
+                  Booking codes can&apos;t be read, so upload the legs view or paste the legs.
+                </p>
+              )}
+            </div>
           </div>
           <button
             type="button"
             onClick={() => setNoticeExpanded((v) => !v)}
+            aria-expanded={noticeExpanded}
             data-testid="slip-scan-notice-toggle"
             className="text-[11.5px] font-semibold text-[var(--accent)] hover:underline shrink-0 whitespace-nowrap py-0.5 px-1"
           >
@@ -1222,7 +1296,7 @@ export default function SlipScannerClient() {
                 type="button"
                 role="tab"
                 aria-selected={inputMode === 'image'}
-                onClick={() => setInputMode('image')}
+                onClick={() => switchInputMode('image')}
                 className={`min-h-[44px] px-1.5 rounded-[9px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap min-w-0 ${
                   inputMode === 'image'
                     ? 'bg-[var(--surface)] text-[var(--accent)] shadow-sm'
@@ -1236,7 +1310,7 @@ export default function SlipScannerClient() {
                 type="button"
                 role="tab"
                 aria-selected={inputMode === 'text'}
-                onClick={() => setInputMode('text')}
+                onClick={() => switchInputMode('text')}
                 className={`min-h-[44px] px-1.5 rounded-[9px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap min-w-0 ${
                   inputMode === 'text'
                     ? 'bg-[var(--surface)] text-[var(--accent)] shadow-sm'
@@ -1250,7 +1324,7 @@ export default function SlipScannerClient() {
                 type="button"
                 role="tab"
                 aria-selected={inputMode === 'manual'}
-                onClick={() => setInputMode('manual')}
+                onClick={() => switchInputMode('manual')}
                 className={`min-h-[44px] px-1.5 rounded-[9px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap min-w-0 ${
                   inputMode === 'manual'
                     ? 'bg-[var(--surface)] text-[var(--accent)] shadow-sm'
@@ -1293,11 +1367,15 @@ export default function SlipScannerClient() {
                 role="button"
                 tabIndex={0}
                 onClick={() => {
-                  if (!isScanning) fileInputRef.current?.click();
+                  if (!isScanning) {
+                    setErrorMessage(null);
+                    fileInputRef.current?.click();
+                  }
                 }}
                 onKeyDown={(e) => {
                   if ((e.key === 'Enter' || e.key === ' ') && !isScanning) {
                     e.preventDefault();
+                    setErrorMessage(null);
                     fileInputRef.current?.click();
                   }
                 }}
@@ -1329,28 +1407,35 @@ export default function SlipScannerClient() {
                     <p className="hidden [@media(pointer:fine)]:lg:block text-[13.5px] font-semibold text-[var(--text)]">
                       Drop PNG, JPG, or WebP slip here, or paste from clipboard (Ctrl+V / Cmd+V)
                     </p>
-                    <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-center gap-2.5 pt-0.5 min-w-0">
+                    <div
+                      data-testid="slip-scan-action-buttons"
+                      className="grid grid-cols-1 sm:flex sm:items-center sm:justify-center gap-2.5 pt-0.5 w-full min-w-0"
+                    >
                       <button
                         type="button"
+                        data-testid="slip-scan-choose-image-btn"
                         onClick={(e) => {
                           e.stopPropagation();
+                          setErrorMessage(null);
                           fileInputRef.current?.click();
                         }}
-                        className="min-h-[44px] px-3 sm:px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
+                        className="w-full sm:w-auto h-12 min-h-[48px] px-4 sm:px-5 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13.5px] font-bold flex items-center justify-center gap-2 whitespace-nowrap"
                       >
                         <Upload className="w-4 h-4 shrink-0" />
-                        <span className="truncate">Choose image</span>
+                        <span>Choose image</span>
                       </button>
                       <button
                         type="button"
+                        data-testid="slip-scan-take-photo-btn"
                         onClick={(e) => {
                           e.stopPropagation();
+                          setErrorMessage(null);
                           cameraInputRef.current?.click();
                         }}
-                        className="min-h-[44px] px-3 sm:px-4 rounded-[12px] bg-[var(--surface)] text-[var(--text)] hover:text-[var(--accent)] text-[13px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
+                        className="w-full sm:w-auto h-12 min-h-[48px] px-4 sm:px-5 rounded-[12px] bg-[var(--surface)] text-[var(--text)] hover:text-[var(--accent)] text-[13.5px] font-semibold flex items-center justify-center gap-2 whitespace-nowrap"
                       >
                         <Camera className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                        <span className="truncate">Take photo</span>
+                        <span>Take photo</span>
                       </button>
                     </div>
                   </>
@@ -1364,8 +1449,12 @@ export default function SlipScannerClient() {
                 <span className="font-mono text-[var(--text)]">Arsenal vs Chelsea | Over 2.5 goals | 1.85</span>)
               </label>
               <textarea
+                ref={textAreaRef}
                 value={textInput}
-                onChange={(e) => setTextInput(e.target.value)}
+                onChange={(e) => {
+                  setTextInput(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
                 rows={5}
                 placeholder={'Arsenal vs Chelsea | Over 2.5 | 1.85\nBarcelona vs Real Madrid | GG | 1.62'}
                 className="w-full min-w-0 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-3 text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] focus:outline-none focus:border-[var(--accent)]"
@@ -1393,21 +1482,30 @@ export default function SlipScannerClient() {
                 <input
                   type="text"
                   value={newHome}
-                  onChange={(e) => setNewHome(e.target.value)}
+                  onChange={(e) => {
+                    setNewHome(e.target.value);
+                    if (errorMessage) setErrorMessage(null);
+                  }}
                   placeholder="Home team (required)"
                   className="w-full min-w-0 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
                 />
                 <input
                   type="text"
                   value={newAway}
-                  onChange={(e) => setNewAway(e.target.value)}
+                  onChange={(e) => {
+                    setNewAway(e.target.value);
+                    if (errorMessage) setErrorMessage(null);
+                  }}
                   placeholder="Away team (required)"
                   className="w-full min-w-0 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
                 />
                 <input
                   type="text"
                   value={newLeague}
-                  onChange={(e) => setNewLeague(e.target.value)}
+                  onChange={(e) => {
+                    setNewLeague(e.target.value);
+                    if (errorMessage) setErrorMessage(null);
+                  }}
                   placeholder="League (optional)"
                   className="w-full min-w-0 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
                 />
@@ -1472,11 +1570,24 @@ export default function SlipScannerClient() {
       {/* Alerts */}
       {errorMessage && (
         <div
+          role="alert"
           data-testid="slip-scan-error-alert"
-          className="p-3.5 rounded-[12px] bg-[var(--danger-soft)] border border-[var(--danger)]/35 text-[var(--danger)] text-[13px] flex items-start gap-2 min-w-0 max-w-full"
+          className="p-3.5 rounded-[12px] bg-[var(--danger-soft)] border border-[var(--danger)]/35 text-[var(--danger)] text-[13px] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0 max-w-full"
         >
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span className="min-w-0 break-words">{errorMessage}</span>
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span className="min-w-0 break-words leading-[1.45]">{errorMessage}</span>
+          </div>
+          {quota.enabled && (
+            <button
+              type="button"
+              onClick={handlePasteTextInstead}
+              data-testid="slip-scan-error-paste-btn"
+              className="self-start sm:self-center shrink-0 min-h-[40px] px-3.5 rounded-[10px] bg-[var(--surface)] border border-[var(--danger)]/30 text-[var(--text)] hover:text-[var(--accent)] text-[12.5px] font-semibold whitespace-nowrap"
+            >
+              Paste text instead
+            </button>
+          )}
         </div>
       )}
 

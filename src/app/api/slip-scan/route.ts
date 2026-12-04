@@ -6,6 +6,7 @@ import {
   extractBetSlipWithGeminiVision,
   SlipVisionError,
 } from '@/lib/slips/geminiVisionExtractor';
+import { getProviderCallCountToday } from '@/lib/data/providerCallLogger';
 import { parseTextSlipLegs } from '@/lib/slips/textSlipParser';
 import {
   computeRecomputedTotalOdds,
@@ -96,7 +97,7 @@ export async function POST(request: Request) {
     key: `slip_scan:${userId}`,
     limit: 12,
     windowMs: 60_000,
-    message: 'Too many slip scan requests in one minute. Please wait briefly before scanning again.',
+    message: 'The scanner is busy right now. Try again in a minute, or paste the legs instead.',
   });
   if (!rateCheck.allowed && rateCheck.errorResponse) {
     return rateCheck.errorResponse;
@@ -108,7 +109,7 @@ export async function POST(request: Request) {
   if (policy.dailyScanLimit !== null && scansUsedBefore >= policy.dailyScanLimit) {
     return NextResponse.json(
       {
-        error: `Daily Bet Slip Scanner limit reached (${policy.dailyScanLimit} scans per day). Limit resets at 00:00 UTC.`,
+        error: 'The scanner is busy right now. Try again in a minute, or paste the legs instead.',
         code: 'SLIP_SCAN_DAILY_LIMIT',
         quota: buildQuotaStatus(policy, scansUsedBefore),
       },
@@ -120,7 +121,10 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Invalid request format.', code: 'INVALID_REQUEST' },
+      { status: 400 }
+    );
   }
 
   const mode = body?.mode === 'text' ? 'text' : body?.mode === 'manual' ? 'manual' : 'image';
@@ -130,13 +134,13 @@ export async function POST(request: Request) {
     const rawText = typeof body?.text === 'string' ? body.text.trim() : '';
     if (!rawText) {
       return NextResponse.json(
-        { error: 'Please paste at least one bet slip leg before parsing.' },
+        { error: 'Please paste at least one bet slip leg before parsing.', code: 'EMPTY_TEXT_INPUT' },
         { status: 400 }
       );
     }
     if (rawText.length > 12000) {
       return NextResponse.json(
-        { error: 'Pasted slip text is too long (12,000 character maximum).' },
+        { error: 'Pasted slip text is too long (12,000 character maximum).', code: 'TEXT_TOO_LONG' },
         { status: 400 }
       );
     }
@@ -213,28 +217,44 @@ export async function POST(request: Request) {
   const normalizedMime = mimeTypeRaw === 'image/jpg' ? 'image/jpeg' : mimeTypeRaw;
   if (!ALLOWED_IMAGE_MIME_TYPES.has(normalizedMime)) {
     return NextResponse.json(
-      { error: 'Unsupported image format. Accepted formats: PNG, JPG, WebP.' },
-      { status: 400 }
+      {
+        error: 'Unsupported image type. Please upload a PNG, JPG, or WebP screenshot.',
+        code: 'UNSUPPORTED_IMAGE_TYPE',
+      },
+      { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
   }
 
   const rawBase64 = typeof body?.imageBase64 === 'string' ? body.imageBase64.trim() : '';
   const cleanBase64 = rawBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '');
   if (!cleanBase64) {
-    return NextResponse.json({ error: 'Uploaded image payload is empty.' }, { status: 400 });
+    return NextResponse.json(
+      {
+        error: 'Unsupported image type. Please upload a PNG, JPG, or WebP screenshot.',
+        code: 'UNSUPPORTED_IMAGE_TYPE',
+      },
+      { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   }
 
   let imageBuffer: Buffer | null = Buffer.from(cleanBase64, 'base64');
   try {
     if (imageBuffer.byteLength === 0) {
-      return NextResponse.json({ error: 'Uploaded image could not be decoded.' }, { status: 400 });
+      return NextResponse.json(
+        {
+          error: 'Unsupported image type. Please upload a PNG, JPG, or WebP screenshot.',
+          code: 'UNSUPPORTED_IMAGE_TYPE',
+        },
+        { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      );
     }
     if (imageBuffer.byteLength > SLIP_SCANNER_CONFIG.maxImageBytesServer) {
       return NextResponse.json(
         {
-          error: 'Image exceeds the 2.5 MB server upload cap. Please compress or crop the slip smaller.',
+          error: 'This image is too large (max 2.5 MB). Crop or pick a smaller screenshot, or paste the legs instead.',
+          code: 'IMAGE_TOO_LARGE',
         },
-        { status: 413 }
+        { status: 413, headers: { 'Cache-Control': 'no-store, max-age=0' } }
       );
     }
 
@@ -242,6 +262,19 @@ export async function POST(request: Request) {
       imageBuffer,
       mimeType: normalizedMime,
     });
+
+    if (visionOut.legs.length === 0 && !visionOut.containsBookingCodeOnly) {
+      return NextResponse.json(
+        {
+          error: "This doesn't look like a readable slip. Try a sharper, full-screen screenshot.",
+          code: 'UNREADABLE_SLIP',
+          quota: buildQuotaStatus(policy, scansUsedBefore),
+          geminiCallsUsed: visionOut.geminiCallsUsed,
+          geminiCallsToday: visionOut.geminiCallsToday,
+        },
+        { status: 422, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      );
+    }
 
     const legs = await matchAndMapSlipLegs(visionOut.legs);
     const shouldChargeScan = !visionOut.cacheHit && (legs.length > 0 || visionOut.containsBookingCodeOnly);
@@ -264,26 +297,33 @@ export async function POST(request: Request) {
       legs,
       quota: buildQuotaStatus(policy, scansUsedToday),
       imageDiscarded: true,
+      geminiCallsUsed: visionOut.geminiCallsUsed,
+      geminiCallsToday: visionOut.geminiCallsToday,
     };
 
     return NextResponse.json(result, {
       headers: { 'Cache-Control': 'no-store, max-age=0' },
     });
   } catch (err: any) {
+    const geminiCallsToday = await getProviderCallCountToday('gemini_vision').catch(() => 0);
     if (err instanceof SlipVisionError) {
       return NextResponse.json(
         {
           error: err.message,
           code: err.code,
           quota: buildQuotaStatus(policy, scansUsedBefore),
+          geminiCallsUsed: err.geminiCallsUsed,
+          geminiCallsToday,
         },
         { status: err.status, headers: { 'Cache-Control': 'no-store, max-age=0' } }
       );
     }
     return NextResponse.json(
       {
-        error: 'Unexpected error while scanning bet slip. Please try again or paste the legs.',
+        error: 'Something went wrong on our side. Try again, or paste the legs.',
         code: 'SLIP_SCAN_ERROR',
+        quota: buildQuotaStatus(policy, scansUsedBefore),
+        geminiCallsToday,
       },
       { status: 500, headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );

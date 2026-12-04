@@ -109,6 +109,8 @@ export interface SlipExtractionResult {
   legs: ScannedSlipLeg[];
   quota: SlipScanQuotaStatus;
   imageDiscarded: true;
+  geminiCallsUsed?: number;
+  geminiCallsToday?: number;
 }
 
 export interface ConfirmedScannedSlipLeg {
