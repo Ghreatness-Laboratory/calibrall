@@ -40,6 +40,7 @@ import {
   getModelHitTone,
   getSafeBuilderTargetOdds,
   HONEST_SLIP_NOTICE,
+  marketsContradictOnSameMatch,
   recomputeSlipSummaryFromToggles,
   RESPONSIBLE_GAMBLING_LINE,
 } from '@/lib/slips/slipStage2Summary';
@@ -744,7 +745,7 @@ export default function SlipStage2Results({
                 disabled={isSavingImproved}
                 onClick={() => void handleSaveImproved()}
                 data-testid="stage2-save-again-btn"
-                className="self-start sm:self-center shrink-0 min-h-[38px] px-3 rounded-[8px] bg-[var(--surface)] border border-[var(--danger)]/30 text-[var(--text)] hover:text-[var(--accent)] text-[12px] font-semibold whitespace-nowrap disabled:opacity-50"
+                className="self-start sm:self-center shrink-0 min-h-[44px] px-3.5 rounded-[10px] bg-[var(--surface)] border border-[var(--danger)]/30 text-[var(--text)] hover:text-[var(--accent)] text-[12px] font-semibold whitespace-nowrap disabled:opacity-50"
               >
                 {isSavingImproved ? 'Saving...' : 'Save again'}
               </button>
@@ -813,6 +814,43 @@ export default function SlipStage2Results({
               : null;
           const isFlaggedOriginal = leg.verdict === 'CHANGE' || leg.verdict === 'REMOVE';
           const showAlternativesBox = isFlaggedOriginal && !eff.isSwapped && !isCantAnalyse;
+          const otherActiveItems = effectiveState.items.filter(
+            (other) => other.legId !== leg.legId && other.active
+          );
+          const legMatchLabelLower = cleanDisplayText(
+            `${leg.homeTeam} vs ${leg.awayTeam}`
+          ).toLowerCase();
+          const legDayIso = String(leg.kickoffTime || '').slice(0, 10);
+          const visibleSameMatchAlternatives = leg.sameMatchAlternatives.filter((alt) => {
+            return !otherActiveItems.some((other) => {
+              const sameFixture =
+                (leg.fixtureId && other.fixtureId && leg.fixtureId === other.fixtureId) ||
+                (legMatchLabelLower === other.matchLabel.toLowerCase() &&
+                  legDayIso === String(other.kickoffTime || '').slice(0, 10));
+              if (!sameFixture || !other.marketCode) return false;
+              return (
+                alt.marketCode === other.marketCode ||
+                marketsContradictOnSameMatch(alt.marketCode, other.marketCode)
+              );
+            });
+          });
+          const visibleReplacementLegs = leg.replacementLegs.filter((alt) => {
+            return !otherActiveItems.some(
+              (other) => other.fixtureId && other.fixtureId === alt.fixtureId
+            );
+          });
+          const filteredOutAllSameMatch =
+            leg.sameMatchAlternatives.length > 0 && visibleSameMatchAlternatives.length === 0;
+          const noBetterSubReason = filteredOutAllSameMatch
+            ? 'Other stored alternatives on this match conflict with another active leg on your slip.'
+            : leg.sameMatchNoBetterReason &&
+              leg.sameMatchNoBetterReason !== 'No better pick on this match'
+            ? leg.sameMatchNoBetterReason
+            : null;
+          const replacementEmptyMsg =
+            leg.replacementLegs.length > 0 && visibleReplacementLegs.length === 0
+              ? 'Matching replacement fixtures are already included in your slip.'
+              : leg.replacementEmptyReason;
           const showCrossMatchNameDiff =
             eff.isSwapped &&
             eff.swappedAlt &&
@@ -947,7 +985,7 @@ export default function SlipStage2Results({
               {/* 4b. Collapsed Alternatives & Other-Fixture Replacement Accordion */}
               {showAlternativesBox && (
                 <div className="space-y-2 pt-0.5 min-w-0">
-                  {leg.sameMatchAlternatives.length > 0 ? (
+                  {visibleSameMatchAlternatives.length > 0 ? (
                     <>
                       <button
                         type="button"
@@ -957,7 +995,7 @@ export default function SlipStage2Results({
                         className="w-full min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] hover:bg-[var(--surface-2)]/80 border border-[var(--line)] text-[12.5px] font-semibold text-[var(--text)] flex items-center justify-between gap-2 min-w-0"
                       >
                         <span className="truncate">
-                          See alternatives ({leg.sameMatchAlternatives.length})
+                          See alternatives ({visibleSameMatchAlternatives.length})
                         </span>
                         {isAltsOpen ? (
                           <ChevronUp className="w-4 h-4 shrink-0 text-[var(--text-2)]" />
@@ -971,7 +1009,7 @@ export default function SlipStage2Results({
                           data-testid={`stage2-alts-panel-${leg.legId}`}
                           className="space-y-2 pt-0.5 min-w-0"
                         >
-                          {leg.sameMatchAlternatives.map((alt) => (
+                          {visibleSameMatchAlternatives.map((alt) => (
                             <div
                               key={`${leg.legId}_${alt.marketCode}`}
                               data-testid={`stage2-alt-row-${leg.legId}-${alt.marketCode}`}
@@ -1038,9 +1076,9 @@ export default function SlipStage2Results({
                         <div className="text-[12.5px] font-semibold text-[var(--text)] break-words">
                           No better pick on this match
                         </div>
-                        {leg.sameMatchNoBetterReason && (
+                        {noBetterSubReason && (
                           <p className="text-[11.5px] text-[var(--text-2)] break-words">
-                            {cleanDisplayText(leg.sameMatchNoBetterReason)}
+                            {cleanDisplayText(noBetterSubReason)}
                           </p>
                         )}
                       </div>
@@ -1065,8 +1103,8 @@ export default function SlipStage2Results({
                           data-testid={`stage2-replacements-panel-${leg.legId}`}
                           className="space-y-2 pt-1 min-w-0"
                         >
-                          {leg.replacementLegs.length > 0 ? (
-                            leg.replacementLegs.map((alt) => (
+                          {visibleReplacementLegs.length > 0 ? (
+                            visibleReplacementLegs.map((alt) => (
                               <div
                                 key={`${leg.legId}_${alt.fixtureId}_${alt.marketCode}`}
                                 data-testid={`stage2-replacement-row-${leg.legId}-${alt.marketCode}`}
@@ -1124,8 +1162,8 @@ export default function SlipStage2Results({
                               <div className="font-semibold text-[var(--text)]">
                                 No safe replacement found today
                               </div>
-                              {leg.replacementEmptyReason && (
-                                <p>{cleanDisplayText(leg.replacementEmptyReason)}</p>
+                              {replacementEmptyMsg && (
+                                <p>{cleanDisplayText(replacementEmptyMsg)}</p>
                               )}
                             </div>
                           )}

@@ -4,6 +4,7 @@ import { isDisabledRecommendationMarket } from '../lib/markets';
 import { getSlipScannerTierPolicy, SLIP_SCANNER_STAGE2_CONFIG } from '../lib/tiers';
 import { analyzeConfirmedSlip } from '../lib/slips/slipStage2Analyzer';
 import { matchAndMapSlipLegs } from '../lib/slips/fixtureMatcher';
+import { parseTextSlipLegs } from '../lib/slips/textSlipParser';
 import { formatSlipScopedSelectionLabel } from '../lib/slips/marketDictionary';
 import {
   buildDefaultToggles,
@@ -1065,8 +1066,20 @@ async function main() {
       assert.equal(freePlanAnalysis.legs[0].sameMatchAlternatives.length, 0);
       assert.ok(
         freePlanAnalysis.legs[0].sameMatchNoBetterReason &&
-          freePlanAnalysis.legs[0].sameMatchNoBetterReason.length > 0
+          freePlanAnalysis.legs[0].sameMatchNoBetterReason.length > 0 &&
+          freePlanAnalysis.legs[0].sameMatchNoBetterReason !== 'No better pick on this match'
       );
+      // Verify space-separated slip parsing for the Roma / PSG test slip
+      const parsedRomaPsgText = parseTextSlipLegs(
+        'Bologna v Roma Roma or draw 1.16\nToulouse v PSG PSG or draw 1.14'
+      );
+      assert.equal(parsedRomaPsgText.legs.length, 2);
+      assert.equal(parsedRomaPsgText.legs[0].homeTeam, 'Bologna');
+      assert.equal(parsedRomaPsgText.legs[0].awayTeam, 'Roma');
+      assert.equal(parsedRomaPsgText.legs[0].odds, 1.16);
+      assert.equal(parsedRomaPsgText.legs[1].homeTeam, 'Toulouse');
+      assert.equal(parsedRomaPsgText.legs[1].awayTeam, 'PSG');
+      assert.equal(parsedRomaPsgText.legs[1].odds, 1.14);
       // Since freePlanAnalysis has 0 sameMatchAlternatives, it checks cross-fixture replacementLegs
       assert.ok(
         freePlanAnalysis.legs[0].replacementLegs.length > 0 ||

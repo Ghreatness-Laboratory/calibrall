@@ -454,9 +454,12 @@ function selectBoardAlternatives(params: {
       continue;
     }
 
-    // Never contradict another active leg in the slip from the same match
-    const contradictsSlip = otherSlipMarketCodesOnSameFixture.some((otherCode) =>
-      marketsContradictOnSameMatch(candCode, otherCode)
+    // Never contradict or duplicate another active leg in the slip from the same match
+    const contradictsSlip = otherSlipMarketCodesOnSameFixture.some(
+      (otherCode) =>
+        candCode === otherCode ||
+        isExactEquivalentMarket(candCode, otherCode) ||
+        marketsContradictOnSameMatch(candCode, otherCode)
     );
     if (contradictsSlip) continue;
 
@@ -586,6 +589,12 @@ function selectBoardAlternatives(params: {
 
   for (const item of candidates) {
     if (seenCodes.has(item.candCode)) continue;
+    if (
+      !item.realQuote &&
+      results.some((r) => !r.hasRealPrice && isExactEquivalentMarket(r.marketCode, item.candCode))
+    ) {
+      continue;
+    }
     seenCodes.add(item.candCode);
 
     const scopedSelection = formatSlipScopedSelectionLabel({
@@ -1634,7 +1643,7 @@ export async function analyzeConfirmedSlip(params: {
         valueComparisonLine,
         alternative: null,
         sameMatchAlternatives: [],
-        sameMatchNoBetterReason: 'No better pick on this match',
+        sameMatchNoBetterReason: cleanDisplayText('Match already started or finished.'),
         replacementLegs: [],
         replacementEmptyReason: null,
         riskFlags: ['Match already started or finished'],
@@ -1706,7 +1715,7 @@ export async function analyzeConfirmedSlip(params: {
         valueComparisonLine,
         alternative: null,
         sameMatchAlternatives: [],
-        sameMatchNoBetterReason: 'No better pick on this match',
+        sameMatchNoBetterReason: cleanDisplayText('Recent match data is out of date.'),
         replacementLegs: [],
         replacementEmptyReason: null,
         riskFlags: ['Stale match data'],
@@ -1963,10 +1972,16 @@ export async function analyzeConfirmedSlip(params: {
         nowMs,
       });
       if (sameMatchAlternatives.length === 0) {
-        sameMatchNoBetterReason = 'No better pick on this match';
+        sameMatchNoBetterReason = cleanDisplayText(
+          'No stored market on this match beats break even within your plan.'
+        );
       }
     } else if (verdict === 'CHANGE' || verdict === 'REMOVE') {
-      sameMatchNoBetterReason = 'No better pick on this match';
+      sameMatchNoBetterReason = cleanDisplayText(
+        alreadyStarted
+          ? 'Match already started or finished.'
+          : 'Early season thin history limits alternatives on this match.'
+      );
     }
 
     const firstRealAlt = sameMatchAlternatives.find((a) => a.hasRealPrice) ?? null;

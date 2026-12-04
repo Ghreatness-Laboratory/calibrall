@@ -229,6 +229,37 @@ export function parseTextSlipLegs(rawText: string): TextSlipParseResult {
       if (matchSplit) {
         teamsSeg = matchSplit[1].trim();
         marketSeg = matchSplit[2].trim();
+      } else {
+        // Space-separated fallback: e.g. "Bologna v Roma Roma or draw" or "Arsenal vs Chelsea Over 2.5"
+        const vsPair = remainder.match(/^(.+?)\s+(vs\.?|v\.?|@)\s+(.+)$/i);
+        if (vsPair) {
+          const homeRaw = vsPair[1].replace(/^\d+[.)]\s*/, '').trim();
+          const sep = vsPair[2];
+          const afterVs = vsPair[3].trim();
+          const repeatedTeamMatch = afterVs.match(
+            /^(.+?)\s+(\1\s+(?:or\s+draw|to\s+win|win|dnb|draw\s+no\s+bet|double\s+chance|goals?|asian\s+handicap|handicap|ah|hdp|[+-]\d+(?:\.\d+)?).*)$/i
+          );
+          const escapedHome = homeRaw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const homeNamedMatch =
+            !repeatedTeamMatch && homeRaw.length >= 2
+              ? afterVs.match(
+                  new RegExp(
+                    `^(.+?)\\s+(${escapedHome}\\s+(?:or\\s+draw|to\\s+win|win|dnb|draw\\s+no\\s+bet|goals?|[+-]\\d+(?:\\.\\d+)?).*)$`,
+                    'i'
+                  )
+                )
+              : null;
+          const keywordSplit =
+            repeatedTeamMatch ||
+            homeNamedMatch ||
+            afterVs.match(
+              /^(.+?)\s+((?:over|under|ov|un|btts|both\s+teams(?:\s+to\s+score)?|gg\/ng|gg|ng|double\s+chance|1x|x2|12|draw\s+no\s+bet|dnb|asian\s+handicap|handicap|hdp|total\s+corners|corners|total\s+cards|cards|bookings|1st\s+half|ht\/ft|halftime\/fulltime|highest\s+scoring\s+half|multi\s*goals|1x2|match\s+result|draw)\b.*)$/i
+            );
+          if (keywordSplit && keywordSplit[1].trim() && keywordSplit[2].trim()) {
+            teamsSeg = `${homeRaw} ${sep} ${keywordSplit[1].trim()}`;
+            marketSeg = keywordSplit[2].trim();
+          }
+        }
       }
     }
 
