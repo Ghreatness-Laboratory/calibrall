@@ -78,6 +78,8 @@ export async function POST(request: Request) {
       stake: typeof body?.stake === 'number' && Number.isFinite(body.stake) ? body.stake : null,
       legs,
       confirmedForStage2: true,
+      source: typeof body?.source === 'string' ? body.source : 'scanner',
+      status: typeof body?.status === 'string' ? body.status : 'confirmed',
     });
 
     return NextResponse.json(

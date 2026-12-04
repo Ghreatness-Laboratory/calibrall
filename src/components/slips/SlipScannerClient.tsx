@@ -423,6 +423,7 @@ export default function SlipScannerClient() {
   const [isDeletingSaved, setIsDeletingSaved] = useState<boolean>(false);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isSaveError, setIsSaveError] = useState<boolean>(false);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
   const [noticeExpanded, setNoticeExpanded] = useState<boolean>(false);
   const [deleteSheetOpen, setDeleteSheetOpen] = useState<boolean>(false);
@@ -460,6 +461,7 @@ export default function SlipScannerClient() {
 
   const clearTransientScanState = useCallback(() => {
     setErrorMessage(null);
+    setIsSaveError(false);
     setNoticeMessage(null);
     setIsScanning(false);
     setBookmakerName('');
@@ -544,12 +546,14 @@ export default function SlipScannerClient() {
 
   const switchInputMode = useCallback((nextMode: 'image' | 'text' | 'manual') => {
     setErrorMessage(null);
+    setIsSaveError(false);
     setNoticeMessage(null);
     setInputMode(nextMode);
   }, []);
 
   const handlePasteTextInstead = useCallback(() => {
     setErrorMessage(null);
+    setIsSaveError(false);
     setNoticeMessage(null);
     setInputMode('text');
     requestAnimationFrame(() => {
@@ -560,6 +564,7 @@ export default function SlipScannerClient() {
 
   const applyExtractionResult = (data: SlipExtractionResult) => {
     setErrorMessage(null);
+    setIsSaveError(false);
     setBookmakerName(data.bookmakerName || '');
     setTotalOddsRead(data.totalOddsRead);
     setStakeRead(data.stake);
@@ -1059,6 +1064,8 @@ export default function SlipScannerClient() {
 
   const handleConfirmLooksRight = async () => {
     setErrorMessage(null);
+    setIsSaveError(false);
+    setNoticeMessage(null);
     if (legs.length === 0) {
       setErrorMessage('Add or scan at least one leg before confirming.');
       return;
@@ -1091,7 +1098,9 @@ export default function SlipScannerClient() {
         });
         const json = await res.json().catch(() => ({}));
         if (!res.ok) {
-          setErrorMessage(json?.error || 'Unable to save confirmed slip.');
+          setNoticeMessage(null);
+          setIsSaveError(true);
+          setErrorMessage('Slip read, but saving failed. Your legs are still here, try Save again');
           setIsSaving(false);
           return;
         }
@@ -1099,7 +1108,9 @@ export default function SlipScannerClient() {
           setSavedSlips((prev) => [json.slip as SavedScannedSlip, ...prev]);
         }
       } catch {
-        setErrorMessage('Error saving confirmed slip.');
+        setNoticeMessage(null);
+        setIsSaveError(true);
+        setErrorMessage('Slip read, but saving failed. Your legs are still here, try Save again');
         setIsSaving(false);
         return;
       } finally {
@@ -1123,6 +1134,8 @@ export default function SlipScannerClient() {
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (json?.quota) setQuota(json.quota);
+        setNoticeMessage(null);
+        setIsSaveError(false);
         setErrorMessage(json?.error || 'Unable to analyse slip legs right now.');
         return;
       }
@@ -1134,6 +1147,8 @@ export default function SlipScannerClient() {
       setStage2Toggles(buildDefaultToggles(analysisResult.legs, 'safer'));
       setEditorExpandedWithResults(analysisResult.counts.analysed === 0);
     } catch {
+      setNoticeMessage(null);
+      setIsSaveError(false);
       setErrorMessage('Network error while running Stage 2 slip analysis.');
     } finally {
       setIsAnalysingStage2(false);
@@ -1145,12 +1160,15 @@ export default function SlipScannerClient() {
     setStage2Toggles({});
     setEditorExpandedWithResults(false);
     setErrorMessage(null);
+    setIsSaveError(false);
     inputCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleDeleteSavedSlips = async () => {
     setIsDeletingSaved(true);
     setErrorMessage(null);
+    setIsSaveError(false);
+    setNoticeMessage(null);
     try {
       const res = await fetch('/api/slip-scan/saved', { method: 'DELETE' });
       const json = await res.json().catch(() => ({}));
@@ -1567,8 +1585,8 @@ export default function SlipScannerClient() {
         </div>
       )}
 
-      {/* Alerts */}
-      {errorMessage && (
+      {/* Alerts (single message only: error never appears next to green success banner) */}
+      {errorMessage ? (
         <div
           role="alert"
           data-testid="slip-scan-error-alert"
@@ -1578,7 +1596,17 @@ export default function SlipScannerClient() {
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span className="min-w-0 break-words leading-[1.45]">{errorMessage}</span>
           </div>
-          {quota.enabled && (
+          {isSaveError ? (
+            <button
+              type="button"
+              disabled={isSaving || isAnalysingStage2}
+              onClick={() => void handleConfirmLooksRight()}
+              data-testid="slip-scan-save-again-btn"
+              className="self-start sm:self-center shrink-0 min-h-[40px] px-3.5 rounded-[10px] bg-[var(--surface)] border border-[var(--danger)]/30 text-[var(--text)] hover:text-[var(--accent)] text-[12.5px] font-semibold whitespace-nowrap disabled:opacity-50"
+            >
+              {isSaving ? 'Saving...' : 'Save again'}
+            </button>
+          ) : quota.enabled ? (
             <button
               type="button"
               onClick={handlePasteTextInstead}
@@ -1587,16 +1615,14 @@ export default function SlipScannerClient() {
             >
               Paste text instead
             </button>
-          )}
+          ) : null}
         </div>
-      )}
-
-      {noticeMessage && !stage2Analysis && (
+      ) : noticeMessage && !stage2Analysis ? (
         <div className="p-3 rounded-[12px] bg-[var(--accent-soft)] text-[var(--accent)] text-[12.5px] flex items-start gap-2 min-w-0 max-w-full">
           <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
           <span className="min-w-0 break-words">{noticeMessage}</span>
         </div>
-      )}
+      ) : null}
 
       {/* Stage 2 Analysing Skeleton (zero blank areas) */}
       {isAnalysingStage2 && (

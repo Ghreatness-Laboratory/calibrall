@@ -142,7 +142,7 @@ function mapDailySlipRow(raw: any): DailySlipRecordRow {
   const legs = safeJsonParse<DailySlipLegRecord[]>(raw.legs_json, []);
   return {
     id: String(raw.id),
-    recordDate: String(raw.record_date),
+    recordDate: String(raw.record_date || raw.slip_date || ''),
     targetOdds: Number(raw.target_odds),
     style:
       raw.style === 'balanced' || raw.style === 'bold' || raw.style === 'safe'
@@ -238,6 +238,7 @@ export async function saveDailySlipRecordRows(rows: DailySlipRecordRow[]): Promi
   try {
     const payload = rows.map((r) => ({
       id: r.id,
+      slip_date: r.recordDate,
       record_date: r.recordDate,
       target_odds: r.targetOdds,
       style: r.style,

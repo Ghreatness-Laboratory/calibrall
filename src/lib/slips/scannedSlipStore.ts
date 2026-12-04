@@ -29,10 +29,14 @@ function ensureLocalSlipScanTables(db: any): void {
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
         bookmaker_name TEXT,
+        total_odds REAL,
         total_odds_read REAL,
         total_odds_recomputed REAL,
         stake REAL,
+        legs TEXT,
         legs_json TEXT NOT NULL,
+        source TEXT,
+        status TEXT,
         confirmed_for_stage2 INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -49,6 +53,10 @@ function ensureLocalSlipScanTables(db: any): void {
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    try { db.exec('ALTER TABLE scanned_slips ADD COLUMN total_odds REAL;'); } catch {}
+    try { db.exec('ALTER TABLE scanned_slips ADD COLUMN legs TEXT;'); } catch {}
+    try { db.exec('ALTER TABLE scanned_slips ADD COLUMN source TEXT;'); } catch {}
+    try { db.exec('ALTER TABLE scanned_slips ADD COLUMN status TEXT;'); } catch {}
   } catch {
     // non-fatal
   }
@@ -137,18 +145,22 @@ export async function incrementSlipScanUsageToday(userId: string, dateIso: strin
   return nextCount;
 }
 
-function mapSavedRow(raw: any): SavedScannedSlip {
-  let legs: ConfirmedScannedSlipLeg[] = [];
-  if (typeof raw?.legs_json === 'string') {
+function parseLegsField(value: unknown): ConfirmedScannedSlipLeg[] {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
     try {
-      const parsed = JSON.parse(raw.legs_json);
-      if (Array.isArray(parsed)) legs = parsed;
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) return parsed;
     } catch {
-      legs = [];
+      return [];
     }
-  } else if (Array.isArray(raw?.legs_json)) {
-    legs = raw.legs_json;
   }
+  return [];
+}
+
+function mapSavedRow(raw: any): SavedScannedSlip {
+  const fromLegs = parseLegsField(raw?.legs);
+  const legs = fromLegs.length > 0 ? fromLegs : parseLegsField(raw?.legs_json);
 
   return {
     id: String(raw.id),
@@ -157,10 +169,14 @@ function mapSavedRow(raw: any): SavedScannedSlip {
     totalOddsRead:
       raw.total_odds_read !== null && raw.total_odds_read !== undefined
         ? Number(raw.total_odds_read)
+        : raw.total_odds !== null && raw.total_odds !== undefined
+        ? Number(raw.total_odds)
         : null,
     totalOddsRecomputed:
       raw.total_odds_recomputed !== null && raw.total_odds_recomputed !== undefined
         ? Number(raw.total_odds_recomputed)
+        : raw.total_odds !== null && raw.total_odds !== undefined
+        ? Number(raw.total_odds)
         : null,
     stake: raw.stake !== null && raw.stake !== undefined ? Number(raw.stake) : null,
     legs,
@@ -217,64 +233,101 @@ export async function saveConfirmedScannedSlip(params: {
   stake?: number | null;
   legs: ConfirmedScannedSlipLeg[];
   confirmedForStage2?: boolean;
+  source?: string | null;
+  status?: string | null;
 }): Promise<SavedScannedSlip> {
-  const id = `scan_${crypto.randomUUID()}`;
+  const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   const sanitizedLegs = sanitizeConfirmedLegs(params.legs);
-  const row = {
-    id,
-    user_id: params.userId,
-    bookmaker_name: params.bookmakerName ? String(params.bookmakerName).trim().slice(0, 60) : null,
-    total_odds_read:
-      typeof params.totalOddsRead === 'number' && Number.isFinite(params.totalOddsRead)
-        ? params.totalOddsRead
-        : null,
-    total_odds_recomputed:
-      typeof params.totalOddsRecomputed === 'number' && Number.isFinite(params.totalOddsRecomputed)
-        ? params.totalOddsRecomputed
-        : null,
-    stake:
-      typeof params.stake === 'number' && Number.isFinite(params.stake) && params.stake > 0
-        ? params.stake
-        : null,
-    legs_json: JSON.stringify(sanitizedLegs),
-    confirmed_for_stage2: params.confirmedForStage2 === false ? 0 : 1,
-    created_at: nowIso,
-    updated_at: nowIso,
-  };
+  const totalOddsRead =
+    typeof params.totalOddsRead === 'number' && Number.isFinite(params.totalOddsRead)
+      ? Math.round(params.totalOddsRead * 1000) / 1000
+      : null;
+  const totalOddsRecomputed =
+    typeof params.totalOddsRecomputed === 'number' && Number.isFinite(params.totalOddsRecomputed)
+      ? Math.round(params.totalOddsRecomputed * 1000) / 1000
+      : null;
+  const totalOdds = totalOddsRecomputed ?? totalOddsRead ?? null;
+  const stake =
+    typeof params.stake === 'number' && Number.isFinite(params.stake) && params.stake > 0
+      ? Math.round(params.stake * 100) / 100
+      : null;
+  const bookmakerName = params.bookmakerName
+    ? String(params.bookmakerName).trim().slice(0, 60)
+    : null;
+  const source = params.source ? String(params.source).trim().slice(0, 40) : 'scanner';
+  const status = params.status ? String(params.status).trim().slice(0, 40) : 'confirmed';
+  const confirmedBool = params.confirmedForStage2 !== false;
 
   const backend = persistenceBackendInfo();
   const serviceClient = getSupabaseServiceClient();
   if (backend.isRemoteSupabase && serviceClient) {
-    const { error } = await serviceClient.from('scanned_slips').upsert(row, { onConflict: 'id' });
+    // Privacy contract: never store slip images or booking codes
+    const remoteRow = {
+      id,
+      user_id: params.userId,
+      created_at: nowIso,
+      updated_at: nowIso,
+      legs: sanitizedLegs,
+      total_odds: totalOdds,
+      total_odds_read: totalOddsRead,
+      total_odds_recomputed: totalOddsRecomputed,
+      stake,
+      bookmaker_name: bookmakerName,
+      source,
+      status,
+      confirmed_for_stage2: confirmedBool,
+    };
+    const { error } = await serviceClient
+      .from('scanned_slips')
+      .upsert(remoteRow, { onConflict: 'id' });
     if (error) {
       throw new Error(`Failed to save confirmed slip: ${error.message}`);
     }
-    return mapSavedRow(row);
+    return mapSavedRow(remoteRow);
   }
 
   if (!isProductionRuntime()) {
     const db = getLocalDatabase();
     if (db) {
       ensureLocalSlipScanTables(db);
+      const serializedLegs = JSON.stringify(sanitizedLegs);
       db.prepare(`
         INSERT INTO scanned_slips (
-          id, user_id, bookmaker_name, total_odds_read, total_odds_recomputed,
-          stake, legs_json, confirmed_for_stage2, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          id, user_id, bookmaker_name, total_odds, total_odds_read, total_odds_recomputed,
+          stake, legs, legs_json, source, status, confirmed_for_stage2, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        row.id,
-        row.user_id,
-        row.bookmaker_name,
-        row.total_odds_read,
-        row.total_odds_recomputed,
-        row.stake,
-        row.legs_json,
-        row.confirmed_for_stage2,
-        row.created_at,
-        row.updated_at
+        id,
+        params.userId,
+        bookmakerName,
+        totalOdds,
+        totalOddsRead,
+        totalOddsRecomputed,
+        stake,
+        serializedLegs,
+        serializedLegs,
+        source,
+        status,
+        confirmedBool ? 1 : 0,
+        nowIso,
+        nowIso
       );
-      return mapSavedRow(row);
+      return mapSavedRow({
+        id,
+        user_id: params.userId,
+        bookmaker_name: bookmakerName,
+        total_odds: totalOdds,
+        total_odds_read: totalOddsRead,
+        total_odds_recomputed: totalOddsRecomputed,
+        stake,
+        legs: sanitizedLegs,
+        source,
+        status,
+        confirmed_for_stage2: confirmedBool,
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
     }
   }
 

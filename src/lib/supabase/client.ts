@@ -907,6 +907,14 @@ export function getLocalDatabase(): any {
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_slip_scan_usage_user_date ON slip_scan_usage(user_id, usage_date);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_scanned_slips_user_created ON scanned_slips(user_id, created_at DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_scanned_slip_analyses_date ON scanned_slip_analyses(analyzed_date DESC, created_at DESC);'); } catch (_) {}
+      try { db.exec('ALTER TABLE scanned_slips ADD COLUMN total_odds REAL;'); } catch (_) {}
+      try { db.exec('ALTER TABLE scanned_slips ADD COLUMN legs TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE scanned_slips ADD COLUMN source TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE scanned_slips ADD COLUMN status TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE daily_slip_sets ADD COLUMN record_date TEXT;'); } catch (_) {}
+      try { db.exec("ALTER TABLE daily_slip_sets ADD COLUMN odds_basis TEXT NOT NULL DEFAULT 'real';"); } catch (_) {}
+      try { db.exec('ALTER TABLE daily_slip_sets ADD COLUMN active_legs_count INTEGER NOT NULL DEFAULT 0;'); } catch (_) {}
+      try { db.exec('ALTER TABLE daily_slip_sets ADD COLUMN voided_legs_count INTEGER NOT NULL DEFAULT 0;'); } catch (_) {}
 
       // Ensure columns exist on older tables
       try { db.exec('ALTER TABLE profiles ADD COLUMN pending_tier TEXT;'); } catch (_) {}

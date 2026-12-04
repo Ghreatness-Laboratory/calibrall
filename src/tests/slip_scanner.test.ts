@@ -660,9 +660,16 @@ async function main() {
       },
     ],
   });
-  assert.ok(saved.id.startsWith('scan_'));
+  assert.match(
+    saved.id,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    'saved scanned slip id must be a valid UUID'
+  );
+  assert.equal((saved as any).image, undefined);
+  assert.equal((saved as any).bookingCode, undefined);
   const userSlips = await listUserSavedScannedSlips(testUserId);
   assert.equal(userSlips.length, 1);
+  assert.equal(userSlips[0].legs.length, 1);
   const deletedCount = await deleteAllUserSavedScannedSlips(testUserId);
   assert.equal(deletedCount, 1);
   assert.equal((await listUserSavedScannedSlips(testUserId)).length, 0);

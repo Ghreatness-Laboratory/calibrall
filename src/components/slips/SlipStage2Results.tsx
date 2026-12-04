@@ -308,6 +308,7 @@ export default function SlipStage2Results({
   const handleSaveImproved = async () => {
     setSaveError(null);
     setSaveFeedback(null);
+    setShareError(null);
     const updatedConfirmed = buildConfirmedLegsFromToggles(analysis, confirmedById, toggles);
     if (updatedConfirmed.length === 0) {
       setSaveError('Keep at least one leg active before saving.');
@@ -330,7 +331,8 @@ export default function SlipStage2Results({
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setSaveError(cleanDisplayText(json?.error || 'Could not save improved slip.'));
+        setSaveFeedback(null);
+        setSaveError('Slip read, but saving failed. Your legs are still here, try Save again');
         return;
       }
       if (json?.slip) {
@@ -339,7 +341,8 @@ export default function SlipStage2Results({
       setSaveFeedback('Saved');
       setTimeout(() => setSaveFeedback(null), 3000);
     } catch {
-      setSaveError('Network error saving improved slip.');
+      setSaveFeedback(null);
+      setSaveError('Slip read, but saving failed. Your legs are still here, try Save again');
     } finally {
       setIsSavingImproved(false);
     }
@@ -503,7 +506,7 @@ export default function SlipStage2Results({
               ) : (
                 <BookmarkCheck className="w-4 h-4 text-[var(--accent)]" />
               )}
-              <span>{saveFeedback || 'Save'}</span>
+              <span>{!saveError && saveFeedback ? saveFeedback : 'Save'}</span>
             </button>
 
             <button
@@ -522,11 +525,28 @@ export default function SlipStage2Results({
             </button>
           </div>
 
-          {(saveError || shareError) && (
-            <div className="text-[12px] text-[var(--danger)] font-medium break-words">
-              {saveError || shareError}
+          {saveError ? (
+            <div
+              role="alert"
+              data-testid="stage2-save-error-alert"
+              className="p-3 rounded-[10px] bg-[var(--danger-soft)] border border-[var(--danger)]/35 text-[var(--danger)] text-[12.5px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0"
+            >
+              <span className="min-w-0 break-words font-medium">{saveError}</span>
+              <button
+                type="button"
+                disabled={isSavingImproved}
+                onClick={() => void handleSaveImproved()}
+                data-testid="stage2-save-again-btn"
+                className="self-start sm:self-center shrink-0 min-h-[38px] px-3 rounded-[8px] bg-[var(--surface)] border border-[var(--danger)]/30 text-[var(--text)] hover:text-[var(--accent)] text-[12px] font-semibold whitespace-nowrap disabled:opacity-50"
+              >
+                {isSavingImproved ? 'Saving...' : 'Save again'}
+              </button>
             </div>
-          )}
+          ) : shareError ? (
+            <div className="text-[12px] text-[var(--danger)] font-medium break-words">
+              {shareError}
+            </div>
+          ) : null}
         </section>
       ) : (
         /* Empty / 0-Analysed Legs Card */
