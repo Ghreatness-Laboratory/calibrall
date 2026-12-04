@@ -1,9 +1,9 @@
-name: Scheduled Sync Pipeline (Every 15 Minutes)
+name: Scheduled Sync Pipeline (Every 30 Minutes)
 
 on:
   schedule:
-    # Runs every 15 minutes across split <50s steps (fixtures -> results -> recompute -> settlement)
-    - cron: '*/15 * * * *'
+    # Runs every 30 minutes across split <50s steps (fixtures -> results -> recompute -> settlement)
+    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 concurrency:
@@ -37,6 +37,27 @@ jobs:
               -H "x-sync-secret: ${SYNC_SECRET}" \
               -H "Content-Type: application/json")
             echo "Step ${STEP} HTTP Status: ${HTTP_CODE}"
+            node -e '
+              const fs = require("fs");
+              const step = process.argv[1];
+              try {
+                const payload = JSON.parse(fs.readFileSync(`/tmp/sync_${step}.json`, "utf8"));
+                const r = payload.results || {};
+                const processed = payload.recordsProcessed ?? payload.stepState?.processedItems ?? 0;
+                const staleUpdated = r.staleResults?.updatedCount ?? 0;
+                const recentUpdated = r.recentResults?.upsertedCount ?? 0;
+                const reconciled = (r.staleReconciled?.updatedCount ?? 0) + (r.staleReconciledAfterCatchup?.updatedCount ?? 0);
+                const settledCount = r.football?.settledCount ?? 0;
+                const staleRemaining = r.football?.unsettledOver3hCount ?? r.staleResults?.remainingCount ?? null;
+                console.log(
+                  `[sync:${step}] status=${payload.status || "ok"} updatedFixtures=${processed}` +
+                  (step === "results" ? ` staleFixturesUpdated=${staleUpdated + reconciled} recentResultsUpserted=${recentUpdated} staleRemaining=${r.staleResults?.remainingCount ?? 0}` : "") +
+                  (step === "settlement" ? ` settledFootballPicks=${settledCount} unsettledOver3h=${staleRemaining ?? "n/a"}` : "")
+                );
+              } catch (e) {
+                console.log(`[sync:${step}] could not parse JSON summary: ${e.message}`);
+              }
+            ' "$STEP"
             cat "/tmp/sync_${STEP}.json"
             echo ""
             test "$HTTP_CODE" -ge 200 -a "$HTTP_CODE" -lt 300

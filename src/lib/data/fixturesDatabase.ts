@@ -332,6 +332,7 @@ export function mapDbRowToFixture(
     venue: row.venue || 'Stadium',
     referee: row.referee || undefined,
     dataFreshness: row.updated_at || new Date().toISOString(),
+    lastCheckedAt: typeof payload?.lastCheckedAt === 'string' && payload.lastCheckedAt ? payload.lastCheckedAt : (row.updated_at || undefined),
     verifiedOdds: payload?.verifiedOdds,
     goalEvents: Array.isArray(payload?.goalEvents) ? payload.goalEvents : undefined,
   };
@@ -449,6 +450,7 @@ export async function syncFootballFixturesToDatabase(
         awayProviderTeamId: f.awayTeam.providerTeamId || undefined,
         verifiedOdds: f.verifiedOdds,
         goalEvents: f.goalEvents && f.goalEvents.length > 0 ? f.goalEvents : undefined,
+        lastCheckedAt: f.lastCheckedAt || nowIso,
       };
 
       rowsToUpsert.push({
@@ -746,6 +748,7 @@ export async function getFixturesPageFromDatabase(options?: {
   competitionId?: string;
   status?: string;
   day?: DayFilterType | string;
+  view?: 'main' | 'results';
   sport?: 'football' | 'basketball' | 'all';
   page?: number;
   limit?: number;
@@ -771,6 +774,9 @@ export async function getFixturesPageFromDatabase(options?: {
 
     const dayBounds = getDayUtcBounds(options?.day ? String(options.day) : undefined);
     const isWeekendFilter = Boolean(options?.day && String(options.day).trim().toLowerCase() === 'weekend');
+    const viewMode = options?.view;
+    const cutoff24hIso = viewMode ? new Date(Date.now() - 24 * 3600_000).toISOString() : null;
+    const sortAscending = viewMode !== 'results';
 
     const applyCommonFilters = (q: any) => {
       if (filterCompIds && filterCompIds.length > 0) {
@@ -798,6 +804,12 @@ export async function getFixturesPageFromDatabase(options?: {
         q = q.gte('kickoff_time', dayBounds.startIso).lt('kickoff_time', dayBounds.endIso);
       }
 
+      if (viewMode === 'main' && cutoff24hIso) {
+        q = q.gte('kickoff_time', cutoff24hIso);
+      } else if (viewMode === 'results' && cutoff24hIso) {
+        q = q.lt('kickoff_time', cutoff24hIso);
+      }
+
       return q;
     };
 
@@ -807,7 +819,7 @@ export async function getFixturesPageFromDatabase(options?: {
       let query = supabase
         .from('fixtures')
         .select('*', { count: 'exact' })
-        .order('kickoff_time', { ascending: true })
+        .order('kickoff_time', { ascending: sortAscending })
         .order('id', { ascending: true })
         .range(offset, offset + safeLimit - 1);
 
@@ -844,7 +856,7 @@ export async function getFixturesPageFromDatabase(options?: {
       let query = supabase
         .from('fixtures')
         .select('*')
-        .order('kickoff_time', { ascending: true })
+        .order('kickoff_time', { ascending: sortAscending })
         .order('id', { ascending: true })
         .range(from, to);
 

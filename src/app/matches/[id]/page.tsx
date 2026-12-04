@@ -38,7 +38,14 @@ import LineupComparisonPanel from '@/components/LineupComparisonPanel';
 import LineupChip from '@/components/LineupChip';
 import { getFixtureLineupState } from '@/lib/data/lineupsService';
 import { forwardPickLedger } from '@/lib/prediction/forwardPickLedger';
-import { displayName, formatMatchTime, cleanDisplayText } from '@/lib/utils/formatText';
+import {
+  displayName,
+  formatMatchTime,
+  cleanDisplayText,
+  formatLastCheckedLabel,
+  formatFullTimeScoreLabel,
+  formatSettlementBadgeLabel,
+} from '@/lib/utils/formatText';
 import { formatMonthlyPrice } from '@/lib/tiers';
 
 const BB_CAT_TITLES: Record<BasketballMarketCategory, string> = {
@@ -854,15 +861,17 @@ export default function MatchAnalysisPage() {
             <span className="tabular-nums shrink-0">Matchday {fixture.matchday}</span>
           </div>
 
-          <div className="shrink-0">
-            {lineupState ? (
-              <LineupChip lineupState={lineupState} isPastKickoff={isPastKickoff} />
-            ) : (
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--surface-2)] text-[var(--text-2)] border border-[var(--line)]">
-                Team news pending
-              </span>
-            )}
-          </div>
+          {!isPastKickoff && fixture.status !== 'FINISHED' && (
+            <div className="shrink-0">
+              {lineupState ? (
+                <LineupChip lineupState={lineupState} isPastKickoff={isPastKickoff} />
+              ) : (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--surface-2)] text-[var(--text-2)] border border-[var(--line)]">
+                  Team news pending
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 3-Column Matchup Layout: Home | Kickoff & Date | Away */}
@@ -884,7 +893,13 @@ export default function MatchAnalysisPage() {
           <div className="flex flex-col items-center justify-center px-1">
             {fixture.status === 'FINISHED' ? (
               <span className="font-display text-[22px] font-bold text-[var(--text)] tabular-nums leading-none">
-                {fixture.homeScore ?? 0} – {fixture.awayScore ?? 0}
+                {fixture.homeScore ?? 0} {'\u2013'} {fixture.awayScore ?? 0}
+              </span>
+            ) : isPastKickoff &&
+              fixture.status !== 'POSTPONED' &&
+              fixture.status !== 'CANCELED' ? (
+              <span className="px-2.5 py-1 rounded-full bg-[var(--medium-soft)] text-[var(--medium)] text-[11px] font-semibold border border-[var(--medium)]/30">
+                Result pending
               </span>
             ) : (
               <span
@@ -896,7 +911,16 @@ export default function MatchAnalysisPage() {
             )}
             <span className="text-[11px] text-[var(--text-2)] mt-1" suppressHydrationWarning>
               {fixture.status === 'FINISHED'
-                ? 'Full time'
+                ? formatFullTimeScoreLabel(fixture.homeScore, fixture.awayScore)
+                : isPastKickoff &&
+                  fixture.status !== 'POSTPONED' &&
+                  fixture.status !== 'CANCELED'
+                ? formatLastCheckedLabel(fixture.lastCheckedAt || fixture.dataFreshness) ||
+                  kickoff.toLocaleDateString(undefined, {
+                    weekday: 'short',
+                    month: 'short',
+                    day: 'numeric',
+                  })
                 : kickoff.toLocaleDateString(undefined, {
                     weekday: 'short',
                     month: 'short',
@@ -1019,6 +1043,19 @@ export default function MatchAnalysisPage() {
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap">
+              {fixture.status === 'FINISHED' && topPick.settlementStatus && (
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                    topPick.settlementStatus === 'WON' || topPick.settlementStatus === 'HALF_WON'
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/35 text-[var(--accent)]'
+                      : topPick.settlementStatus === 'LOST'
+                      ? 'bg-[var(--danger-soft)] border-[var(--danger)]/35 text-[var(--danger)]'
+                      : 'bg-[var(--medium-soft)] border-[var(--medium)]/35 text-[var(--medium)]'
+                  }`}
+                >
+                  {formatSettlementBadgeLabel(topPick.settlementStatus)}
+                </span>
+              )}
               {(syncedFootballExplanation?.activePickMarketScope || topPick.marketScope) && (
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
                   {cleanDisplayText(syncedFootballExplanation?.activePickMarketScope || topPick.marketScope)}
@@ -1350,6 +1387,7 @@ export default function MatchAnalysisPage() {
           awayTeamName={awayName}
           topPick={topPick}
           revisions={pickRevisions}
+          isPastKickoff={isPastKickoff || fixture.status === 'FINISHED'}
         />
       )}
 
@@ -1379,6 +1417,7 @@ export default function MatchAnalysisPage() {
               rankedOptions={footballEvaluation.rankedOptions}
               selectedOptionId={selectedPrediction?.id}
               onSelectOption={(p) => setSelectedPrediction(p)}
+              isPastKickoff={isPastKickoff || fixture.status === 'FINISHED'}
             />
           </div>
         ))}

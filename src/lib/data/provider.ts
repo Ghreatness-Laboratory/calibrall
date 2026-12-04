@@ -1164,7 +1164,10 @@ export class LiveFootballDataProvider implements FootballDataProvider {
     }
   }
 
-  private applyLiveFilters(fixtures: Fixture[], params?: { competitionId?: string; status?: string; day?: string }): Fixture[] {
+  private applyLiveFilters(
+    fixtures: Fixture[],
+    params?: { competitionId?: string; status?: string; day?: string; view?: 'main' | 'results' }
+  ): Fixture[] {
     let filtered = fixtures;
     // Rule 3: Filter by canonical competition_id(s) ONLY
     const filterIds = parseCompetitionFilterIds(params?.competitionId);
@@ -1180,6 +1183,19 @@ export class LiveFootballDataProvider implements FootballDataProvider {
     }
     if (params?.day && params.day !== 'ALL') {
       filtered = filtered.filter(f => matchesDayFilter(f.kickoffTime, params.day!));
+    }
+    if (params?.view === 'main' || params?.view === 'results') {
+      const cutoffMs = Date.now() - 86_400_000;
+      filtered = filtered.filter((f) => {
+        const koMs = new Date(f.kickoffTime).getTime();
+        if (!Number.isFinite(koMs)) return params.view === 'main';
+        return params.view === 'main' ? koMs >= cutoffMs : koMs < cutoffMs;
+      });
+      if (params.view === 'results') {
+        filtered = [...filtered].sort(
+          (a, b) => new Date(b.kickoffTime).getTime() - new Date(a.kickoffTime).getTime()
+        );
+      }
     }
     return filtered;
   }
@@ -1655,6 +1671,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
     competitionId?: string;
     status?: string;
     day?: string;
+    view?: 'main' | 'results';
     page?: number;
     limit?: number;
   }): Promise<LiveFixturesResult> {
@@ -1669,9 +1686,10 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         : [...filterIds].sort().join(',');
     const normStatus = params?.status && params.status !== 'ALL' ? params.status.trim() : 'ALL';
     const normDay = params?.day && params.day !== 'ALL' ? params.day.trim().toLowerCase() : 'ALL';
+    const normView = params?.view === 'main' || params?.view === 'results' ? params.view : 'all';
     const normPage = params?.page ? Math.max(1, Math.floor(params.page)) : 1;
     const normLimit = params?.limit ? Math.min(200, Math.max(1, Math.floor(params.limit))) : 0;
-    const cacheKey = `live_fixtures:football:${normCompId}:${normStatus}:${normDay}:p${normPage}:l${normLimit}`;
+    const cacheKey = `live_fixtures:football:${normCompId}:${normStatus}:${normDay}:${normView}:p${normPage}:l${normLimit}`;
 
     const cachedResult = await serverCache.get<LiveFixturesResult>(cacheKey);
     if (cachedResult) {
@@ -1730,6 +1748,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
           competitionId: params?.competitionId,
           status: params?.status,
           day: params?.day,
+          view: params?.view,
           sport: 'football',
           page: normLimit > 0 ? normPage : undefined,
           limit: normLimit > 0 ? normLimit : undefined,
@@ -1741,16 +1760,27 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         if (storedList.length === 0 && normPage === 1) {
           const historicalMatches = await matchesStore.getMatches(selectedCanonicalComp.code);
           const nowIso = new Date().toISOString();
+          const cutoffMs = Date.now() - 86_400_000;
           const converted = historicalMatches
-            .slice(0, 30)
+            .slice(0, 60)
             .map(m => mapDbMatchToFixture(m, nowIso))
             .filter((f): f is Fixture => f !== null);
 
           storedList = converted.filter(f => {
             if (params?.status && params.status !== 'ALL' && f.status !== params.status) return false;
             if (params?.day && params.day !== 'ALL' && !matchesDayFilter(f.kickoffTime, params.day)) return false;
+            if (params?.view === 'main' || params?.view === 'results') {
+              const koMs = new Date(f.kickoffTime).getTime();
+              if (Number.isFinite(koMs)) {
+                if (params.view === 'main' && koMs < cutoffMs) return false;
+                if (params.view === 'results' && koMs >= cutoffMs) return false;
+              }
+            }
             return true;
           });
+          if (params?.view === 'results') {
+            storedList.sort((a, b) => new Date(b.kickoffTime).getTime() - new Date(a.kickoffTime).getTime());
+          }
           total = storedList.length;
         }
 
@@ -1808,6 +1838,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
           competitionId: params?.competitionId,
           status: params?.status,
           day: params?.day,
+          view: params?.view,
           sport: 'football',
           page: normLimit > 0 ? normPage : undefined,
           limit: normLimit > 0 ? normLimit : undefined,

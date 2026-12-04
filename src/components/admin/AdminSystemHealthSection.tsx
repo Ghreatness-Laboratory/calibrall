@@ -75,6 +75,23 @@ interface SystemHealthResponse {
     startedAt: string;
     completedAt: string | null;
   }>;
+  staleFixturesAlert?: {
+    checkedAt: string;
+    thresholdHours: number;
+    count: number;
+    oldestKickoffAt: string | null;
+    items: Array<{
+      id: string;
+      competitionCode: string;
+      competitionName: string;
+      homeTeamName: string;
+      awayTeamName: string;
+      kickoffTime: string;
+      status: string;
+      hoursPastKickoff: number;
+      lastCheckedAt: string | null;
+    }>;
+  };
 }
 
 const STEP_LABELS: Record<SyncStepStateItem['stepName'], string> = {
@@ -176,6 +193,83 @@ export default function AdminSystemHealthSection() {
 
       {data && (
         <>
+          {/* Stale Fixtures Alert (>6h past kickoff and not final) */}
+          {data.staleFixturesAlert && (
+            <div
+              className={`p-4 rounded-[12px] border space-y-2.5 ${
+                data.staleFixturesAlert.count > 0
+                  ? 'border-[var(--danger)]/40 bg-[var(--danger-soft)]'
+                  : 'border-[var(--accent)]/30 bg-[var(--accent-soft)]'
+              }`}
+              data-testid="admin-stale-fixtures-alert"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  {data.staleFixturesAlert.count > 0 ? (
+                    <AlertTriangle className="w-4 h-4 text-[var(--danger)] shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                  )}
+                  <h3
+                    className={`text-[13.5px] font-semibold ${
+                      data.staleFixturesAlert.count > 0 ? 'text-[var(--danger)]' : 'text-[var(--accent)]'
+                    }`}
+                  >
+                    {data.staleFixturesAlert.count > 0
+                      ? `Stale fixtures alert: ${data.staleFixturesAlert.count} non final over ${data.staleFixturesAlert.thresholdHours}h past kickoff`
+                      : `Results up to date: 0 fixtures over ${data.staleFixturesAlert.thresholdHours}h past kickoff`}
+                  </h3>
+                </div>
+                {data.staleFixturesAlert.oldestKickoffAt && (
+                  <span className="text-[11px] text-[var(--text-2)]">
+                    Oldest kickoff: {formatAdminDate(data.staleFixturesAlert.oldestKickoffAt)}
+                  </span>
+                )}
+              </div>
+
+              {data.staleFixturesAlert.items.length > 0 && (
+                <div className="overflow-x-auto border border-[var(--border)] rounded-[8px] bg-[var(--surface)]">
+                  <table className="w-full text-left border-collapse text-[11.5px]">
+                    <thead className="bg-[var(--surface-2)] text-[var(--text-2)] border-b border-[var(--border)]">
+                      <tr>
+                        <th className="py-1.5 px-3 font-medium">Match</th>
+                        <th className="py-1.5 px-3 font-medium">League</th>
+                        <th className="py-1.5 px-3 font-medium">Kickoff</th>
+                        <th className="py-1.5 px-3 font-medium">Age</th>
+                        <th className="py-1.5 px-3 font-medium">Status</th>
+                        <th className="py-1.5 px-3 font-medium text-right">Last checked</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border)]">
+                      {data.staleFixturesAlert.items.slice(0, 25).map((item) => (
+                        <tr key={item.id}>
+                          <td className="py-1.5 px-3 font-medium text-[var(--text)]">
+                            {cleanDisplayText(`${item.homeTeamName} v ${item.awayTeamName}`)}
+                          </td>
+                          <td className="py-1.5 px-3 text-[var(--text-2)]">
+                            {cleanDisplayText(item.competitionName || item.competitionCode)}
+                          </td>
+                          <td className="py-1.5 px-3 text-[var(--text-2)] whitespace-nowrap">
+                            {formatAdminDate(item.kickoffTime)}
+                          </td>
+                          <td className="py-1.5 px-3 font-semibold text-[var(--danger)] tabular-nums">
+                            {item.hoursPastKickoff}h
+                          </td>
+                          <td className="py-1.5 px-3 text-[var(--text-2)]">
+                            {cleanDisplayText(item.status)}
+                          </td>
+                          <td className="py-1.5 px-3 text-right text-[var(--text-3)] whitespace-nowrap">
+                            {item.lastCheckedAt ? formatAdminDate(item.lastCheckedAt) : 'Never'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Resumable Sync Pipeline Steps */}
           <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3">
             <div className="flex items-center justify-between gap-2">

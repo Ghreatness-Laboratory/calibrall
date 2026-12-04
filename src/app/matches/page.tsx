@@ -47,6 +47,7 @@ function MatchesPageInner() {
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState<string>('');
   const [selectedCompIds, setSelectedCompIds] = useState<string[]>([]);
   const [selectedDay, setSelectedDay] = useState<DayFilterType>('ALL');
+  const [activeTab, setActiveTab] = useState<'main' | 'results'>('main');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [selectedFootballGroup, setSelectedFootballGroup] = useState<FootballMarketGroup>('ALL');
   const [selectedBbGroup, setSelectedBbGroup] = useState<BasketballMarketFilter>('ALL');
@@ -221,8 +222,9 @@ function MatchesPageInner() {
     selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
     selectedStatus,
     sport,
-    selectedDay,
-    50
+    activeTab === 'results' ? 'ALL' : selectedDay,
+    50,
+    activeTab
   );
 
   // Build canonical competition groups: prefer authoritative day-scoped DB API counts,
@@ -560,9 +562,12 @@ function MatchesPageInner() {
       ? `${displayedCount} of ${totalAvailableFixtures}`
       : `${displayedCount}`;
 
-  const scheduledCount = isBasketball
-    ? `${totalBadgeCount} matchups`
-    : `${totalBadgeCount} scheduled`;
+  const scheduledCount =
+    activeTab === 'results'
+      ? `${totalBadgeCount} results`
+      : isBasketball
+      ? `${totalBadgeCount} matchups`
+      : `${totalBadgeCount} scheduled`;
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -587,17 +592,19 @@ function MatchesPageInner() {
             <span>Model live</span>
           </div>
           <span className="tabular-nums font-medium" suppressHydrationWarning>
-            {utcTime || '--:--'}
+            {utcTime || '00:00'}
           </span>
         </div>
 
         <div className="flex items-center justify-between gap-3">
           <div className="space-y-0.5 min-w-0">
             <h1 className="font-display text-[26px] font-bold leading-[1.15] text-[var(--text)] tracking-[-0.02em]">
-              Fixtures
+              {activeTab === 'results' ? 'Results' : 'Fixtures'}
             </h1>
             <p className="text-[12.5px] text-[var(--text-2)] leading-[1.5]">
-              {storedHistoryMode
+              {activeTab === 'results'
+                ? `${scheduledCount} · Matches older than 24 hours${lastUpdated ? ` · Updated ${lastUpdated}` : ''}`
+                : storedHistoryMode
                 ? `${displayedCount} stored history · Archive mode`
                 : isBasketball
                 ? `${scheduledCount} · Local tip off times${lastUpdated ? ` · Updated ${lastUpdated}` : ''}`
@@ -633,34 +640,75 @@ function MatchesPageInner() {
         </div>
       </div>
 
-      {/* Horizontal Date Strip */}
-      <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5" role="group" aria-label="Date filter">
-        {(['ALL', 'today', 'tomorrow', 'weekend'] as const).map((day) => {
-          const isActive = selectedDay === day;
-          const label =
-            day === 'ALL'
-              ? 'All days'
-              : day === 'today'
-              ? 'Today'
-              : day === 'tomorrow'
-              ? 'Tomorrow'
-              : 'Weekend';
-          return (
-            <button
-              key={day}
-              type="button"
-              onClick={() => setSelectedDay(day)}
-              className={`min-h-[44px] px-4 rounded-full text-[12.5px] font-medium whitespace-nowrap transition-colors shrink-0 border touch-press ${
-                isActive
-                  ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
-                  : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-              }`}
-            >
-              {label}
-            </button>
-          );
-        })}
+      {/* Main List vs Results (>24h) Tab Bar */}
+      <div
+        className="inline-flex p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] gap-1"
+        role="tablist"
+        aria-label="Fixtures view mode"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'main'}
+          onClick={() => setActiveTab('main')}
+          className={`min-h-[38px] px-4 rounded-[9px] text-[12.5px] font-semibold transition-colors touch-press ${
+            activeTab === 'main'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
+              : 'text-[var(--text-2)] hover:text-[var(--text)]'
+          }`}
+        >
+          Fixtures
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'results'}
+          onClick={() => {
+            setActiveTab('results');
+            if (selectedDay !== 'ALL') {
+              setSelectedDay('ALL');
+            }
+          }}
+          className={`min-h-[38px] px-4 rounded-[9px] text-[12.5px] font-semibold transition-colors touch-press ${
+            activeTab === 'results'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
+              : 'text-[var(--text-2)] hover:text-[var(--text)]'
+          }`}
+        >
+          Results
+        </button>
       </div>
+
+      {/* Horizontal Date Strip (active on main Fixtures tab) */}
+      {activeTab === 'main' && (
+        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5" role="group" aria-label="Date filter">
+          {(['ALL', 'today', 'tomorrow', 'weekend'] as const).map((day) => {
+            const isActive = selectedDay === day;
+            const label =
+              day === 'ALL'
+                ? 'All days'
+                : day === 'today'
+                ? 'Today'
+                : day === 'tomorrow'
+                ? 'Tomorrow'
+                : 'Weekend';
+            return (
+              <button
+                key={day}
+                type="button"
+                onClick={() => setSelectedDay(day)}
+                className={`min-h-[44px] px-4 rounded-full text-[12.5px] font-medium whitespace-nowrap transition-colors shrink-0 border touch-press ${
+                  isActive
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
+                    : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Quick League Filter Chips */}
       {quickLeagueChips.length > 0 && (

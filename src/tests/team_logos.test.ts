@@ -295,7 +295,48 @@ async function runTests() {
       assert.ok(getPreviousVerifiedCrestUrl(clubId), `${clubId} must have a verified previous crest fallback`);
     }
     assert.strictEqual(getPreviousVerifiedCrestUrl('team_lemans'), null, 'Le Mans verified:false must stay null');
-    assert.strictEqual(getPreviousVerifiedCrestUrl('team_bolton'), null, 'Bolton colliding 62.png must be skipped');
+    assert.strictEqual(
+      getPreviousVerifiedCrestUrl('team_bolton'),
+      'https://a.espncdn.com/i/teamlogos/soccer/500/358.png',
+      'Bolton must resolve to its repaired unique ESPN 358 crest'
+    );
+    assert.strictEqual(
+      getPreviousVerifiedCrestUrl('team_cardiff'),
+      'https://a.espncdn.com/i/teamlogos/soccer/500/347.png',
+      'Cardiff City must resolve to its explicit ESPN 347 crest'
+    );
+    assert.strictEqual(
+      getPreviousVerifiedCrestUrl('team_rotherham'),
+      'https://crests.football-data.org/385.png',
+      'Rotherham must resolve to its distinct FD 385 crest'
+    );
+    assert.strictEqual(
+      getPreviousVerifiedCrestUrl('team_spartarotterdam'),
+      'https://crests.football-data.org/6806.png',
+      'Sparta Rotterdam must resolve to its explicit FD 6806 crest'
+    );
+    assert.strictEqual(
+      getPreviousVerifiedCrestUrl('team_feyenoord'),
+      'https://crests.football-data.org/675.png',
+      'Feyenoord must resolve to its explicit FD 675 crest'
+    );
+    for (const fixedId of [
+      'team_cardiff',
+      'team_spartarotterdam',
+      'team_rotherham',
+      'team_bolton',
+      'team_hamburg',
+      'team_paderborn',
+      'team_karlsruhe',
+      'team_empoli',
+      'team_nec',
+      'team_plymouth',
+      'team_crawley',
+      'team_crewe',
+    ]) {
+      const resolved = resMap.get(fixedId);
+      assert(resolved && resolved.logoUrl, `${fixedId} must resolve to a verified logo URL`);
+    }
   } finally {
     if (db) {
       db.prepare(`DELETE FROM teams WHERE id = ?`).run(syntheticId);

@@ -66,8 +66,14 @@ function normalizeCompParam(competitionId?: string | string[]): string {
   return cleaned.length > 0 ? cleaned.join(',') : 'ALL';
 }
 
-function getSavedFixturesKey(sport: Sport | 'all', competitionId?: string, status?: string, day?: string): string {
-  return `${SAVED_FIXTURES_PREFIX}${sport}:${competitionId || 'ALL'}:${status || 'ALL'}:${day || 'ALL'}`;
+function getSavedFixturesKey(
+  sport: Sport | 'all',
+  competitionId?: string,
+  status?: string,
+  day?: string,
+  view?: 'main' | 'results'
+): string {
+  return `${SAVED_FIXTURES_PREFIX}${sport}:${competitionId || 'ALL'}:${status || 'ALL'}:${day || 'ALL'}:${view || 'ALL'}`;
 }
 
 function readSavedFixturesFromStorage(key: string): SavedFixturesPayload | null {
@@ -148,7 +154,8 @@ export function useLiveFixtures(
   status?: string,
   sport: Sport | 'all' = 'football',
   day?: string,
-  limit = 50
+  limit = 50,
+  view?: 'main' | 'results'
 ): LiveFixturesHookResult {
   const normalizedCompId = normalizeCompParam(competitionId);
   const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 50)));
@@ -229,7 +236,7 @@ export function useLiveFixtures(
 
   const fetchPage = useCallback(
     async (targetPage: number, append: boolean) => {
-      const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day);
+      const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day, view);
       const browserOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
 
       try {
@@ -245,6 +252,7 @@ export function useLiveFixtures(
         }
         if (status && status !== 'ALL') query.set('status', status);
         if (day && day !== 'ALL') query.set('day', day);
+        if (view) query.set('view', view);
 
         const res = await fetch(`/api/v1/fixtures?${query.toString()}`, {
           cache: 'no-store',
@@ -399,7 +407,7 @@ export function useLiveFixtures(
         setIsLoadingMore(false);
       }
     },
-    [normalizedCompId, status, sport, day, safeLimit, applySavedFallback]
+    [normalizedCompId, status, sport, day, view, safeLimit, applySavedFallback]
   );
 
   const load = useCallback(async () => {
@@ -412,7 +420,7 @@ export function useLiveFixtures(
   }, [fetchPage, hasMore, isLoadingMore]);
 
   useEffect(() => {
-    const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day);
+    const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day, view);
     const stored = readSavedFixturesFromStorage(storageKey);
     pageRef.current = 1;
     setPage(1);
@@ -435,7 +443,7 @@ export function useLiveFixtures(
     // Poll DB-backed API every 120 seconds (0 external provider calls per visitor)
     const timer = setInterval(load, 120000);
     return () => clearInterval(timer);
-  }, [normalizedCompId, status, sport, day, load]);
+  }, [normalizedCompId, status, sport, day, view, load]);
 
   return {
     fixtures,

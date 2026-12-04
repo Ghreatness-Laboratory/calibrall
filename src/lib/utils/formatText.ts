@@ -959,3 +959,41 @@ export function formatMatchTime(kickoffUtc: string, timeZone?: string): string {
   }
 }
 
+export function formatLastCheckedLabel(iso?: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  if (Math.abs(Date.now() - d.getTime()) < 20 * 3600 * 1000) {
+    return `Last checked ${hh}:${mm}`;
+  }
+  const monthName = MONTHS_SHORT[d.getMonth()] || '';
+  return `Last checked ${d.getDate()} ${monthName}, ${hh}:${mm}`;
+}
+
+export function formatFullTimeScoreLabel(homeScore?: number | null, awayScore?: number | null): string {
+  const hs = typeof homeScore === 'number' && Number.isFinite(homeScore) ? homeScore : 0;
+  const as = typeof awayScore === 'number' && Number.isFinite(awayScore) ? awayScore : 0;
+  return `Full time ${hs} \u2013 ${as}`;
+}
+
+export function formatSettlementBadgeLabel(status?: string | null): string {
+  switch (status) {
+    case 'WON':
+      return 'Won';
+    case 'HALF_WON':
+      return 'Half won';
+    case 'LOST':
+      return 'Lost';
+    case 'PUSH':
+      return 'Push';
+    case 'VOID':
+      return 'Void';
+    case 'AWAITING_GOAL_DATA':
+      return 'Result pending';
+    default:
+      return 'Pending';
+  }
+}
+

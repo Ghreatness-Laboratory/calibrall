@@ -16,7 +16,14 @@ import {
   loadStoredFootballPicksBatch,
   upsertFootballPicksBatch,
 } from '@/lib/prediction/footballPickPersistence';
-import { runSeasonCatchupBatch, syncRecentResultsAndCompleteness } from './resultsIngestion';
+import {
+  getStaleFixturesAudit,
+  reconcileAndSyncStaleFixtures,
+  reconcileStaleFixturesFromMatchesOnly,
+  runSeasonCatchupBatch,
+  syncRecentResultsAndCompleteness,
+} from './resultsIngestion';
+import { queryFootballForwardRecord } from '@/lib/prediction/footballForwardRecord';
 import {
   BASKETBALL_SYNC_ENABLED,
   getLeaguePriorityTier,
@@ -768,56 +775,102 @@ export async function runSyncStep(
     } else if (step === 'results') {
       const startCursorStr = options?.resetCursor ? 'recent' : (prevState.cursor || 'recent');
 
-      if (startCursorStr === 'recent') {
+      if (startCursorStr === 'recent' || startCursorStr.startsWith('stale:')) {
+        const staleStartIdx = startCursorStr.startsWith('stale:')
+          ? Math.max(0, parseInt(startCursorStr.slice('stale:'.length), 10) || 0)
+          : 0;
+        let staleDone = true;
+
         if (sport === 'all' || sport === 'football') {
-          const recentRes = await syncRecentResultsAndCompleteness({
+          const staleRes = await reconcileAndSyncStaleFixtures({
             syncMode: mode,
-            timeBudgetMs: Math.min(20_000, Math.max(8_000, deadlineMs - Date.now() - 2000)),
-            skipFdYesterdayToday: false,
+            cursor: staleStartIdx,
+            minAgeHours: 3,
+            timeBudgetMs: Math.min(20_000, Math.max(8_000, deadlineMs - Date.now() - 2500)),
           });
-          results.recentResults = recentRes;
-          processedItems += recentRes.upsertedCount;
-          if (recentRes.upsertedCount > 0) {
+          results.staleResults = staleRes;
+          processedItems += staleRes.updatedCount;
+          totalItems = Math.max(totalItems, staleRes.totalStaleFound);
+          staleDone = staleRes.done;
+
+          if (staleRes.updatedCount > 0) {
             matchesStore.clearPreloadCache();
             getFootballDataProvider().bustCanonicalSlateCache();
             await serverCache.bust('live_fixtures:');
           }
-          if (recentRes.errors.length > 0) {
-            errors.push(...recentRes.errors.slice(0, 5));
+          if (staleRes.errors.length > 0) {
+            errors.push(...staleRes.errors.slice(0, 5));
+          }
+          if (!staleDone) {
+            nextCursor = `stale:${staleRes.nextCursor}`;
+            nextStatus = 'PARTIAL';
           }
         }
 
-        // If ample time remains in the 42s budget, advance season catchup starting from cursor 0
-        const remainingMs = deadlineMs - Date.now();
-        if ((sport === 'all' || sport === 'football') && remainingMs > 10_000) {
-          const catchup = await runSeasonCatchupBatch({
-            cursor: 0,
-            timeBudgetMs: Math.min(22_000, remainingMs - 2000),
-          });
-          results.catchup = catchup;
-          processedItems += catchup.batchInserted;
-          totalItems = catchup.totalSteps;
-          if (catchup.done) {
-            nextCursor = 'recent';
-            nextStatus = 'COMPLETED';
-          } else {
-            nextCursor = `catchup:${catchup.nextCursor}`;
-            nextStatus = 'PARTIAL';
+        if (staleDone) {
+          if (startCursorStr === 'recent' && (sport === 'all' || sport === 'football') && deadlineMs - Date.now() > 6_000) {
+            const recentRes = await syncRecentResultsAndCompleteness({
+              syncMode: mode,
+              timeBudgetMs: Math.min(18_000, Math.max(6_000, deadlineMs - Date.now() - 2000)),
+              skipFdYesterdayToday: false,
+            });
+            results.recentResults = recentRes;
+            processedItems += recentRes.upsertedCount;
+            if (recentRes.upsertedCount > 0) {
+              matchesStore.clearPreloadCache();
+              getFootballDataProvider().bustCanonicalSlateCache();
+              await serverCache.bust('live_fixtures:');
+            }
+            if (recentRes.errors.length > 0) {
+              errors.push(...recentRes.errors.slice(0, 5));
+            }
           }
-        } else {
-          nextCursor = 'recent';
-          nextStatus = errors.length > 0 && processedItems === 0 ? 'ERROR' : 'COMPLETED';
+
+          // If ample time remains in the 42s budget, advance season catchup starting from cursor 0
+          const remainingMs = deadlineMs - Date.now();
+          if ((sport === 'all' || sport === 'football') && remainingMs > 10_000) {
+            const catchup = await runSeasonCatchupBatch({
+              cursor: 0,
+              timeBudgetMs: Math.min(20_000, remainingMs - 2000),
+            });
+            results.catchup = catchup;
+            processedItems += catchup.batchInserted;
+            totalItems = Math.max(totalItems, catchup.totalSteps);
+            if (catchup.batchInserted > 0) {
+              const recRes = await reconcileStaleFixturesFromMatchesOnly({ minAgeHours: 3 });
+              results.staleReconciledAfterCatchup = recRes;
+              processedItems += recRes.updatedCount;
+              matchesStore.clearPreloadCache();
+              getFootballDataProvider().bustCanonicalSlateCache();
+              await serverCache.bust('live_fixtures:');
+            }
+            if (catchup.done) {
+              nextCursor = 'recent';
+              nextStatus = 'COMPLETED';
+            } else {
+              nextCursor = `catchup:${catchup.nextCursor}`;
+              nextStatus = 'PARTIAL';
+            }
+          } else {
+            nextCursor = 'recent';
+            nextStatus = errors.length > 0 && processedItems === 0 ? 'ERROR' : 'COMPLETED';
+          }
         }
       } else if (startCursorStr.startsWith('catchup:')) {
         const idx = Math.max(0, parseInt(startCursorStr.slice('catchup:'.length), 10) || 0);
         const catchup = await runSeasonCatchupBatch({
           cursor: idx,
-          timeBudgetMs: Math.min(34_000, Math.max(8_000, deadlineMs - Date.now() - 1500)),
+          timeBudgetMs: Math.min(32_000, Math.max(8_000, deadlineMs - Date.now() - 2500)),
         });
         results.catchup = catchup;
         processedItems = catchup.completedSteps;
         totalItems = catchup.totalSteps;
-        if (catchup.batchInserted > 0) {
+
+        const recRes = await reconcileStaleFixturesFromMatchesOnly({ minAgeHours: 3 });
+        results.staleReconciled = recRes;
+        processedItems += recRes.updatedCount;
+
+        if (catchup.batchInserted > 0 || recRes.updatedCount > 0) {
           matchesStore.clearPreloadCache();
           getFootballDataProvider().bustCanonicalSlateCache();
           await serverCache.bust('live_fixtures:');
@@ -965,6 +1018,31 @@ export async function runSyncStep(
         nextStatus = 'COMPLETED';
       }
     } else if (step === 'settlement') {
+      if (sport === 'all' || sport === 'football') {
+        try {
+          const [fbRecord, staleAudit3h] = await Promise.all([
+            queryFootballForwardRecord({ page: 1, pageSize: 1 }),
+            getStaleFixturesAudit(3),
+          ]);
+          results.football = {
+            totalPicks: fbRecord.summary.totalPicks,
+            settledCount: fbRecord.summary.settledCount,
+            wonCount: fbRecord.summary.wonCount,
+            halfWonCount: fbRecord.summary.halfWonCount,
+            lostCount: fbRecord.summary.lostCount,
+            pushCount: fbRecord.summary.pushCount,
+            voidCount: fbRecord.summary.voidCount,
+            pendingCount: fbRecord.summary.pendingCount,
+            settledTodayCount: fbRecord.summary.settledTodayCount,
+            unsettledOver3hCount: staleAudit3h.count,
+          };
+          processedItems += fbRecord.summary.settledCount;
+          totalItems += fbRecord.summary.totalPicks;
+        } catch (e: any) {
+          errors.push(`Football settlement audit: ${e?.message || 'failed'}`);
+        }
+      }
+
       if (sport === 'all' || sport === 'basketball') {
         const bbSet = await runBasketballSettlement();
         results.basketball = bbSet.settlementResult;

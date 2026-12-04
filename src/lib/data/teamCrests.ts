@@ -3,9 +3,10 @@
 // No verified crest = initials badge.
 // Special verification rows:
 // - Le Mans (team_lemans): crest_url: null, verified: false (initiates badge)
-// - NEC (team_nec): crest_url: 'https://crests.football-data.org/670.png', verified: true
-// - Como (team_como): crest_url: 'https://crests.football-data.org/1057.png', verified: true
-// - Excelsior (team_excelsior): crest_url: 'https://crests.football-data.org/671.png', verified: true
+// - NEC (team_nec): crest_url: 'https://crests.football-data.org/1915.png', verified: true
+// - Como (team_como): crest_url: 'https://crests.football-data.org/7397.png', verified: true
+// - Excelsior (team_excelsior): crest_url: 'https://crests.football-data.org/670.png', verified: true
+// - Heracles (team_heracles): crest_url: 'https://crests.football-data.org/671.png', verified: true
 
 export interface TeamCrestRecord {
   canonicalTeamId: string;
@@ -16,7 +17,7 @@ export interface TeamCrestRecord {
 
 // In-memory verified crest registry
 export const VERIFIED_CRESTS_MAP: Record<string, TeamCrestRecord> = {
-  // Required test clubs
+  // Required test clubs & verified overrides
   team_lemans: {
     canonicalTeamId: 'team_lemans',
     teamName: 'Le Mans FC',
@@ -26,19 +27,189 @@ export const VERIFIED_CRESTS_MAP: Record<string, TeamCrestRecord> = {
   team_nec: {
     canonicalTeamId: 'team_nec',
     teamName: 'NEC Nijmegen',
-    crestUrl: 'https://crests.football-data.org/670.png',
+    crestUrl: 'https://crests.football-data.org/1915.png',
     verified: true,
   },
   team_como: {
     canonicalTeamId: 'team_como',
     teamName: 'Como 1907',
-    crestUrl: 'https://crests.football-data.org/1057.png',
+    crestUrl: 'https://crests.football-data.org/7397.png',
     verified: true,
   },
   team_excelsior: {
     canonicalTeamId: 'team_excelsior',
     teamName: 'SBV Excelsior',
+    crestUrl: 'https://crests.football-data.org/670.png',
+    verified: true,
+  },
+  team_heracles: {
+    canonicalTeamId: 'team_heracles',
+    teamName: 'Heracles Almelo',
     crestUrl: 'https://crests.football-data.org/671.png',
+    verified: true,
+  },
+
+  // Explicit overrides & EFL / Lower English clubs
+  team_cardiff: {
+    canonicalTeamId: 'team_cardiff',
+    teamName: 'Cardiff City FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/347.png',
+    verified: true,
+  },
+  team_rotherham: {
+    canonicalTeamId: 'team_rotherham',
+    teamName: 'Rotherham United FC',
+    crestUrl: 'https://crests.football-data.org/385.png',
+    verified: true,
+  },
+  team_bolton: {
+    canonicalTeamId: 'team_bolton',
+    teamName: 'Bolton Wanderers FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/358.png',
+    verified: true,
+  },
+  team_qpr: {
+    canonicalTeamId: 'team_qpr',
+    teamName: 'Queens Park Rangers FC',
+    crestUrl: 'https://crests.football-data.org/69.png',
+    verified: true,
+  },
+  team_plymouth: {
+    canonicalTeamId: 'team_plymouth',
+    teamName: 'Plymouth Argyle FC',
+    crestUrl: 'https://crests.football-data.org/1138.png',
+    verified: true,
+  },
+  team_birmingham: {
+    canonicalTeamId: 'team_birmingham',
+    teamName: 'Birmingham City FC',
+    crestUrl: 'https://crests.football-data.org/332.png',
+    verified: true,
+  },
+  team_blackpool: {
+    canonicalTeamId: 'team_blackpool',
+    teamName: 'Blackpool FC',
+    crestUrl: 'https://crests.football-data.org/336.png',
+    verified: true,
+  },
+  team_oxford_utd: {
+    canonicalTeamId: 'team_oxford_utd',
+    teamName: 'Oxford United FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/311.png',
+    verified: true,
+  },
+  team_cambridge: {
+    canonicalTeamId: 'team_cambridge',
+    teamName: 'Cambridge United FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/351.png',
+    verified: true,
+  },
+  team_burton: {
+    canonicalTeamId: 'team_burton',
+    teamName: 'Burton Albion FC',
+    crestUrl: 'https://crests.football-data.org/1072.png',
+    verified: true,
+  },
+  team_wigan: {
+    canonicalTeamId: 'team_wigan',
+    teamName: 'Wigan Athletic FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/350.png',
+    verified: true,
+  },
+  team_barnsley: {
+    canonicalTeamId: 'team_barnsley',
+    teamName: 'Barnsley FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/397.png',
+    verified: true,
+  },
+  team_lincoln: {
+    canonicalTeamId: 'team_lincoln',
+    teamName: 'Lincoln City FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/314.png',
+    verified: true,
+  },
+  team_crewe: {
+    canonicalTeamId: 'team_crewe',
+    teamName: 'Crewe Alexandra FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/396.png',
+    verified: true,
+  },
+  team_crawley: {
+    canonicalTeamId: 'team_crawley',
+    teamName: 'Crawley Town FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/2594.png',
+    verified: true,
+  },
+  team_gillingham: {
+    canonicalTeamId: 'team_gillingham',
+    teamName: 'Gillingham FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/389.png',
+    verified: true,
+  },
+  team_doncaster: {
+    canonicalTeamId: 'team_doncaster',
+    teamName: 'Doncaster Rovers FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/279.png',
+    verified: true,
+  },
+  team_mk_dons: {
+    canonicalTeamId: 'team_mk_dons',
+    teamName: 'Milton Keynes Dons FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/390.png',
+    verified: true,
+  },
+  team_port_vale: {
+    canonicalTeamId: 'team_port_vale',
+    teamName: 'Port Vale FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/348.png',
+    verified: true,
+  },
+  team_exeter: {
+    canonicalTeamId: 'team_exeter',
+    teamName: 'Exeter City FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/324.png',
+    verified: true,
+  },
+  team_grimsby: {
+    canonicalTeamId: 'team_grimsby',
+    teamName: 'Grimsby Town FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/386.png',
+    verified: true,
+  },
+  team_notts_county: {
+    canonicalTeamId: 'team_notts_county',
+    teamName: 'Notts County FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/340.png',
+    verified: true,
+  },
+  team_fleetwood: {
+    canonicalTeamId: 'team_fleetwood',
+    teamName: 'Fleetwood Town FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/3891.png',
+    verified: true,
+  },
+  team_leyton_orient: {
+    canonicalTeamId: 'team_leyton_orient',
+    teamName: 'Leyton Orient FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/309.png',
+    verified: true,
+  },
+  team_northampton: {
+    canonicalTeamId: 'team_northampton',
+    teamName: 'Northampton Town FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/353.png',
+    verified: true,
+  },
+  team_walsall: {
+    canonicalTeamId: 'team_walsall',
+    teamName: 'Walsall FC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/401.png',
+    verified: true,
+  },
+  team_wrexham: {
+    canonicalTeamId: 'team_wrexham',
+    teamName: 'Wrexham AFC',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/352.png',
     verified: true,
   },
 
@@ -148,7 +319,13 @@ export const VERIFIED_CRESTS_MAP: Record<string, TeamCrestRecord> = {
   team_hamburg: {
     canonicalTeamId: 'team_hamburg',
     teamName: 'Hamburger SV',
-    crestUrl: 'https://crests.football-data.org/42.png',
+    crestUrl: 'https://crests.football-data.org/7.png',
+    verified: true,
+  },
+  team_karlsruhe: {
+    canonicalTeamId: 'team_karlsruhe',
+    teamName: 'Karlsruher SC',
+    crestUrl: 'https://crests.football-data.org/32.png',
     verified: true,
   },
   team_hertha: {
@@ -163,10 +340,22 @@ export const VERIFIED_CRESTS_MAP: Record<string, TeamCrestRecord> = {
     crestUrl: 'https://crests.football-data.org/6.png',
     verified: true,
   },
+  team_bochum: {
+    canonicalTeamId: 'team_bochum',
+    teamName: 'VfL Bochum 1848',
+    crestUrl: 'https://crests.football-data.org/36.png',
+    verified: true,
+  },
   team_paderborn: {
     canonicalTeamId: 'team_paderborn',
     teamName: 'SC Paderborn 07',
-    crestUrl: 'https://crests.football-data.org/36.png',
+    crestUrl: 'https://crests.football-data.org/29.png',
+    verified: true,
+  },
+  team_elversberg: {
+    canonicalTeamId: 'team_elversberg',
+    teamName: 'SV Elversberg',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/10388.png',
     verified: true,
   },
 
@@ -229,6 +418,12 @@ export const VERIFIED_CRESTS_MAP: Record<string, TeamCrestRecord> = {
     canonicalTeamId: 'team_rayovallecano',
     teamName: 'Rayo Vallecano',
     crestUrl: 'https://crests.football-data.org/87.png',
+    verified: true,
+  },
+  team_levante: {
+    canonicalTeamId: 'team_levante',
+    teamName: 'Levante UD',
+    crestUrl: 'https://crests.football-data.org/88.png',
     verified: true,
   },
 
@@ -296,7 +491,13 @@ export const VERIFIED_CRESTS_MAP: Record<string, TeamCrestRecord> = {
   team_palermo: {
     canonicalTeamId: 'team_palermo',
     teamName: 'Palermo FC',
-    crestUrl: 'https://crests.football-data.org/589.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/2923.png',
+    verified: true,
+  },
+  team_empoli: {
+    canonicalTeamId: 'team_empoli',
+    teamName: 'Empoli FC',
+    crestUrl: 'https://crests.football-data.org/445.png',
     verified: true,
   },
 
@@ -432,6 +633,18 @@ export const VERIFIED_CRESTS_MAP: Record<string, TeamCrestRecord> = {
   team_sittard: {
     canonicalTeamId: 'team_sittard',
     teamName: 'Fortuna Sittard',
+    crestUrl: 'https://crests.football-data.org/1920.png',
+    verified: true,
+  },
+  team_spartarotterdam: {
+    canonicalTeamId: 'team_spartarotterdam',
+    teamName: 'Sparta Rotterdam',
+    crestUrl: 'https://crests.football-data.org/6806.png',
+    verified: true,
+  },
+  team_zwolle: {
+    canonicalTeamId: 'team_zwolle',
+    teamName: 'PEC Zwolle',
     crestUrl: 'https://crests.football-data.org/684.png',
     verified: true,
   },
@@ -439,6 +652,25 @@ export const VERIFIED_CRESTS_MAP: Record<string, TeamCrestRecord> = {
     canonicalTeamId: 'team_goaheadeagles',
     teamName: 'Go Ahead Eagles',
     crestUrl: 'https://crests.football-data.org/718.png',
+    verified: true,
+  },
+  // Brazil
+  team_botafogo: {
+    canonicalTeamId: 'team_botafogo',
+    teamName: 'Botafogo FR',
+    crestUrl: 'https://crests.football-data.org/1770.png',
+    verified: true,
+  },
+  team_santos: {
+    canonicalTeamId: 'team_santos',
+    teamName: 'Santos FC',
+    crestUrl: 'https://crests.football-data.org/6685.png',
+    verified: true,
+  },
+  team_atleticogo: {
+    canonicalTeamId: 'team_atleticogo',
+    teamName: 'Atlético Clube Goianiense',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/10357.png',
     verified: true,
   },
 

@@ -25,15 +25,80 @@ const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB input upload cap
 const MAX_REMOTE_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB download cap
 const MAX_STORED_BYTES = 512 * 1024; // 512 KB cap per stored crest
 
-// Canonical entries that carry an incorrect colliding legacy football-data.org PNG ID
-const COLLIDING_CANONICAL_CREST_IDS = new Set([
-  'team_bolton',
-  'team_cambridge',
-  'team_levante',
-  'team_heracles',
-  'team_santos',
-  'team_botafogo',
-]);
+// Canonical entries whose legacy URL must never be trusted if unverified
+const COLLIDING_CANONICAL_CREST_IDS = new Set<string>([]);
+
+// Legacy corrupted / colliding / 404 crest URLs audited per canonical club ID.
+// Never overwrites a valid, unique, working logo_url unless the team still holds one of these wrong sources or shares a duplicate URL.
+export const LEGACY_WRONG_CREST_URLS_BY_TEAM: Record<string, string[]> = {
+  team_cardiff: [
+    'https://crests.football-data.org/385.png',
+    'https://crests.football-data.org/315.png',
+  ],
+  team_spartarotterdam: ['https://crests.football-data.org/680.png'],
+  team_rotherham: ['https://crests.football-data.org/1105.png'],
+  team_bolton: ['https://crests.football-data.org/62.png'],
+  team_qpr: ['https://crests.football-data.org/340.png'],
+  team_freiburg: ['https://crests.football-data.org/112.png'],
+  team_st_pauli: ['https://crests.football-data.org/17.png'],
+  team_paderborn: [
+    'https://crests.football-data.org/36.png',
+    'https://crests.football-data.org/1073.png',
+  ],
+  team_hamburg: ['https://crests.football-data.org/42.png'],
+  team_karlsruhe: ['https://crests.football-data.org/27.png'],
+  team_empoli: ['https://crests.football-data.org/105.png'],
+  team_como: ['https://crests.football-data.org/1057.png'],
+  team_palermo: ['https://crests.football-data.org/589.png'],
+  team_elversberg: ['https://crests.football-data.org/592.png'],
+  team_feyenoord: ['https://crests.football-data.org/676.png'],
+  team_nec: ['https://crests.football-data.org/670.png'],
+  team_excelsior: ['https://crests.football-data.org/671.png'],
+  team_sittard: [
+    'https://crests.football-data.org/684.png',
+    'https://crests.football-data.org/683.png',
+  ],
+  team_levante: ['https://crests.football-data.org/98.png'],
+  team_santos: ['https://crests.football-data.org/1770.png'],
+  team_atleticogo: ['https://crests.football-data.org/1784.png'],
+  team_oxford_utd: [
+    'https://crests.football-data.org/1084.png',
+    'https://crests.football-data.org/1082.png',
+  ],
+  team_cambridge: ['https://crests.football-data.org/1084.png'],
+  team_burton: ['https://crests.football-data.org/1082.png'],
+  team_plymouth: ['https://crests.football-data.org/1075.png'],
+  team_birmingham: ['https://crests.football-data.org/386.png'],
+  team_blackpool: ['https://crests.football-data.org/393.png'],
+  team_wigan: [
+    'https://crests.football-data.org/335.png',
+    'https://crests.football-data.org/367.png',
+  ],
+  team_crawley: ['https://crests.football-data.org/1089.png'],
+  team_crewe: ['https://crests.football-data.org/1090.png'],
+  team_barnsley: ['https://crests.football-data.org/388.png'],
+  team_lincoln: ['https://crests.football-data.org/1083.png'],
+  team_gillingham: ['https://crests.football-data.org/1094.png'],
+  team_doncaster: ['https://crests.football-data.org/1091.png'],
+  team_mk_dons: ['https://crests.football-data.org/1098.png'],
+  team_port_vale: ['https://crests.football-data.org/1104.png'],
+  team_exeter: ['https://crests.football-data.org/1092.png'],
+  team_grimsby: ['https://crests.football-data.org/1095.png'],
+  team_notts_county: ['https://crests.football-data.org/1102.png'],
+  team_fleetwood: ['https://crests.football-data.org/1093.png'],
+  team_leyton_orient: ['https://crests.football-data.org/1096.png'],
+  team_northampton: ['https://crests.football-data.org/1101.png'],
+  team_walsall: ['https://crests.football-data.org/1111.png'],
+  team_wrexham: ['https://crests.football-data.org/1085.png'],
+};
+
+export function isLegacyWrongCrestUrl(teamId: string, url: string | null | undefined): boolean {
+  if (!teamId || !url || typeof url !== 'string') return false;
+  const badList = LEGACY_WRONG_CREST_URLS_BY_TEAM[teamId.trim()];
+  if (!badList || badList.length === 0) return false;
+  const normalized = url.trim().toLowerCase();
+  return badList.some((bad) => bad.toLowerCase() === normalized);
+}
 
 const FOOTBALL_DATA_ORG_COMPETITIONS = [
   'PL',
@@ -1368,11 +1433,19 @@ export async function restorePreviousAndFallbackLogos(): Promise<{
   restoredCrestUrls: number;
   relinkedStorageLogos: number;
   relinkedVerifiedUrls: number;
+  repairedAuditedCrests: number;
+  duplicateLogoUrlsCleared: number;
 }> {
   await ensureCanonicalTeamsInDatabase();
   const client = getSupabaseServiceClient() || supabase;
   if (!isSupabaseConfigured || !client) {
-    return { restoredCrestUrls: 0, relinkedStorageLogos: 0, relinkedVerifiedUrls: 0 };
+    return {
+      restoredCrestUrls: 0,
+      relinkedStorageLogos: 0,
+      relinkedVerifiedUrls: 0,
+      repairedAuditedCrests: 0,
+      duplicateLogoUrlsCleared: 0,
+    };
   }
 
   const { data: rows, error } = await fetchAllRows((from, to) =>
@@ -1384,7 +1457,13 @@ export async function restorePreviousAndFallbackLogos(): Promise<{
   );
 
   if (error || !Array.isArray(rows)) {
-    return { restoredCrestUrls: 0, relinkedStorageLogos: 0, relinkedVerifiedUrls: 0 };
+    return {
+      restoredCrestUrls: 0,
+      relinkedStorageLogos: 0,
+      relinkedVerifiedUrls: 0,
+      repairedAuditedCrests: 0,
+      duplicateLogoUrlsCleared: 0,
+    };
   }
 
   const serviceClient = getSupabaseServiceClient();
@@ -1401,25 +1480,80 @@ export async function restorePreviousAndFallbackLogos(): Promise<{
     }
   }
 
+  // Audit shared/duplicate non-null logo_url across teams
+  const teamsByLogoUrl = new Map<string, string[]>();
+  for (const r of rows) {
+    const id = String(r.id || '').trim();
+    const logoUrl = typeof r.logo_url === 'string' && r.logo_url.trim() ? r.logo_url.trim() : '';
+    if (!id || !logoUrl) continue;
+    const list = teamsByLogoUrl.get(logoUrl) || [];
+    list.push(id);
+    teamsByLogoUrl.set(logoUrl, list);
+  }
+  const duplicateLogoTeams = new Set<string>();
+  for (const [logoUrl, ids] of Array.from(teamsByLogoUrl.entries())) {
+    if (ids.length <= 1) continue;
+    for (const id of ids) {
+      // Keep the team whose own filename matches `/{id}.webp`, flag the others as colliding duplicates
+      if (!logoUrl.includes(`/${id}.webp`)) {
+        duplicateLogoTeams.add(id);
+      }
+    }
+  }
+
   let restoredCrestUrls = 0;
   let relinkedStorageLogos = 0;
   let relinkedVerifiedUrls = 0;
+  let repairedAuditedCrests = 0;
+  let duplicateLogoUrlsCleared = 0;
   const nowIso = new Date().toISOString();
 
   for (const r of rows) {
     const id = String(r.id || '').trim();
     if (!id) continue;
 
-    const currentLogoUrl = typeof r.logo_url === 'string' && r.logo_url.trim() ? r.logo_url.trim() : null;
+    let currentLogoUrl = typeof r.logo_url === 'string' && r.logo_url.trim() ? r.logo_url.trim() : null;
+    const currentLogoSource = typeof r.logo_source === 'string' ? r.logo_source.trim() : '';
     const currentCrestUrl = typeof r.crest_url === 'string' && r.crest_url.trim() ? r.crest_url.trim() : null;
     const prevCrestUrl = getPreviousVerifiedCrestUrl(id);
 
     const patch: Record<string, any> = {};
+    const hasWrongStoredCrest = Boolean(currentCrestUrl && isLegacyWrongCrestUrl(id, currentCrestUrl));
+    const isAdminPinned = currentLogoSource === 'admin_upload' || currentLogoSource === 'admin_url';
+    const isAuditedFixed = currentLogoSource === 'verified_crest_audit';
+    const hasKnownCorruptTeamHistory = Boolean(LEGACY_WRONG_CREST_URLS_BY_TEAM[id]);
 
-    // Restore old crest_url column if null/empty
-    if (!currentCrestUrl && prevCrestUrl) {
+    // Repair known wrong crest_url -> verified override (never overwrites non-broken crests)
+    if (hasWrongStoredCrest && prevCrestUrl && prevCrestUrl !== currentCrestUrl) {
+      patch.crest_url = prevCrestUrl;
+      repairedAuditedCrests++;
+    } else if (!currentCrestUrl && prevCrestUrl) {
       patch.crest_url = prevCrestUrl;
       restoredCrestUrls++;
+    }
+
+    const hasAuditedCorruptCrest = Boolean(
+      hasKnownCorruptTeamHistory &&
+      !isAdminPinned &&
+      !isAuditedFixed &&
+      (hasWrongStoredCrest || !currentCrestUrl || currentLogoSource === 'football-data-crest' || currentLogoSource === 'football-data.org' || currentLogoSource === 'restored_storage')
+    );
+
+    // Clear colliding/shared duplicate logo_url on teams that borrowed another club's logo
+    if (duplicateLogoTeams.has(id) && !isAdminPinned) {
+      patch.logo_url = null;
+      patch.logo_source = null;
+      currentLogoUrl = null;
+      duplicateLogoUrlsCleared++;
+    } else if (
+      currentLogoUrl &&
+      (hasAuditedCorruptCrest || (currentLogoUrl.startsWith('http') && isLegacyWrongCrestUrl(id, currentLogoUrl)))
+    ) {
+      // Force one-time re-fetch of logo_url from the newly repaired verified crest source
+      patch.logo_url = null;
+      patch.logo_source = null;
+      currentLogoUrl = null;
+      repairedAuditedCrests++;
     }
 
     // Check if team already has a working logo_url — if so, NEVER overwrite it!
@@ -1428,12 +1562,29 @@ export async function restorePreviousAndFallbackLogos(): Promise<{
       if (currentLogoUrl.startsWith(`/${CRESTS_BUCKET}/`)) {
         hasWorkingLogo = await localCrestFileExistsOnDisk(currentLogoUrl);
       } else if (isUsableHttpOrStoredUrl(currentLogoUrl)) {
-        // Only check disk/HEAD safely; trust existing supabase/http URL unless confirmed broken
         hasWorkingLogo = await verifyStoredUrlReturns200(currentLogoUrl);
       }
     }
 
     if (!hasWorkingLogo) {
+      const candidateCrestUrl = (patch.crest_url as string | undefined) || (hasWrongStoredCrest ? prevCrestUrl : currentCrestUrl) || prevCrestUrl;
+
+      // If this team was flagged for corrupt legacy crest history, refresh Storage asset directly from candidateCrestUrl
+      if ((hasWrongStoredCrest || hasAuditedCorruptCrest || duplicateLogoTeams.has(id)) && candidateCrestUrl && candidateCrestUrl.startsWith('http')) {
+        try {
+          const imgBuf = await downloadVerifiedExternalImage(candidateCrestUrl);
+          await resizeAndStoreTeamLogo({
+            teamId: id,
+            imageBuffer: imgBuf,
+            logoSource: 'verified_crest_audit',
+            skipIfWorkingLogoExists: false,
+          });
+          continue;
+        } catch {
+          // Fall through to normal relink if remote download fails
+        }
+      }
+
       const localPath = `/${CRESTS_BUCKET}/${id}.webp`;
       if (serviceClient && storageFileSet && storageFileSet.has(`${id}.webp`)) {
         const { data: pub } = serviceClient.storage.from(CRESTS_BUCKET).getPublicUrl(`${id}.webp`);
@@ -1447,14 +1598,8 @@ export async function restorePreviousAndFallbackLogos(): Promise<{
         patch.logo_url = localPath;
         patch.logo_source = r.logo_source || 'restored_storage';
         relinkedStorageLogos++;
-      } else if (!currentLogoUrl && (currentCrestUrl || prevCrestUrl)) {
-        const candidateUrl = currentCrestUrl || prevCrestUrl;
-        if (candidateUrl && (await verifyStoredUrlReturns200(candidateUrl))) {
-          // Do not write remote hotlink as permanent logo_url? Only keep in crest_url unless verified — wait:
-          // We want teams.crest_url restored AND Step 0 of fetchMissingTeamLogos to convert it to Storage WebP!
-          // Leave logo_url null until stored in crests bucket, while UI falls back immediately via crest_url!
-          relinkedVerifiedUrls++;
-        }
+      } else if (!currentLogoUrl && candidateCrestUrl && (await verifyStoredUrlReturns200(candidateCrestUrl))) {
+        relinkedVerifiedUrls++;
       }
     }
 
@@ -1465,7 +1610,13 @@ export async function restorePreviousAndFallbackLogos(): Promise<{
   }
 
   invalidateTeamLogoCache();
-  return { restoredCrestUrls, relinkedStorageLogos, relinkedVerifiedUrls };
+  return {
+    restoredCrestUrls,
+    relinkedStorageLogos,
+    relinkedVerifiedUrls,
+    repairedAuditedCrests,
+    duplicateLogoUrlsCleared,
+  };
 }
 
 interface InternalTeamLogoRow extends TeamLogoRecord {
@@ -1558,7 +1709,7 @@ async function loadTeamLogoCaches(): Promise<{
             const rawCrest = typeof r?.crest_url === 'string' ? r.crest_url.trim() : '';
 
             let logoUrl: string | null = null;
-            if (rawLogo) {
+            if (rawLogo && !isLegacyWrongCrestUrl(id, rawLogo)) {
               if (rawLogo.startsWith(`/${CRESTS_BUCKET}/`)) {
                 logoUrl = (await localCrestFileExistsOnDisk(rawLogo)) ? rawLogo : null;
               } else if (isUsableHttpOrStoredUrl(rawLogo)) {
@@ -1566,9 +1717,17 @@ async function loadTeamLogoCaches(): Promise<{
               }
             }
 
+            if (!logoUrl) {
+              const localDiskPath = `/${CRESTS_BUCKET}/${id}.webp`;
+              if (await localCrestFileExistsOnDisk(localDiskPath)) {
+                logoUrl = localDiskPath;
+              }
+            }
+
+            const prevVerified = getPreviousVerifiedCrestUrl(id);
             const fallbackCrestUrl =
-              (isUsableHttpOrStoredUrl(rawCrest) ? rawCrest : null) ||
-              getPreviousVerifiedCrestUrl(id);
+              (isUsableHttpOrStoredUrl(rawCrest) && !isLegacyWrongCrestUrl(id, rawCrest) ? rawCrest : null) ||
+              prevVerified;
 
             if (logoUrl) {
               map.set(id, logoUrl);
@@ -1584,12 +1743,18 @@ async function loadTeamLogoCaches(): Promise<{
     }
   }
 
-  // Ensure every canonical team with a previous verified crest has fallback resolution even if teams table is empty
+  // Ensure every canonical team with a local .webp file or previous verified crest resolves even if teams table omits it
   for (const t of Object.values(CANONICAL_TEAMS)) {
     if (!resolutionMap.has(t.canonicalId)) {
+      const localDiskPath = `/${CRESTS_BUCKET}/${t.canonicalId}.webp`;
+      const hasDiskFile = await localCrestFileExistsOnDisk(localDiskPath);
+      const localUrl = hasDiskFile ? localDiskPath : null;
       const prev = getPreviousVerifiedCrestUrl(t.canonicalId);
-      if (prev) {
-        resolutionMap.set(t.canonicalId, { logoUrl: null, fallbackCrestUrl: prev });
+      if (localUrl) {
+        map.set(t.canonicalId, localUrl);
+      }
+      if (localUrl || prev) {
+        resolutionMap.set(t.canonicalId, { logoUrl: localUrl, fallbackCrestUrl: prev });
       }
     }
   }

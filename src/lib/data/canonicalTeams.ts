@@ -474,10 +474,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Oxford United',
     tla: 'OXF',
     competitionCode: 'ELC',
-    crestUrl: 'https://crests.football-data.org/1084.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/311.png',
     venueName: 'Kassam Stadium',
     aliases: ['oxford', 'oxford united', 'oxford utd', 'oxford united fc'],
-    providerIds: { footballDataCoUk: 'Oxford', footballDataOrg: '1084', espn: '396', theSportsDb: '133642', elvidge: 'Oxford United' }
+    providerIds: { footballDataCoUk: 'Oxford', footballDataOrg: '1082', espn: '311', theSportsDb: '133642', elvidge: 'Oxford United' }
   },
   team_portsmouth: {
     canonicalId: 'team_portsmouth',
@@ -496,10 +496,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Cardiff',
     tla: 'CAR',
     competitionCode: 'ELC',
-    crestUrl: 'https://crests.football-data.org/385.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/347.png',
     venueName: 'Cardiff City Stadium',
     aliases: ['cardiff', 'cardiff city', 'cardiff city fc', 'the bluebirds'],
-    providerIds: { footballDataCoUk: 'Cardiff', footballDataOrg: '385', espn: '383', theSportsDb: '133644', elvidge: 'Cardiff City' }
+    providerIds: { footballDataCoUk: 'Cardiff', footballDataOrg: '715', espn: '347', theSportsDb: '133644', elvidge: 'Cardiff City' }
   },
   team_plymouth: {
     canonicalId: 'team_plymouth',
@@ -507,10 +507,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Plymouth',
     tla: 'PLY',
     competitionCode: 'ELC',
-    crestUrl: 'https://crests.football-data.org/1075.png',
+    crestUrl: 'https://crests.football-data.org/1138.png',
     venueName: 'Home Park',
     aliases: ['plymouth', 'plymouth argyle', 'plymouth argyle fc', 'the pilgrims'],
-    providerIds: { footballDataCoUk: 'Plymouth', footballDataOrg: '1075', espn: '397', theSportsDb: '133645', elvidge: 'Plymouth Argyle' }
+    providerIds: { footballDataCoUk: 'Plymouth', footballDataOrg: '1138', espn: '307', theSportsDb: '133645', elvidge: 'Plymouth Argyle' }
   },
   // ==========================================
   // LEAGUE ONE & TWO CANONICAL CLUBS (E2, E3)
@@ -521,10 +521,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Lincoln',
     tla: 'LCN',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/1083.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/314.png',
     venueName: 'LNER Stadium',
     aliases: ['lincoln', 'lincoln city', 'lincoln city fc', 'the imps', 'lcn', 'team_lincoln', 'team_lincolncity'],
-    providerIds: { footballDataCoUk: 'Lincoln', footballDataOrg: '1083', theSportsDb: '133648', elvidge: 'Lincoln City' }
+    providerIds: { footballDataCoUk: 'Lincoln', espn: '314', theSportsDb: '133648', elvidge: 'Lincoln City' }
   },
   team_afc_wimbledon: {
     canonicalId: 'team_afc_wimbledon',
@@ -565,10 +565,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Barnsley',
     tla: 'BTY',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/388.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/397.png',
     venueName: 'Oakwell',
     aliases: ['barnsley', 'barnsley fc', 'the tykes', 'team_barnsley'],
-    providerIds: { footballDataCoUk: 'Barnsley', elvidge: 'Barnsley' }
+    providerIds: { footballDataCoUk: 'Barnsley', espn: '397', elvidge: 'Barnsley' }
   },
   team_barrow: {
     canonicalId: 'team_barrow',
@@ -587,10 +587,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Birmingham',
     tla: 'BIR',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/386.png',
+    crestUrl: 'https://crests.football-data.org/332.png',
     venueName: "St Andrew's",
     aliases: ['birmingham', 'birmingham city', 'birmingham city fc', 'blues', 'team_birmingham'],
-    providerIds: { footballDataCoUk: 'Birmingham', elvidge: 'Birmingham City' }
+    providerIds: { footballDataCoUk: 'Birmingham', footballDataOrg: '332', espn: '392', elvidge: 'Birmingham City' }
   },
   team_blackpool: {
     canonicalId: 'team_blackpool',
@@ -598,10 +598,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Blackpool',
     tla: 'BLP',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/393.png',
+    crestUrl: 'https://crests.football-data.org/336.png',
     venueName: 'Bloomfield Road',
     aliases: ['blackpool', 'blackpool fc', 'the seasiders', 'team_blackpool'],
-    providerIds: { footballDataCoUk: 'Blackpool', elvidge: 'Blackpool' }
+    providerIds: { footballDataCoUk: 'Blackpool', footballDataOrg: '336', espn: '346', elvidge: 'Blackpool' }
   },
   team_bolton: {
     canonicalId: 'team_bolton',
@@ -609,10 +609,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Bolton',
     tla: 'BOL',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/62.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/358.png',
     venueName: 'Toughsheet Community Stadium',
     aliases: ['bolton', 'bolton wanderers', 'bolton wanderers fc', 'the trotters', 'team_bolton'],
-    providerIds: { footballDataCoUk: 'Bolton', elvidge: 'Bolton Wanderers' }
+    providerIds: { footballDataCoUk: 'Bolton', espn: '358', elvidge: 'Bolton Wanderers' }
   },
   team_bradford: {
     canonicalId: 'team_bradford',
@@ -653,10 +653,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Burton',
     tla: 'BUR',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/1082.png',
+    crestUrl: 'https://crests.football-data.org/1072.png',
     venueName: 'Pirelli Stadium',
     aliases: ['burton', 'burton albion', 'burton albion fc', 'the brewers', 'team_burton'],
-    providerIds: { footballDataCoUk: 'Burton', elvidge: 'Burton Albion' }
+    providerIds: { footballDataCoUk: 'Burton', footballDataOrg: '1072', espn: '2567', elvidge: 'Burton Albion' }
   },
   team_cambridge: {
     canonicalId: 'team_cambridge',
@@ -664,10 +664,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Cambridge',
     tla: 'CAM',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/1084.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/351.png',
     venueName: 'Abbey Stadium',
     aliases: ['cambridge', 'cambridge united', 'cambridge utd', "the u's", 'team_cambridge'],
-    providerIds: { footballDataCoUk: 'Cambridge', elvidge: 'Cambridge United' }
+    providerIds: { footballDataCoUk: 'Cambridge', espn: '351', elvidge: 'Cambridge United' }
   },
   team_carlisle: {
     canonicalId: 'team_carlisle',
@@ -730,10 +730,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Crawley Town',
     tla: 'CRA',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/1089.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/2594.png',
     venueName: 'Broadfield Stadium',
     aliases: ['crawley', 'crawley town', 'crawley town fc', 'team_crawley'],
-    providerIds: { footballDataCoUk: 'Crawley Town', elvidge: 'Crawley Town' }
+    providerIds: { footballDataCoUk: 'Crawley Town', espn: '2594', elvidge: 'Crawley Town' }
   },
   team_crewe: {
     canonicalId: 'team_crewe',
@@ -741,10 +741,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Crewe',
     tla: 'CRE',
     competitionCode: 'E3',
-    crestUrl: 'https://crests.football-data.org/1090.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/396.png',
     venueName: 'Gresty Road',
     aliases: ['crewe', 'crewe alexandra', 'crewe alexandra fc', 'the railwaymen', 'team_crewe'],
-    providerIds: { footballDataCoUk: 'Crewe', elvidge: 'Crewe Alexandra' }
+    providerIds: { footballDataCoUk: 'Crewe', espn: '396', elvidge: 'Crewe Alexandra' }
   },
   team_doncaster: {
     canonicalId: 'team_doncaster',
@@ -752,10 +752,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Doncaster',
     tla: 'DON',
     competitionCode: 'E3',
-    crestUrl: 'https://crests.football-data.org/1091.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/279.png',
     venueName: 'Eco-Power Stadium',
     aliases: ['doncaster', 'doncaster rovers', 'doncaster rovers fc', 'donny', 'team_doncaster'],
-    providerIds: { footballDataCoUk: 'Doncaster', elvidge: 'Doncaster Rovers' }
+    providerIds: { footballDataCoUk: 'Doncaster', espn: '279', elvidge: 'Doncaster Rovers' }
   },
   team_exeter: {
     canonicalId: 'team_exeter',
@@ -763,10 +763,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Exeter',
     tla: 'EXE',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/1092.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/324.png',
     venueName: 'St James Park',
     aliases: ['exeter', 'exeter city', 'exeter city fc', 'the grecians', 'team_exeter'],
-    providerIds: { footballDataCoUk: 'Exeter', elvidge: 'Exeter City' }
+    providerIds: { footballDataCoUk: 'Exeter', espn: '324', elvidge: 'Exeter City' }
   },
   team_fleetwood: {
     canonicalId: 'team_fleetwood',
@@ -774,10 +774,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Fleetwood Town',
     tla: 'FLE',
     competitionCode: 'E3',
-    crestUrl: 'https://crests.football-data.org/1093.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/3891.png',
     venueName: 'Highbury Stadium',
     aliases: ['fleetwood', 'fleetwood town', 'fleetwood town fc', 'the cod army', 'team_fleetwood'],
-    providerIds: { footballDataCoUk: 'Fleetwood Town', elvidge: 'Fleetwood Town' }
+    providerIds: { footballDataCoUk: 'Fleetwood Town', espn: '3891', elvidge: 'Fleetwood Town' }
   },
   team_forest_green: {
     canonicalId: 'team_forest_green',
@@ -796,10 +796,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Gillingham',
     tla: 'GIL',
     competitionCode: 'E3',
-    crestUrl: 'https://crests.football-data.org/1094.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/389.png',
     venueName: 'Priestfield Stadium',
     aliases: ['gillingham', 'gillingham fc', 'the gills', 'team_gillingham'],
-    providerIds: { footballDataCoUk: 'Gillingham', elvidge: 'Gillingham' }
+    providerIds: { footballDataCoUk: 'Gillingham', espn: '389', elvidge: 'Gillingham' }
   },
   team_grimsby: {
     canonicalId: 'team_grimsby',
@@ -807,10 +807,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Grimsby',
     tla: 'GRI',
     competitionCode: 'E3',
-    crestUrl: 'https://crests.football-data.org/1095.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/386.png',
     venueName: 'Blundell Park',
     aliases: ['grimsby', 'grimsby town', 'grimsby town fc', 'the mariners', 'team_grimsby'],
-    providerIds: { footballDataCoUk: 'Grimsby', elvidge: 'Grimsby Town' }
+    providerIds: { footballDataCoUk: 'Grimsby', espn: '386', elvidge: 'Grimsby Town' }
   },
   team_harrogate: {
     canonicalId: 'team_harrogate',
@@ -840,10 +840,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Leyton Orient',
     tla: 'LEY',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/1096.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/309.png',
     venueName: 'Brisbane Road',
     aliases: ['leyton orient', 'leyton orient fc', "the o's", 'team_leyton_orient'],
-    providerIds: { footballDataCoUk: 'Leyton Orient', elvidge: 'Leyton Orient' }
+    providerIds: { footballDataCoUk: 'Leyton Orient', espn: '309', elvidge: 'Leyton Orient' }
   },
   team_mansfield: {
     canonicalId: 'team_mansfield',
@@ -862,10 +862,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'MK Dons',
     tla: 'MKD',
     competitionCode: 'E3',
-    crestUrl: 'https://crests.football-data.org/1098.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/390.png',
     venueName: 'Stadium MK',
     aliases: ['mk dons', 'milton keynes dons', 'milton keynes dons fc', 'team_mk_dons'],
-    providerIds: { footballDataCoUk: 'Milton Keynes Dons', elvidge: 'Milton Keynes Dons' }
+    providerIds: { footballDataCoUk: 'Milton Keynes Dons', espn: '390', elvidge: 'Milton Keynes Dons' }
   },
   team_morecambe: {
     canonicalId: 'team_morecambe',
@@ -873,7 +873,7 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Morecambe',
     tla: 'MOR',
     competitionCode: 'E3',
-    crestUrl: 'https://crests.football-data.org/1099.png',
+    crestUrl: '',
     venueName: 'Mazuma Mobile Stadium',
     aliases: ['morecambe', 'morecambe fc', 'the shrimps', 'team_morecambe'],
     providerIds: { footballDataCoUk: 'Morecambe', elvidge: 'Morecambe' }
@@ -895,10 +895,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Northampton',
     tla: 'NOR',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/1101.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/353.png',
     venueName: 'Sixfields Stadium',
     aliases: ['northampton', 'northampton town', 'the cobblers', 'team_northampton'],
-    providerIds: { footballDataCoUk: 'Northampton', elvidge: 'Northampton Town' }
+    providerIds: { footballDataCoUk: 'Northampton', espn: '353', elvidge: 'Northampton Town' }
   },
   team_notts_county: {
     canonicalId: 'team_notts_county',
@@ -906,10 +906,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Notts County',
     tla: 'NTC',
     competitionCode: 'E3',
-    crestUrl: 'https://crests.football-data.org/1102.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/340.png',
     venueName: 'Meadow Lane',
     aliases: ['notts county', 'notts county fc', 'the maggies', 'team_notts_county'],
-    providerIds: { footballDataCoUk: 'Notts County', elvidge: 'Notts County' }
+    providerIds: { footballDataCoUk: 'Notts County', espn: '340', elvidge: 'Notts County' }
   },
   team_oldham: {
     canonicalId: 'team_oldham',
@@ -939,10 +939,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Port Vale',
     tla: 'PVL',
     competitionCode: 'E3',
-    crestUrl: 'https://crests.football-data.org/1104.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/348.png',
     venueName: 'Vale Park',
     aliases: ['port vale', 'port vale fc', 'the valiants', 'team_port_vale'],
-    providerIds: { footballDataCoUk: 'Port Vale', elvidge: 'Port Vale' }
+    providerIds: { footballDataCoUk: 'Port Vale', espn: '348', elvidge: 'Port Vale' }
   },
   team_reading: {
     canonicalId: 'team_reading',
@@ -972,10 +972,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Rotherham',
     tla: 'ROT',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/1105.png',
+    crestUrl: 'https://crests.football-data.org/385.png',
     venueName: 'New York Stadium',
     aliases: ['rotherham', 'rotherham united', 'the millers', 'team_rotherham'],
-    providerIds: { footballDataCoUk: 'Rotherham', elvidge: 'Rotherham United' }
+    providerIds: { footballDataCoUk: 'Rotherham', footballDataOrg: '385', espn: '402', elvidge: 'Rotherham United' }
   },
   team_salford: {
     canonicalId: 'team_salford',
@@ -1060,10 +1060,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Walsall',
     tla: 'WAL',
     competitionCode: 'E3',
-    crestUrl: 'https://crests.football-data.org/1111.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/401.png',
     venueName: 'Bescot Stadium',
     aliases: ['walsall', 'walsall fc', 'the saddlers', 'team_walsall'],
-    providerIds: { footballDataCoUk: 'Walsall', elvidge: 'Walsall' }
+    providerIds: { footballDataCoUk: 'Walsall', espn: '401', elvidge: 'Walsall' }
   },
   team_wigan: {
     canonicalId: 'team_wigan',
@@ -1071,10 +1071,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Wigan',
     tla: 'WIG',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/335.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/350.png',
     venueName: 'DW Stadium',
     aliases: ['wigan', 'wigan athletic', 'the latics', 'team_wigan'],
-    providerIds: { footballDataCoUk: 'Wigan', elvidge: 'Wigan Athletic' }
+    providerIds: { footballDataCoUk: 'Wigan', espn: '350', elvidge: 'Wigan Athletic' }
   },
   team_wrexham: {
     canonicalId: 'team_wrexham',
@@ -1082,10 +1082,10 @@ export const CANONICAL_TEAMS: Record<string, CanonicalTeam> = {
     shortName: 'Wrexham',
     tla: 'WXM',
     competitionCode: 'E2',
-    crestUrl: 'https://crests.football-data.org/1085.png',
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/352.png',
     venueName: 'Racecourse Ground',
     aliases: ['wrexham', 'wrexham afc', 'the red dragons', 'team_wrexham'],
-    providerIds: { footballDataCoUk: 'Wrexham', elvidge: 'Wrexham' }
+    providerIds: { footballDataCoUk: 'Wrexham', espn: '352', elvidge: 'Wrexham' }
   },
   team_wycombe: {
     canonicalId: 'team_wycombe',
@@ -1504,6 +1504,78 @@ const PROVIDER_AND_ALIAS_PATCHES: Record<string, {
     providerIds: { sportmonks: '939' },
     aliases: ['fc midtjylland'],
   },
+  team_spartarotterdam: {
+    providerIds: { footballDataOrg: '6806', espn: '151' },
+    crestUrl: 'https://crests.football-data.org/6806.png',
+  },
+  team_feyenoord: {
+    providerIds: { footballDataOrg: '675', espn: '142' },
+    crestUrl: 'https://crests.football-data.org/675.png',
+  },
+  team_nec: {
+    providerIds: { footballDataOrg: '1915', espn: '147' },
+    crestUrl: 'https://crests.football-data.org/1915.png',
+  },
+  team_excelsior: {
+    providerIds: { footballDataOrg: '670', espn: '2566' },
+    crestUrl: 'https://crests.football-data.org/670.png',
+  },
+  team_heracles: {
+    providerIds: { footballDataOrg: '671', espn: '3708' },
+    crestUrl: 'https://crests.football-data.org/671.png',
+  },
+  team_sittard: {
+    providerIds: { footballDataOrg: '1920', espn: '143' },
+    crestUrl: 'https://crests.football-data.org/1920.png',
+  },
+  team_hamburg: {
+    providerIds: { footballDataOrg: '7', espn: '127' },
+    crestUrl: 'https://crests.football-data.org/7.png',
+  },
+  team_karlsruhe: {
+    providerIds: { footballDataOrg: '32', espn: '4471' },
+    crestUrl: 'https://crests.football-data.org/32.png',
+  },
+  team_freiburg: {
+    providerIds: { footballDataOrg: '17', espn: '126' },
+    crestUrl: 'https://crests.football-data.org/17.png',
+  },
+  team_st_pauli: {
+    providerIds: { footballDataOrg: '20', espn: '270' },
+    crestUrl: 'https://crests.football-data.org/20.png',
+  },
+  team_paderborn: {
+    providerIds: { footballDataOrg: '29', espn: '3307' },
+    crestUrl: 'https://crests.football-data.org/29.png',
+  },
+  team_elversberg: {
+    providerIds: { espn: '10388' },
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/10388.png',
+  },
+  team_empoli: {
+    providerIds: { footballDataOrg: '445', espn: '2574' },
+    crestUrl: 'https://crests.football-data.org/445.png',
+  },
+  team_como: {
+    providerIds: { footballDataOrg: '7397', espn: '2572' },
+    crestUrl: 'https://crests.football-data.org/7397.png',
+  },
+  team_palermo: {
+    providerIds: { espn: '2923' },
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/2923.png',
+  },
+  team_levante: {
+    providerIds: { footballDataOrg: '88', espn: '1538' },
+    crestUrl: 'https://crests.football-data.org/88.png',
+  },
+  team_santos: {
+    providerIds: { footballDataOrg: '6685', espn: '2674' },
+    crestUrl: 'https://crests.football-data.org/6685.png',
+  },
+  team_atleticogo: {
+    providerIds: { espn: '10357' },
+    crestUrl: 'https://a.espncdn.com/i/teamlogos/soccer/500/10357.png',
+  },
 };
 
 for (const [id, patch] of Object.entries(PROVIDER_AND_ALIAS_PATCHES)) {
@@ -1519,7 +1591,7 @@ for (const [id, patch] of Object.entries(PROVIDER_AND_ALIAS_PATCHES)) {
     }
     existing.aliases = Array.from(merged);
   }
-  if (patch.crestUrl && !existing.crestUrl) {
+  if (patch.crestUrl) {
     existing.crestUrl = patch.crestUrl;
   }
 }

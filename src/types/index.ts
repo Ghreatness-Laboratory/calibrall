@@ -494,6 +494,7 @@ export interface Fixture {
   homeLineup?: LineupPlayer[];
   awayLineup?: LineupPlayer[];
   dataFreshness: string;
+  lastCheckedAt?: string;
   isDemo?: boolean;
   sport?: Sport;
   isDerby?: boolean;

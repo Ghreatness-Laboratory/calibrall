@@ -1279,3 +1279,874 @@ export async function runSeasonCatchupBatch(options?: {
     errors,
   };
 }
+
+export interface StaleFixtureAuditItem {
+  id: string;
+  providerId: string;
+  competitionCode: string;
+  homeTeamName: string;
+  awayTeamName: string;
+  matchLabel: string;
+  kickoffTime: string;
+  status: string;
+  hoursPastKickoff: number;
+  lastCheckedAt: string | null;
+}
+
+export interface StaleFixturesAuditReport {
+  count: number;
+  minAgeHours: number;
+  oldestKickoffTime: string | null;
+  items: StaleFixtureAuditItem[];
+}
+
+function safeParseJsonObj(raw: unknown): Record<string, any> {
+  if (!raw) return {};
+  if (typeof raw === 'object') return { ...(raw as Record<string, any>) };
+  if (typeof raw !== 'string') return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function stripPidPrefix(pid: unknown): string {
+  return String(pid || '')
+    .replace(/^(fdorg|sm|espn|fdco|of):/i, '')
+    .trim();
+}
+
+function inferProviderKeyForRow(source?: unknown): 'footballDataOrg' | 'sportmonks' | 'espn' {
+  const s = String(source || '').toLowerCase();
+  if (s.includes('sportmonks')) return 'sportmonks';
+  if (s.includes('espn')) return 'espn';
+  return 'footballDataOrg';
+}
+
+function resolveCanonicalTeamIdsForFixtureRow(row: any, compCode: string): {
+  homeId: string;
+  awayId: string;
+} {
+  const payload = safeParseJsonObj(row.payload_json);
+  const providerKey = inferProviderKeyForRow(row.source);
+  const homeCanon = resolveFixtureTeamCanonical({
+    provider: providerKey,
+    providerTeamId: payload?.homeProviderTeamId ?? null,
+    canonicalOrLegacyTeamId: row.home_team_id,
+    name: row.home_team_name,
+    competitionCode: compCode,
+  });
+  const awayCanon = resolveFixtureTeamCanonical({
+    provider: providerKey,
+    providerTeamId: payload?.awayProviderTeamId ?? null,
+    canonicalOrLegacyTeamId: row.away_team_id,
+    name: row.away_team_name,
+    competitionCode: compCode,
+  });
+  return {
+    homeId: homeCanon?.canonicalId || String(row.home_team_id || ''),
+    awayId: awayCanon?.canonicalId || String(row.away_team_id || ''),
+  };
+}
+
+async function fetchNonFinalStaleFixtureRows(minAgeHours: number): Promise<{
+  rows: any[];
+  errors: string[];
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { rows: [], errors: [] };
+  }
+
+  const cutoffIso = new Date(Date.now() - Math.max(0, minAgeHours) * 3600_000).toISOString();
+  const { data, error } = await fetchAllRows<any>((from, to) =>
+    supabase
+      .from('fixtures')
+      .select(
+        'id, provider_id, competition_id, competition_code, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, venue, referee, source, payload_json, updated_at'
+      )
+      .lt('kickoff_time', cutoffIso)
+      .neq('status', 'FINISHED')
+      .neq('status', 'POSTPONED')
+      .neq('status', 'CANCELED')
+      .order('kickoff_time', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to)
+  );
+
+  if (error || !data) {
+    return {
+      rows: [],
+      errors: error ? [`Stale fixtures query error: ${error.message}`] : [],
+    };
+  }
+
+  const footballOnly = data.filter(
+    (r) => !isBasketballCompetitionId(String(r.competition_id || ''))
+  );
+  return { rows: footballOnly, errors: [] };
+}
+
+/**
+ * Audits football fixtures more than `minAgeHours` past kickoff that are still not FINISHED/POSTPONED/CANCELED.
+ * Used by /admin System Health alerts and settlement reporting.
+ */
+export async function getStaleFixturesAudit(minAgeHours = 6): Promise<StaleFixturesAuditReport> {
+  const { rows } = await fetchNonFinalStaleFixtureRows(minAgeHours);
+  const nowMs = Date.now();
+  const items: StaleFixtureAuditItem[] = rows.map((r) => {
+    const payload = safeParseJsonObj(r.payload_json);
+    const kickoffIso = String(r.kickoff_time || '');
+    const kickoffMs = Date.parse(kickoffIso);
+    const hoursPastKickoff = Number.isFinite(kickoffMs)
+      ? Math.max(0, Math.round(((nowMs - kickoffMs) / 3600_000) * 10) / 10)
+      : minAgeHours;
+    const homeName = String(r.home_team_name || r.home_team_id || 'Home');
+    const awayName = String(r.away_team_name || r.away_team_id || 'Away');
+    const compCode = canonicalStoredCompetitionCode(String(r.competition_code || r.competition_id || ''));
+    const lastCheckedAt =
+      typeof payload?.lastCheckedAt === 'string' && payload.lastCheckedAt
+        ? payload.lastCheckedAt
+        : r.updated_at
+        ? String(r.updated_at)
+        : null;
+
+    return {
+      id: String(r.id),
+      providerId: String(r.provider_id || r.id),
+      competitionCode: compCode,
+      homeTeamName: homeName,
+      awayTeamName: awayName,
+      matchLabel: `${homeName} v ${awayName}`,
+      kickoffTime: kickoffIso,
+      status: String(r.status || 'TIMED'),
+      hoursPastKickoff,
+      lastCheckedAt,
+    };
+  });
+
+  return {
+    count: items.length,
+    minAgeHours,
+    oldestKickoffTime: items.length > 0 ? items[0].kickoffTime : null,
+    items,
+  };
+}
+
+async function patchFixtureRowInDb(
+  row: any,
+  patch: {
+    status?: string;
+    homeScore?: number | null;
+    awayScore?: number | null;
+    homeHalfTimeScore?: number | null;
+    awayHalfTimeScore?: number | null;
+    goalEvents?: Fixture['goalEvents'];
+    minute?: number;
+    statusDetail?: string;
+    lastCheckedAt: string;
+  }
+): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase) return false;
+
+  const payload = safeParseJsonObj(row.payload_json);
+  payload.lastCheckedAt = patch.lastCheckedAt;
+  if (typeof patch.homeHalfTimeScore === 'number') {
+    payload.homeHalfTimeScore = patch.homeHalfTimeScore;
+  }
+  if (typeof patch.awayHalfTimeScore === 'number') {
+    payload.awayHalfTimeScore = patch.awayHalfTimeScore;
+  }
+  if (Array.isArray(patch.goalEvents) && patch.goalEvents.length > 0) {
+    payload.goalEvents = patch.goalEvents;
+  }
+  if (typeof patch.minute === 'number') {
+    payload.minute = patch.minute;
+  }
+  if (patch.statusDetail !== undefined) {
+    payload.statusDetail = patch.statusDetail;
+  }
+
+  const updateFields: Record<string, any> = {
+    payload_json: JSON.stringify(payload),
+    updated_at: patch.lastCheckedAt,
+  };
+  if (patch.status) {
+    updateFields.status = patch.status;
+  }
+  if (patch.homeScore !== undefined) {
+    updateFields.home_score = patch.homeScore;
+  }
+  if (patch.awayScore !== undefined) {
+    updateFields.away_score = patch.awayScore;
+  }
+
+  const { error } = await supabase.from('fixtures').update(updateFields).eq('id', row.id);
+  if (!error) return true;
+
+  if (String(error.message || '').includes('payload_json')) {
+    const { payload_json: _ignored, ...rest } = updateFields;
+    const retry = await supabase.from('fixtures').update(rest).eq('id', row.id);
+    return !retry.error;
+  }
+  return false;
+}
+
+async function applyMatchesTableReconciliation(staleRows: any[], checkedAtIso: string): Promise<{
+  resolvedRowIds: Set<string>;
+  updatedCount: number;
+  finishedCount: number;
+  errors: string[];
+}> {
+  const resolvedRowIds = new Set<string>();
+  const errors: string[] = [];
+  let updatedCount = 0;
+  let finishedCount = 0;
+
+  if (!isSupabaseConfigured || !supabase || staleRows.length === 0) {
+    return { resolvedRowIds, updatedCount, finishedCount, errors };
+  }
+
+  const expandedDates = new Set<string>();
+  for (const r of staleRows) {
+    const ymd = String(r.kickoff_time || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+      expandedDates.add(ymd);
+      expandedDates.add(addDaysYmd(ymd, -1));
+      expandedDates.add(addDaysYmd(ymd, 1));
+    }
+  }
+
+  const matchRows: any[] = [];
+  for (const dateBatch of chunkArray(Array.from(expandedDates), 25)) {
+    const { data, error } = await fetchAllRows<any>((from, to) =>
+      supabase
+        .from('matches')
+        .select(
+          'id, provider_id, competition_code, home_team_id, away_team_id, kickoff_time, kickoff_date, status, home_score, away_score, home_half_time_score, away_half_time_score'
+        )
+        .in('kickoff_date', dateBatch)
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
+    if (error) {
+      errors.push(`Matches table lookup error: ${error.message}`);
+    } else if (Array.isArray(data)) {
+      matchRows.push(...data);
+    }
+  }
+
+  if (matchRows.length === 0) {
+    return { resolvedRowIds, updatedCount, finishedCount, errors };
+  }
+
+  const byPid = new Map<string, any>();
+  const byTeamPair = new Map<string, any[]>();
+  for (const m of matchRows) {
+    const rawPid = stripPidPrefix(m.provider_id || m.id);
+    if (rawPid) byPid.set(rawPid, m);
+    if (m.provider_id) byPid.set(String(m.provider_id), m);
+    const pairKey = `${m.home_team_id}|${m.away_team_id}`;
+    const list = byTeamPair.get(pairKey) || [];
+    list.push(m);
+    byTeamPair.set(pairKey, list);
+  }
+
+  for (const row of staleRows) {
+    const rawPid = stripPidPrefix(row.provider_id || row.id);
+    const compCode = canonicalStoredCompetitionCode(String(row.competition_code || row.competition_id || ''));
+    const { homeId, awayId } = resolveCanonicalTeamIdsForFixtureRow(row, compCode);
+    const rowYmd = String(row.kickoff_time || '').slice(0, 10);
+    const rowMs = Date.parse(String(row.kickoff_time || ''));
+
+    let matched =
+      (row.provider_id && byPid.get(String(row.provider_id))) ||
+      (rawPid && byPid.get(rawPid)) ||
+      null;
+
+    if (!matched && homeId && awayId) {
+      const candidates = byTeamPair.get(`${homeId}|${awayId}`) || [];
+      matched =
+        candidates.find((c) => {
+          const cYmd = String(c.kickoff_date || c.kickoff_time || '').slice(0, 10);
+          if (rowYmd && cYmd === rowYmd) return true;
+          const cMs = Date.parse(String(c.kickoff_time || ''));
+          return Number.isFinite(rowMs) && Number.isFinite(cMs) && Math.abs(rowMs - cMs) <= 3 * 86_400_000;
+        }) || null;
+    }
+
+    if (!matched) continue;
+    const mStatus = String(matched.status || '').toUpperCase();
+    const hasScore =
+      typeof matched.home_score === 'number' &&
+      Number.isFinite(matched.home_score) &&
+      typeof matched.away_score === 'number' &&
+      Number.isFinite(matched.away_score);
+
+    if (mStatus === 'FINISHED' && hasScore) {
+      const ok = await patchFixtureRowInDb(row, {
+        status: 'FINISHED',
+        homeScore: matched.home_score,
+        awayScore: matched.away_score,
+        homeHalfTimeScore:
+          typeof matched.home_half_time_score === 'number' ? matched.home_half_time_score : null,
+        awayHalfTimeScore:
+          typeof matched.away_half_time_score === 'number' ? matched.away_half_time_score : null,
+        lastCheckedAt: checkedAtIso,
+      });
+      if (ok) {
+        resolvedRowIds.add(String(row.id));
+        updatedCount++;
+        finishedCount++;
+      }
+    } else if (mStatus === 'POSTPONED' || mStatus === 'CANCELED') {
+      const ok = await patchFixtureRowInDb(row, {
+        status: mStatus,
+        lastCheckedAt: checkedAtIso,
+      });
+      if (ok) {
+        resolvedRowIds.add(String(row.id));
+        updatedCount++;
+      }
+    }
+  }
+
+  return { resolvedRowIds, updatedCount, finishedCount, errors };
+}
+
+/**
+ * Fast 0-API-call pass that reconciles any non-final stale fixtures > `minAgeHours`
+ * against already-ingested `matches` rows (useful right after season catchup batches).
+ */
+export async function reconcileStaleFixturesFromMatchesOnly(options?: {
+  minAgeHours?: number;
+}): Promise<{ checkedCount: number; updatedCount: number; finishedCount: number; errors: string[] }> {
+  const minAgeHours = options?.minAgeHours ?? 3;
+  const { rows, errors } = await fetchNonFinalStaleFixtureRows(minAgeHours);
+  if (rows.length === 0) {
+    return { checkedCount: 0, updatedCount: 0, finishedCount: 0, errors };
+  }
+  const nowIso = new Date().toISOString();
+  const res = await applyMatchesTableReconciliation(rows, nowIso);
+  return {
+    checkedCount: rows.length,
+    updatedCount: res.updatedCount,
+    finishedCount: res.finishedCount,
+    errors: [...errors, ...res.errors],
+  };
+}
+
+export interface StaleResultsSyncResult {
+  ok: boolean;
+  minAgeHours: number;
+  totalStaleFound: number;
+  reconciledFromMatches: number;
+  checkedCount: number;
+  updatedCount: number;
+  finishedUpdatedCount: number;
+  postponedOrCanceledCount: number;
+  remainingStaleCount: number;
+  done: boolean;
+  cursor: number;
+  nextCursor: number;
+  totalTasks: number;
+  updatedByLeague: Record<string, number>;
+  rateLimitedPause?: boolean;
+  errors: string[];
+}
+
+interface StaleSyncTask {
+  provider: 'fdorg_comp' | 'fdorg_match' | 'sportmonks' | 'espn';
+  compCode: string;
+  dateFrom: string;
+  dateTo: string;
+  rows: any[];
+  rawMatchPid?: string;
+}
+
+/**
+ * Results sync for ALL non-final fixtures older than `minAgeHours` (default 3h) across every league.
+ * - First reconciles from `matches` table in DB.
+ * - Then groups unresolved stale fixtures by competition & contiguous date windows, fetches results
+ *   respecting Football-Data.org's 10 req/min rate limit, updates BOTH `fixtures` and `matches`,
+ *   updates `payload_json.lastCheckedAt` on checked fixtures without guessing missing scores,
+ *   and supports resumable pagination via `cursor`.
+ */
+export async function reconcileAndSyncStaleFixtures(options?: {
+  syncMode?: SyncMode;
+  cursor?: number;
+  timeBudgetMs?: number;
+  deadlineMs?: number;
+  minAgeHours?: number;
+}): Promise<StaleResultsSyncResult> {
+  const minAgeHours = options?.minAgeHours ?? 3;
+  const syncMode: SyncMode = options?.syncMode || 'results';
+  const budgetMs = Math.max(5_000, Math.min(45_000, options?.timeBudgetMs ?? 24_000));
+  const deadlineMs = options?.deadlineMs ?? Date.now() + budgetMs;
+  const nowIso = new Date().toISOString();
+
+  const initial = await fetchNonFinalStaleFixtureRows(minAgeHours);
+  const errors: string[] = [...initial.errors];
+  const updatedByLeague: Record<string, number> = {};
+
+  if (initial.rows.length === 0) {
+    return {
+      ok: errors.length === 0,
+      minAgeHours,
+      totalStaleFound: 0,
+      reconciledFromMatches: 0,
+      checkedCount: 0,
+      updatedCount: 0,
+      finishedUpdatedCount: 0,
+      postponedOrCanceledCount: 0,
+      remainingStaleCount: 0,
+      done: true,
+      cursor: 0,
+      nextCursor: 0,
+      totalTasks: 0,
+      updatedByLeague,
+      errors,
+    };
+  }
+
+  // Pass 1: DB reconciliation against `matches`
+  const dbPass = await applyMatchesTableReconciliation(initial.rows, nowIso);
+  errors.push(...dbPass.errors);
+
+  let updatedCount = dbPass.updatedCount;
+  let finishedUpdatedCount = dbPass.finishedCount;
+  let postponedOrCanceledCount = Math.max(0, dbPass.updatedCount - dbPass.finishedCount);
+  const resolvedRowIds = new Set<string>(dbPass.resolvedRowIds);
+
+  for (const row of initial.rows) {
+    if (resolvedRowIds.has(String(row.id))) {
+      const cc = canonicalStoredCompetitionCode(String(row.competition_code || row.competition_id || ''));
+      if (cc) updatedByLeague[cc] = (updatedByLeague[cc] || 0) + 1;
+    }
+  }
+
+  const unresolvedRows = initial.rows.filter((r) => !resolvedRowIds.has(String(r.id)));
+  if (unresolvedRows.length === 0) {
+    return {
+      ok: errors.length === 0,
+      minAgeHours,
+      totalStaleFound: initial.rows.length,
+      reconciledFromMatches: dbPass.updatedCount,
+      checkedCount: initial.rows.length,
+      updatedCount,
+      finishedUpdatedCount,
+      postponedOrCanceledCount,
+      remainingStaleCount: 0,
+      done: true,
+      cursor: 0,
+      nextCursor: 0,
+      totalTasks: 0,
+      updatedByLeague,
+      errors,
+    };
+  }
+
+  const footballDataKey = process.env.FOOTBALL_DATA_API_KEY?.trim();
+  const sportmonksToken =
+    process.env.SPORTMONKS_API_TOKEN?.trim() ||
+    process.env.SPORTSMONK_API_KEY?.trim() ||
+    process.env.SPORTMONKS_API_KEY?.trim();
+
+  // Build grouped competition/date-range tasks for unresolved rows across ALL leagues
+  const byComp = new Map<string, any[]>();
+  for (const row of unresolvedRows) {
+    const cc = canonicalStoredCompetitionCode(String(row.competition_code || row.competition_id || ''));
+    if (!cc) continue;
+    const arr = byComp.get(cc) || [];
+    arr.push(row);
+    byComp.set(cc, arr);
+  }
+
+  const sortedComps = sortLeaguesByPriority(Array.from(byComp.keys()));
+  const tasks: StaleSyncTask[] = [];
+
+  for (const compCode of sortedComps) {
+    const rows = byComp.get(compCode) || [];
+    const validYmds = rows
+      .map((r) => String(r.kickoff_time || '').slice(0, 10))
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort();
+    if (validYmds.length === 0) continue;
+
+    const minYmd = addDaysYmd(validYmds[0], -1);
+    const maxYmd = addDaysYmd(validYmds[validYmds.length - 1], 1);
+
+    if (FOOTBALL_DATA_ORG_COVERED_CODES.has(compCode) && footballDataKey) {
+      for (const win of splitDateRangeChunks(minYmd, maxYmd, 10)) {
+        const chunkRows = rows.filter((r) => {
+          const ymd = String(r.kickoff_time || '').slice(0, 10);
+          return ymd >= win.dateFrom && ymd <= win.dateTo;
+        });
+        if (chunkRows.length > 0) {
+          tasks.push({
+            provider: 'fdorg_comp',
+            compCode,
+            dateFrom: win.dateFrom,
+            dateTo: win.dateTo,
+            rows: chunkRows,
+          });
+        }
+      }
+      // Also enqueue single-match fallback for any numeric FD.org ID if not covered or rescheduled outside chunk
+      for (const r of rows) {
+        const rawPid = stripPidPrefix(r.provider_id || r.id);
+        const ymd = String(r.kickoff_time || '').slice(0, 10);
+        if (/^\d+$/.test(rawPid) && String(r.source || '').includes('football-data')) {
+          tasks.push({
+            provider: 'fdorg_match',
+            compCode,
+            dateFrom: ymd,
+            dateTo: ymd,
+            rows: [r],
+            rawMatchPid: rawPid,
+          });
+        }
+      }
+    } else if (
+      sportmonksToken &&
+      (SPORTMONKS_FREE_ADDITIONAL_CODES.has(compCode) ||
+        rows.some((r) => String(r.source || '').toLowerCase().includes('sportmonks')))
+    ) {
+      for (const win of splitDateRangeChunks(minYmd, maxYmd, 30)) {
+        const chunkRows = rows.filter((r) => {
+          const ymd = String(r.kickoff_time || '').slice(0, 10);
+          return ymd >= win.dateFrom && ymd <= win.dateTo;
+        });
+        if (chunkRows.length > 0) {
+          tasks.push({
+            provider: 'sportmonks',
+            compCode,
+            dateFrom: win.dateFrom,
+            dateTo: win.dateTo,
+            rows: chunkRows,
+          });
+        }
+      }
+    } else if (ESPN_LEAGUE_MAP[compCode]) {
+      for (const win of splitDateRangeChunks(minYmd, maxYmd, 30)) {
+        const chunkRows = rows.filter((r) => {
+          const ymd = String(r.kickoff_time || '').slice(0, 10);
+          return ymd >= win.dateFrom && ymd <= win.dateTo;
+        });
+        if (chunkRows.length > 0) {
+          tasks.push({
+            provider: 'espn',
+            compCode,
+            dateFrom: win.dateFrom,
+            dateTo: win.dateTo,
+            rows: chunkRows,
+          });
+        }
+      }
+    }
+  }
+
+  const totalTasks = tasks.length;
+  let cursor = Math.max(0, Math.min(totalTasks, Math.floor(Number(options?.cursor) || 0)));
+  const startCursor = cursor;
+  let lastFdCallMs = 0;
+  let fdCallsMade = 0;
+  let rateLimitedPause = false;
+  const checkedRowIds = new Set<string>(resolvedRowIds);
+  const storedMatchesToUpsert: StoredMatch[] = [];
+
+  const matchAndApplyFetchedFixtures = async (
+    taskRows: any[],
+    compCode: string,
+    fetched: Fixture[]
+  ) => {
+    const byPid = new Map<string, Fixture>();
+    const byPair = new Map<string, Fixture[]>();
+
+    for (const f of fetched) {
+      const pid = stripPidPrefix(f.providerId || f.id);
+      if (pid) byPid.set(pid, f);
+      const provKey = inferProviderKeyForRow(f.source);
+      const hCanon = resolveFixtureTeamCanonical({
+        provider: provKey,
+        providerTeamId: f.homeTeam?.providerTeamId ?? null,
+        canonicalOrLegacyTeamId: f.homeTeam?.id,
+        name: f.homeTeam?.name,
+        shortName: f.homeTeam?.shortName,
+        competitionCode: compCode,
+      });
+      const aCanon = resolveFixtureTeamCanonical({
+        provider: provKey,
+        providerTeamId: f.awayTeam?.providerTeamId ?? null,
+        canonicalOrLegacyTeamId: f.awayTeam?.id,
+        name: f.awayTeam?.name,
+        shortName: f.awayTeam?.shortName,
+        competitionCode: compCode,
+      });
+      const hId = hCanon?.canonicalId || f.homeTeam?.id || '';
+      const aId = aCanon?.canonicalId || f.awayTeam?.id || '';
+      if (hId && aId) {
+        const k = `${hId}|${aId}`;
+        const arr = byPair.get(k) || [];
+        arr.push(f);
+        byPair.set(k, arr);
+      }
+    }
+
+    for (const row of taskRows) {
+      if (resolvedRowIds.has(String(row.id))) continue;
+      checkedRowIds.add(String(row.id));
+
+      const rawPid = stripPidPrefix(row.provider_id || row.id);
+      const { homeId, awayId } = resolveCanonicalTeamIdsForFixtureRow(row, compCode);
+      const rowYmd = String(row.kickoff_time || '').slice(0, 10);
+      const rowMs = Date.parse(String(row.kickoff_time || ''));
+
+      let found = (rawPid && byPid.get(rawPid)) || null;
+      if (!found && homeId && awayId) {
+        const candidates = byPair.get(`${homeId}|${awayId}`) || [];
+        found =
+          candidates.find((c) => {
+            const cYmd = String(c.kickoffTime || '').slice(0, 10);
+            if (rowYmd && cYmd === rowYmd) return true;
+            const cMs = Date.parse(String(c.kickoffTime || ''));
+            return Number.isFinite(rowMs) && Number.isFinite(cMs) && Math.abs(rowMs - cMs) <= 3 * 86_400_000;
+          }) || null;
+      }
+
+      if (!found) {
+        // Record verified check timestamp without guessing a score
+        await patchFixtureRowInDb(row, { lastCheckedAt: nowIso });
+        continue;
+      }
+
+      const hasScore =
+        typeof found.homeScore === 'number' &&
+        Number.isFinite(found.homeScore) &&
+        typeof found.awayScore === 'number' &&
+        Number.isFinite(found.awayScore);
+
+      if (found.status === 'FINISHED' && hasScore) {
+        const ok = await patchFixtureRowInDb(row, {
+          status: 'FINISHED',
+          homeScore: found.homeScore,
+          awayScore: found.awayScore,
+          homeHalfTimeScore: found.homeHalfTimeScore ?? null,
+          awayHalfTimeScore: found.awayHalfTimeScore ?? null,
+          goalEvents: found.goalEvents,
+          minute: found.minute,
+          statusDetail: found.statusDetail,
+          lastCheckedAt: nowIso,
+        });
+        if (ok) {
+          resolvedRowIds.add(String(row.id));
+          updatedCount++;
+          finishedUpdatedCount++;
+          updatedByLeague[compCode] = (updatedByLeague[compCode] || 0) + 1;
+          const stored = fixtureToStoredMatch(found);
+          if (stored) storedMatchesToUpsert.push(stored);
+        }
+      } else if (found.status === 'POSTPONED' || found.status === 'CANCELED') {
+        const ok = await patchFixtureRowInDb(row, {
+          status: found.status,
+          statusDetail: found.statusDetail,
+          lastCheckedAt: nowIso,
+        });
+        if (ok) {
+          resolvedRowIds.add(String(row.id));
+          updatedCount++;
+          postponedOrCanceledCount++;
+          updatedByLeague[compCode] = (updatedByLeague[compCode] || 0) + 1;
+        }
+      } else {
+        // Still IN_PLAY/PAUSED/TIMED at provider — bump lastCheckedAt & any partial score
+        await patchFixtureRowInDb(row, {
+          status: found.status !== 'SCHEDULED' ? found.status : undefined,
+          homeScore: hasScore ? found.homeScore : undefined,
+          awayScore: hasScore ? found.awayScore : undefined,
+          minute: found.minute,
+          statusDetail: found.statusDetail,
+          lastCheckedAt: nowIso,
+        });
+      }
+    }
+  };
+
+  while (cursor < totalTasks) {
+    const task = tasks[cursor];
+    // Skip redundant single-match fallback if its row was already resolved by competition window task
+    const activeRows = task.rows.filter((r) => !resolvedRowIds.has(String(r.id)));
+    if (activeRows.length === 0) {
+      cursor++;
+      continue;
+    }
+
+    if (cursor > startCursor && Date.now() + 3000 > deadlineMs) {
+      break;
+    }
+
+    let taskAttemptedOk = false;
+
+    try {
+      if (task.provider === 'fdorg_comp' || task.provider === 'fdorg_match') {
+        if (!footballDataKey) {
+          cursor++;
+          continue;
+        }
+        if (fdCallsMade > 0) {
+          const waitMs = Math.max(0, lastFdCallMs + FD_ORG_MIN_INTERVAL_MS - Date.now());
+          if (waitMs > 0) {
+            if (Date.now() + waitMs + 2500 > deadlineMs) {
+              break;
+            }
+            await sleep(waitMs);
+          }
+        }
+        lastFdCallMs = Date.now();
+        fdCallsMade++;
+
+        const fdCompCode = task.compCode === 'EURO' ? 'EC' : task.compCode;
+        const url =
+          task.provider === 'fdorg_match' && task.rawMatchPid
+            ? `https://api.football-data.org/v4/matches/${task.rawMatchPid}`
+            : `https://api.football-data.org/v4/competitions/${fdCompCode}/matches?dateFrom=${task.dateFrom}&dateTo=${task.dateTo}`;
+
+        const res = await loggedProviderFetch('football-data', url, {
+          leagueCode: task.compCode,
+          headers: {
+            'X-Auth-Token': footballDataKey,
+            'X-Unfold-Goals': 'true',
+          },
+          syncMode,
+          timeoutMs: 9000,
+        });
+
+        if (res.ok && res.json) {
+          taskAttemptedOk = true;
+          const rawList =
+            task.provider === 'fdorg_match'
+              ? [res.json]
+              : Array.isArray(res.json.matches)
+              ? res.json.matches
+              : [];
+          const parsed = rawList
+            .map((m: any) => parseFootballDataMatch(m, nowIso))
+            .filter((f: Fixture | null): f is Fixture => f !== null);
+          await matchAndApplyFetchedFixtures(activeRows, task.compCode, parsed);
+        } else {
+          errors.push(`FD.org stale ${task.compCode} (${task.dateFrom}..${task.dateTo}): ${res.error || `HTTP ${res.status}`}`);
+          if (res.status === 429) {
+            rateLimitedPause = true;
+            break;
+          }
+        }
+
+        const rem = res.quotaRemaining ? parseInt(res.quotaRemaining, 10) : NaN;
+        if (Number.isFinite(rem) && rem <= 1) {
+          rateLimitedPause = true;
+          cursor++;
+          break;
+        }
+      } else if (task.provider === 'sportmonks' && sportmonksToken) {
+        const parsedAll: Fixture[] = [];
+        let smOk = false;
+        for (let page = 1; page <= 5; page++) {
+          if (Date.now() + 2500 > deadlineMs) break;
+          const smUrl = `https://api.sportmonks.com/v3/football/fixtures/between/${task.dateFrom}/${task.dateTo}?api_token=${sportmonksToken}&include=participants;league;round;scores;state&per_page=50&page=${page}`;
+          const res = await loggedProviderFetch('sportmonks', smUrl, {
+            leagueCode: task.compCode,
+            syncMode,
+            timeoutMs: 9000,
+          });
+          if (res.ok && res.json) {
+            smOk = true;
+            for (const raw of res.json.data || []) {
+              const parsed = parseSportmonksMatch(raw, nowIso);
+              if (parsed) parsedAll.push(parsed);
+            }
+            if (!res.json.pagination?.has_more) break;
+          } else {
+            errors.push(`Sportmonks stale ${task.compCode}: ${res.error || `HTTP ${res.status}`}`);
+            break;
+          }
+        }
+        if (smOk) {
+          taskAttemptedOk = true;
+          await matchAndApplyFetchedFixtures(activeRows, task.compCode, parsedAll);
+        }
+      } else if (task.provider === 'espn') {
+        const meta = ESPN_LEAGUE_MAP[task.compCode];
+        if (meta) {
+          const rangeParam = `${toCompactYmd(task.dateFrom)}-${toCompactYmd(task.dateTo)}`;
+          const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${meta.slug}/scoreboard?dates=${rangeParam}`;
+          const res = await loggedProviderFetch('espn_soccer', url, {
+            leagueCode: task.compCode,
+            syncMode,
+            timeoutMs: 8000,
+          });
+          if (res.ok && Array.isArray(res.json?.events)) {
+            taskAttemptedOk = true;
+            const parsed = res.json.events
+              .map((ev: any) => parseESPNMatch(ev, task.compCode, meta, meta.defaultMatchday, nowIso))
+              .filter((f: Fixture | null): f is Fixture => f !== null);
+            await matchAndApplyFetchedFixtures(activeRows, task.compCode, parsed);
+          } else {
+            errors.push(`ESPN stale ${task.compCode}: ${res.error || `HTTP ${res.status}`}`);
+          }
+        }
+      }
+    } catch (err: any) {
+      errors.push(`Stale task ${task.compCode} (${task.provider}): ${err?.message || 'failed'}`);
+    }
+
+    if (taskAttemptedOk) {
+      for (const r of activeRows) {
+        checkedRowIds.add(String(r.id));
+      }
+    }
+    cursor++;
+  }
+
+  // Upsert newly resolved FINISHED matches into `matches` table too
+  if (storedMatchesToUpsert.length > 0) {
+    try {
+      await matchesStore.upsertMatches(storedMatchesToUpsert);
+    } catch (err: any) {
+      errors.push(`Stale matches upsert error: ${err?.message || 'failed'}`);
+    }
+  }
+
+  // Record DB check timestamp on any unresolved row inspected in this run if not already stamped via provider task
+  if (!rateLimitedPause) {
+    for (const r of unresolvedRows) {
+      if (!resolvedRowIds.has(String(r.id)) && !checkedRowIds.has(String(r.id))) {
+        await patchFixtureRowInDb(r, { lastCheckedAt: nowIso });
+        checkedRowIds.add(String(r.id));
+      }
+    }
+  }
+
+  const remainingStaleCount = unresolvedRows.filter((r) => !resolvedRowIds.has(String(r.id))).length;
+  const done = cursor >= totalTasks && !rateLimitedPause;
+
+  return {
+    ok: errors.length === 0 || updatedCount > 0,
+    minAgeHours,
+    totalStaleFound: initial.rows.length,
+    reconciledFromMatches: dbPass.updatedCount,
+    checkedCount: checkedRowIds.size,
+    updatedCount,
+    finishedUpdatedCount,
+    postponedOrCanceledCount,
+    remainingStaleCount,
+    done,
+    cursor: startCursor,
+    nextCursor: done ? 0 : cursor,
+    totalTasks,
+    updatedByLeague,
+    ...(rateLimitedPause ? { rateLimitedPause: true } : {}),
+    errors,
+  };
+}
+

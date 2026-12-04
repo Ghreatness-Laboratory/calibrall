@@ -1123,6 +1123,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
   competitionId?: string;
   status?: string;
   day?: string;
+  view?: 'main' | 'results';
   page?: number;
   limit?: number;
 }): Promise<{
@@ -1151,7 +1152,8 @@ export async function getBasketballFixturesAndEvaluations(options?: {
   const normLeagues = leagueFilterList === null ? 'ALL' : leagueFilterList.length === 0 ? 'NONE' : [...leagueFilterList].sort().join(',');
   const normStatus = options?.status && options.status !== 'ALL' ? options.status.trim().toUpperCase() : 'ALL';
   const normDay = options?.day && options.day !== 'ALL' ? options.day.trim().toLowerCase() : 'ALL';
-  const cacheKey = `bb:fixtures:${normLeagues}:${normStatus}:${normDay}:p${safePage}:l${safeLimit}`;
+  const normView = options?.view === 'main' || options?.view === 'results' ? options.view : 'all';
+  const cacheKey = `bb:fixtures:${normLeagues}:${normStatus}:${normDay}:${normView}:p${safePage}:l${safeLimit}`;
 
   const cachedOut = await serverCache.get<any>(cacheKey);
   if (cachedOut) {
@@ -1187,6 +1189,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
     return emptyResponse(leagueFilterList !== null && leagueFilterList.length === 0 ? undefined : 'Database unconfigured');
   }
 
+  const cutoff24hIso = new Date(Date.now() - 86_400_000).toISOString();
   const applyBbFilters = (q: any, useWindowBounds = true) => {
     if (leagueFilterList && leagueFilterList.length > 0) {
       if (leagueFilterList.length === 1) q = q.eq('league', leagueFilterList[0]);
@@ -1201,23 +1204,29 @@ export async function getBasketballFixturesAndEvaluations(options?: {
         q = q.eq('status', normStatus);
       }
     }
-    if (useWindowBounds) {
+    if (useWindowBounds && normView !== 'results') {
       q = q.gte('game_date', dateRange.startDate).lte('game_date', dateRange.endDate);
+    }
+    if (normView === 'main') {
+      q = q.gte('kickoff_utc', cutoff24hIso);
+    } else if (normView === 'results') {
+      q = q.lt('kickoff_utc', cutoff24hIso);
     }
     return q;
   };
 
   let rawGames: any[] = [];
   let totalCount = 0;
+  const sortAsc = normView !== 'results';
 
   if (hasLimit && dateRange.mode !== 'weekend') {
     const offset = (safePage - 1) * safeLimit;
     let q = supabase
       .from('bb_games')
       .select('*', { count: 'exact' })
-      .order('game_date', { ascending: true })
-      .order('kickoff_utc', { ascending: true })
-      .order('id', { ascending: true })
+      .order('game_date', { ascending: sortAsc })
+      .order('kickoff_utc', { ascending: sortAsc })
+      .order('id', { ascending: sortAsc })
       .range(offset, offset + safeLimit - 1);
     q = applyBbFilters(q, true);
     const { data, count, error } = await q;
@@ -1230,9 +1239,9 @@ export async function getBasketballFixturesAndEvaluations(options?: {
       let q = supabase
         .from('bb_games')
         .select('*')
-        .order('game_date', { ascending: true })
-        .order('kickoff_utc', { ascending: true })
-        .order('id', { ascending: true })
+        .order('game_date', { ascending: sortAsc })
+        .order('kickoff_utc', { ascending: sortAsc })
+        .order('id', { ascending: sortAsc })
         .range(from, to);
       return applyBbFilters(q, true);
     });
@@ -1251,7 +1260,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
   }
 
   // Offseason / quiet window fallback when ALL day filter yields 0 games in [-10d..+14d]
-  if (rawGames.length === 0 && totalCount === 0 && normDay === 'ALL') {
+  if (rawGames.length === 0 && totalCount === 0 && normDay === 'ALL' && normView !== 'main') {
     const fallbackCap = hasLimit ? safeLimit : 60;
     const offset = hasLimit ? (safePage - 1) * safeLimit : 0;
     let fq = supabase
@@ -1261,6 +1270,9 @@ export async function getBasketballFixturesAndEvaluations(options?: {
       .order('game_date', { ascending: false })
       .order('id', { ascending: false })
       .range(offset, offset + fallbackCap - 1);
+    if (normView === 'results') {
+      fq = fq.lt('kickoff_utc', cutoff24hIso);
+    }
     if (leagueFilterList && leagueFilterList.length > 0) {
       fq = leagueFilterList.length === 1 ? fq.eq('league', leagueFilterList[0]) : fq.in('league', leagueFilterList);
     }

@@ -25,6 +25,7 @@ interface Props {
   awayTeamName: string;
   topPick?: MarketPrediction | null;
   revisions?: PickRevisionRecord[];
+  isPastKickoff?: boolean;
 }
 
 export default function LineupComparisonPanel({
@@ -33,6 +34,7 @@ export default function LineupComparisonPanel({
   awayTeamName,
   topPick,
   revisions = [],
+  isPastKickoff = false,
 }: Props) {
   const [selectedTeamTab, setSelectedTeamTab] = useState<'home' | 'away'>('home');
   const [showBench, setShowBench] = useState<boolean>(true);
@@ -44,10 +46,12 @@ export default function LineupComparisonPanel({
           <Users className="w-5 h-5" />
         </div>
         <h4 className="font-display text-[14px] font-semibold text-[var(--text)]">
-          Team news pending
+          {isPastKickoff ? 'Starting lineups unavailable' : 'Team news pending'}
         </h4>
         <p className="text-[12.5px] text-[var(--text-2)] max-w-md mx-auto leading-[1.5]">
-          Starting lineups are awaiting pre-match verification from free football feeds. Confidence stays honestly bounded until verified team sheets arrive.
+          {isPastKickoff
+            ? 'Verified starting lineups are unavailable for this started or completed match on free football feeds.'
+            : 'Starting lineups are awaiting pre match verification from free football feeds. Confidence stays honestly bounded until verified team sheets arrive.'}
         </p>
       </div>
     );

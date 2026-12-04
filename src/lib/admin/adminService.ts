@@ -43,7 +43,7 @@ import {
   loadStoredFootballPicksBatch,
   upsertFootballPicksBatch,
 } from '@/lib/prediction/footballPickPersistence';
-import { runSeasonCatchupBatch } from '@/lib/data/resultsIngestion';
+import { getStaleFixturesAudit, runSeasonCatchupBatch } from '@/lib/data/resultsIngestion';
 import { getRecentApiResponseLogs } from '@/lib/data/apiResponseLogger';
 import {
   readSyncStepStates,
@@ -2488,18 +2488,20 @@ export async function getAdminSystemHealth(options: {
     }));
   }
 
-  const [syncStates, footballStatus, basketballStatus, syncSteps, apiResponseLogs] =
+  const [syncStates, footballStatus, basketballStatus, syncSteps, apiResponseLogs, staleFixturesAlert] =
     await Promise.all([
       getAllProviderSyncStates(),
       matchesStore.getDataStatus(),
       getBasketballDataStatus(),
       readSyncStepStates(),
       getRecentApiResponseLogs(40),
+      getStaleFixturesAudit(6),
     ]);
 
   return {
     timestamp: new Date().toISOString(),
     errorCount24h,
+    staleFixturesAlert,
     callLogs: {
       items: callLogs,
       total: totalCallLogs,

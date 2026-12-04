@@ -31,6 +31,7 @@ interface Props {
   rankedOptions: MarketPrediction[];
   onSelectOption?: (option: MarketPrediction) => void;
   selectedOptionId?: string;
+  isPastKickoff?: boolean;
 }
 
 export default function FactorsAndStatePanel({
@@ -38,6 +39,7 @@ export default function FactorsAndStatePanel({
   rankedOptions,
   onSelectOption,
   selectedOptionId,
+  isPastKickoff = false,
 }: Props) {
   const [showAllFactors, setShowAllFactors] = useState(false);
 
@@ -83,11 +85,11 @@ export default function FactorsAndStatePanel({
                 <span>Pre-lineup mode</span>
               </div>
             )
-          ) : (
+          ) : !isPastKickoff ? (
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)] text-[11px]">
               <span>Team news pending</span>
             </div>
-          )}
+          ) : null}
         </div>
       </div>
 

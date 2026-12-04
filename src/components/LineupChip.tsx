@@ -13,6 +13,10 @@ interface Props {
 }
 
 export default function LineupChip({ lineupState, className = '', isPastKickoff = false }: Props) {
+  if (isPastKickoff) {
+    return null;
+  }
+
   // Free tier / no paid provider: show neutral team news note
   if (!isTeamNewsEnabled()) {
     return (

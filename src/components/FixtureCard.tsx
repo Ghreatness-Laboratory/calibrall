@@ -9,7 +9,14 @@ import TeamCrest from '@/components/TeamCrest';
 import LineupChip from '@/components/LineupChip';
 import { getFixtureLineupState } from '@/lib/data/lineupsService';
 import { formatExpectedValue, formatSelectionName, getRiskTierBadge, formatOdds, resolveFootballMarketLabelAndScope } from '@/lib/prediction/marketCatalog';
-import { cleanDisplayText, displayName, formatMatchTime } from '@/lib/utils/formatText';
+import {
+  cleanDisplayText,
+  displayName,
+  formatFullTimeScoreLabel,
+  formatLastCheckedLabel,
+  formatMatchTime,
+  formatSettlementBadgeLabel,
+} from '@/lib/utils/formatText';
 import { settleMarketPrediction, extractMatchStats } from '@/lib/prediction/settlementEngine';
 import { getMarketEvidenceFamily } from '@/lib/prediction/explanationValidator';
 import WhyThisPickSheet from '@/components/WhyThisPickSheet';
@@ -98,8 +105,12 @@ export default function FixtureCard({
     return formatMatchTime(fixture.kickoffTime);
   }, [fixture.kickoffTime]);
 
+  const lastCheckedLabel = useMemo(() => {
+    return formatLastCheckedLabel(fixture.lastCheckedAt || fixture.dataFreshness);
+  }, [fixture.lastCheckedAt, fixture.dataFreshness]);
+
   const statusBadgeText = useMemo(() => {
-    if (isFinished) return 'FT';
+    if (isFinished) return 'Full time';
     if (isPaused) return 'HT';
     if (isPostponed) return 'Postponed';
     if (isCanceled) return 'Canceled';
@@ -237,9 +248,16 @@ export default function FixtureCard({
             </span>
           )}
           {isAwaitingResult && (
-            <span className="px-2 py-0.5 rounded-full bg-[var(--medium-soft)] text-[var(--medium)] text-[10.5px] font-medium border border-[var(--medium)]/30">
-              Awaiting result
-            </span>
+            <>
+              <span className="px-2 py-0.5 rounded-full bg-[var(--medium-soft)] text-[var(--medium)] text-[10.5px] font-medium border border-[var(--medium)]/30">
+                Result pending
+              </span>
+              {lastCheckedLabel && (
+                <span className="text-[10.5px] text-[var(--text-3)] shrink-0" suppressHydrationWarning>
+                  {lastCheckedLabel}
+                </span>
+              )}
+            </>
           )}
         </div>
 
@@ -320,10 +338,10 @@ export default function FixtureCard({
         <div className="pt-2 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-2)] tabular-nums">
           <div>
             <span className="text-[var(--text)] font-semibold">
-              FT {stats.homeScore} – {stats.awayScore}
+              {formatFullTimeScoreLabel(stats.homeScore, stats.awayScore)}
             </span>
             <span className="text-[var(--text-3)] ml-1.5">
-              (HT {stats.homeHalfTimeScore ?? '—'} – {stats.awayHalfTimeScore ?? '—'})
+              (HT {stats.homeHalfTimeScore ?? '—'} {'\u2013'} {stats.awayHalfTimeScore ?? '—'})
             </span>
           </div>
           <div className="flex items-center gap-3">
@@ -434,27 +452,31 @@ export default function FixtureCard({
           {settledTopPrediction && (
             <div
               className={`px-2.5 py-1.5 rounded-[8px] flex items-center justify-between gap-2 text-[11px] border ${
-                settledTopPrediction.settlementStatus === 'WON'
+                settledTopPrediction.settlementStatus === 'WON' ||
+                settledTopPrediction.settlementStatus === 'HALF_WON'
                   ? 'bg-[var(--accent-soft)] border-[var(--accent)]/30 text-[var(--accent)]'
                   : settledTopPrediction.settlementStatus === 'PUSH' ||
+                    settledTopPrediction.settlementStatus === 'VOID' ||
                     settledTopPrediction.settlementStatus === 'AWAITING_GOAL_DATA'
                   ? 'bg-[var(--medium-soft)] border-[var(--medium)]/30 text-[var(--medium)]'
                   : 'bg-[var(--danger-soft)] border-[var(--danger)]/30 text-[var(--danger)]'
               }`}
             >
               <div className="flex items-center gap-1.5 min-w-0">
-                {settledTopPrediction.settlementStatus === 'WON' && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                {(settledTopPrediction.settlementStatus === 'WON' ||
+                  settledTopPrediction.settlementStatus === 'HALF_WON') && (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                )}
                 {settledTopPrediction.settlementStatus === 'LOST' && <XCircle className="w-3.5 h-3.5 shrink-0" />}
                 {(settledTopPrediction.settlementStatus === 'PUSH' ||
+                  settledTopPrediction.settlementStatus === 'VOID' ||
                   settledTopPrediction.settlementStatus === 'AWAITING_GOAL_DATA') && (
                   <MinusCircle className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span className="truncate">{cleanDisplayText(settledTopPrediction.lineComparisonText)}</span>
               </div>
               <span className="font-semibold shrink-0">
-                {settledTopPrediction.settlementStatus === 'AWAITING_GOAL_DATA'
-                  ? 'Awaiting goal data'
-                  : settledTopPrediction.settlementStatus}
+                {formatSettlementBadgeLabel(settledTopPrediction.settlementStatus)}
               </span>
             </div>
           )}

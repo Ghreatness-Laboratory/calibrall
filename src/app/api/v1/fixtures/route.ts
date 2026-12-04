@@ -24,6 +24,9 @@ export async function GET(request: Request) {
   const rawCompetitionId = searchParams.get('competition_id') || searchParams.get('league') || undefined;
   const day = searchParams.get('day') || undefined;
   const status = searchParams.get('status') || undefined;
+  const rawView = (searchParams.get('view') || '').toLowerCase();
+  const view: 'main' | 'results' | undefined =
+    rawView === 'main' || rawView === 'results' ? rawView : undefined;
   const fixtureId = searchParams.get('id') || undefined;
   const rawPage = Number(searchParams.get('page'));
   const rawLimit = Number(searchParams.get('limit'));
@@ -213,6 +216,7 @@ export async function GET(request: Request) {
               competitionId: footballIds && footballIds.length > 0 ? footballIds.join(',') : undefined,
               status,
               day,
+              view,
               page: 1,
               limit: windowLimit,
             })
@@ -222,6 +226,7 @@ export async function GET(request: Request) {
               competitionId: bbIds && bbIds.length > 0 ? bbIds.join(',') : undefined,
               status,
               day,
+              view,
               page: 1,
               limit: windowLimit,
             })
@@ -231,7 +236,11 @@ export async function GET(request: Request) {
       const combined = [
         ...(fbResult?.fixtures || []),
         ...(bbResult?.fixtures || []),
-      ].sort((a, b) => new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime());
+      ].sort((a, b) =>
+        view === 'results'
+          ? new Date(b.kickoffTime).getTime() - new Date(a.kickoffTime).getTime()
+          : new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime()
+      );
 
       const pagedCombined = combined.slice((page - 1) * limit, page * limit);
       const totalCount =
@@ -294,6 +303,7 @@ export async function GET(request: Request) {
         competitionId: rawCompetitionId,
         status,
         day,
+        view,
         page,
         limit,
       });
@@ -367,7 +377,7 @@ export async function GET(request: Request) {
 
     // Strictly DB-only paginated read via provider.getLiveFixtures()
     const provider = getFootballDataProvider();
-    const result = await provider.getLiveFixtures({ competitionId, status, day, page, limit });
+    const result = await provider.getLiveFixtures({ competitionId, status, day, view, page, limit });
 
     let fbSummaryIdx = (page - 1) * limit;
     const redactedFootballFixtures = result.fixtures.map((f) => {
