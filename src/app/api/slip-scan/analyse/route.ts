@@ -118,6 +118,10 @@ export async function POST(request: Request) {
       stake:
         typeof body?.stake === 'number' && Number.isFinite(body.stake) ? body.stake : null,
       legs,
+      options: {
+        userTier: policy.tier,
+        isAdmin: policy.isAdmin,
+      },
     });
 
     const scansUsedToday = scanAlreadyCharged

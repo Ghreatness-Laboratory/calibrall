@@ -7,11 +7,15 @@ import { matchAndMapSlipLegs } from '../lib/slips/fixtureMatcher';
 import { formatSlipScopedSelectionLabel } from '../lib/slips/marketDictionary';
 import {
   buildDefaultToggles,
+  buildImprovedSlipDiffLines,
+  computeEffectiveLegStates,
   computeProductOdds,
+  differsFromCurrentSlip,
   formatImprovedSlipAsText,
   getModelHitTone,
   getSafeBuilderTargetOdds,
   HONEST_SLIP_NOTICE,
+  marketsContradictOnSameMatch,
   recomputeSlipSummaryFromToggles,
   RESPONSIBLE_GAMBLING_LINE,
 } from '../lib/slips/slipStage2Summary';
@@ -381,29 +385,46 @@ async function main() {
   assert.equal(disabledUserLeg.verdictLabel, "Can't analyse");
 
   for (const leg of analysis.legs) {
-    if (leg.alternative) {
+    for (const alt of [...leg.sameMatchAlternatives, ...leg.replacementLegs]) {
       assert.equal(
         isDisabledRecommendationMarket({
-          marketCode: leg.alternative.marketCode,
-          marketFamily: leg.alternative.marketFamily,
-          marketName: leg.alternative.marketName,
-          selection: leg.alternative.selection,
+          marketCode: alt.marketCode,
+          marketFamily: alt.marketFamily,
+          marketName: alt.marketName,
+          selection: alt.selection,
         }),
         false,
-        `Alternative came from disabled market: ${leg.alternative.marketCode}`
+        `Alternative came from disabled market: ${alt.marketCode}`
       );
-      assert.equal(leg.alternative.marketCode.startsWith('CARDS_U'), false);
+      assert.equal(alt.marketCode.startsWith('CARDS_U'), false);
+      if (!alt.hasRealPrice) {
+        assert.equal(alt.odds, null);
+        assert.equal(alt.ev, null);
+        assert.equal(alt.breakEvenProbability, null);
+        assert.equal(alt.oddsSource, 'probability_only');
+        assert.equal(alt.priceLabel, 'probability only, no price');
+      } else {
+        assert.ok(alt.odds !== null && alt.odds > 1);
+        assert.ok(alt.breakEvenProbability !== null);
+        assert.ok(
+          alt.calibratedProbability > alt.breakEvenProbability,
+          `Recommended priced alt ${alt.marketCode} must beat break-even: ${alt.calibratedProbability} vs ${alt.breakEvenProbability}`
+        );
+      }
     }
   }
 
   const changeLeg = analysis.legs.find((l) => l.legId === 'leg_change')!;
   assert.equal(changeLeg.verdict, 'CHANGE');
-  assert.ok(changeLeg.alternative !== null);
-  assert.ok(changeLeg.alternative!.calibratedProbability > changeLeg.calibratedProbability!);
-  assert.equal(changeLeg.alternative!.oddsSource, 'model_fair');
-  assert.equal(changeLeg.alternative!.priceLabel, 'Model fair odds');
+  assert.ok(changeLeg.sameMatchAlternatives.length >= 1 && changeLeg.sameMatchAlternatives.length <= 3);
+  const topSameAlt = changeLeg.sameMatchAlternatives[0];
+  assert.ok(topSameAlt.calibratedProbability > changeLeg.calibratedProbability!);
+  assert.equal(topSameAlt.hasRealPrice, false);
+  assert.equal(topSameAlt.odds, null);
+  assert.equal(topSameAlt.oddsSource, 'probability_only');
+  assert.equal(topSameAlt.priceLabel, 'probability only, no price');
 
-  // TEST 4: Combined odds strictly equal product of leg odds across Current, Slip A, Slip B, and live toggles
+  // TEST 4: Combined odds strictly equal product of leg odds across Current, Slip A, live toggles, and Swaps
   const expectedCurrentProduct = computeProductOdds(confirmedLegs.map((l) => l.odds));
   assert.equal(analysis.currentSlip.combinedOdds, expectedCurrentProduct);
   assert.equal(
@@ -420,17 +441,12 @@ async function main() {
       analysis.currentSlip.estimatedHitChancePct!
   );
 
-  // Slip B swaps leg_change to alternative odds
-  const expectedBalancedProduct = roundOdds(1.25 * changeLeg.alternative!.odds * 1.55);
-  assert.equal(analysis.improvedSlipBalanced.combinedOdds, expectedBalancedProduct);
-  assert.equal(analysis.improvedSlipBalanced.combinedOddsIsEstimate, true);
-  assert.ok(
-    analysis.improvedSlipBalanced.estimatedHitChancePct! >=
-      analysis.improvedSlipSafer.estimatedHitChancePct!
-  );
+  // When changeLeg only has probability-only alternatives, improvedSlipBalanced does not fabricate odds
+  assert.equal(analysis.improvedSlipBalanced.combinedOdds, expectedSaferProduct);
+  assert.equal(differsFromCurrentSlip(analysis.currentSlip, analysis.currentSlip, {}), false);
 
   // Live toggle verification: turn OFF removal of leg_lowprob -> combinedOdds updates to exact product including 3.60
-  const customToggles = buildDefaultToggles(analysis.legs, 'balanced');
+  const customToggles = buildDefaultToggles(analysis.legs, 'safer');
   customToggles['leg_lowprob'] = false;
   const customSummary = recomputeSlipSummaryFromToggles({
     variant: 'custom',
@@ -438,26 +454,44 @@ async function main() {
     subtitle: 'Custom',
     legs: analysis.legs,
     toggles: customToggles,
+    explicitSwapsOnly: true,
     calibrationRows: analysis.calibrationTableRows,
     baselineHitChancePct: analysis.currentSlip.estimatedHitChancePct,
   });
   assert.equal(
     customSummary.combinedOdds,
-    roundOdds(1.25 * changeLeg.alternative!.odds * 3.6 * 1.55)
+    roundOdds(1.25 * 1.48 * 3.6 * 1.55)
   );
-  assert.ok(customSummary.estimatedHitChancePct! < analysis.improvedSlipBalanced.estimatedHitChancePct!);
+  assert.ok(customSummary.estimatedHitChancePct! < analysis.improvedSlipSafer.estimatedHitChancePct!);
+
+  // Swapping leg_change to an unpriced probability_only alternative nulls combinedOdds & sets unpricedLegsCount=1
+  const swappedUnpricedSummary = recomputeSlipSummaryFromToggles({
+    variant: 'custom',
+    title: 'Custom swap',
+    subtitle: 'Custom swap',
+    legs: analysis.legs,
+    toggles: buildDefaultToggles(analysis.legs, 'safer'),
+    swapsByLegId: { [changeLeg.legId]: topSameAlt },
+    explicitSwapsOnly: true,
+    calibrationRows: analysis.calibrationTableRows,
+    baselineHitChancePct: analysis.currentSlip.estimatedHitChancePct,
+  });
+  assert.equal(swappedUnpricedSummary.combinedOdds, null);
+  assert.equal(swappedUnpricedSummary.unpricedLegsCount, 1);
 
   // Honest line, 18+ compliance, copy text, and zero ASCII hyphens/underscores in displayed copy
   assert.equal(analysis.honestNotice, HONEST_SLIP_NOTICE);
   assert.equal(analysis.responsibleFooter, RESPONSIBLE_GAMBLING_LINE);
   assert.ok(analysis.responsibleFooter.includes('18+'));
   const shareText = formatImprovedSlipAsText({
-    summary: analysis.improvedSlipBalanced,
+    summary: swappedUnpricedSummary,
     legs: analysis.legs,
-    toggles: analysis.defaultTogglesBalanced,
+    toggles: buildDefaultToggles(analysis.legs, 'safer'),
+    swapsByLegId: { [changeLeg.legId]: topSameAlt },
+    explicitSwapsOnly: true,
     bookmakerName: analysis.bookmakerName,
   });
-  assert.ok(shareText.includes('Model fair odds'));
+  assert.ok(shareText.includes('probability only, no price'));
   assert.ok(shareText.includes(HONEST_SLIP_NOTICE));
   assert.ok(shareText.includes('18+'));
 
@@ -466,6 +500,9 @@ async function main() {
     assert.equal(/[-_]/.test(leg.verdictLabel), false);
     if (leg.h2hEffect) {
       assert.equal(/[-_]/.test(leg.h2hEffect), false, `Hyphen/underscore in h2hEffect: ${leg.h2hEffect}`);
+    }
+    for (const alt of [...leg.sameMatchAlternatives, ...leg.replacementLegs]) {
+      assert.equal(/[-_]/.test(alt.reason), false, `Hyphen/underscore in alt reason: ${alt.reason}`);
     }
   }
 
@@ -851,11 +888,25 @@ async function main() {
     romaPsgAnalysis.legs[1].reason.startsWith('Below break even: model '),
     `Expected Below break even reason, got: ${romaPsgAnalysis.legs[1].reason}`
   );
+  // Both Bologna v Roma and Toulouse v PSG read stored marketBoard alternatives cleanly (<= 3 per leg)
+  assert.ok(
+    romaPsgAnalysis.legs[0].sameMatchAlternatives.length === 3,
+    `Expected 3 alternatives for Bologna v Roma, got ${romaPsgAnalysis.legs[0].sameMatchAlternatives.length}`
+  );
+  assert.ok(
+    romaPsgAnalysis.legs[1].sameMatchAlternatives.length === 3,
+    `Expected 3 alternatives for Toulouse v PSG, got ${romaPsgAnalysis.legs[1].sameMatchAlternatives.length}`
+  );
+  assert.ok(
+    romaPsgAnalysis.legs[0].sameMatchAlternatives.some((a) => /odds will drop/i.test(a.reason)),
+    'Expected safer-side alternative noting odds will drop'
+  );
 
   // Share image payload + layout metrics verification
   const sharePayload2Legs = buildShareResultPayload(romaPsgAnalysis, {
     summary: romaPsgAnalysis.currentSlip,
     toggles: {},
+    explicitSwapsOnly: true,
   })!;
   assert.ok(sharePayload2Legs);
   assert.equal(sharePayload2Legs.combinedOddsText, romaPsgAnalysis.currentSlip.combinedOdds!.toFixed(2));
@@ -882,11 +933,182 @@ async function main() {
       [romaPsgAnalysis.legs[0].legId]: true,
       [romaPsgAnalysis.legs[1].legId]: true,
     },
+    explicitSwapsOnly: true,
     calibrationRows: romaPsgAnalysis.calibrationTableRows,
     baselineHitChancePct: romaPsgAnalysis.currentSlip.estimatedHitChancePct,
   });
   assert.equal(allOffSummary.legsCount, 0);
   assert.equal(buildShareResultPayload(romaPsgAnalysis, { summary: allOffSummary }), null);
+
+  // TEST 9: Stored marketBoard same-match contradiction, plan-tier filtering, negative-EV exclusion, priced swap recalculation, and cross-fixture replacement
+  assert.equal(marketsContradictOnSameMatch('TOTAL_GOALS_U25', 'TOTAL_GOALS_O35'), true);
+  assert.equal(marketsContradictOnSameMatch('TOTAL_GOALS_U15', 'BTTS_YES'), true);
+  assert.equal(marketsContradictOnSameMatch('TOTAL_GOALS_U25', 'BTTS_YES'), false); // 1-1 satisfies both
+  assert.equal(marketsContradictOnSameMatch('1X2_HOME', 'DC_X2'), true);
+  assert.equal(marketsContradictOnSameMatch('DC_1X', '1X2_AWAY'), true);
+  assert.equal(marketsContradictOnSameMatch('DC_X2', 'TOTAL_GOALS_O05'), false);
+
+  // Use a real stored Bologna v Roma pick but insert temporary odds_snapshots to verify priced +EV vs -EV ranking
+  if (db) {
+    const romaFixId = 'fix_of_sa_2026-12-06_team_bologna_team_roma';
+    const psgFixId = 'fix_of_fl1_2026-12-05_team_toulouse_team_psg';
+    const recentObs = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const tmpSnapIds = [
+      'test_snap_roma_ahp05',
+      'test_snap_roma_neg_ev',
+      'test_snap_roma_o25',
+    ];
+    try {
+      db.prepare('DELETE FROM odds_snapshots WHERE id IN (?, ?, ?)').run(...tmpSnapIds);
+      // AH_AWAY_P0_5 (~86.9% prob): 1.29 odds -> BE 77.5% (+EV, should rank #1 above probability-only!)
+      db.prepare(
+        `INSERT INTO odds_snapshots (id, match_id, market_code, selection, decimal_odds, bookmaker, observed_at, snapshot_type, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'live_pre_kickoff', 'test_stage2')`
+      ).run(tmpSnapIds[0], romaFixId, 'AH_AWAY_P0_5', 'Roma +0.5', 1.29, 'TestBook', recentObs);
+      // TOTAL_GOALS_O15: 1.04 odds -> BE 96.2% (-EV, must NEVER be recommended!)
+      db.prepare(
+        `INSERT INTO odds_snapshots (id, match_id, market_code, selection, decimal_odds, bookmaker, observed_at, snapshot_type, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'live_pre_kickoff', 'test_stage2')`
+      ).run(tmpSnapIds[1], romaFixId, 'TOTAL_GOALS_O15', 'Over 1.5 goals', 1.04, 'TestBook', recentObs);
+      // TOTAL_GOALS_O25: 2.65 odds -> contradicts TOTAL_GOALS_U15 active leg on same match
+      db.prepare(
+        `INSERT INTO odds_snapshots (id, match_id, market_code, selection, decimal_odds, bookmaker, observed_at, snapshot_type, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'live_pre_kickoff', 'test_stage2')`
+      ).run(tmpSnapIds[2], romaFixId, 'TOTAL_GOALS_O25', 'Over 2.5 goals', 2.65, 'TestBook', recentObs);
+
+      // Slip with Bologna v Roma (DC_X2 @ 1.16) + Bologna v Roma (TOTAL_GOALS_U15 @ 3.20) -> contradicts O25 and O05? Wait: U15 contradicts O15 & O25!
+      const conflictTestSlip = await analyzeConfirmedSlip({
+        legs: [
+          romaPsgConfirmed[0],
+          makeConfirmedLeg({
+            id: 'leg_roma_u15',
+            homeTeam: 'Bologna',
+            awayTeam: 'Roma',
+            league: 'Serie A',
+            selection: 'Match goals: Under 1.5',
+            marketCode: 'TOTAL_GOALS_U15',
+            odds: 3.2,
+            matchedFixtureId: romaFixId,
+            matchedCompetitionCode: 'SA',
+          }),
+          romaPsgConfirmed[1],
+        ],
+        options: {
+          userTier: 'premium',
+          isAdmin: false,
+        },
+      });
+
+      const romaLeg = conflictTestSlip.legs[0];
+      // Ranked #1 must be priced +EV AH_AWAY_P0_5 @ 1.29
+      assert.equal(romaLeg.sameMatchAlternatives[0].marketCode, 'AH_AWAY_P0_5');
+      assert.equal(romaLeg.sameMatchAlternatives[0].hasRealPrice, true);
+      assert.equal(romaLeg.sameMatchAlternatives[0].odds, 1.29);
+      assert.ok(romaLeg.sameMatchAlternatives[0].ev! > 0);
+      // Negative-EV TOTAL_GOALS_O15 @ 1.04 AND TOTAL_GOALS_O25 (contradicts U15 on same match) must BOTH be excluded
+      assert.equal(
+        romaLeg.sameMatchAlternatives.some((a) => a.marketCode === 'TOTAL_GOALS_O15'),
+        false
+      );
+      assert.equal(
+        romaLeg.sameMatchAlternatives.some((a) => a.marketCode === 'TOTAL_GOALS_O25'),
+        false
+      );
+
+      // Swap Roma or draw -> Roma +0.5 (1.29) and check live recalculation + Improved slip diff
+      const romaSwapMap = {
+        [romaLeg.legId]: romaLeg.sameMatchAlternatives[0],
+      };
+      const swappedSummary = recomputeSlipSummaryFromToggles({
+        variant: 'custom',
+        title: 'Improved',
+        subtitle: 'Live swap',
+        legs: conflictTestSlip.legs,
+        toggles: { leg_roma_u15: true }, // remove conflicting U15 leg
+        swapsByLegId: romaSwapMap,
+        explicitSwapsOnly: true,
+        calibrationRows: conflictTestSlip.calibrationTableRows,
+        baselineHitChancePct: conflictTestSlip.currentSlip.estimatedHitChancePct,
+      });
+      assert.equal(swappedSummary.combinedOdds, roundOdds(1.29 * 1.14));
+      assert.equal(swappedSummary.unpricedLegsCount, 0);
+      const diffLines = buildImprovedSlipDiffLines({
+        legs: conflictTestSlip.legs,
+        toggles: { leg_roma_u15: true },
+        swapsByLegId: romaSwapMap,
+        explicitSwapsOnly: true,
+      });
+      assert.ok(
+        diffLines.some((l) => l.includes('Replaced Roma or draw with Roma Asian handicap +0.5, odds 1.16 to 1.29')),
+        `Unexpected diff lines: ${JSON.stringify(diffLines)}`
+      );
+      assert.ok(diffLines.some((l) => l.includes('Removed Match goals: Under 1.5')));
+
+      // Effective verdict & counts update after swap
+      const swappedEffective = computeEffectiveLegStates({
+        legs: conflictTestSlip.legs,
+        toggles: {},
+        swapsByLegId: romaSwapMap,
+        explicitSwapsOnly: true,
+      });
+      assert.equal(swappedEffective.items[0].verdict, 'KEEP');
+      assert.equal(swappedEffective.items[0].odds, 1.29);
+
+      // Free plan hides LOW/MEDIUM alternatives (Bologna v Roma marketBoard picks in DB are all LOW tier -> 0 same-match alts under free plan!)
+      const freePlanAnalysis = await analyzeConfirmedSlip({
+        legs: [romaPsgConfirmed[0], romaPsgConfirmed[1]],
+        options: {
+          userTier: 'free',
+          isAdmin: false,
+        },
+      });
+      assert.equal(freePlanAnalysis.legs[0].sameMatchAlternatives.length, 0);
+      assert.ok(
+        freePlanAnalysis.legs[0].sameMatchNoBetterReason &&
+          freePlanAnalysis.legs[0].sameMatchNoBetterReason.length > 0
+      );
+      // Since freePlanAnalysis has 0 sameMatchAlternatives, it checks cross-fixture replacementLegs
+      assert.ok(
+        freePlanAnalysis.legs[0].replacementLegs.length > 0 ||
+          (freePlanAnalysis.legs[0].replacementEmptyReason !== null &&
+            freePlanAnalysis.legs[0].replacementEmptyReason.length > 0)
+      );
+      assert.ok(psgFixId.length > 0);
+    } finally {
+      db.prepare('DELETE FROM odds_snapshots WHERE id IN (?, ?, ?)').run(...tmpSnapIds);
+    }
+  }
+
+  // Fallback empty replacement reason on an isolated synthetic fixture with no other day candidates
+  const isolatedRes = await analyzeConfirmedSlip({
+    legs: [
+      makeConfirmedLeg({
+        id: 'iso_leg',
+        homeTeam: 'Milan Test',
+        awayTeam: 'Parma Test',
+        league: 'Serie A',
+        selection: 'Draw',
+        marketCode: '1X2_DRAW',
+        odds: 3.6,
+        matchedFixtureId: fLowProb.id,
+        matchedCompetitionCode: 'SA',
+        matchedKickoffTime: fLowProb.kickoffTime,
+      }),
+    ],
+    options: {
+      fixturesOverride: [fLowProb],
+      statsOverrideByFixtureId: { [fLowProb.id]: statsOverrideByFixtureId[fLowProb.id] },
+      contextsOverrideByFixtureId: { [fLowProb.id]: contextsOverrideByFixtureId[fLowProb.id] },
+      userTier: 'free',
+      nowMs,
+    },
+  });
+  assert.equal(isolatedRes.legs[0].sameMatchAlternatives.length, 0);
+  assert.equal(isolatedRes.legs[0].replacementLegs.length, 0);
+  assert.ok(
+    isolatedRes.legs[0].replacementEmptyReason &&
+      isolatedRes.legs[0].replacementEmptyReason.length > 10
+  );
 
   console.log(
     JSON.stringify(
@@ -897,7 +1119,7 @@ async function main() {
           'started_game_always_flagged',
           'no_disabled_market_suggestions',
           'combined_odds_equals_leg_odds_product',
-          'live_toggles_recompute_odds_and_hit_chance',
+          'live_toggles_and_swaps_recompute_odds_and_hit_chance',
           'high_abstention_warning',
           'tier_limits_and_zero_pii_admin_counter',
           'public_record_isolated',
@@ -907,6 +1129,7 @@ async function main() {
           'market_not_modelled_reason_when_missing_from_board',
           'model_hit_tone_and_roma_psg_uncertainty_band_verdicts',
           'share_card_dynamic_height_reasons_and_zero_leg_guard',
+          'same_match_alternatives_ev_tier_conflict_honesty_and_cross_fixture_replacements',
         ],
       },
       null,

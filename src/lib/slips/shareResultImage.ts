@@ -1,15 +1,17 @@
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import {
   computeBreakEvenPct,
+  computeEffectiveLegStates,
   getModelHitTone,
   recomputeSlipSummaryFromToggles,
 } from './slipStage2Summary';
 import type {
   ModelHitTone,
+  SlipLegVerdict,
   Stage2AnalysisResult,
-  Stage2LegAnalysis,
   Stage2SlipSummaryMetrics,
   Stage2SuggestionToggleMap,
+  Stage2SwapSelectionMap,
 } from './scannerTypes';
 
 export const SHARE_IMAGE_WIDTH = 1080;
@@ -56,6 +58,8 @@ export interface ShareResultCardData {
 export interface BuildShareResultOptions {
   summary?: Stage2SlipSummaryMetrics;
   toggles?: Stage2SuggestionToggleMap;
+  swapsByLegId?: Stage2SwapSelectionMap;
+  explicitSwapsOnly?: boolean;
 }
 
 export function getShareModelHitColor(tone: ModelHitTone): string {
@@ -65,17 +69,20 @@ export function getShareModelHitColor(tone: ModelHitTone): string {
   return '#EEF2F0';
 }
 
-function mapLegToShareVerdict(leg: Stage2LegAnalysis): {
+function mapLegVerdictToShare(
+  verdict: SlipLegVerdict,
+  calibratedProbability: number | null
+): {
   verdict: ShareLegVerdict;
   verdictText: 'Keep' | 'Risky' | 'Remove' | 'Not analysed';
 } {
-  if (leg.verdict === 'CANT_ANALYSE' || leg.calibratedProbability === null) {
+  if (verdict === 'CANT_ANALYSE' || calibratedProbability === null) {
     return { verdict: 'NOT_ANALYSED', verdictText: 'Not analysed' };
   }
-  if (leg.verdict === 'KEEP') {
+  if (verdict === 'KEEP') {
     return { verdict: 'KEEP', verdictText: 'Keep' };
   }
-  if (leg.verdict === 'CHANGE') {
+  if (verdict === 'CHANGE') {
     return { verdict: 'RISKY', verdictText: 'Risky' };
   }
   return { verdict: 'REMOVE', verdictText: 'Remove' };
@@ -94,16 +101,20 @@ export function buildShareResultPayload(
     return null;
   }
 
-  const toggles = options?.toggles;
+  const toggles = options?.toggles || {};
+  const swapsByLegId = options?.swapsByLegId;
+  const explicitSwapsOnly = Boolean(options?.explicitSwapsOnly);
   const summary =
     options?.summary ??
-    (toggles
+    (options?.toggles || swapsByLegId
       ? recomputeSlipSummaryFromToggles({
           variant: 'custom',
           title: 'Slip summary',
           subtitle: 'Live odds and hit chance',
           legs: analysis.legs,
           toggles,
+          swapsByLegId,
+          explicitSwapsOnly,
           calibrationRows: analysis.calibrationTableRows,
           baselineHitChancePct: analysis.currentSlip.estimatedHitChancePct,
         })
@@ -113,13 +124,20 @@ export function buildShareResultPayload(
     return null;
   }
 
+  const effective = computeEffectiveLegStates({
+    legs: analysis.legs,
+    toggles,
+    swapsByLegId,
+    explicitSwapsOnly,
+  });
+
   const parts: string[] = [
-    `${analysis.counts.keep} keep`,
-    `${analysis.counts.change} risky`,
-    `${analysis.counts.remove} remove`,
+    `${effective.counts.keep} keep`,
+    `${effective.counts.change} risky`,
+    `${effective.counts.remove} remove`,
   ];
-  if (analysis.counts.cantAnalyse > 0) {
-    parts.push(`${analysis.counts.cantAnalyse} not analysed`);
+  if (effective.counts.cantAnalyse > 0) {
+    parts.push(`${effective.counts.cantAnalyse} not analysed`);
   }
 
   const combinedOdds = summary.combinedOdds;
@@ -162,53 +180,37 @@ export function buildShareResultPayload(
     ? cleanDisplayText(summary.adjustmentNote || 'Adjusted for correlation and uncertainty')
     : null;
 
-  const legs: ShareLegRow[] = analysis.legs.slice(0, SHARE_MAX_LEGS).map((leg) => {
-    const { verdict, verdictText } = mapLegToShareVerdict(leg);
-    const toggleOn = toggles ? Boolean(toggles[leg.legId]) : false;
-    const isSwapped = Boolean(toggles && leg.verdict === 'CHANGE' && leg.alternative && toggleOn);
-    const isDropped = Boolean(
-      toggles &&
-        leg.verdict !== 'CANT_ANALYSE' &&
-        !(leg.verdict === 'CHANGE' && leg.alternative) &&
-        toggleOn
+  const legs: ShareLegRow[] = effective.items.slice(0, SHARE_MAX_LEGS).map((item) => {
+    const { verdict, verdictText } = mapLegVerdictToShare(
+      item.verdict,
+      item.calibratedProbability
     );
 
-    const pickLabel =
-      isSwapped && leg.alternative
-        ? cleanDisplayText(leg.alternative.selection)
-        : cleanDisplayText(leg.selection);
-
-    const oddsVal = isSwapped && leg.alternative ? leg.alternative.odds : leg.slipOdds;
     const oddsText =
-      typeof oddsVal === 'number' && Number.isFinite(oddsVal) && oddsVal > 1
-        ? oddsVal.toFixed(2)
+      typeof item.odds === 'number' && Number.isFinite(item.odds) && item.odds > 1
+        ? item.odds.toFixed(2)
+        : item.isSwapped && !item.hasRealPrice
+        ? 'No price'
         : 'Odds N/A';
 
-    const reasonText =
-      isSwapped && leg.alternative
-        ? cleanDisplayText(
-            `Swapped to ${leg.alternative.selection} (${(leg.alternative.calibratedProbability * 100).toFixed(1)}% model chance)`
-          )
-        : cleanDisplayText(leg.reason);
-
     return {
-      matchLabel: cleanDisplayText(`${leg.homeTeam} vs ${leg.awayTeam}`),
-      pickLabel,
-      reasonText,
+      matchLabel: cleanDisplayText(item.matchLabel),
+      pickLabel: cleanDisplayText(item.selection),
+      reasonText: cleanDisplayText(item.reason),
       oddsText,
       verdict,
       verdictText,
-      slipStateNote: isSwapped ? 'Swapped' : isDropped ? 'Removed from slip' : null,
+      slipStateNote: item.isSwapped ? 'Swapped' : item.isRemoved ? 'Removed from slip' : null,
     };
   });
 
   return {
     verdictSummary: parts.join(', '),
     counts: {
-      keep: analysis.counts.keep,
-      risky: analysis.counts.change,
-      remove: analysis.counts.remove,
-      notAnalysed: analysis.counts.cantAnalyse,
+      keep: effective.counts.keep,
+      risky: effective.counts.change,
+      remove: effective.counts.remove,
+      notAnalysed: effective.counts.cantAnalyse,
       total: analysis.legs.length,
       active: summary.legsCount,
     },

@@ -173,9 +173,18 @@ export type SlipLegRemoveReasonCode =
   | 'thin_history'
   | 'low_lift';
 
-export type Stage2SuggestionOddsSource = 'real_bookmaker' | 'model_fair';
+export type Stage2SuggestionOddsSource = 'real_bookmaker' | 'probability_only';
 
 export interface Stage2AlternativeSuggestion {
+  kind: 'same_match' | 'other_fixture';
+  fixtureId: string;
+  matchLabel: string;
+  homeTeam: string;
+  awayTeam: string;
+  league: string;
+  competitionId: string | null;
+  competitionCode: string | null;
+  kickoffTime: string | null;
   marketCode: string;
   marketFamily: string;
   marketName: string;
@@ -185,17 +194,22 @@ export interface Stage2AlternativeSuggestion {
   baseRate: number;
   lift: number;
   tier: 'HIGH' | 'MEDIUM' | 'LOW';
-  odds: number;
+  hasRealPrice: boolean;
+  odds: number | null;
   oddsSource: Stage2SuggestionOddsSource;
   priceLabel: string;
-  breakEvenOdds: number;
+  breakEvenOdds: number | null;
+  breakEvenProbability: number | null;
   ev: number | null;
   probGain: number;
+  reason: string;
+  isSaferSide?: boolean;
 }
 
 export interface Stage2LegAnalysis {
   legId: string;
   index: number;
+  fixtureId?: string | null;
   homeTeam: string;
   awayTeam: string;
   league: string;
@@ -234,10 +248,15 @@ export interface Stage2LegAnalysis {
   uncertaintyBand?: number | null;
   valueComparisonLine?: string | null;
   alternative: Stage2AlternativeSuggestion | null;
+  sameMatchAlternatives: Stage2AlternativeSuggestion[];
+  sameMatchNoBetterReason: string | null;
+  replacementLegs: Stage2AlternativeSuggestion[];
+  replacementEmptyReason: string | null;
   riskFlags: string[];
 }
 
 export type Stage2SuggestionToggleMap = Record<string, boolean>;
+export type Stage2SwapSelectionMap = Record<string, Stage2AlternativeSuggestion>;
 
 export interface Stage2WeakestLegInfo {
   legId: string;
@@ -261,6 +280,7 @@ export interface Stage2SlipSummaryMetrics {
   combinedOdds: number | null;
   combinedOddsIsEstimate: boolean;
   modelFairLegsCount: number;
+  unpricedLegsCount?: number;
   rawJointProbability: number | null;
   rawJointPct?: number | null;
   estimatedHitChance: number | null;

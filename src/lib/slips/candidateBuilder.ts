@@ -1190,7 +1190,7 @@ function inferTierFromStoredBoardEntry(
   return calProb >= 0.55 ? 'MEDIUM' : 'LOW';
 }
 
-function reconstructFootballEvalFromStoredBundle(
+export function reconstructFootballEvalFromStoredBundle(
   fixture: Fixture,
   context: FixtureContext,
   bundle: StoredFootballPickBundle

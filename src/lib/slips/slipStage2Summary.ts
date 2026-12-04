@@ -1,13 +1,17 @@
-import { SLIP_BUILDER_GLOBAL_BOUNDS } from '@/lib/tiers';
+import { SLIP_BUILDER_GLOBAL_BOUNDS, SLIP_SCANNER_STAGE2_CONFIG } from '@/lib/tiers';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { computeCalibratedSlipProbabilityFromRows, roundOdds } from './slipProbability';
 import type {
   ConfirmedScannedSlipLeg,
   ModelHitTone,
+  SlipLegVerdict,
+  Stage2AnalysisCounts,
+  Stage2AlternativeSuggestion,
   Stage2CalibrationRowCompact,
   Stage2LegAnalysis,
   Stage2SlipSummaryMetrics,
   Stage2SuggestionToggleMap,
+  Stage2SwapSelectionMap,
   Stage2WeakestLegInfo,
 } from './scannerTypes';
 import type { SlipCandidateLeg } from './types';
@@ -76,20 +80,526 @@ export function buildDefaultToggles(
   for (const leg of legs) {
     if (leg.verdict === 'REMOVE') {
       map[leg.legId] = true;
-    } else if (leg.verdict === 'CHANGE' && leg.alternative) {
+    } else if (leg.verdict === 'CHANGE' && leg.alternative && leg.alternative.hasRealPrice) {
       map[leg.legId] = preset === 'balanced';
     }
   }
   return map;
 }
 
+function parseSuffixNumericLine(raw: string): number | null {
+  const cleaned = raw.replace(/[^0-9_]/g, '').replace(/_/g, '.');
+  if (!cleaned) return null;
+  if (cleaned.includes('.')) {
+    const val = Number(cleaned);
+    return Number.isFinite(val) ? val : null;
+  }
+  if (cleaned.length >= 2 && (cleaned.endsWith('5') || cleaned.endsWith('0'))) {
+    const val = Number(`${cleaned.slice(0, -1)}.${cleaned.slice(-1)}`);
+    return Number.isFinite(val) ? val : null;
+  }
+  const val = Number(cleaned);
+  return Number.isFinite(val) ? val : null;
+}
+
+interface MarketSemanticConstraint {
+  outcomes?: Set<'1' | 'X' | '2'>;
+  totalGoals?: [number, number];
+  homeGoals?: [number, number];
+  awayGoals?: [number, number];
+  fhGoals?: [number, number];
+  corners?: [number, number];
+  homeCorners?: [number, number];
+  awayCorners?: [number, number];
+  cards?: [number, number];
+  btts?: 'YES' | 'NO';
+  hsh?: '1ST' | '2ND' | 'EQUAL';
+  secondHalfResult?: '1' | 'X' | '2';
+}
+
+function parseMarketSemanticConstraint(rawCode: string | null | undefined): MarketSemanticConstraint {
+  if (!rawCode) return {};
+  const code = rawCode.trim().toUpperCase();
+  const c: MarketSemanticConstraint = {};
+
+  if (code === '1X2_HOME' || code === 'EH_HOME_M1' || code === 'EH_HOME_M2') {
+    c.outcomes = new Set(['1']);
+    c.homeGoals = [1, 99];
+    c.totalGoals = [1, 99];
+  } else if (code === '1X2_DRAW') {
+    c.outcomes = new Set(['X']);
+  } else if (code === '1X2_AWAY' || code === 'EH_AWAY_M1' || code === 'EH_AWAY_M2') {
+    c.outcomes = new Set(['2']);
+    c.awayGoals = [1, 99];
+    c.totalGoals = [1, 99];
+  } else if (code === 'DC_1X' || code === 'AH_HOME_P0_5') {
+    c.outcomes = new Set(['1', 'X']);
+  } else if (code === 'DC_X2' || code === 'AH_AWAY_P0_5') {
+    c.outcomes = new Set(['X', '2']);
+  } else if (code === 'DC_12') {
+    c.outcomes = new Set(['1', '2']);
+    c.totalGoals = [1, 99];
+  } else if (code === 'DNB_HOME' || code === 'AH_HOME_P0' || code === 'AH_HOME_M0') {
+    c.outcomes = new Set(['1', 'X']);
+  } else if (code === 'DNB_AWAY' || code === 'AH_AWAY_P0' || code === 'AH_AWAY_M0') {
+    c.outcomes = new Set(['X', '2']);
+  } else if (code.startsWith('AH_HOME_M')) {
+    const val = parseSuffixNumericLine(code.replace('AH_HOME_M', '')) ?? 0.5;
+    if (val >= 0.5) {
+      c.outcomes = new Set(['1']);
+      c.homeGoals = [1, 99];
+      c.totalGoals = [1, 99];
+    } else {
+      c.outcomes = new Set(['1', 'X']);
+    }
+  } else if (code.startsWith('AH_AWAY_M')) {
+    const val = parseSuffixNumericLine(code.replace('AH_AWAY_M', '')) ?? 0.5;
+    if (val >= 0.5) {
+      c.outcomes = new Set(['2']);
+      c.awayGoals = [1, 99];
+      c.totalGoals = [1, 99];
+    } else {
+      c.outcomes = new Set(['X', '2']);
+    }
+  } else if (code === 'BTTS_YES') {
+    c.btts = 'YES';
+    c.homeGoals = [1, 99];
+    c.awayGoals = [1, 99];
+    c.totalGoals = [2, 99];
+  } else if (code === 'BTTS_NO') {
+    c.btts = 'NO';
+  } else if (code === 'HSH_1ST') {
+    c.hsh = '1ST';
+  } else if (code === 'HSH_2ND') {
+    c.hsh = '2ND';
+  } else if (code === 'HSH_EQUAL') {
+    c.hsh = 'EQUAL';
+  } else if (code === '2H_RESULT_HOME') {
+    c.secondHalfResult = '1';
+  } else if (code === '2H_RESULT_DRAW') {
+    c.secondHalfResult = 'X';
+  } else if (code === '2H_RESULT_AWAY') {
+    c.secondHalfResult = '2';
+  } else if (code.startsWith('TOTAL_GOALS_O')) {
+    const line = parseSuffixNumericLine(code.replace('TOTAL_GOALS_O', '').replace('_PUSH', '')) ?? 2.5;
+    c.totalGoals = [Math.floor(line) + 1, 99];
+  } else if (code.startsWith('TOTAL_GOALS_U')) {
+    const line = parseSuffixNumericLine(code.replace('TOTAL_GOALS_U', '').replace('_PUSH', '')) ?? 2.5;
+    c.totalGoals = [0, Math.floor(line)];
+  } else if (code.startsWith('MULTI_GOALS_')) {
+    const m = code.match(/^MULTI_GOALS_(\d+)_(\d+)$/);
+    if (m) c.totalGoals = [Number(m[1]), Number(m[2])];
+  } else if (code.startsWith('TEAM_GOALS_HOME_O')) {
+    const line = parseSuffixNumericLine(code.replace('TEAM_GOALS_HOME_O', '')) ?? 0.5;
+    const min = Math.floor(line) + 1;
+    c.homeGoals = [min, 99];
+    c.totalGoals = [min, 99];
+  } else if (code.startsWith('TEAM_GOALS_HOME_U')) {
+    const line = parseSuffixNumericLine(code.replace('TEAM_GOALS_HOME_U', '')) ?? 1.5;
+    c.homeGoals = [0, Math.floor(line)];
+  } else if (code.startsWith('TEAM_GOALS_AWAY_O')) {
+    const line = parseSuffixNumericLine(code.replace('TEAM_GOALS_AWAY_O', '')) ?? 0.5;
+    const min = Math.floor(line) + 1;
+    c.awayGoals = [min, 99];
+    c.totalGoals = [min, 99];
+  } else if (code.startsWith('TEAM_GOALS_AWAY_U')) {
+    const line = parseSuffixNumericLine(code.replace('TEAM_GOALS_AWAY_U', '')) ?? 1.5;
+    c.awayGoals = [0, Math.floor(line)];
+  } else if (code.startsWith('TEAM_MULTI_GOALS_HOME_')) {
+    const m = code.match(/^TEAM_MULTI_GOALS_HOME_(\d+)_(\d+)$/);
+    if (m) c.homeGoals = [Number(m[1]), Number(m[2])];
+  } else if (code.startsWith('TEAM_MULTI_GOALS_AWAY_')) {
+    const m = code.match(/^TEAM_MULTI_GOALS_AWAY_(\d+)_(\d+)$/);
+    if (m) c.awayGoals = [Number(m[1]), Number(m[2])];
+  } else if (code.startsWith('FH_GOALS_O')) {
+    const line = parseSuffixNumericLine(code.replace('FH_GOALS_O', '')) ?? 0.5;
+    const min = Math.floor(line) + 1;
+    c.fhGoals = [min, 99];
+    c.totalGoals = [min, 99];
+  } else if (code.startsWith('FH_GOALS_U')) {
+    const line = parseSuffixNumericLine(code.replace('FH_GOALS_U', '')) ?? 1.5;
+    c.fhGoals = [0, Math.floor(line)];
+  } else if (code.startsWith('FH_MULTI_GOALS_')) {
+    const m = code.match(/^FH_MULTI_GOALS_(\d+)_(\d+)$/);
+    if (m) c.fhGoals = [Number(m[1]), Number(m[2])];
+  } else if (code.startsWith('CORNERS_O') || code.startsWith('TOTAL_CORNERS_O')) {
+    const line = parseSuffixNumericLine(code.replace(/^(?:TOTAL_)?CORNERS_O/, '')) ?? 9.5;
+    c.corners = [Math.floor(line) + 1, 99];
+  } else if (code.startsWith('CORNERS_U') || code.startsWith('TOTAL_CORNERS_U')) {
+    const line = parseSuffixNumericLine(code.replace(/^(?:TOTAL_)?CORNERS_U/, '')) ?? 9.5;
+    c.corners = [0, Math.floor(line)];
+  } else if (code.startsWith('TEAM_CORNERS_HOME_O')) {
+    const line = parseSuffixNumericLine(code.replace('TEAM_CORNERS_HOME_O', '')) ?? 3.5;
+    c.homeCorners = [Math.floor(line) + 1, 99];
+  } else if (code.startsWith('TEAM_CORNERS_HOME_U')) {
+    const line = parseSuffixNumericLine(code.replace('TEAM_CORNERS_HOME_U', '')) ?? 4.5;
+    c.homeCorners = [0, Math.floor(line)];
+  } else if (code.startsWith('TEAM_CORNERS_AWAY_O')) {
+    const line = parseSuffixNumericLine(code.replace('TEAM_CORNERS_AWAY_O', '')) ?? 3.5;
+    c.awayCorners = [Math.floor(line) + 1, 99];
+  } else if (code.startsWith('TEAM_CORNERS_AWAY_U')) {
+    const line = parseSuffixNumericLine(code.replace('TEAM_CORNERS_AWAY_U', '')) ?? 4.5;
+    c.awayCorners = [0, Math.floor(line)];
+  } else if (code.startsWith('CARDS_O')) {
+    const line = parseSuffixNumericLine(code.replace('CARDS_O', '')) ?? 4.5;
+    c.cards = [Math.floor(line) + 1, 99];
+  } else if (code.startsWith('CARDS_U')) {
+    const line = parseSuffixNumericLine(code.replace('CARDS_U', '')) ?? 4.5;
+    c.cards = [0, Math.floor(line)];
+  }
+
+  return c;
+}
+
+function rangesDisjoint(a?: [number, number], b?: [number, number]): boolean {
+  if (!a || !b) return false;
+  return a[0] > b[1] || b[0] > a[1];
+}
+
+export function marketsContradictOnSameMatch(
+  codeA: string | null | undefined,
+  codeB: string | null | undefined
+): boolean {
+  if (!codeA || !codeB) return false;
+  const normA = codeA.trim().toUpperCase();
+  const normB = codeB.trim().toUpperCase();
+  if (normA === normB) return false;
+
+  // Draw no bet vs opposite win/draw
+  if ((normA === 'DNB_HOME' || normA === 'AH_HOME_P0') && normB === '1X2_DRAW') return true;
+  if ((normB === 'DNB_HOME' || normB === 'AH_HOME_P0') && normA === '1X2_DRAW') return true;
+  if ((normA === 'DNB_AWAY' || normA === 'AH_AWAY_P0') && normB === '1X2_DRAW') return true;
+  if ((normB === 'DNB_AWAY' || normB === 'AH_AWAY_P0') && normA === '1X2_DRAW') return true;
+
+  const a = parseMarketSemanticConstraint(normA);
+  const b = parseMarketSemanticConstraint(normB);
+
+  if (a.outcomes && b.outcomes) {
+    let overlap = false;
+    for (const o of a.outcomes) {
+      if (b.outcomes.has(o)) {
+        overlap = true;
+        break;
+      }
+    }
+    if (!overlap) return true;
+  }
+  if (a.btts && b.btts && a.btts !== b.btts) return true;
+  if (a.hsh && b.hsh && a.hsh !== b.hsh) return true;
+  if (a.secondHalfResult && b.secondHalfResult && a.secondHalfResult !== b.secondHalfResult) return true;
+
+  if (rangesDisjoint(a.totalGoals, b.totalGoals)) return true;
+  if (rangesDisjoint(a.homeGoals, b.homeGoals)) return true;
+  if (rangesDisjoint(a.awayGoals, b.awayGoals)) return true;
+  if (rangesDisjoint(a.fhGoals, b.fhGoals)) return true;
+  if (rangesDisjoint(a.corners, b.corners)) return true;
+  if (rangesDisjoint(a.homeCorners, b.homeCorners)) return true;
+  if (rangesDisjoint(a.awayCorners, b.awayCorners)) return true;
+  if (rangesDisjoint(a.cards, b.cards)) return true;
+
+  // BTTS Yes vs Draw+0 goals or team 0 goals
+  if (a.btts === 'YES' && b.totalGoals && b.totalGoals[1] < 2) return true;
+  if (b.btts === 'YES' && a.totalGoals && a.totalGoals[1] < 2) return true;
+
+  return false;
+}
+
+export interface EffectiveLegView {
+  legId: string;
+  isSwapped: boolean;
+  isRemoved: boolean;
+  active: boolean;
+  swappedAlt: Stage2AlternativeSuggestion | null;
+  fixtureId: string | null;
+  homeTeam: string;
+  awayTeam: string;
+  matchLabel: string;
+  league: string;
+  competitionId: string | null;
+  competitionCode: string | null;
+  kickoffTime: string | null;
+  marketCode: string | null;
+  marketFamily: string;
+  canonicalLabel: string;
+  selection: string;
+  line: number | null;
+  odds: number | null;
+  hasRealPrice: boolean;
+  priceLabel: string;
+  calibratedProbability: number | null;
+  baseRate: number | null;
+  lift: number | null;
+  tier: 'HIGH' | 'MEDIUM' | 'LOW' | null;
+  breakEvenOdds: number | null;
+  breakEvenProbability: number | null;
+  ev: number | null;
+  verdict: SlipLegVerdict;
+  verdictLabel: string;
+  reason: string;
+}
+
+function getLegacyToggleAlternative(
+  leg: Stage2LegAnalysis,
+  toggles: Stage2SuggestionToggleMap,
+  swapsByLegId?: Stage2SwapSelectionMap,
+  explicitSwapsOnly = false
+): Stage2AlternativeSuggestion | null {
+  if (swapsByLegId && swapsByLegId[leg.legId]) {
+    return swapsByLegId[leg.legId];
+  }
+  if (explicitSwapsOnly) {
+    return null;
+  }
+  const toggleOn = Boolean(toggles[leg.legId]);
+  if (leg.verdict === 'CHANGE' && leg.alternative && leg.alternative.hasRealPrice && toggleOn) {
+    return leg.alternative;
+  }
+  return null;
+}
+
+export function computeEffectiveLegStates(params: {
+  legs: Stage2LegAnalysis[];
+  toggles: Stage2SuggestionToggleMap;
+  swapsByLegId?: Stage2SwapSelectionMap;
+  explicitSwapsOnly?: boolean;
+}): {
+  items: EffectiveLegView[];
+  counts: Stage2AnalysisCounts;
+} {
+  const { legs, toggles, swapsByLegId, explicitSwapsOnly = false } = params;
+  const cfg = SLIP_SCANNER_STAGE2_CONFIG;
+
+  const baseItems: EffectiveLegView[] = legs.map((leg) => {
+    const swappedAlt = getLegacyToggleAlternative(leg, toggles, swapsByLegId, explicitSwapsOnly);
+    const toggleOn = Boolean(toggles[leg.legId]);
+    const isRemoved =
+      !swappedAlt &&
+      leg.verdict !== 'CANT_ANALYSE' &&
+      (explicitSwapsOnly || !(leg.verdict === 'CHANGE' && leg.alternative && leg.alternative.hasRealPrice)) &&
+      toggleOn;
+
+    if (swappedAlt) {
+      const prob = swappedAlt.calibratedProbability;
+      const odds = swappedAlt.hasRealPrice ? swappedAlt.odds : null;
+      const beProb =
+        odds !== null && odds > 1 ? Number((1 / odds).toFixed(4)) : null;
+      const beOdds = roundOdds(1 / Math.max(0.05, prob));
+      const band = leg.uncertaintyBand ?? 0.055;
+
+      let verdict: SlipLegVerdict = 'KEEP';
+      let reason = swappedAlt.reason;
+      if (prob < cfg.minProbability) {
+        verdict = 'REMOVE';
+        reason = cleanDisplayText(
+          `Model ${(prob * 100).toFixed(1)}% is below the ${(cfg.minProbability * 100).toFixed(1)}% minimum.`
+        );
+      } else if (swappedAlt.hasRealPrice && odds !== null && beProb !== null) {
+        const diff = prob - beProb;
+        if (diff < -band - 1e-9) {
+          verdict = 'REMOVE';
+          reason = cleanDisplayText(
+            `Below break even: model ${(prob * 100).toFixed(1)}% vs ${(beProb * 100).toFixed(1)}% needed at ${odds.toFixed(2)}.`
+          );
+        } else if (Math.abs(diff) <= band + 1e-9) {
+          verdict = 'CHANGE';
+          reason = cleanDisplayText(
+            `No edge at this price: model ${(prob * 100).toFixed(1)}% vs ${(beProb * 100).toFixed(1)}% needed.`
+          );
+        } else {
+          verdict = 'KEEP';
+          reason = cleanDisplayText(
+            `Model ${(prob * 100).toFixed(1)}%, needs ${(beProb * 100).toFixed(1)}% at ${odds.toFixed(2)}: keep.`
+          );
+        }
+      } else {
+        verdict = prob >= cfg.keepMinProbability && swappedAlt.lift >= cfg.keepMinLift ? 'KEEP' : 'CHANGE';
+      }
+
+      return {
+        legId: leg.legId,
+        isSwapped: true,
+        isRemoved: false,
+        active: true,
+        swappedAlt,
+        fixtureId: swappedAlt.fixtureId || null,
+        homeTeam: cleanDisplayText(swappedAlt.homeTeam),
+        awayTeam: cleanDisplayText(swappedAlt.awayTeam),
+        matchLabel: cleanDisplayText(swappedAlt.matchLabel),
+        league: cleanDisplayText(swappedAlt.league),
+        competitionId: swappedAlt.competitionId,
+        competitionCode: swappedAlt.competitionCode,
+        kickoffTime: swappedAlt.kickoffTime,
+        marketCode: swappedAlt.marketCode,
+        marketFamily: swappedAlt.marketFamily,
+        canonicalLabel: cleanDisplayText(swappedAlt.marketName),
+        selection: cleanDisplayText(swappedAlt.selection),
+        line: swappedAlt.line,
+        odds,
+        hasRealPrice: swappedAlt.hasRealPrice,
+        priceLabel: cleanDisplayText(swappedAlt.priceLabel),
+        calibratedProbability: prob,
+        baseRate: swappedAlt.baseRate,
+        lift: swappedAlt.lift,
+        tier: swappedAlt.tier,
+        breakEvenOdds: swappedAlt.hasRealPrice ? beOdds : null,
+        breakEvenProbability: beProb,
+        ev: swappedAlt.ev,
+        verdict,
+        verdictLabel: verdict === 'KEEP' ? 'Keep' : verdict === 'REMOVE' ? 'Remove' : 'Risky',
+        reason,
+      };
+    }
+
+    return {
+      legId: leg.legId,
+      isSwapped: false,
+      isRemoved,
+      active: !isRemoved,
+      swappedAlt: null,
+      fixtureId: leg.fixtureId ?? null,
+      homeTeam: cleanDisplayText(leg.homeTeam),
+      awayTeam: cleanDisplayText(leg.awayTeam),
+      matchLabel: cleanDisplayText(`${leg.homeTeam} vs ${leg.awayTeam}`),
+      league: cleanDisplayText(leg.league),
+      competitionId: leg.competitionId,
+      competitionCode: leg.competitionCode,
+      kickoffTime: leg.kickoffTime,
+      marketCode: leg.marketCode,
+      marketFamily: leg.marketFamily,
+      canonicalLabel: cleanDisplayText(leg.canonicalLabel),
+      selection: cleanDisplayText(leg.selection),
+      line: leg.line,
+      odds: leg.slipOdds,
+      hasRealPrice: leg.slipOdds !== null,
+      priceLabel: leg.slipOdds !== null ? 'Slip odds' : 'No price',
+      calibratedProbability: leg.calibratedProbability,
+      baseRate: leg.baseRate,
+      lift: leg.lift,
+      tier: leg.tier,
+      breakEvenOdds: leg.breakEvenOdds,
+      breakEvenProbability: leg.breakEvenProbability ?? null,
+      ev: leg.ev,
+      verdict: leg.verdict,
+      verdictLabel: leg.verdictLabel,
+      reason: cleanDisplayText(leg.reason),
+    };
+  });
+
+  // Re-check same-match conflicts across active swapped items (if two active legs share matchLabel + kickoffTime)
+  for (let i = 0; i < baseItems.length; i++) {
+    const item = baseItems[i];
+    if (!item.active || !item.isSwapped || !item.marketCode) continue;
+    for (let j = 0; j < baseItems.length; j++) {
+      if (i === j) continue;
+      const other = baseItems[j];
+      if (!other.active || !other.marketCode) continue;
+      const sameFixture =
+        (item.fixtureId && other.fixtureId && item.fixtureId === other.fixtureId) ||
+        (item.matchLabel.toLowerCase() === other.matchLabel.toLowerCase() &&
+          String(item.kickoffTime || '').slice(0, 10) === String(other.kickoffTime || '').slice(0, 10));
+      if (!sameFixture) continue;
+      if (marketsContradictOnSameMatch(item.marketCode, other.marketCode)) {
+        item.verdict = 'REMOVE';
+        item.verdictLabel = 'Remove';
+        item.reason = cleanDisplayText(
+          `Conflicts with ${other.selection} on the same match.`
+        );
+        break;
+      }
+    }
+  }
+
+  const counts: Stage2AnalysisCounts = {
+    total: baseItems.length,
+    analysed: baseItems.filter((l) => l.calibratedProbability !== null).length,
+    keep: baseItems.filter((l) => l.verdict === 'KEEP').length,
+    remove: baseItems.filter((l) => l.verdict === 'REMOVE').length,
+    change: baseItems.filter((l) => l.verdict === 'CHANGE').length,
+    cantAnalyse: baseItems.filter((l) => l.verdict === 'CANT_ANALYSE').length,
+    abstained: legs.filter((l, idx) => !baseItems[idx]?.isSwapped && l.abstained).length,
+  };
+
+  return { items: baseItems, counts };
+}
+
+export function buildImprovedSlipDiffLines(params: {
+  legs: Stage2LegAnalysis[];
+  toggles: Stage2SuggestionToggleMap;
+  swapsByLegId?: Stage2SwapSelectionMap;
+  explicitSwapsOnly?: boolean;
+}): string[] {
+  const { legs, toggles, swapsByLegId, explicitSwapsOnly = false } = params;
+  const diffs: string[] = [];
+
+  for (const leg of legs) {
+    const swappedAlt = getLegacyToggleAlternative(leg, toggles, swapsByLegId, explicitSwapsOnly);
+    const toggleOn = Boolean(toggles[leg.legId]);
+    if (swappedAlt) {
+      const oldSel = cleanDisplayText(leg.selection);
+      const newSel = cleanDisplayText(swappedAlt.selection);
+      const matchChanged =
+        cleanDisplayText(`${leg.homeTeam} vs ${leg.awayTeam}`).toLowerCase() !==
+        cleanDisplayText(swappedAlt.matchLabel).toLowerCase();
+      const targetText = matchChanged
+        ? `${newSel} (${cleanDisplayText(swappedAlt.matchLabel)})`
+        : newSel;
+      if (swappedAlt.hasRealPrice && swappedAlt.odds !== null) {
+        const oldOddsStr = leg.slipOdds !== null ? leg.slipOdds.toFixed(2) : 'N/A';
+        diffs.push(
+          cleanDisplayText(
+            `Replaced ${oldSel} with ${targetText}, odds ${oldOddsStr} to ${swappedAlt.odds.toFixed(2)}`
+          )
+        );
+      } else {
+        diffs.push(
+          cleanDisplayText(`Replaced ${oldSel} with ${targetText} (probability only, no price)`)
+        );
+      }
+      continue;
+    }
+
+    const isRemoved =
+      leg.verdict !== 'CANT_ANALYSE' &&
+      (explicitSwapsOnly || !(leg.verdict === 'CHANGE' && leg.alternative && leg.alternative.hasRealPrice)) &&
+      toggleOn;
+    if (isRemoved) {
+      diffs.push(cleanDisplayText(`Removed ${leg.selection}`));
+    }
+  }
+
+  return diffs;
+}
+
+export function differsFromCurrentSlip(
+  candidate: Stage2SlipSummaryMetrics,
+  current: Stage2SlipSummaryMetrics,
+  swapsByLegId?: Stage2SwapSelectionMap
+): boolean {
+  if (swapsByLegId && Object.keys(swapsByLegId).length > 0) {
+    return true;
+  }
+  if (candidate.droppedLegIds.length > 0 || candidate.swappedLegIds.length > 0) {
+    return true;
+  }
+  if (candidate.legsCount !== current.legsCount) return true;
+  return candidate.includedLegIds.join(',') !== current.includedLegIds.join(',');
+}
+
 interface EffectiveLegEntry {
   leg: Stage2LegAnalysis;
   useAlternative: boolean;
+  swappedAlt: Stage2AlternativeSuggestion | null;
   odds: number | null;
-  isModelFair: boolean;
+  hasRealPrice: boolean;
   calibratedProbability: number | null;
   selectionLabel: string;
+  matchLabel: string;
+  homeTeam: string;
+  awayTeam: string;
+  competitionId: string;
+  competitionCode: string;
+  league: string;
+  kickoffTime: string;
   marketCode: string;
   tier: 'HIGH' | 'MEDIUM';
   isThinHistory: boolean;
@@ -101,31 +611,30 @@ function toCalibrationCandidateLeg(entry: EffectiveLegEntry): SlipCandidateLeg |
   if (entry.calibratedProbability === null || !Number.isFinite(entry.calibratedProbability)) {
     return null;
   }
-  const matchLabel = `${entry.leg.homeTeam} vs ${entry.leg.awayTeam}`.trim();
   return {
-    matchId: `${entry.leg.homeTeam}_${entry.leg.awayTeam}_${entry.leg.kickoffTime || entry.leg.legId}`,
+    matchId: `${entry.homeTeam}_${entry.awayTeam}_${entry.kickoffTime || entry.leg.legId}`,
     sport: 'football',
-    matchLabel,
-    homeTeamId: entry.leg.homeTeam.toLowerCase(),
-    awayTeamId: entry.leg.awayTeam.toLowerCase(),
-    homeTeamName: entry.leg.homeTeam,
-    awayTeamName: entry.leg.awayTeam,
-    competitionId: entry.leg.competitionId || entry.leg.competitionCode || entry.leg.league || 'football',
-    competitionCode: entry.leg.competitionCode || entry.leg.league || 'FB',
-    competitionName: entry.leg.league || entry.leg.competitionCode || 'Football',
-    kickoffTime: entry.leg.kickoffTime || '',
+    matchLabel: entry.matchLabel,
+    homeTeamId: entry.homeTeam.toLowerCase(),
+    awayTeamId: entry.awayTeam.toLowerCase(),
+    homeTeamName: entry.homeTeam,
+    awayTeamName: entry.awayTeam,
+    competitionId: entry.competitionId || entry.competitionCode || entry.league || 'football',
+    competitionCode: entry.competitionCode || entry.league || 'FB',
+    competitionName: entry.league || entry.competitionCode || 'Football',
+    kickoffTime: entry.kickoffTime || '',
     marketCode: entry.marketCode,
     marketGroup: 'total_goals',
     marketScope: 'Full match',
     marketName: entry.leg.canonicalLabel || entry.leg.rawMarketText || 'Market',
     selection: entry.selectionLabel,
-    line: entry.useAlternative && entry.leg.alternative ? entry.leg.alternative.line : entry.leg.line,
-    decimalOdds: entry.odds ?? Math.max(1.02, roundOdds(1 / Math.max(0.05, entry.calibratedProbability))),
-    oddsSourceType: entry.isModelFair ? 'model_fair' : 'real_bookmaker',
-    bookmakerName: entry.isModelFair ? 'Model fair odds' : 'Slip odds',
+    line: entry.swappedAlt ? entry.swappedAlt.line : entry.leg.line,
+    decimalOdds: entry.odds ?? 0,
+    oddsSourceType: entry.hasRealPrice ? 'real_bookmaker' : 'model_fair',
+    bookmakerName: entry.swappedAlt ? entry.swappedAlt.priceLabel : 'Slip odds',
     observedAt: null,
     priceAgeMinutes: null,
-    priceAgeLabel: entry.isModelFair ? 'Model fair odds' : 'User slip odds',
+    priceAgeLabel: entry.hasRealPrice ? 'User slip odds' : 'probability only, no price',
     calibratedProbability: entry.calibratedProbability,
     impliedProbability: null,
     marketEdge: null,
@@ -151,10 +660,22 @@ export function recomputeSlipSummaryFromToggles(params: {
   subtitle: string;
   legs: Stage2LegAnalysis[];
   toggles: Stage2SuggestionToggleMap;
+  swapsByLegId?: Stage2SwapSelectionMap;
+  explicitSwapsOnly?: boolean;
   calibrationRows: Stage2CalibrationRowCompact[];
   baselineHitChancePct?: number | null;
 }): Stage2SlipSummaryMetrics {
-  const { variant, title, subtitle, legs, toggles, calibrationRows, baselineHitChancePct } = params;
+  const {
+    variant,
+    title,
+    subtitle,
+    legs,
+    toggles,
+    swapsByLegId,
+    explicitSwapsOnly = false,
+    calibrationRows,
+    baselineHitChancePct,
+  } = params;
 
   const includedEntries: EffectiveLegEntry[] = [];
   const includedLegIds: string[] = [];
@@ -162,27 +683,41 @@ export function recomputeSlipSummaryFromToggles(params: {
   const swappedLegIds: string[] = [];
 
   for (const leg of legs) {
+    const swappedAlt = getLegacyToggleAlternative(leg, toggles, swapsByLegId, explicitSwapsOnly);
     const toggleOn = Boolean(toggles[leg.legId]);
-    if (leg.verdict === 'CHANGE' && leg.alternative && toggleOn) {
+
+    if (swappedAlt) {
       swappedLegIds.push(leg.legId);
       includedLegIds.push(leg.legId);
       includedEntries.push({
         leg,
         useAlternative: true,
-        odds: leg.alternative.odds,
-        isModelFair: leg.alternative.oddsSource === 'model_fair',
-        calibratedProbability: leg.alternative.calibratedProbability,
-        selectionLabel: leg.alternative.selection,
-        marketCode: leg.alternative.marketCode,
-        tier: leg.alternative.tier === 'HIGH' ? 'HIGH' : 'MEDIUM',
-        isThinHistory: leg.isThinHistory,
-        sampleMatchesCount: leg.sampleMatchesCount ?? 15,
-        teamNewsPending: leg.teamNewsPending,
+        swappedAlt,
+        odds: swappedAlt.hasRealPrice ? swappedAlt.odds : null,
+        hasRealPrice: swappedAlt.hasRealPrice,
+        calibratedProbability: swappedAlt.calibratedProbability,
+        selectionLabel: swappedAlt.selection,
+        matchLabel: cleanDisplayText(swappedAlt.matchLabel),
+        homeTeam: cleanDisplayText(swappedAlt.homeTeam),
+        awayTeam: cleanDisplayText(swappedAlt.awayTeam),
+        competitionId: swappedAlt.competitionId || swappedAlt.competitionCode || swappedAlt.league,
+        competitionCode: swappedAlt.competitionCode || leg.competitionCode || 'FB',
+        league: cleanDisplayText(swappedAlt.league),
+        kickoffTime: swappedAlt.kickoffTime || leg.kickoffTime || '',
+        marketCode: swappedAlt.marketCode,
+        tier: swappedAlt.tier === 'HIGH' ? 'HIGH' : 'MEDIUM',
+        isThinHistory: swappedAlt.kind === 'same_match' ? leg.isThinHistory : false,
+        sampleMatchesCount: swappedAlt.kind === 'same_match' ? leg.sampleMatchesCount ?? 15 : 15,
+        teamNewsPending: swappedAlt.kind === 'same_match' ? leg.teamNewsPending : false,
       });
       continue;
     }
 
-    if (leg.verdict !== 'CANT_ANALYSE' && !(leg.verdict === 'CHANGE' && leg.alternative) && toggleOn) {
+    if (
+      leg.verdict !== 'CANT_ANALYSE' &&
+      (explicitSwapsOnly || !(leg.verdict === 'CHANGE' && leg.alternative && leg.alternative.hasRealPrice)) &&
+      toggleOn
+    ) {
       droppedLegIds.push(leg.legId);
       continue;
     }
@@ -191,10 +726,18 @@ export function recomputeSlipSummaryFromToggles(params: {
     includedEntries.push({
       leg,
       useAlternative: false,
+      swappedAlt: null,
       odds: leg.slipOdds,
-      isModelFair: false,
+      hasRealPrice: leg.slipOdds !== null,
       calibratedProbability: leg.calibratedProbability,
       selectionLabel: leg.selection,
+      matchLabel: cleanDisplayText(`${leg.homeTeam} vs ${leg.awayTeam}`),
+      homeTeam: cleanDisplayText(leg.homeTeam),
+      awayTeam: cleanDisplayText(leg.awayTeam),
+      competitionId: leg.competitionId || leg.competitionCode || leg.league || 'football',
+      competitionCode: leg.competitionCode || leg.league || 'FB',
+      league: cleanDisplayText(leg.league),
+      kickoffTime: leg.kickoffTime || '',
       marketCode: leg.marketCode || 'UNKNOWN',
       tier: leg.tier === 'HIGH' ? 'HIGH' : 'MEDIUM',
       isThinHistory: leg.isThinHistory,
@@ -203,9 +746,11 @@ export function recomputeSlipSummaryFromToggles(params: {
     });
   }
 
-  const combinedOdds = computeProductOdds(includedEntries.map((e) => e.odds));
-  const modelFairLegsCount = includedEntries.filter((e) => e.isModelFair).length;
-  const combinedOddsIsEstimate = modelFairLegsCount > 0;
+  const unpricedLegsCount = includedEntries.filter((e) => e.odds === null).length;
+  const combinedOdds =
+    unpricedLegsCount > 0 ? null : computeProductOdds(includedEntries.map((e) => e.odds));
+  const modelFairLegsCount = 0;
+  const combinedOddsIsEstimate = false;
 
   const candidateLegs = includedEntries
     .map(toCalibrationCandidateLeg)
@@ -256,7 +801,7 @@ export function recomputeSlipSummaryFromToggles(params: {
     .slice(0, candidateLegs.length >= 3 ? 2 : 1)
     .map((e) => ({
       legId: e.leg.legId,
-      matchLabel: cleanDisplayText(`${e.leg.homeTeam} vs ${e.leg.awayTeam}`),
+      matchLabel: e.matchLabel,
       selection: cleanDisplayText(e.selectionLabel),
       calibratedProbability: e.calibratedProbability as number,
     }));
@@ -283,6 +828,7 @@ export function recomputeSlipSummaryFromToggles(params: {
     combinedOdds,
     combinedOddsIsEstimate,
     modelFairLegsCount,
+    unpricedLegsCount,
     rawJointProbability,
     rawJointPct,
     estimatedHitChance,
@@ -305,36 +851,45 @@ export function buildConfirmedLegsFromToggles(
     legs: Stage2LegAnalysis[];
   },
   confirmedLegsById: Map<string, ConfirmedScannedSlipLeg>,
-  toggles: Stage2SuggestionToggleMap
+  toggles: Stage2SuggestionToggleMap,
+  swapsByLegId?: Stage2SwapSelectionMap,
+  explicitSwapsOnly = false
 ): ConfirmedScannedSlipLeg[] {
   const out: ConfirmedScannedSlipLeg[] = [];
   for (const leg of analysis.legs) {
+    const swappedAlt = getLegacyToggleAlternative(leg, toggles, swapsByLegId, explicitSwapsOnly);
     const toggleOn = Boolean(toggles[leg.legId]);
     const base = confirmedLegsById.get(leg.legId);
-    if (leg.verdict === 'CHANGE' && leg.alternative && toggleOn) {
+
+    if (swappedAlt) {
       out.push({
         id: leg.legId,
-        homeTeam: leg.homeTeam,
-        awayTeam: leg.awayTeam,
-        league: leg.league,
-        kickoffDateTime: leg.kickoffTime || base?.kickoffDateTime || '',
-        rawMarketText: leg.alternative.marketName,
-        selection: leg.alternative.selection,
-        line: leg.alternative.line,
-        odds: leg.alternative.odds,
-        marketCode: leg.alternative.marketCode,
-        marketFamily: leg.alternative.marketFamily,
-        canonicalLabel: leg.alternative.marketName,
+        homeTeam: swappedAlt.homeTeam,
+        awayTeam: swappedAlt.awayTeam,
+        league: swappedAlt.league,
+        kickoffDateTime: swappedAlt.kickoffTime || base?.kickoffDateTime || '',
+        rawMarketText: swappedAlt.marketName,
+        selection: swappedAlt.selection,
+        line: swappedAlt.line,
+        odds: swappedAlt.hasRealPrice ? swappedAlt.odds : null,
+        marketCode: swappedAlt.marketCode,
+        marketFamily: swappedAlt.marketFamily,
+        canonicalLabel: swappedAlt.marketName,
         marketStatus: 'mapped',
-        matchStatus: base?.matchStatus || 'matched',
-        matchConfidence: base?.matchConfidence ?? 1,
-        matchedFixtureId: base?.matchedFixtureId ?? null,
-        matchedCompetitionCode: leg.competitionCode,
-        matchedKickoffTime: leg.kickoffTime,
+        matchStatus: 'matched',
+        matchConfidence: 1,
+        matchedFixtureId: swappedAlt.fixtureId || base?.matchedFixtureId || null,
+        matchedCompetitionCode: swappedAlt.competitionCode ?? leg.competitionCode,
+        matchedKickoffTime: swappedAlt.kickoffTime ?? leg.kickoffTime,
       });
       continue;
     }
-    if (leg.verdict !== 'CANT_ANALYSE' && !(leg.verdict === 'CHANGE' && leg.alternative) && toggleOn) {
+
+    if (
+      leg.verdict !== 'CANT_ANALYSE' &&
+      (explicitSwapsOnly || !(leg.verdict === 'CHANGE' && leg.alternative && leg.alternative.hasRealPrice)) &&
+      toggleOn
+    ) {
       continue;
     }
     if (base) {
@@ -369,17 +924,17 @@ export function formatImprovedSlipAsText(params: {
   summary: Stage2SlipSummaryMetrics;
   legs: Stage2LegAnalysis[];
   toggles: Stage2SuggestionToggleMap;
+  swapsByLegId?: Stage2SwapSelectionMap;
+  explicitSwapsOnly?: boolean;
   bookmakerName?: string | null;
 }): string {
-  const { summary, legs, toggles, bookmakerName } = params;
+  const { summary, legs, toggles, swapsByLegId, explicitSwapsOnly = false, bookmakerName } = params;
   const lines: string[] = [];
   const headerPrefix = bookmakerName ? `${cleanDisplayText(bookmakerName)} · ` : '';
   lines.push(`${headerPrefix}${summary.title}`);
   lines.push(
     `Legs: ${summary.legsCount} | Combined odds: ${
-      summary.combinedOdds !== null
-        ? `${summary.combinedOdds.toFixed(2)}${summary.combinedOddsIsEstimate ? ' (estimate)' : ''}`
-        : 'N/A'
+      summary.combinedOdds !== null ? summary.combinedOdds.toFixed(2) : 'N/A'
     } | Estimated hit chance: ${
       summary.estimatedHitChancePct !== null ? `${summary.estimatedHitChancePct.toFixed(1)}%` : 'N/A'
     }`
@@ -388,20 +943,27 @@ export function formatImprovedSlipAsText(params: {
 
   let legNum = 0;
   for (const leg of legs) {
+    const swappedAlt = getLegacyToggleAlternative(leg, toggles, swapsByLegId, explicitSwapsOnly);
     const toggleOn = Boolean(toggles[leg.legId]);
-    if (leg.verdict !== 'CANT_ANALYSE' && !(leg.verdict === 'CHANGE' && leg.alternative) && toggleOn) {
+    if (
+      !swappedAlt &&
+      leg.verdict !== 'CANT_ANALYSE' &&
+      (explicitSwapsOnly || !(leg.verdict === 'CHANGE' && leg.alternative && leg.alternative.hasRealPrice)) &&
+      toggleOn
+    ) {
       continue;
     }
 
     legNum++;
-    if (leg.verdict === 'CHANGE' && leg.alternative && toggleOn) {
-      const alt = leg.alternative;
+    if (swappedAlt) {
+      const priceText =
+        swappedAlt.hasRealPrice && swappedAlt.odds !== null
+          ? `${swappedAlt.odds.toFixed(2)} (${cleanDisplayText(swappedAlt.priceLabel)})`
+          : 'probability only, no price';
       lines.push(
-        `${legNum}. ${cleanDisplayText(leg.homeTeam)} vs ${cleanDisplayText(leg.awayTeam)} | ${cleanDisplayText(
-          alt.selection
-        )} | ${(alt.calibratedProbability * 100).toFixed(1)}% | ${alt.odds.toFixed(2)} (${cleanDisplayText(
-          alt.priceLabel
-        )})`
+        `${legNum}. ${cleanDisplayText(swappedAlt.matchLabel)} | ${cleanDisplayText(
+          swappedAlt.selection
+        )} | ${(swappedAlt.calibratedProbability * 100).toFixed(1)}% | ${priceText}`
       );
     } else {
       const oddsStr = leg.slipOdds !== null ? leg.slipOdds.toFixed(2) : 'N/A';

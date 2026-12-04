@@ -42,10 +42,12 @@ import {
   ScannedSlipLeg,
   SlipExtractionResult,
   SlipScanQuotaStatus,
+  Stage2AlternativeSuggestion,
   Stage2AnalysisResult,
   Stage2SuggestionToggleMap,
+  Stage2SwapSelectionMap,
 } from '@/lib/slips/scannerTypes';
-import { buildDefaultToggles, RESPONSIBLE_GAMBLING_LINE } from '@/lib/slips/slipStage2Summary';
+import { RESPONSIBLE_GAMBLING_LINE } from '@/lib/slips/slipStage2Summary';
 import SlipStage2Results from './SlipStage2Results';
 
 type MarketDropdownKey =
@@ -441,6 +443,10 @@ export default function SlipScannerClient() {
   const [isAnalysingStage2, setIsAnalysingStage2] = useState<boolean>(false);
   const [stage2Analysis, setStage2Analysis] = useState<Stage2AnalysisResult | null>(null);
   const [stage2Toggles, setStage2Toggles] = useState<Stage2SuggestionToggleMap>({});
+  const [stage2Swaps, setStage2Swaps] = useState<Stage2SwapSelectionMap>({});
+  const [stage2History, setStage2History] = useState<
+    Array<{ toggles: Stage2SuggestionToggleMap; swaps: Stage2SwapSelectionMap }>
+  >([]);
   const [confirmedLegsSnapshot, setConfirmedLegsSnapshot] = useState<ConfirmedScannedSlipLeg[]>([]);
 
   const [savedSlips, setSavedSlips] = useState<SavedScannedSlip[]>([]);
@@ -474,6 +480,8 @@ export default function SlipScannerClient() {
     setScanAlreadyCharged(false);
     setStage2Analysis(null);
     setStage2Toggles({});
+    setStage2Swaps({});
+    setStage2History([]);
     setConfirmedLegsSnapshot([]);
   }, []);
 
@@ -574,6 +582,8 @@ export default function SlipScannerClient() {
     setEditorExpandedWithResults(false);
     setStage2Analysis(null);
     setStage2Toggles({});
+    setStage2Swaps({});
+    setStage2History([]);
     setConfirmedLegsSnapshot([]);
     const chargedThisScan =
       data.sourceMode !== 'manual' &&
@@ -605,6 +615,8 @@ export default function SlipScannerClient() {
       setLegs([]);
       setStage2Analysis(null);
       setStage2Toggles({});
+      setStage2Swaps({});
+      setStage2History([]);
       setConfirmedLegsSnapshot([]);
 
       if (!quota.enabled) {
@@ -781,7 +793,9 @@ export default function SlipScannerClient() {
       setScanAlreadyCharged(true);
       setConfirmedLegsSnapshot(confirmedLegs);
       setStage2Analysis(analysisResult);
-      setStage2Toggles(buildDefaultToggles(analysisResult.legs, 'safer'));
+      setStage2Toggles({});
+      setStage2Swaps({});
+      setStage2History([]);
       setEditorExpandedWithResults(analysisResult.counts.analysed === 0);
     } catch {
       setErrorMessage('Network error while re-checking slip legs.');
@@ -1144,7 +1158,9 @@ export default function SlipScannerClient() {
       setScanAlreadyCharged(true);
       setConfirmedLegsSnapshot(confirmedLegs);
       setStage2Analysis(analysisResult);
-      setStage2Toggles(buildDefaultToggles(analysisResult.legs, 'safer'));
+      setStage2Toggles({});
+      setStage2Swaps({});
+      setStage2History([]);
       setEditorExpandedWithResults(analysisResult.counts.analysed === 0);
     } catch {
       setNoticeMessage(null);
@@ -1155,9 +1171,71 @@ export default function SlipScannerClient() {
     }
   };
 
+  const handleChangeStage2Toggles = (nextToggles: Stage2SuggestionToggleMap) => {
+    setStage2History((prev) => [
+      ...prev.slice(-24),
+      { toggles: { ...stage2Toggles }, swaps: { ...stage2Swaps } },
+    ]);
+    setStage2Toggles(nextToggles);
+  };
+
+  const handleSwapStage2Leg = (legId: string, alt: Stage2AlternativeSuggestion) => {
+    setStage2History((prev) => [
+      ...prev.slice(-24),
+      { toggles: { ...stage2Toggles }, swaps: { ...stage2Swaps } },
+    ]);
+    setStage2Toggles((prev) => {
+      if (!prev[legId]) return prev;
+      const next = { ...prev };
+      delete next[legId];
+      return next;
+    });
+    setStage2Swaps((prev) => ({
+      ...prev,
+      [legId]: alt,
+    }));
+  };
+
+  const handleUndoStage2LegSwap = (legId: string) => {
+    if (!stage2Swaps[legId]) return;
+    setStage2History((prev) => [
+      ...prev.slice(-24),
+      { toggles: { ...stage2Toggles }, swaps: { ...stage2Swaps } },
+    ]);
+    setStage2Swaps((prev) => {
+      const next = { ...prev };
+      delete next[legId];
+      return next;
+    });
+  };
+
+  const handleUndoLastStage2Action = () => {
+    setStage2History((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setStage2Toggles(last.toggles);
+      setStage2Swaps(last.swaps);
+      return prev.slice(0, -1);
+    });
+  };
+
+  const handleResetStage2Changes = () => {
+    const hasToggles = Object.values(stage2Toggles).some(Boolean);
+    const hasSwaps = Object.keys(stage2Swaps).length > 0;
+    if (!hasToggles && !hasSwaps) return;
+    setStage2History((prev) => [
+      ...prev.slice(-24),
+      { toggles: { ...stage2Toggles }, swaps: { ...stage2Swaps } },
+    ]);
+    setStage2Toggles({});
+    setStage2Swaps({});
+  };
+
   const handleRescan = () => {
     setStage2Analysis(null);
     setStage2Toggles({});
+    setStage2Swaps({});
+    setStage2History([]);
     setEditorExpandedWithResults(false);
     setErrorMessage(null);
     setIsSaveError(false);
@@ -1663,7 +1741,13 @@ export default function SlipScannerClient() {
           analysis={stage2Analysis}
           confirmedLegs={confirmedLegsSnapshot}
           toggles={stage2Toggles}
-          onChangeToggles={setStage2Toggles}
+          swapsByLegId={stage2Swaps}
+          canUndoStage2={stage2History.length > 0}
+          onChangeToggles={handleChangeStage2Toggles}
+          onSwapLeg={handleSwapStage2Leg}
+          onUndoLegSwap={handleUndoStage2LegSwap}
+          onUndoLastAction={handleUndoLastStage2Action}
+          onResetSlipChanges={handleResetStage2Changes}
           onSavedSlip={(saved) => setSavedSlips((prev) => [saved, ...prev])}
           onReCheck={() => void handleReCheckStage2()}
           onRescan={handleRescan}
