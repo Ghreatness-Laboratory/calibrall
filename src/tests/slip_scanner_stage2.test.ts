@@ -9,10 +9,19 @@ import {
   buildDefaultToggles,
   computeProductOdds,
   formatImprovedSlipAsText,
+  getModelHitTone,
+  getSafeBuilderTargetOdds,
   HONEST_SLIP_NOTICE,
   recomputeSlipSummaryFromToggles,
   RESPONSIBLE_GAMBLING_LINE,
 } from '../lib/slips/slipStage2Summary';
+import {
+  buildShareResultPayload,
+  getShareLayoutMetrics,
+  getShareModelHitColor,
+  SHARE_MAX_HEIGHT,
+  SHARE_MIN_HEIGHT,
+} from '../lib/slips/shareResultImage';
 import {
   getAdminScannedSlipsSummary,
   recordAnonymizedSlipAnalysisCounts,
@@ -759,6 +768,126 @@ async function main() {
   assert.equal(unmodelledLegRes.legs[0].verdict, 'CANT_ANALYSE');
   assert.equal(unmodelledLegRes.legs[0].reason, 'Market not modelled');
 
+  // TEST 8: Model hit colour thresholds, uncertainty-band Risky/Remove verdicts, and empty-outcome target odds
+  assert.equal(getModelHitTone(55.1, 55.0), 'green');
+  assert.equal(getModelHitTone(55.0, 55.0), 'amber'); // not strictly above break-even
+  assert.equal(getModelHitTone(52.0, 55.0), 'amber'); // within 3.0 pts below
+  assert.equal(getModelHitTone(51.9, 55.0), 'red'); // > 3.0 pts below
+  assert.equal(getModelHitTone(null, 55.0), 'neutral');
+
+  assert.equal(getSafeBuilderTargetOdds({ combinedOdds: 1.32, totalOddsRead: 1.32 }), 1.5);
+  assert.equal(getSafeBuilderTargetOdds({ combinedOdds: 4.85, totalOddsRead: 4.85 }), 4.85);
+
+  const romaPsgRawLegs = [
+    {
+      homeTeam: 'Bologna',
+      awayTeam: 'Roma',
+      league: null,
+      kickoffDateTime: null,
+      rawMarketText: 'Double Chance',
+      selection: 'Roma or draw',
+      line: null,
+      odds: 1.16,
+    },
+    {
+      homeTeam: 'Toulouse',
+      awayTeam: 'PSG',
+      league: null,
+      kickoffDateTime: null,
+      rawMarketText: 'Double Chance',
+      selection: 'PSG or draw',
+      line: null,
+      odds: 1.14,
+    },
+  ];
+  const matchedRomaPsg = await matchAndMapSlipLegs(
+    romaPsgRawLegs.map((r) => ({
+      ...r,
+      confidence: {
+        teams: { score: 1, band: 'high' as const },
+        market: { score: 1, band: 'high' as const },
+        selection: { score: 1, band: 'high' as const },
+        line: { score: 1, band: 'high' as const },
+        odds: { score: 1, band: 'high' as const },
+        dateLeague: { score: 1, band: 'high' as const },
+      },
+    }))
+  );
+  const romaPsgConfirmed: ConfirmedScannedSlipLeg[] = matchedRomaPsg.map((l) => ({
+    id: l.id,
+    homeTeam: l.homeTeam,
+    awayTeam: l.awayTeam,
+    league: l.league,
+    kickoffDateTime: l.kickoffDateTime,
+    rawMarketText: l.rawMarketText,
+    selection: l.selection,
+    line: l.line,
+    odds: l.odds,
+    marketCode: l.marketMapping.marketCode,
+    marketFamily: l.marketMapping.marketFamily,
+    canonicalLabel: l.marketMapping.canonicalLabel,
+    marketStatus: l.marketMapping.status,
+    matchStatus: l.matchStatus,
+    matchConfidence: l.matchConfidence,
+    matchedFixtureId: l.matchedFixture?.fixtureId ?? null,
+    matchedCompetitionCode: l.matchedFixture?.competitionCode ?? null,
+    matchedKickoffTime: l.matchedFixture?.kickoffTime ?? null,
+  }));
+  const romaPsgAnalysis = await analyzeConfirmedSlip({
+    bookmakerName: 'TestBook',
+    totalOddsRead: computeProductOdds([1.16, 1.14]),
+    legs: romaPsgConfirmed,
+  });
+  assert.equal(romaPsgAnalysis.counts.analysed, 2);
+  assert.equal(romaPsgAnalysis.legs[0].verdict, 'CHANGE');
+  assert.equal(romaPsgAnalysis.legs[0].verdictLabel, 'Risky');
+  assert.ok(
+    romaPsgAnalysis.legs[0].reason.startsWith('No edge at this price: model '),
+    `Expected No edge reason, got: ${romaPsgAnalysis.legs[0].reason}`
+  );
+  assert.equal(romaPsgAnalysis.legs[1].verdict, 'REMOVE');
+  assert.equal(romaPsgAnalysis.legs[1].verdictLabel, 'Remove');
+  assert.ok(
+    romaPsgAnalysis.legs[1].reason.startsWith('Below break even: model '),
+    `Expected Below break even reason, got: ${romaPsgAnalysis.legs[1].reason}`
+  );
+
+  // Share image payload + layout metrics verification
+  const sharePayload2Legs = buildShareResultPayload(romaPsgAnalysis, {
+    summary: romaPsgAnalysis.currentSlip,
+    toggles: {},
+  })!;
+  assert.ok(sharePayload2Legs);
+  assert.equal(sharePayload2Legs.combinedOddsText, romaPsgAnalysis.currentSlip.combinedOdds!.toFixed(2));
+  assert.equal(sharePayload2Legs.modelHitText, `${romaPsgAnalysis.currentSlip.estimatedHitChancePct!.toFixed(1)}%`);
+  assert.equal(sharePayload2Legs.modelHitColor, getShareModelHitColor(romaPsgAnalysis.currentSlip.modelHitTone!));
+  assert.ok(sharePayload2Legs.plainProductText !== null);
+  assert.ok(sharePayload2Legs.adjustmentNote === 'Adjusted for correlation and uncertainty');
+  assert.equal(sharePayload2Legs.legs.length, 2);
+  assert.ok(sharePayload2Legs.legs.every((l) => l.reasonText.length > 0 && !/[-_]/.test(l.reasonText)));
+  const layout2Legs = getShareLayoutMetrics(sharePayload2Legs);
+  assert.equal(layout2Legs.height, SHARE_MIN_HEIGHT);
+
+  const sharePayload7Legs = buildShareResultPayload(sevenStage2)!;
+  const layout7Legs = getShareLayoutMetrics(sharePayload7Legs);
+  assert.ok(layout7Legs.height >= SHARE_MIN_HEIGHT && layout7Legs.height <= SHARE_MAX_HEIGHT);
+
+  // Toggling both legs off yields 0 active legs & null share payload
+  const allOffSummary = recomputeSlipSummaryFromToggles({
+    variant: 'custom',
+    title: 'Custom',
+    subtitle: 'Custom',
+    legs: romaPsgAnalysis.legs,
+    toggles: {
+      [romaPsgAnalysis.legs[0].legId]: true,
+      [romaPsgAnalysis.legs[1].legId]: true,
+    },
+    calibrationRows: romaPsgAnalysis.calibrationTableRows,
+    baselineHitChancePct: romaPsgAnalysis.currentSlip.estimatedHitChancePct,
+  });
+  assert.equal(allOffSummary.legsCount, 0);
+  assert.equal(buildShareResultPayload(romaPsgAnalysis, { summary: allOffSummary }), null);
+
   console.log(
     JSON.stringify(
       {
@@ -776,6 +905,8 @@ async function main() {
           'eredivisie_and_primeira_liga_covered_league_recognition',
           'scoped_labels_zero_internal_ids_and_breakeven_value_line',
           'market_not_modelled_reason_when_missing_from_board',
+          'model_hit_tone_and_roma_psg_uncertainty_band_verdicts',
+          'share_card_dynamic_height_reasons_and_zero_leg_guard',
         ],
       },
       null,

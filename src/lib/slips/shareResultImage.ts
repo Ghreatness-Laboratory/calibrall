@@ -1,8 +1,20 @@
 import { cleanDisplayText } from '@/lib/utils/formatText';
-import type { Stage2AnalysisResult, Stage2LegAnalysis } from './scannerTypes';
+import {
+  computeBreakEvenPct,
+  getModelHitTone,
+  recomputeSlipSummaryFromToggles,
+} from './slipStage2Summary';
+import type {
+  ModelHitTone,
+  Stage2AnalysisResult,
+  Stage2LegAnalysis,
+  Stage2SlipSummaryMetrics,
+  Stage2SuggestionToggleMap,
+} from './scannerTypes';
 
 export const SHARE_IMAGE_WIDTH = 1080;
-export const SHARE_IMAGE_HEIGHT = 1350;
+export const SHARE_MIN_HEIGHT = 1080;
+export const SHARE_MAX_HEIGHT = 1350;
 export const SHARE_MAX_LEGS = 7;
 
 export type ShareLegVerdict = 'KEEP' | 'RISKY' | 'REMOVE' | 'NOT_ANALYSED';
@@ -10,9 +22,11 @@ export type ShareLegVerdict = 'KEEP' | 'RISKY' | 'REMOVE' | 'NOT_ANALYSED';
 export interface ShareLegRow {
   matchLabel: string;
   pickLabel: string;
+  reasonText: string;
   oddsText: string;
   verdict: ShareLegVerdict;
   verdictText: 'Keep' | 'Risky' | 'Remove' | 'Not analysed';
+  slipStateNote: 'Removed from slip' | 'Swapped' | null;
 }
 
 export interface ShareResultCardData {
@@ -23,14 +37,32 @@ export interface ShareResultCardData {
     remove: number;
     notAnalysed: number;
     total: number;
+    active: number;
   };
+  combinedOddsLabel: string;
   combinedOddsText: string;
   modelHitText: string;
+  modelHitTone: ModelHitTone;
+  modelHitColor: string;
+  plainProductText: string | null;
+  adjustmentNote: string | null;
   breakEvenText: string;
   legs: ShareLegRow[];
   extraLegsCount: number;
   footerSite: string;
   footerDisclaimer: string;
+}
+
+export interface BuildShareResultOptions {
+  summary?: Stage2SlipSummaryMetrics;
+  toggles?: Stage2SuggestionToggleMap;
+}
+
+export function getShareModelHitColor(tone: ModelHitTone): string {
+  if (tone === 'green') return '#A6E04A';
+  if (tone === 'amber') return '#E8B65B';
+  if (tone === 'red') return '#E5684F';
+  return '#EEF2F0';
 }
 
 function mapLegToShareVerdict(leg: Stage2LegAnalysis): {
@@ -50,14 +82,34 @@ function mapLegToShareVerdict(leg: Stage2LegAnalysis): {
 }
 
 /**
- * Builds a strictly privacy-safe payload for the 1080x1350 Share Result image.
+ * Builds a strictly privacy-safe payload for the Share Result image (1080x1080 to 1080x1350).
  * Never includes user IDs, emails, bookmaker names, booking codes, stakes, or winnings.
- * Returns null if zero legs were analysed.
+ * Returns null if zero legs were analysed or active legs are empty.
  */
 export function buildShareResultPayload(
-  analysis: Stage2AnalysisResult
+  analysis: Stage2AnalysisResult,
+  options?: BuildShareResultOptions
 ): ShareResultCardData | null {
   if (!analysis || analysis.counts.analysed <= 0) {
+    return null;
+  }
+
+  const toggles = options?.toggles;
+  const summary =
+    options?.summary ??
+    (toggles
+      ? recomputeSlipSummaryFromToggles({
+          variant: 'custom',
+          title: 'Slip summary',
+          subtitle: 'Live odds and hit chance',
+          legs: analysis.legs,
+          toggles,
+          calibrationRows: analysis.calibrationTableRows,
+          baselineHitChancePct: analysis.currentSlip.estimatedHitChancePct,
+        })
+      : analysis.currentSlip);
+
+  if (summary.legsCount <= 0) {
     return null;
   }
 
@@ -70,34 +122,83 @@ export function buildShareResultPayload(
     parts.push(`${analysis.counts.cantAnalyse} not analysed`);
   }
 
-  const combinedOdds = analysis.currentSlip.combinedOdds;
+  const combinedOdds = summary.combinedOdds;
+  const combinedOddsLabel = summary.combinedOddsIsEstimate ? 'Odds (est.)' : 'Combined odds';
   const combinedOddsText =
     typeof combinedOdds === 'number' && Number.isFinite(combinedOdds) && combinedOdds > 1
       ? combinedOdds.toFixed(2)
       : 'N/A';
 
-  const modelHitPct = analysis.currentSlip.estimatedHitChancePct;
+  const modelHitPct = summary.estimatedHitChancePct;
   const modelHitText =
     typeof modelHitPct === 'number' && Number.isFinite(modelHitPct)
       ? `${modelHitPct.toFixed(1)}%`
       : 'N/A';
 
+  const breakEvenPct = summary.breakEvenPct ?? computeBreakEvenPct(combinedOdds);
   const breakEvenText =
-    typeof combinedOdds === 'number' && Number.isFinite(combinedOdds) && combinedOdds > 1
-      ? `${((1 / combinedOdds) * 100).toFixed(1)}%`
+    typeof breakEvenPct === 'number' && Number.isFinite(breakEvenPct)
+      ? `${breakEvenPct.toFixed(1)}%`
       : 'N/A';
+
+  const modelHitTone = summary.modelHitTone ?? getModelHitTone(modelHitPct, breakEvenPct);
+  const modelHitColor = getShareModelHitColor(modelHitTone);
+
+  const rawJointPct =
+    typeof summary.rawJointPct === 'number' && Number.isFinite(summary.rawJointPct)
+      ? summary.rawJointPct
+      : typeof summary.rawJointProbability === 'number' && Number.isFinite(summary.rawJointProbability)
+      ? Math.round(summary.rawJointProbability * 1000) / 10
+      : null;
+
+  const differsFromPlain =
+    rawJointPct !== null &&
+    typeof modelHitPct === 'number' &&
+    Number.isFinite(modelHitPct) &&
+    Math.abs(rawJointPct - modelHitPct) >= 0.1;
+
+  const plainProductText = differsFromPlain ? `${rawJointPct!.toFixed(1)}%` : null;
+  const adjustmentNote = differsFromPlain
+    ? cleanDisplayText(summary.adjustmentNote || 'Adjusted for correlation and uncertainty')
+    : null;
 
   const legs: ShareLegRow[] = analysis.legs.slice(0, SHARE_MAX_LEGS).map((leg) => {
     const { verdict, verdictText } = mapLegToShareVerdict(leg);
+    const toggleOn = toggles ? Boolean(toggles[leg.legId]) : false;
+    const isSwapped = Boolean(toggles && leg.verdict === 'CHANGE' && leg.alternative && toggleOn);
+    const isDropped = Boolean(
+      toggles &&
+        leg.verdict !== 'CANT_ANALYSE' &&
+        !(leg.verdict === 'CHANGE' && leg.alternative) &&
+        toggleOn
+    );
+
+    const pickLabel =
+      isSwapped && leg.alternative
+        ? cleanDisplayText(leg.alternative.selection)
+        : cleanDisplayText(leg.selection);
+
+    const oddsVal = isSwapped && leg.alternative ? leg.alternative.odds : leg.slipOdds;
+    const oddsText =
+      typeof oddsVal === 'number' && Number.isFinite(oddsVal) && oddsVal > 1
+        ? oddsVal.toFixed(2)
+        : 'Odds N/A';
+
+    const reasonText =
+      isSwapped && leg.alternative
+        ? cleanDisplayText(
+            `Swapped to ${leg.alternative.selection} (${(leg.alternative.calibratedProbability * 100).toFixed(1)}% model chance)`
+          )
+        : cleanDisplayText(leg.reason);
+
     return {
       matchLabel: cleanDisplayText(`${leg.homeTeam} vs ${leg.awayTeam}`),
-      pickLabel: cleanDisplayText(leg.selection),
-      oddsText:
-        typeof leg.slipOdds === 'number' && Number.isFinite(leg.slipOdds) && leg.slipOdds > 1
-          ? leg.slipOdds.toFixed(2)
-          : 'Odds N/A',
+      pickLabel,
+      reasonText,
+      oddsText,
       verdict,
       verdictText,
+      slipStateNote: isSwapped ? 'Swapped' : isDropped ? 'Removed from slip' : null,
     };
   });
 
@@ -109,14 +210,99 @@ export function buildShareResultPayload(
       remove: analysis.counts.remove,
       notAnalysed: analysis.counts.cantAnalyse,
       total: analysis.legs.length,
+      active: summary.legsCount,
     },
+    combinedOddsLabel,
     combinedOddsText,
     modelHitText,
+    modelHitTone,
+    modelHitColor,
+    plainProductText,
+    adjustmentNote,
     breakEvenText,
     legs,
     extraLegsCount: Math.max(0, analysis.legs.length - SHARE_MAX_LEGS),
     footerSite: 'calibrall.vercel.app',
     footerDisclaimer: 'Model estimate, not a guarantee. 18+.',
+  };
+}
+
+export interface ShareLayoutMetrics {
+  width: number;
+  height: number;
+  cardX: number;
+  cardY: number;
+  cardW: number;
+  cardH: number;
+  innerX: number;
+  innerW: number;
+  metricY: number;
+  metricH: number;
+  adjustmentY: number | null;
+  legsHeaderY: number;
+  listStartY: number;
+  rowH: number;
+  rowGap: number;
+  footerLineY: number;
+  footerTextY: number;
+}
+
+export function getShareLayoutMetrics(data: ShareResultCardData): ShareLayoutMetrics {
+  const W = SHARE_IMAGE_WIDTH;
+  const cardX = 44;
+  const cardY = 44;
+  const cardW = W - 88;
+  const innerX = cardX + 44;
+  const innerW = cardW - 88;
+
+  const metricY = 284;
+  const metricH = data.plainProductText ? 124 : 112;
+  const adjustmentY = data.adjustmentNote ? metricY + metricH + 14 : null;
+  const legsHeaderY = adjustmentY !== null ? adjustmentY + 34 : metricY + metricH + 22;
+  const listStartY = legsHeaderY + 32;
+
+  const n = data.legs.length;
+  let rowH = 122;
+  let rowGap = 12;
+  if (n === 5) {
+    rowH = 114;
+    rowGap = 10;
+  } else if (n === 6) {
+    rowH = 102;
+    rowGap = 9;
+  } else if (n >= 7) {
+    rowH = 90;
+    rowGap = 8;
+  }
+
+  const extraHeight = data.extraLegsCount > 0 ? 30 : 0;
+  const listEndY =
+    listStartY + n * rowH + Math.max(0, n - 1) * rowGap + extraHeight;
+  const footerBlockHeight = 152; // 24px gap above divider + 128px bottom band
+  const rawNeededHeight = listEndY + footerBlockHeight;
+  const H = Math.max(SHARE_MIN_HEIGHT, Math.min(SHARE_MAX_HEIGHT, Math.ceil(rawNeededHeight)));
+
+  const footerLineY = H - 128;
+  const footerTextY = H - 90;
+
+  return {
+    width: W,
+    height: H,
+    cardX,
+    cardY,
+    cardW,
+    cardH: H - 88,
+    innerX,
+    innerW,
+    metricY,
+    metricH,
+    adjustmentY,
+    legsHeaderY,
+    listStartY,
+    rowH,
+    rowGap,
+    footerLineY,
+    footerTextY,
   };
 }
 
@@ -149,6 +335,41 @@ function truncateTextToWidth(
     clipped = clipped.slice(0, -1);
   }
   return `${clipped.trimEnd()}...`;
+}
+
+function wrapTextToLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let current = '';
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+      continue;
+    }
+    if (lines.length + 1 >= maxLines) {
+      const remaining = [current, ...words.slice(i)].filter(Boolean).join(' ');
+      lines.push(truncateTextToWidth(ctx, remaining, maxWidth));
+      return lines;
+    }
+    if (current) {
+      lines.push(current);
+      current = word;
+    } else {
+      lines.push(truncateTextToWidth(ctx, word, maxWidth));
+      current = '';
+    }
+  }
+  if (current) lines.push(current);
+  return lines.slice(0, maxLines);
 }
 
 function getVerdictStyle(verdict: ShareLegVerdict) {
@@ -207,9 +428,27 @@ function drawCalibrallMark(ctx: CanvasRenderingContext2D, x: number, y: number, 
 export function renderShareResultOnCanvas(
   ctx: CanvasRenderingContext2D,
   data: ShareResultCardData
-): void {
-  const W = SHARE_IMAGE_WIDTH;
-  const H = SHARE_IMAGE_HEIGHT;
+): ShareLayoutMetrics {
+  const layout = getShareLayoutMetrics(data);
+  const {
+    width: W,
+    height: H,
+    cardX,
+    cardY,
+    cardW,
+    cardH,
+    innerX,
+    innerW,
+    metricY,
+    metricH,
+    adjustmentY,
+    legsHeaderY,
+    listStartY,
+    rowH,
+    rowGap,
+    footerLineY,
+    footerTextY,
+  } = layout;
 
   // 1. Canvas backdrop + subtle glow
   ctx.fillStyle = '#0A0E0D';
@@ -222,10 +461,6 @@ export function renderShareResultOnCanvas(
   ctx.fillRect(0, 0, W, H);
 
   // 2. Main editorial card
-  const cardX = 44;
-  const cardY = 44;
-  const cardW = W - 88;
-  const cardH = H - 88;
   drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 32);
   ctx.fillStyle = '#101614';
   ctx.fill();
@@ -233,38 +468,34 @@ export function renderShareResultOnCanvas(
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  const innerX = cardX + 44;
-  const innerW = cardW - 88;
-
   // 3. Brand Header
-  drawCalibrallMark(ctx, innerX, 86, 58);
+  drawCalibrallMark(ctx, innerX, 82, 56);
 
   ctx.fillStyle = '#EEF2F0';
   ctx.font = '700 34px "DM Sans", Inter, system-ui, sans-serif';
   ctx.textBaseline = 'top';
-  ctx.fillText('Calibrall', innerX + 76, 86);
+  ctx.fillText('Calibrall', innerX + 74, 82);
 
   ctx.fillStyle = '#9AA7A1';
   ctx.font = '500 20px Inter, system-ui, sans-serif';
-  ctx.fillText('Every call, on record.', innerX + 76, 125);
+  ctx.fillText('Every call, on record.', innerX + 74, 120);
 
-  // Top-right tag
   const badgeText = 'Slip review';
   ctx.font = '700 18px Inter, system-ui, sans-serif';
   const badgeW = ctx.measureText(badgeText).width + 32;
-  drawRoundedRect(ctx, innerX + innerW - badgeW, 96, badgeW, 40, 20);
+  drawRoundedRect(ctx, innerX + innerW - badgeW, 90, badgeW, 38, 19);
   ctx.fillStyle = 'rgba(166, 224, 74, 0.14)';
   ctx.fill();
   ctx.fillStyle = '#A6E04A';
   ctx.textBaseline = 'middle';
-  ctx.fillText(badgeText, innerX + innerW - badgeW + 16, 116);
+  ctx.fillText(badgeText, innerX + innerW - badgeW + 16, 109);
 
   // 4. Verdict Summary & Legend Chips
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#EEF2F0';
-  ctx.font = '700 32px "DM Sans", Inter, system-ui, sans-serif';
+  ctx.font = '700 30px "DM Sans", Inter, system-ui, sans-serif';
   const summaryLine = truncateTextToWidth(ctx, data.verdictSummary, innerW);
-  ctx.fillText(summaryLine, innerX, 184);
+  ctx.fillText(summaryLine, innerX, 172);
 
   const chipItems: Array<{ text: string; verdict: ShareLegVerdict }> = [
     { text: `Keep ${data.counts.keep}`, verdict: 'KEEP' },
@@ -279,7 +510,7 @@ export function renderShareResultOnCanvas(
   }
 
   let chipX = innerX;
-  const chipY = 236;
+  const chipY = 220;
   ctx.font = '700 18px Inter, system-ui, sans-serif';
   for (const item of chipItems) {
     const style = getVerdictStyle(item.verdict);
@@ -304,14 +535,22 @@ export function renderShareResultOnCanvas(
   }
 
   // 5. Metrics Strip (Combined odds | Model hit | Break even)
-  const metricY = 300;
   const metricGap = 16;
   const metricW = (innerW - metricGap * 2) / 3;
-  const metricH = 114;
 
-  const metrics = [
-    { label: 'Combined odds', value: data.combinedOddsText, color: '#EEF2F0' },
-    { label: 'Model hit', value: data.modelHitText, color: '#A6E04A' },
+  const metrics: Array<{
+    label: string;
+    value: string;
+    color: string;
+    subtext?: string | null;
+  }> = [
+    { label: data.combinedOddsLabel, value: data.combinedOddsText, color: '#EEF2F0' },
+    {
+      label: 'Model hit',
+      value: data.modelHitText,
+      color: data.modelHitColor,
+      subtext: data.plainProductText ? `Plain ${data.plainProductText}` : null,
+    },
     { label: 'Break even', value: data.breakEvenText, color: '#EEF2F0' },
   ];
 
@@ -323,70 +562,85 @@ export function renderShareResultOnCanvas(
 
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#9AA7A1';
-    ctx.font = '500 19px Inter, system-ui, sans-serif';
-    ctx.fillText(m.label, mx + 22, metricY + 20);
+    ctx.font = '500 18px Inter, system-ui, sans-serif';
+    ctx.fillText(m.label, mx + 22, metricY + 18);
 
     ctx.fillStyle = m.color;
     ctx.font = '700 38px "DM Sans", Inter, system-ui, sans-serif';
-    ctx.fillText(m.value, mx + 22, metricY + 54);
+    ctx.fillText(m.value, mx + 22, metricY + 46);
+
+    if (m.subtext) {
+      ctx.fillStyle = '#9AA7A1';
+      ctx.font = '600 16px Inter, system-ui, sans-serif';
+      ctx.fillText(truncateTextToWidth(ctx, m.subtext, metricW - 44), mx + 22, metricY + 92);
+    }
   });
+
+  if (adjustmentY !== null && data.adjustmentNote) {
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#9AA7A1';
+    ctx.font = '500 17px Inter, system-ui, sans-serif';
+    ctx.fillText(truncateTextToWidth(ctx, data.adjustmentNote, innerW), innerX + 2, adjustmentY);
+  }
 
   // 6. Legs Header
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#6B7873';
   ctx.font = '700 17px Inter, system-ui, sans-serif';
-  ctx.fillText('SLIP LEGS', innerX, 444);
+  ctx.fillText('SLIP LEGS', innerX, legsHeaderY);
 
-  const countLabel = `${data.counts.total} ${data.counts.total === 1 ? 'leg' : 'legs'}`;
+  const countLabel =
+    data.counts.active !== data.counts.total
+      ? `${data.counts.active} of ${data.counts.total} active`
+      : `${data.counts.total} ${data.counts.total === 1 ? 'leg' : 'legs'}`;
   ctx.textAlign = 'right';
-  ctx.fillText(countLabel, innerX + innerW, 444);
+  ctx.fillText(countLabel, innerX + innerW, legsHeaderY);
   ctx.textAlign = 'left';
 
-  // 7. Up to 7 Legs Rows
-  const listStartY = 478;
-  const rowH = 88;
-  const rowGap = 10;
+  // 7. Up to 7 Legs Rows (each with match, pick, odds/verdict, and one-line reason underneath)
+  const allowTwoReasonLines = rowH >= 114;
 
   data.legs.forEach((leg, idx) => {
     const ry = listStartY + idx * (rowH + rowGap);
     drawRoundedRect(ctx, innerX, ry, innerW, rowH, 16);
-    ctx.fillStyle = '#151C19';
+    ctx.fillStyle = leg.slipStateNote === 'Removed from slip' ? '#121815' : '#151C19';
     ctx.fill();
 
     const style = getVerdictStyle(leg.verdict);
-    ctx.font = '700 18px Inter, system-ui, sans-serif';
+    ctx.font = '700 17px Inter, system-ui, sans-serif';
     const tagTw = ctx.measureText(leg.verdictText).width;
-    const tagW = tagTw + 44;
-    const tagX = innerX + innerW - 20 - tagW;
-    const tagY = ry + (rowH - 38) / 2;
+    const tagW = tagTw + 42;
+    const tagX = innerX + innerW - 18 - tagW;
+    const tagY = ry + 14;
 
-    // Odds next to verdict pill
-    ctx.font = '700 22px Inter, system-ui, sans-serif';
+    ctx.font = '700 20px Inter, system-ui, sans-serif';
     const oddsW = ctx.measureText(leg.oddsText).width;
-    const oddsRightX = tagX - 18;
-    const textMaxW = Math.max(240, oddsRightX - oddsW - (innerX + 24) - 18);
+    const oddsRightX = tagX - 16;
+    const headerTextMaxW = Math.max(240, oddsRightX - oddsW - (innerX + 22) - 18);
 
-    // Match title
+    // Match title (+ optional slip state label)
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#9AA7A1';
-    ctx.font = '500 18px Inter, system-ui, sans-serif';
-    ctx.fillText(truncateTextToWidth(ctx, leg.matchLabel, textMaxW), innerX + 22, ry + 15);
+    ctx.font = '500 17px Inter, system-ui, sans-serif';
+    const matchHeading =
+      leg.slipStateNote !== null ? `${leg.matchLabel} · ${leg.slipStateNote}` : leg.matchLabel;
+    ctx.fillText(truncateTextToWidth(ctx, matchHeading, headerTextMaxW), innerX + 20, ry + 14);
 
     // Pick name in plain words
-    ctx.fillStyle = '#EEF2F0';
-    ctx.font = '600 22px Inter, system-ui, sans-serif';
-    ctx.fillText(truncateTextToWidth(ctx, leg.pickLabel, textMaxW), innerX + 22, ry + 45);
+    ctx.fillStyle = leg.slipStateNote === 'Removed from slip' ? '#B5C0BA' : '#EEF2F0';
+    ctx.font = '600 21px Inter, system-ui, sans-serif';
+    ctx.fillText(truncateTextToWidth(ctx, leg.pickLabel, headerTextMaxW), innerX + 20, ry + 39);
 
-    // Odds right-aligned
+    // Odds right-aligned next to verdict badge
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#EEF2F0';
-    ctx.font = '700 22px Inter, system-ui, sans-serif';
-    ctx.fillText(leg.oddsText, oddsRightX, ry + rowH / 2);
+    ctx.fillStyle = leg.slipStateNote === 'Removed from slip' ? '#9AA7A1' : '#EEF2F0';
+    ctx.font = '700 20px Inter, system-ui, sans-serif';
+    ctx.fillText(leg.oddsText, oddsRightX, tagY + 17);
     ctx.textAlign = 'left';
 
-    // Verdict pill (colour + text)
-    drawRoundedRect(ctx, tagX, tagY, tagW, 38, 12);
+    // Verdict pill
+    drawRoundedRect(ctx, tagX, tagY, tagW, 34, 11);
     ctx.fillStyle = style.bg;
     ctx.fill();
     ctx.strokeStyle = style.border;
@@ -394,20 +648,36 @@ export function renderShareResultOnCanvas(
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(tagX + 17, tagY + 19, 5, 0, Math.PI * 2);
+    ctx.arc(tagX + 16, tagY + 17, 4.5, 0, Math.PI * 2);
     ctx.fillStyle = style.dot;
     ctx.fill();
 
     ctx.fillStyle = style.text;
-    ctx.font = '700 18px Inter, system-ui, sans-serif';
-    ctx.fillText(leg.verdictText, tagX + 30, tagY + 19);
+    ctx.font = '700 17px Inter, system-ui, sans-serif';
+    ctx.fillText(leg.verdictText, tagX + 28, tagY + 17);
+
+    // One-line reason beneath the leg pick
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#9AA7A1';
+    ctx.font = '500 16px Inter, system-ui, sans-serif';
+    const reasonMaxW = innerW - 40;
+    const reasonLines = wrapTextToLines(
+      ctx,
+      leg.reasonText,
+      reasonMaxW,
+      allowTwoReasonLines ? 2 : 1
+    );
+    const reasonStartY = ry + 68;
+    reasonLines.forEach((line, lIdx) => {
+      ctx.fillText(line, innerX + 20, reasonStartY + lIdx * 20);
+    });
   });
 
   if (data.extraLegsCount > 0) {
     const extraY = listStartY + data.legs.length * (rowH + rowGap) + 4;
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#9AA7A1';
-    ctx.font = '500 18px Inter, system-ui, sans-serif';
+    ctx.font = '500 17px Inter, system-ui, sans-serif';
     ctx.fillText(
       `+${data.extraLegsCount} more ${data.extraLegsCount === 1 ? 'leg' : 'legs'} in full slip`,
       innerX + 8,
@@ -416,7 +686,6 @@ export function renderShareResultOnCanvas(
   }
 
   // 8. Footer
-  const footerLineY = 1206;
   ctx.beginPath();
   ctx.moveTo(innerX, footerLineY);
   ctx.lineTo(innerX + innerW, footerLineY);
@@ -427,13 +696,15 @@ export function renderShareResultOnCanvas(
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#A6E04A';
   ctx.font = '700 21px "DM Sans", Inter, system-ui, sans-serif';
-  ctx.fillText(data.footerSite, innerX, 1244);
+  ctx.fillText(data.footerSite, innerX, footerTextY);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#9AA7A1';
   ctx.font = '500 19px Inter, system-ui, sans-serif';
-  ctx.fillText(data.footerDisclaimer, innerX + innerW, 1244);
+  ctx.fillText(data.footerDisclaimer, innerX + innerW, footerTextY);
   ctx.textAlign = 'left';
+
+  return layout;
 }
 
 export interface GeneratedShareResultImage {
@@ -446,9 +717,10 @@ export interface GeneratedShareResultImage {
 }
 
 export async function generateShareResultPng(
-  analysis: Stage2AnalysisResult
+  analysis: Stage2AnalysisResult,
+  options?: BuildShareResultOptions
 ): Promise<GeneratedShareResultImage | null> {
-  const data = buildShareResultPayload(analysis);
+  const data = buildShareResultPayload(analysis, options);
   if (!data) return null;
 
   if (typeof document === 'undefined') {
@@ -466,9 +738,10 @@ export async function generateShareResultPng(
     }
   }
 
+  const layout = getShareLayoutMetrics(data);
   const canvas = document.createElement('canvas');
-  canvas.width = SHARE_IMAGE_WIDTH;
-  canvas.height = SHARE_IMAGE_HEIGHT;
+  canvas.width = layout.width;
+  canvas.height = layout.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Unable to acquire 2D canvas context.');
@@ -492,8 +765,8 @@ export async function generateShareResultPng(
     blob,
     dataUrl,
     fileName: 'calibrall-slip-verdict.png',
-    width: SHARE_IMAGE_WIDTH,
-    height: SHARE_IMAGE_HEIGHT,
+    width: layout.width,
+    height: layout.height,
     data,
   };
 }

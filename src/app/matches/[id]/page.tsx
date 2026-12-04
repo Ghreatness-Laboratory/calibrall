@@ -339,7 +339,7 @@ export default function MatchAnalysisPage() {
 
   const StickyDetailTopBar = (
     <div
-      className="fixed top-0 left-0 right-0 z-40 md:hidden px-4 bg-[var(--bg)]/95 backdrop-blur-xl border-b border-[var(--line)]"
+      className="fixed top-0 left-0 right-0 z-40 md:hidden px-4 bg-[var(--bg)] border-b border-[var(--line)]"
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       <div className="h-[52px] flex items-center justify-between">

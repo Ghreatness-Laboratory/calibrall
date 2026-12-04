@@ -231,6 +231,7 @@ export interface Stage2LegAnalysis {
   ev: number | null;
   breakEvenOdds: number | null;
   breakEvenProbability?: number | null;
+  uncertaintyBand?: number | null;
   valueComparisonLine?: string | null;
   alternative: Stage2AlternativeSuggestion | null;
   riskFlags: string[];
@@ -244,6 +245,8 @@ export interface Stage2WeakestLegInfo {
   selection: string;
   calibratedProbability: number;
 }
+
+export type ModelHitTone = 'green' | 'amber' | 'red' | 'neutral';
 
 export interface Stage2SlipSummaryMetrics {
   variant: 'current' | 'safer' | 'balanced' | 'custom';
@@ -259,8 +262,12 @@ export interface Stage2SlipSummaryMetrics {
   combinedOddsIsEstimate: boolean;
   modelFairLegsCount: number;
   rawJointProbability: number | null;
+  rawJointPct?: number | null;
   estimatedHitChance: number | null;
   estimatedHitChancePct: number | null;
+  breakEvenPct?: number | null;
+  modelHitTone?: ModelHitTone;
+  adjustmentNote?: string | null;
   hitChanceDeltaPctPoints: number | null;
   calibrationStatus: 'calibrated' | 'uncalibrated_small_sample';
   calibrationFactor: number;

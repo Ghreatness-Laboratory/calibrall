@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -32,13 +33,17 @@ import {
 import {
   buildConfirmedLegsFromToggles,
   buildDefaultToggles,
+  computeBreakEvenPct,
   formatImprovedSlipAsText,
+  getModelHitTone,
+  getSafeBuilderTargetOdds,
   HONEST_SLIP_NOTICE,
   recomputeSlipSummaryFromToggles,
   RESPONSIBLE_GAMBLING_LINE,
 } from '@/lib/slips/slipStage2Summary';
 import type {
   ConfirmedScannedSlipLeg,
+  ModelHitTone,
   SavedScannedSlip,
   Stage2AnalysisResult,
   Stage2LegAnalysis,
@@ -84,6 +89,13 @@ function fmtEv(ev: number | null | undefined): string {
   const pct = Math.abs(ev * 100).toFixed(1);
   if (ev >= 0) return `+${pct}%`;
   return `−${pct}%`;
+}
+
+function getModelHitColorClass(tone: ModelHitTone | undefined): string {
+  if (tone === 'green') return 'text-[var(--accent)]';
+  if (tone === 'amber') return 'text-[var(--medium)]';
+  if (tone === 'red') return 'text-[var(--danger)]';
+  return 'text-[var(--text)]';
 }
 
 function getVerdictPresentation(verdict: Stage2LegAnalysis['verdict']) {
@@ -240,14 +252,17 @@ export default function SlipStage2Results({
   };
 
   const handleOpenShareResult = async () => {
-    if (!hasAnalysedLegs || isGeneratingShare) return;
+    if (!hasAnalysedLegs || liveSummary.legsCount === 0 || isGeneratingShare) return;
     setShareError(null);
     setShareFeedback(null);
     setIsGeneratingShare(true);
     try {
-      const generated = await generateShareResultPng(analysis);
+      const generated = await generateShareResultPng(analysis, {
+        summary: liveSummary,
+        toggles,
+      });
       if (!generated) {
-        setShareError('At least one analysed leg is required to share a result.');
+        setShareError('Keep at least one analysed leg in the slip to share a result.');
         return;
       }
       let nativeSupported = false;
@@ -359,6 +374,33 @@ export default function SlipStage2Results({
   }
   const plainVerdictSummary = verdictParts.join(', ');
 
+  const breakEvenPctVal =
+    liveSummary.breakEvenPct ?? computeBreakEvenPct(liveSummary.combinedOdds);
+  const modelHitTone =
+    liveSummary.modelHitTone ??
+    getModelHitTone(liveSummary.estimatedHitChancePct, breakEvenPctVal);
+  const rawJointPctVal =
+    typeof liveSummary.rawJointPct === 'number' && Number.isFinite(liveSummary.rawJointPct)
+      ? liveSummary.rawJointPct
+      : typeof liveSummary.rawJointProbability === 'number' &&
+        Number.isFinite(liveSummary.rawJointProbability)
+      ? Math.round(liveSummary.rawJointProbability * 1000) / 10
+      : null;
+  const showsPlainProduct =
+    rawJointPctVal !== null &&
+    liveSummary.estimatedHitChancePct !== null &&
+    Math.abs(rawJointPctVal - liveSummary.estimatedHitChancePct) >= 0.1;
+  const adjustmentNote = showsPlainProduct
+    ? cleanDisplayText(
+        liveSummary.adjustmentNote || 'Adjusted for correlation and uncertainty'
+      )
+    : null;
+  const allLegsRemoved = hasAnalysedLegs && liveSummary.legsCount === 0;
+  const safeBuilderTargetOdds = getSafeBuilderTargetOdds({
+    combinedOdds: analysis.currentSlip.combinedOdds,
+    totalOddsRead: analysis.totalOddsRead,
+  });
+
   return (
     <div
       className="space-y-4 min-w-0 max-w-full"
@@ -412,118 +454,166 @@ export default function SlipStage2Results({
             </div>
           </div>
 
-          {/* 3-Metric Strip: Combined odds | Model hit chance | Break-even hit chance */}
-          <div
-            className="grid grid-cols-3 gap-2 min-w-0"
-            data-testid="stage2-live-summary"
-          >
-            <div className="p-2.5 rounded-[12px] bg-[var(--surface-2)] min-w-0">
-              <div className="text-[11px] text-[var(--text-2)] break-words">
-                {liveSummary.combinedOddsIsEstimate ? 'Odds (est.)' : 'Combined odds'}
+          {allLegsRemoved ? (
+            <div
+              data-testid="stage2-all-removed-banner"
+              className="p-3.5 rounded-[14px] bg-[var(--surface-2)] border border-[var(--line)] space-y-3 min-w-0"
+            >
+              <div className="space-y-1 min-w-0">
+                <div className="font-display text-[15px] font-bold text-[var(--text)]">
+                  No safe legs on this slip
+                </div>
+                <p className="text-[12.5px] text-[var(--text-2)] leading-[1.45] break-words">
+                  All legs are currently removed from this slip. Keep a leg back in the slip below or build a safer combination.
+                </p>
               </div>
-              <div className="text-[16px] sm:text-[18px] font-bold font-mono tabular-nums text-[var(--text)] mt-0.5 truncate">
-                {fmtOdds(liveSummary.combinedOdds)}
-              </div>
-            </div>
-
-            <div className="p-2.5 rounded-[12px] bg-[var(--surface-2)] min-w-0">
-              <div className="text-[11px] text-[var(--text-2)] break-words">Model hit</div>
-              <div className="flex items-baseline gap-1 mt-0.5 flex-wrap min-w-0">
-                <span className="text-[16px] sm:text-[18px] font-bold font-mono tabular-nums text-[var(--accent)]">
-                  {liveSummary.estimatedHitChancePct !== null
-                    ? `${liveSummary.estimatedHitChancePct.toFixed(1)}%`
-                    : 'N/A'}
-                </span>
-                {hasAnyActiveToggle && liveSummary.hitChanceDeltaPctPoints !== null && (
-                  <span
-                    className={`text-[10.5px] font-semibold tabular-nums ${
-                      liveSummary.hitChanceDeltaPctPoints >= 0
-                        ? 'text-[var(--accent)]'
-                        : 'text-[var(--danger)]'
-                    }`}
-                  >
-                    {fmtSignedPts(liveSummary.hitChanceDeltaPctPoints)}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="p-2.5 rounded-[12px] bg-[var(--surface-2)] min-w-0">
-              <div className="text-[11px] text-[var(--text-2)] break-words">Break even</div>
-              <div
-                data-testid="stage2-breakeven-chance"
-                className="text-[16px] sm:text-[18px] font-bold font-mono tabular-nums text-[var(--text)] mt-0.5 truncate"
+              <Link
+                href={`/slips?targetOdds=${safeBuilderTargetOdds.toFixed(2)}`}
+                data-testid="stage2-build-safer-slip-link"
+                className="w-full sm:w-auto min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
-                {fmtBreakEvenChance(liveSummary.combinedOdds)}
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>Build a safer slip near {safeBuilderTargetOdds.toFixed(2)} odds</span>
+              </Link>
+            </div>
+          ) : (
+            <>
+              {/* 3-Metric Strip: Combined odds | Model hit chance | Break-even hit chance */}
+              <div
+                className="grid grid-cols-3 gap-2 min-w-0"
+                data-testid="stage2-live-summary"
+              >
+                <div className="p-2.5 rounded-[12px] bg-[var(--surface-2)] min-w-0">
+                  <div className="text-[11px] text-[var(--text-2)] break-words">
+                    {liveSummary.combinedOddsIsEstimate ? 'Odds (est.)' : 'Combined odds'}
+                  </div>
+                  <div className="text-[16px] sm:text-[18px] font-bold font-mono tabular-nums text-[var(--text)] mt-0.5 truncate">
+                    {fmtOdds(liveSummary.combinedOdds)}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-[12px] bg-[var(--surface-2)] min-w-0">
+                  <div className="text-[11px] text-[var(--text-2)] break-words">Model hit</div>
+                  <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap min-w-0">
+                    <span
+                      data-testid="stage2-model-hit"
+                      className={`text-[16px] sm:text-[18px] font-bold font-mono tabular-nums ${getModelHitColorClass(
+                        modelHitTone
+                      )}`}
+                    >
+                      {liveSummary.estimatedHitChancePct !== null
+                        ? `${liveSummary.estimatedHitChancePct.toFixed(1)}%`
+                        : 'N/A'}
+                    </span>
+                    {showsPlainProduct && rawJointPctVal !== null && (
+                      <span
+                        data-testid="stage2-plain-product"
+                        className="text-[11px] font-mono tabular-nums text-[var(--text-2)] whitespace-nowrap"
+                      >
+                        Plain {rawJointPctVal.toFixed(1)}%
+                      </span>
+                    )}
+                    {hasAnyActiveToggle && liveSummary.hitChanceDeltaPctPoints !== null && (
+                      <span
+                        className={`text-[10.5px] font-semibold tabular-nums ${
+                          liveSummary.hitChanceDeltaPctPoints >= 0
+                            ? 'text-[var(--accent)]'
+                            : 'text-[var(--danger)]'
+                        }`}
+                      >
+                        {fmtSignedPts(liveSummary.hitChanceDeltaPctPoints)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-[12px] bg-[var(--surface-2)] min-w-0">
+                  <div className="text-[11px] text-[var(--text-2)] break-words">Break even</div>
+                  <div
+                    data-testid="stage2-breakeven-chance"
+                    className="text-[16px] sm:text-[18px] font-bold font-mono tabular-nums text-[var(--text)] mt-0.5 truncate"
+                  >
+                    {fmtBreakEvenChance(liveSummary.combinedOdds)}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
 
-          {/* Low-Odds Warning / High Abstention Banner */}
-          {analysis.lowOddsSlipNote && (
-            <div
-              className="p-3 rounded-[12px] bg-[var(--danger-soft)]/50 text-[var(--text)] text-[12.5px] flex items-start gap-2 min-w-0"
-              data-testid="low-odds-slip-warning"
-            >
-              <AlertTriangle className="w-4 h-4 text-[var(--danger)] shrink-0 mt-0.5" />
-              <span className="min-w-0 break-words">{cleanDisplayText(analysis.lowOddsSlipNote)}</span>
-            </div>
+              {adjustmentNote && (
+                <p
+                  data-testid="stage2-adjustment-note"
+                  className="text-[11.5px] text-[var(--text-2)] leading-[1.4] px-0.5"
+                >
+                  Model hit {adjustmentNote.charAt(0).toLowerCase() + adjustmentNote.slice(1)}
+                </p>
+              )}
+
+              {/* Low-Odds Warning / High Abstention Banner */}
+              {analysis.lowOddsSlipNote && (
+                <div
+                  className="p-3 rounded-[12px] bg-[var(--danger-soft)]/50 text-[var(--text)] text-[12.5px] flex items-start gap-2 min-w-0"
+                  data-testid="low-odds-slip-warning"
+                >
+                  <AlertTriangle className="w-4 h-4 text-[var(--danger)] shrink-0 mt-0.5" />
+                  <span className="min-w-0 break-words">{cleanDisplayText(analysis.lowOddsSlipNote)}</span>
+                </div>
+              )}
+
+              {analysis.highAbstentionWarning && (
+                <div
+                  className="p-3 rounded-[12px] bg-[var(--surface-2)] text-[var(--text-2)] text-[12.5px] flex items-start gap-2 min-w-0"
+                  data-testid="high-abstention-warning"
+                >
+                  <ShieldAlert className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+                  <span className="min-w-0 break-words">{cleanDisplayText(analysis.highAbstentionWarning)}</span>
+                </div>
+              )}
+
+              {/* Copy / Save / Share Compact Row */}
+              <div className="flex flex-wrap items-center gap-2 pt-0.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyImproved()}
+                  className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--surface-2)] hover:bg-[var(--surface-2)]/80 text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-1.5 min-w-0"
+                >
+                  {copyFeedback ? (
+                    <Check className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                  ) : (
+                    <Copy className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                  )}
+                  <span className="truncate">{copyFeedback || 'Copy slip'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSaveImproved()}
+                  disabled={isSavingImproved}
+                  className="min-h-[44px] px-4 rounded-[10px] bg-[var(--surface-2)] hover:bg-[var(--surface-2)]/80 text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+                >
+                  {isSavingImproved ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <BookmarkCheck className="w-4 h-4 text-[var(--accent)]" />
+                  )}
+                  <span>{!saveError && saveFeedback ? saveFeedback : 'Save'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleOpenShareResult()}
+                  disabled={isGeneratingShare}
+                  data-testid="share-result-btn"
+                  className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold flex items-center gap-1.5 disabled:opacity-50 shrink-0 whitespace-nowrap"
+                >
+                  {isGeneratingShare ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Share2 className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{shareFeedback || 'Share result'}</span>
+                </button>
+              </div>
+            </>
           )}
-
-          {analysis.highAbstentionWarning && (
-            <div
-              className="p-3 rounded-[12px] bg-[var(--surface-2)] text-[var(--text-2)] text-[12.5px] flex items-start gap-2 min-w-0"
-              data-testid="high-abstention-warning"
-            >
-              <ShieldAlert className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
-              <span className="min-w-0 break-words">{cleanDisplayText(analysis.highAbstentionWarning)}</span>
-            </div>
-          )}
-
-          {/* Copy / Save / Share Compact Row */}
-          <div className="flex flex-wrap items-center gap-2 pt-0.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => void handleCopyImproved()}
-              className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--surface-2)] hover:bg-[var(--surface-2)]/80 text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-1.5 min-w-0"
-            >
-              {copyFeedback ? (
-                <Check className="w-4 h-4 text-[var(--accent)] shrink-0" />
-              ) : (
-                <Copy className="w-4 h-4 text-[var(--accent)] shrink-0" />
-              )}
-              <span className="truncate">{copyFeedback || 'Copy slip'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleSaveImproved()}
-              disabled={isSavingImproved}
-              className="min-h-[44px] px-4 rounded-[10px] bg-[var(--surface-2)] hover:bg-[var(--surface-2)]/80 text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-1.5 disabled:opacity-50 shrink-0"
-            >
-              {isSavingImproved ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <BookmarkCheck className="w-4 h-4 text-[var(--accent)]" />
-              )}
-              <span>{!saveError && saveFeedback ? saveFeedback : 'Save'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleOpenShareResult()}
-              disabled={isGeneratingShare}
-              data-testid="share-result-btn"
-              className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold flex items-center gap-1.5 disabled:opacity-50 shrink-0 whitespace-nowrap"
-            >
-              {isGeneratingShare ? (
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              ) : (
-                <Share2 className="w-4 h-4 shrink-0" />
-              )}
-              <span>{shareFeedback || 'Share result'}</span>
-            </button>
-          </div>
 
           {saveError ? (
             <div
@@ -590,9 +680,10 @@ export default function SlipStage2Results({
           const vp = getVerdictPresentation(leg.verdict);
           const VerdictIcon = vp.icon;
           const toggleOn = Boolean(toggles[leg.legId]);
-          const isToggleable =
-            leg.verdict === 'REMOVE' || (leg.verdict === 'CHANGE' && Boolean(leg.alternative));
+          const hasSwapAlternative = leg.verdict === 'CHANGE' && Boolean(leg.alternative);
           const isCantAnalyse = leg.verdict === 'CANT_ANALYSE';
+          const isToggleable = !isCantAnalyse;
+          const isRemoved = !hasSwapAlternative && toggleOn;
           const isWhyOpen = Boolean(expandedWhy[leg.legId]);
           const leagueDisplay = cleanDisplayText(leg.league || 'League not identified');
 
@@ -608,7 +699,9 @@ export default function SlipStage2Results({
           return (
             <article
               key={leg.legId}
-              className={`p-3.5 sm:p-4 rounded-[16px] border space-y-2.5 min-w-0 max-w-full ${vp.card}`}
+              className={`p-3.5 sm:p-4 rounded-[16px] border space-y-2.5 min-w-0 max-w-full transition-opacity ${vp.card} ${
+                isRemoved ? 'opacity-80' : ''
+              }`}
               data-testid={`stage2-leg-${leg.legId}`}
             >
               {/* 1. Teams & League + Colour/Text Verdict Pill */}
@@ -716,7 +809,7 @@ export default function SlipStage2Results({
                 </div>
               )}
 
-              {/* 5. "Why" Expander Row + Optional Per-Leg Toggle */}
+              {/* 5. "Why" Expander Row + State Text + Remove / Keep Toggle */}
               {!isCantAnalyse && (
                 <div className="pt-1 flex items-center justify-between gap-2 min-w-0 flex-wrap">
                   <button
@@ -735,30 +828,60 @@ export default function SlipStage2Results({
                   </button>
 
                   {isToggleable && (
-                    <button
-                      type="button"
-                      onClick={() => handleToggleLeg(leg.legId)}
-                      className={`min-h-[44px] px-3 rounded-[10px] text-[12px] font-semibold flex items-center gap-1.5 max-w-full shrink-0 ${
-                        toggleOn
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'bg-[var(--surface-2)] text-[var(--text-2)]'
-                      }`}
-                    >
-                      {toggleOn ? (
-                        <ToggleRight className="w-4 h-4 shrink-0" />
-                      ) : (
-                        <ToggleLeft className="w-4 h-4 shrink-0" />
-                      )}
-                      <span className="truncate">
-                        {leg.verdict === 'REMOVE'
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap justify-end">
+                      <span
+                        data-testid={`stage2-leg-state-${leg.legId}`}
+                        className={`text-[11.5px] font-medium whitespace-nowrap ${
+                          hasSwapAlternative
+                            ? toggleOn
+                              ? 'text-[var(--accent)]'
+                              : 'text-[var(--text-2)]'
+                            : isRemoved
+                            ? 'text-[var(--danger)]'
+                            : 'text-[var(--text-2)]'
+                        }`}
+                      >
+                        {hasSwapAlternative
                           ? toggleOn
-                            ? 'Dropped'
-                            : 'Drop leg'
-                          : toggleOn
-                          ? 'Swapped'
-                          : 'Use swap'}
+                            ? 'Swapped on slip'
+                            : 'Original pick on slip'
+                          : isRemoved
+                          ? 'Removed from slip'
+                          : 'In slip'}
                       </span>
-                    </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleLeg(leg.legId)}
+                        data-testid={`stage2-leg-toggle-${leg.legId}`}
+                        className={`min-h-[44px] px-3 rounded-[10px] border text-[12px] font-semibold flex items-center gap-1.5 max-w-full shrink-0 transition-colors ${
+                          hasSwapAlternative
+                            ? toggleOn
+                              ? 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)]'
+                              : 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                            : isRemoved
+                            ? 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:border-[var(--accent)]'
+                            : 'bg-[var(--danger-soft)]/60 border-[var(--danger)]/35 text-[var(--danger)] hover:bg-[var(--danger-soft)]'
+                        }`}
+                      >
+                        {hasSwapAlternative ? (
+                          toggleOn ? (
+                            <ToggleRight className="w-4 h-4 shrink-0 text-[var(--accent)]" />
+                          ) : (
+                            <ToggleLeft className="w-4 h-4 shrink-0" />
+                          )
+                        ) : null}
+                        <span className="truncate">
+                          {hasSwapAlternative
+                            ? toggleOn
+                              ? 'Keep original'
+                              : 'Use swap'
+                            : isRemoved
+                            ? 'Keep in slip'
+                            : 'Remove from slip'}
+                        </span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -917,7 +1040,7 @@ export default function SlipStage2Results({
                     Share result
                   </h2>
                   <p className="text-[11.5px] text-[var(--text-2)] tabular-nums">
-                    {sharePreview.width}×{sharePreview.height} portrait PNG
+                    {sharePreview.width}×{sharePreview.height} PNG
                   </p>
                 </div>
                 <button
@@ -938,7 +1061,7 @@ export default function SlipStage2Results({
                   height={sharePreview.height}
                   alt="Calibrall slip verdict share card"
                   data-testid="share-result-preview-img"
-                  className="w-full max-w-[280px] aspect-[4/5] rounded-[14px] mx-auto block object-contain border border-[var(--line)]"
+                  className="w-full max-w-[300px] h-auto max-h-[60dvh] rounded-[14px] mx-auto block object-contain border border-[var(--line)]"
                 />
                 <p className="text-[11.5px] text-center text-[var(--text-2)] break-words">
                   Personal details hidden: no account, bookmaker, code, or stake.

@@ -327,13 +327,53 @@ function selectBoardAlternative(params: {
   };
 }
 
+function computeLegUncertaintyBand(params: {
+  pred?: MarketPrediction | null;
+  marketCategory?: string | null;
+  stats: FixtureStatisticalContext;
+  dataQualityScore: number | null;
+  sampleMatchesCount: number;
+  teamNewsPending: boolean;
+}): number {
+  const { pred, marketCategory, stats, dataQualityScore, sampleMatchesCount, teamNewsPending } = params;
+  if (pred && typeof pred.uncertaintySpread === 'number' && Number.isFinite(pred.uncertaintySpread) && pred.uncertaintySpread > 0) {
+    return Number(Math.min(0.12, Math.max(0.025, pred.uncertaintySpread)).toFixed(4));
+  }
+  const cat = String(marketCategory || pred?.marketCategory || '').toLowerCase();
+  let categoryMultiplier = 1.05;
+  switch (cat) {
+    case 'double_chance': categoryMultiplier = 0.75; break;
+    case 'match_result': categoryMultiplier = 0.90; break;
+    case 'total_goals': categoryMultiplier = 0.95; break;
+    case 'btts': categoryMultiplier = 1.00; break;
+    case 'half_time': categoryMultiplier = 1.15; break;
+    case 'handicap': categoryMultiplier = 1.20; break;
+    case 'combos': categoryMultiplier = 1.25; break;
+    case 'total_corners':
+    case 'team_corners': categoryMultiplier = 1.40; break;
+    case 'bookings': categoryMultiplier = 1.55; break;
+    case 'goal_runs': categoryMultiplier = 1.15; break;
+    default: categoryMultiplier = 1.05; break;
+  }
+  const baseUncertainty = stats.uncertaintyScore ?? 0.08;
+  const baseMarketSpread = baseUncertainty * 0.32 * categoryMultiplier + 0.012;
+  const completeness = Math.max(0.6, Math.min(0.98, dataQualityScore ?? stats.dataCoverageScore ?? 0.85));
+  const completenessPenalty = (1.0 - completeness) * 0.055;
+  const samplePenalty = Math.max(0, 16 - sampleMatchesCount) * 0.003;
+  const riskPenalty = teamNewsPending ? 0.012 : 0.004;
+  return Number(
+    Math.min(0.12, Math.max(0.025, baseMarketSpread + completenessPenalty + samplePenalty + riskPenalty)).toFixed(4)
+  );
+}
+
 function boardEntryToCandidatePrediction(params: {
   entry: MarketBoardEntry;
   fixture: Fixture;
   dataQualityScore: number;
   h2hConflictDetected: boolean;
+  stats: FixtureStatisticalContext;
 }): MarketPrediction | null {
-  const { entry, fixture, dataQualityScore, h2hConflictDetected } = params;
+  const { entry, fixture, dataQualityScore, h2hConflictDetected, stats } = params;
   if (typeof entry.calibratedProbability !== 'number' || !Number.isFinite(entry.calibratedProbability)) {
     return null;
   }
@@ -342,6 +382,17 @@ function boardEntryToCandidatePrediction(params: {
   const lift = prob - base;
   const tier: 'HIGH' | 'MEDIUM' | 'LOW' =
     prob >= 0.72 && lift >= 0.04 ? 'HIGH' : prob >= 0.6 && lift >= 0.02 ? 'MEDIUM' : 'LOW';
+  const sampleCount = Math.min(
+    stats.homeSampleMatches ?? stats.sampleSizeMatches ?? 16,
+    stats.awaySampleMatches ?? stats.sampleSizeMatches ?? 16
+  );
+  const uncertaintySpread = computeLegUncertaintyBand({
+    marketCategory: entry.marketCategory,
+    stats,
+    dataQualityScore,
+    sampleMatchesCount: sampleCount,
+    teamNewsPending: !stats.lineupConfirmed,
+  });
 
   return {
     id: `${fixture.id}_${entry.marketCode}`,
@@ -365,6 +416,7 @@ function boardEntryToCandidatePrediction(params: {
     settlementStatus: 'PENDING',
     evidenceTier: tier === 'HIGH' ? 'Tier 1' : 'Tier 2',
     dataQualityScore,
+    uncertaintySpread,
     settlementRule: '',
     isProbabilityBasedAnalysis: true,
     stateTags: [],
@@ -633,6 +685,7 @@ export async function analyzeConfirmedSlip(params: {
               fixture: existingFix,
               dataQualityScore: dataQ,
               h2hConflictDetected: h2hConflict,
+              stats,
             })
           )
           .filter((p): p is MarketPrediction => p !== null);
@@ -1033,6 +1086,14 @@ export async function analyzeConfirmedSlip(params: {
 
     const ev = computeLegEv(matchedPred, calibratedProbability, slipOdds);
     const breakEvenOdds = roundOdds(1 / Math.max(0.05, calibratedProbability));
+    const uncertaintyBand = computeLegUncertaintyBand({
+      pred: matchedPred,
+      marketCategory: matchedPred.marketCategory,
+      stats,
+      dataQualityScore,
+      sampleMatchesCount: effectiveSampleCount,
+      teamNewsPending,
+    });
 
     const riskFlags: string[] = [];
     const removeReasonCodes: SlipLegRemoveReasonCode[] = [];
@@ -1056,9 +1117,21 @@ export async function analyzeConfirmedSlip(params: {
     if (calibratedProbability < cfg.minProbability) {
       removeReasonCodes.push('below_min_probability');
     }
-    if (ev !== null && ev < cfg.minEvForKeep) {
+
+    const isAsianHandicap = matchedPred.handicapType === 'asian' && ev !== null && slipOdds !== null;
+    const priceDiff =
+      slipOdds !== null && breakEvenProbability !== null
+        ? isAsianHandicap
+          ? (ev as number) / slipOdds
+          : calibratedProbability - breakEvenProbability
+        : null;
+
+    if (priceDiff !== null && priceDiff < -uncertaintyBand - 1e-9) {
       removeReasonCodes.push('negative_ev');
     }
+
+    const withinUncertaintyBand =
+      priceDiff !== null && Math.abs(priceDiff) <= uncertaintyBand + 1e-9;
 
     const snapshots = snapshotsByMatchId[fixture.id] || [];
     let verdict: SlipLegVerdict;
@@ -1077,9 +1150,9 @@ export async function analyzeConfirmedSlip(params: {
         breakEvenProbability !== null
       ) {
         parts.push(
-          `Model ${formatPct(calibratedProbability)}, needs ${formatPct(
+          `Below break even: model ${formatPct(calibratedProbability)} vs ${formatPct(
             breakEvenProbability
-          )} at ${slipOdds.toFixed(2)}: remove.`
+          )} needed at ${slipOdds.toFixed(2)}.`
         );
       }
       if (removeReasonCodes.includes('below_min_probability')) {
@@ -1100,6 +1173,23 @@ export async function analyzeConfirmedSlip(params: {
         );
       }
       reason = cleanDisplayText(parts.join(' '));
+    } else if (withinUncertaintyBand && slipOdds !== null && breakEvenProbability !== null) {
+      verdict = 'CHANGE';
+      alternative = selectBoardAlternative({
+        fixture,
+        predictions: evalPredictions,
+        currentMarketCode: canonicalCode,
+        currentProb: calibratedProbability,
+        currentLift: lift,
+        snapshots,
+        teamNewsPending,
+        nowMs,
+      });
+      reason = cleanDisplayText(
+        `No edge at this price: model ${formatPct(calibratedProbability)} vs ${formatPct(
+          breakEvenProbability
+        )} needed.`
+      );
     } else {
       // Check Market board for a strictly better alternative in the same match
       alternative = selectBoardAlternative({
@@ -1184,7 +1274,7 @@ export async function analyzeConfirmedSlip(params: {
       line: matchedPred.line ?? leg.line ?? null,
       slipOdds,
       verdict,
-      verdictLabel: verdict === 'KEEP' ? 'Keep' : verdict === 'REMOVE' ? 'Remove' : 'Change',
+      verdictLabel: verdict === 'KEEP' ? 'Keep' : verdict === 'REMOVE' ? 'Remove' : 'Risky',
       reason,
       removeReasonCodes,
       alreadyStarted,
@@ -1205,6 +1295,7 @@ export async function analyzeConfirmedSlip(params: {
       ev,
       breakEvenOdds,
       breakEvenProbability,
+      uncertaintyBand,
       valueComparisonLine,
       alternative,
       riskFlags: riskFlags.map((f) => cleanDisplayText(f)),

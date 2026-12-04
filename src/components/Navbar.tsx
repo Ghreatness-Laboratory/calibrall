@@ -136,7 +136,7 @@ export default function Navbar() {
       ref={headerRef}
       className={`${
         isFixtureDetail ? 'hidden md:block' : 'block'
-      } fixed top-0 left-0 right-0 z-40 bg-[var(--bg)]/95 backdrop-blur-xl border-b border-[var(--line)]`}
+      } fixed top-0 left-0 right-0 z-40 bg-[var(--bg)] border-b border-[var(--line)]`}
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       <div className="max-w-[430px] md:max-w-4xl lg:max-w-7xl mx-auto px-4">

@@ -1,7 +1,9 @@
+import { SLIP_BUILDER_GLOBAL_BOUNDS } from '@/lib/tiers';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { computeCalibratedSlipProbabilityFromRows, roundOdds } from './slipProbability';
 import type {
   ConfirmedScannedSlipLeg,
+  ModelHitTone,
   Stage2CalibrationRowCompact,
   Stage2LegAnalysis,
   Stage2SlipSummaryMetrics,
@@ -12,6 +14,47 @@ import type { SlipCandidateLeg } from './types';
 
 export const HONEST_SLIP_NOTICE = 'No slip is safe';
 export const RESPONSIBLE_GAMBLING_LINE = '18+ · Gamble responsibly · No guaranteed outcomes';
+
+export function computeBreakEvenPct(odds: number | null | undefined): number | null {
+  if (typeof odds !== 'number' || !Number.isFinite(odds) || odds <= 1) return null;
+  return Math.round((1 / odds) * 1000) / 10;
+}
+
+export function getModelHitTone(
+  modelHitPct: number | null | undefined,
+  breakEvenPct: number | null | undefined
+): ModelHitTone {
+  if (
+    typeof modelHitPct !== 'number' ||
+    !Number.isFinite(modelHitPct) ||
+    typeof breakEvenPct !== 'number' ||
+    !Number.isFinite(breakEvenPct)
+  ) {
+    return 'neutral';
+  }
+  const modelRounded = Number(modelHitPct.toFixed(1));
+  const beRounded = Number(breakEvenPct.toFixed(1));
+  if (modelRounded > beRounded) return 'green';
+  if (beRounded - modelRounded <= 3.0) return 'amber';
+  return 'red';
+}
+
+export function getSafeBuilderTargetOdds(params: {
+  combinedOdds?: number | null;
+  totalOddsRead?: number | null;
+}): number {
+  const candidate =
+    typeof params.combinedOdds === 'number' && Number.isFinite(params.combinedOdds) && params.combinedOdds > 1
+      ? params.combinedOdds
+      : typeof params.totalOddsRead === 'number' && Number.isFinite(params.totalOddsRead) && params.totalOddsRead > 1
+      ? params.totalOddsRead
+      : 2.0;
+  const clamped = Math.max(
+    SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds,
+    Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds, candidate)
+  );
+  return roundOdds(clamped);
+}
 
 export function computeProductOdds(oddsList: Array<number | null | undefined>): number | null {
   if (oddsList.length === 0) return null;
@@ -120,11 +163,6 @@ export function recomputeSlipSummaryFromToggles(params: {
 
   for (const leg of legs) {
     const toggleOn = Boolean(toggles[leg.legId]);
-    if (leg.verdict === 'REMOVE' && toggleOn) {
-      droppedLegIds.push(leg.legId);
-      continue;
-    }
-
     if (leg.verdict === 'CHANGE' && leg.alternative && toggleOn) {
       swappedLegIds.push(leg.legId);
       includedLegIds.push(leg.legId);
@@ -141,6 +179,11 @@ export function recomputeSlipSummaryFromToggles(params: {
         sampleMatchesCount: leg.sampleMatchesCount ?? 15,
         teamNewsPending: leg.teamNewsPending,
       });
+      continue;
+    }
+
+    if (leg.verdict !== 'CANT_ANALYSE' && !(leg.verdict === 'CHANGE' && leg.alternative) && toggleOn) {
+      droppedLegIds.push(leg.legId);
       continue;
     }
 
@@ -173,6 +216,7 @@ export function recomputeSlipSummaryFromToggles(params: {
   ).length;
 
   let rawJointProbability: number | null = null;
+  let rawJointPct: number | null = null;
   let estimatedHitChance: number | null = null;
   let estimatedHitChancePct: number | null = null;
   let calibrationStatus: 'calibrated' | 'uncalibrated_small_sample' = 'uncalibrated_small_sample';
@@ -182,12 +226,22 @@ export function recomputeSlipSummaryFromToggles(params: {
   if (candidateLegs.length > 0) {
     const cal = computeCalibratedSlipProbabilityFromRows(candidateLegs, calibrationRows);
     rawJointProbability = cal.rawJointProbability;
+    rawJointPct = Math.round(cal.rawJointProbability * 1000) / 10;
     estimatedHitChance = cal.calibratedProbability;
     estimatedHitChancePct = Math.round(cal.calibratedProbability * 1000) / 10;
     calibrationStatus = cal.calibrationStatus;
     calibrationFactor = cal.calibrationFactor;
     penaltiesApplied = cal.penaltiesApplied.map((p) => cleanDisplayText(p));
   }
+
+  const breakEvenPct = computeBreakEvenPct(combinedOdds);
+  const modelHitTone = getModelHitTone(estimatedHitChancePct, breakEvenPct);
+  const adjustmentNote =
+    rawJointPct !== null &&
+    estimatedHitChancePct !== null &&
+    Math.abs(rawJointPct - estimatedHitChancePct) >= 0.1
+      ? 'Adjusted for correlation and uncertainty'
+      : null;
 
   const hitChanceDeltaPctPoints =
     typeof baselineHitChancePct === 'number' &&
@@ -230,8 +284,12 @@ export function recomputeSlipSummaryFromToggles(params: {
     combinedOddsIsEstimate,
     modelFairLegsCount,
     rawJointProbability,
+    rawJointPct,
     estimatedHitChance,
     estimatedHitChancePct,
+    breakEvenPct,
+    modelHitTone,
+    adjustmentNote,
     hitChanceDeltaPctPoints,
     calibrationStatus,
     calibrationFactor,
@@ -252,9 +310,6 @@ export function buildConfirmedLegsFromToggles(
   const out: ConfirmedScannedSlipLeg[] = [];
   for (const leg of analysis.legs) {
     const toggleOn = Boolean(toggles[leg.legId]);
-    if (leg.verdict === 'REMOVE' && toggleOn) {
-      continue;
-    }
     const base = confirmedLegsById.get(leg.legId);
     if (leg.verdict === 'CHANGE' && leg.alternative && toggleOn) {
       out.push({
@@ -277,7 +332,12 @@ export function buildConfirmedLegsFromToggles(
         matchedCompetitionCode: leg.competitionCode,
         matchedKickoffTime: leg.kickoffTime,
       });
-    } else if (base) {
+      continue;
+    }
+    if (leg.verdict !== 'CANT_ANALYSE' && !(leg.verdict === 'CHANGE' && leg.alternative) && toggleOn) {
+      continue;
+    }
+    if (base) {
       out.push(base);
     } else {
       out.push({
@@ -329,7 +389,9 @@ export function formatImprovedSlipAsText(params: {
   let legNum = 0;
   for (const leg of legs) {
     const toggleOn = Boolean(toggles[leg.legId]);
-    if (leg.verdict === 'REMOVE' && toggleOn) continue;
+    if (leg.verdict !== 'CANT_ANALYSE' && !(leg.verdict === 'CHANGE' && leg.alternative) && toggleOn) {
+      continue;
+    }
 
     legNum++;
     if (leg.verdict === 'CHANGE' && leg.alternative && toggleOn) {

@@ -62,7 +62,8 @@ function formatTargetChip(val: number): string {
 function formatCustomInputDisplay(val: number): string {
   if (!Number.isFinite(val)) return '2';
   if (val >= 100) return Math.round(val).toLocaleString('en-US');
-  return Number.isInteger(val) ? String(val) : val.toFixed(1);
+  if (Number.isInteger(val)) return String(val);
+  return String(Number(val.toFixed(2)));
 }
 
 export default function SlipBuilderView() {
@@ -119,6 +120,30 @@ export default function SlipBuilderView() {
   useEffect(() => {
     const saved = getStoredSavedSlips();
     setSavedSlipIds(new Set(saved.map((s) => s.slipId)));
+
+    if (typeof window !== 'undefined') {
+      const rawParam = new URLSearchParams(window.location.search).get('targetOdds');
+      if (rawParam) {
+        const parsed = parseTargetInput(rawParam);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          const clamped = Math.max(
+            SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds,
+            Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds, parsed)
+          );
+          const matchedChip = TARGET_CHIPS.find((c) => Math.abs(c - clamped) < 0.005);
+          if (matchedChip !== undefined) {
+            setIsCustomTarget(false);
+            setTargetOdds(matchedChip);
+            setCustomTargetInput(formatCustomInputDisplay(matchedChip));
+          } else {
+            const rounded = Math.round(clamped * 100) / 100;
+            setIsCustomTarget(true);
+            setTargetOdds(rounded);
+            setCustomTargetInput(formatCustomInputDisplay(rounded));
+          }
+        }
+      }
+    }
   }, []);
 
   const loadInitialContext = useCallback(async () => {

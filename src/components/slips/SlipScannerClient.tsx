@@ -1200,7 +1200,9 @@ export default function SlipScannerClient() {
   return (
     <div
       className={`space-y-3.5 py-1 min-w-0 max-w-full overflow-x-clip ${
-        stage2Analysis ? 'pb-24 md:pb-6' : 'pb-4'
+        stage2Analysis
+          ? 'pb-[calc(150px+max(16px,env(safe-area-inset-bottom,0px)))] md:pb-10'
+          : 'pb-4'
       }`}
     >
       {/* Header */}
