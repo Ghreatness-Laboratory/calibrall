@@ -98,38 +98,48 @@ export default function BottomNav() {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-[#111815] border-t border-[var(--line)] flex flex-col justify-start"
+      className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-[#111815] border-t border-[var(--line)] flex flex-col justify-start overflow-hidden"
       style={{
         height: 'calc(62px + max(16px, env(safe-area-inset-bottom, 0px)))',
         paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))',
       }}
     >
-      <div className="grid grid-cols-5 w-full h-[62px] items-center px-2 max-w-[430px] mx-auto">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          return (
-            <Link
-              key={tab.id}
-              href={tab.href}
-              aria-current={tab.isActive ? 'page' : undefined}
-              className="min-h-[44px] flex flex-col items-center justify-center gap-1 transition-all duration-150 touch-press select-none rounded-[12px]"
-            >
-              <Icon
-                className={`w-[22px] h-[22px] transition-colors ${
-                  tab.isActive ? 'text-[var(--accent)]' : 'text-[var(--text-2)]'
-                }`}
-                strokeWidth={tab.isActive ? 2.2 : 1.75}
-              />
-              <span
-                className={`text-[10.5px] leading-none whitespace-nowrap transition-colors ${
-                  tab.isActive ? 'text-[var(--accent)] font-semibold' : 'text-[var(--text-2)] font-medium'
-                }`}
+      <div className="relative w-full max-w-[430px] mx-auto h-[62px] min-w-0">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-3 z-10 bg-gradient-to-r from-[#111815] to-transparent"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-3 z-10 bg-gradient-to-l from-[#111815] to-transparent"
+        />
+        <div className="flex items-center h-full w-full overflow-x-auto scrollbar-none px-2.5 gap-0.5 min-w-0">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <Link
+                key={tab.id}
+                href={tab.href}
+                aria-current={tab.isActive ? 'page' : undefined}
+                className="min-w-[64px] flex-1 min-h-[44px] flex flex-col items-center justify-center gap-1 transition-all duration-150 touch-press select-none rounded-[12px] shrink-0"
               >
-                {tab.label}
-              </span>
-            </Link>
-          );
-        })}
+                <Icon
+                  className={`w-[22px] h-[22px] transition-colors ${
+                    tab.isActive ? 'text-[var(--accent)]' : 'text-[var(--text-2)]'
+                  }`}
+                  strokeWidth={tab.isActive ? 2.2 : 1.75}
+                />
+                <span
+                  className={`text-[10.5px] leading-none whitespace-nowrap transition-colors ${
+                    tab.isActive ? 'text-[var(--accent)] font-semibold' : 'text-[var(--text-2)] font-medium'
+                  }`}
+                >
+                  {tab.label}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
       </div>
     </nav>
   );

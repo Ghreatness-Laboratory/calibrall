@@ -7,10 +7,13 @@ import {
   BookmarkCheck,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   HelpCircle,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Share2,
   ShieldAlert,
   Sparkles,
@@ -43,6 +46,7 @@ interface SlipStage2ResultsProps {
   onChangeToggles: (next: Stage2SuggestionToggleMap) => void;
   onSavedSlip: (slip: SavedScannedSlip) => void;
   onReCheck?: () => void;
+  onRescan?: () => void;
   isReChecking?: boolean;
 }
 
@@ -54,6 +58,11 @@ function fmtPct(prob: number | null | undefined): string {
 function fmtOdds(odds: number | null | undefined): string {
   if (typeof odds !== 'number' || !Number.isFinite(odds)) return 'N/A';
   return odds.toFixed(2);
+}
+
+function fmtBreakEvenChance(odds: number | null | undefined): string {
+  if (typeof odds !== 'number' || !Number.isFinite(odds) || odds <= 1) return 'N/A';
+  return `${((1 / odds) * 100).toFixed(1)}%`;
 }
 
 function fmtSignedPts(val: number | null | undefined): string {
@@ -70,34 +79,39 @@ function fmtEv(ev: number | null | undefined): string {
   return `−${pct}%`;
 }
 
-function verdictStyle(verdict: Stage2LegAnalysis['verdict']) {
+function getVerdictPresentation(verdict: Stage2LegAnalysis['verdict']) {
   if (verdict === 'KEEP') {
     return {
-      badge:
-        'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]',
-      card: 'border-[var(--accent)]/35 bg-[var(--surface-2)]',
+      label: 'Keep',
+      badge: 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]',
+      card: 'border-[var(--line)] bg-[var(--surface)]',
+      barColor: 'bg-[var(--accent-fill)]',
       icon: CheckCircle2,
-    };
-  }
-  if (verdict === 'REMOVE') {
-    return {
-      badge:
-        'bg-[var(--danger-soft)] border-[var(--danger)]/45 text-[var(--danger)]',
-      card: 'border-[var(--danger)]/35 bg-[var(--danger-soft)]/20',
-      icon: XCircle,
     };
   }
   if (verdict === 'CHANGE') {
     return {
-      badge:
-        'bg-[var(--medium-soft)] border-[var(--medium)]/45 text-[var(--medium)]',
-      card: 'border-[var(--medium)]/35 bg-[var(--medium-soft)]/15',
-      icon: Sparkles,
+      label: 'Risky',
+      badge: 'bg-[var(--medium-soft)] border-[var(--medium)]/45 text-[var(--medium)]',
+      card: 'border-[var(--line)] bg-[var(--surface)]',
+      barColor: 'bg-[var(--medium)]',
+      icon: AlertTriangle,
+    };
+  }
+  if (verdict === 'REMOVE') {
+    return {
+      label: 'Remove',
+      badge: 'bg-[var(--danger-soft)] border-[var(--danger)]/45 text-[var(--danger)]',
+      card: 'border-[var(--line)] bg-[var(--surface)]',
+      barColor: 'bg-[var(--danger)]',
+      icon: XCircle,
     };
   }
   return {
-    badge: 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]',
-    card: 'border-[var(--line)] bg-[var(--surface-2)]/70',
+    label: "Can't analyse",
+    badge: 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)]',
+    card: 'border-[var(--line)] bg-[var(--surface)]',
+    barColor: 'bg-[var(--text-3)]',
     icon: HelpCircle,
   };
 }
@@ -113,104 +127,6 @@ function differsFromCurrentSlip(
   return candidate.includedLegIds.join(',') !== current.includedLegIds.join(',');
 }
 
-function SummaryComparisonCard({
-  summary,
-  isActivePreset,
-  onSelectPreset,
-  presetLabel,
-}: {
-  summary: Stage2SlipSummaryMetrics;
-  isActivePreset?: boolean;
-  onSelectPreset?: () => void;
-  presetLabel?: string;
-}) {
-  return (
-    <div
-      className={`p-3.5 rounded-[14px] border space-y-2.5 flex flex-col justify-between min-w-0 max-w-full overflow-hidden ${
-        isActivePreset
-          ? 'border-[var(--accent)] bg-[var(--accent-soft)]/20'
-          : 'border-[var(--line)] bg-[var(--surface-2)]'
-      }`}
-    >
-      <div className="space-y-1.5 min-w-0">
-        <div className="flex items-start justify-between gap-2 min-w-0">
-          <div className="min-w-0 flex-1">
-            <div className="text-[13.5px] font-bold text-[var(--text)] break-words">
-              {cleanDisplayText(summary.title)}
-            </div>
-            <div className="text-[11.5px] text-[var(--text-2)] leading-[1.4] break-words">
-              {cleanDisplayText(summary.subtitle)}
-            </div>
-          </div>
-          <span className="px-2 py-0.5 rounded-[6px] bg-[var(--surface)] border border-[var(--line)] text-[11px] font-semibold text-[var(--text)] tabular-nums shrink-0 whitespace-nowrap">
-            {summary.legsCount} {summary.legsCount === 1 ? 'leg' : 'legs'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 pt-1 min-w-0">
-          <div className="p-2 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-            <div className="text-[10.5px] text-[var(--text-3)] break-words">
-              {summary.combinedOddsIsEstimate ? 'Combined odds (estimate)' : 'Combined odds'}
-            </div>
-            <div className="text-[15px] font-bold font-mono tabular-nums text-[var(--text)] mt-0.5 truncate">
-              {fmtOdds(summary.combinedOdds)}
-            </div>
-          </div>
-          <div className="p-2 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-            <div className="text-[10.5px] text-[var(--text-3)] break-words">Estimated hit chance</div>
-            <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap min-w-0">
-              <span className="text-[15px] font-bold font-mono tabular-nums text-[var(--accent)]">
-                {summary.estimatedHitChancePct !== null
-                  ? `${summary.estimatedHitChancePct.toFixed(1)}%`
-                  : 'N/A'}
-              </span>
-              {summary.hitChanceDeltaPctPoints !== null && summary.variant !== 'current' && (
-                <span
-                  className={`text-[11px] font-semibold tabular-nums ${
-                    summary.hitChanceDeltaPctPoints >= 0
-                      ? 'text-[var(--accent)]'
-                      : 'text-[var(--danger)]'
-                  }`}
-                >
-                  {fmtSignedPts(summary.hitChanceDeltaPctPoints)}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {summary.weakestLegs.length > 0 && (
-          <div className="text-[11px] text-[var(--text-2)] pt-0.5 break-words min-w-0">
-            <span className="font-semibold text-[var(--text)]">Weakest: </span>
-            {summary.weakestLegs
-              .map(
-                (w) =>
-                  `${cleanDisplayText(w.matchLabel)} (${cleanDisplayText(w.selection)} ${fmtPct(
-                    w.calibratedProbability
-                  )})`
-              )
-              .join(' · ')}
-          </div>
-        )}
-      </div>
-
-      {onSelectPreset && presetLabel && (
-        <button
-          type="button"
-          onClick={onSelectPreset}
-          className={`w-full min-h-[38px] px-3 rounded-[10px] text-[12px] font-semibold border transition-colors ${
-            isActivePreset
-              ? 'bg-[var(--accent-fill)] text-[var(--accent-ink)] border-[var(--accent)]'
-              : 'bg-[var(--surface)] text-[var(--text)] border-[var(--line)] hover:border-[var(--accent)]'
-          }`}
-        >
-          {presetLabel}
-        </button>
-      )}
-    </div>
-  );
-}
-
 export default function SlipStage2Results({
   analysis,
   confirmedLegs,
@@ -218,8 +134,10 @@ export default function SlipStage2Results({
   onChangeToggles,
   onSavedSlip,
   onReCheck,
+  onRescan,
   isReChecking = false,
 }: SlipStage2ResultsProps) {
+  const [expandedWhy, setExpandedWhy] = useState<Record<string, boolean>>({});
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
@@ -230,23 +148,13 @@ export default function SlipStage2Results({
   const showSafer =
     hasAnalysedLegs &&
     differsFromCurrentSlip(analysis.improvedSlipSafer, analysis.currentSlip);
-  const showBalanced =
-    hasAnalysedLegs &&
-    differsFromCurrentSlip(analysis.improvedSlipBalanced, analysis.currentSlip);
-
-  const comparisonColClass =
-    showSafer && showBalanced
-      ? 'grid-cols-1 md:grid-cols-3'
-      : showSafer || showBalanced
-      ? 'grid-cols-1 md:grid-cols-2'
-      : 'grid-cols-1';
 
   const liveSummary = useMemo(
     () =>
       recomputeSlipSummaryFromToggles({
         variant: 'custom',
-        title: 'Your interactive slip',
-        subtitle: 'Live odds and hit chance based on your active suggestion toggles',
+        title: 'Slip summary',
+        subtitle: 'Live odds and hit chance based on your active suggestions',
         legs: analysis.legs,
         toggles,
         calibrationRows: analysis.calibrationTableRows,
@@ -268,20 +176,20 @@ export default function SlipStage2Results({
     return analysis.legs.every((l) => Boolean(toggles[l.legId]) === Boolean(safer[l.legId]));
   }, [analysis.legs, toggles]);
 
-  const balancedMatchesActive = useMemo(() => {
-    const balanced = buildDefaultToggles(analysis.legs, 'balanced');
-    return analysis.legs.every((l) => Boolean(toggles[l.legId]) === Boolean(balanced[l.legId]));
-  }, [analysis.legs, toggles]);
-
-  const originalMatchesActive = useMemo(() => {
-    return analysis.legs.every((l) => !toggles[l.legId]);
-  }, [analysis.legs, toggles]);
+  const hasAnyActiveToggle = useMemo(
+    () => analysis.legs.some((l) => Boolean(toggles[l.legId])),
+    [analysis.legs, toggles]
+  );
 
   const handleToggleLeg = (legId: string) => {
     onChangeToggles({
       ...toggles,
       [legId]: !toggles[legId],
     });
+  };
+
+  const toggleWhy = (legId: string) => {
+    setExpandedWhy((prev) => ({ ...prev, [legId]: !prev[legId] }));
   };
 
   const handleCopyImproved = async () => {
@@ -294,10 +202,10 @@ export default function SlipStage2Results({
     });
     try {
       await navigator.clipboard.writeText(text);
-      setCopyFeedback('Improved slip copied');
+      setCopyFeedback('Copied');
       setTimeout(() => setCopyFeedback(null), 2600);
     } catch {
-      setCopyFeedback('Clipboard unavailable in this browser');
+      setCopyFeedback('Unavailable');
     }
   };
 
@@ -315,10 +223,10 @@ export default function SlipStage2Results({
           title: 'Calibrall slip review',
           text,
         });
-        setShareFeedback('Slip shared');
+        setShareFeedback('Shared');
       } else {
         await navigator.clipboard.writeText(text);
-        setShareFeedback('Share summary copied to clipboard');
+        setShareFeedback('Copied');
       }
       setTimeout(() => setShareFeedback(null), 2600);
     } catch {
@@ -357,7 +265,7 @@ export default function SlipStage2Results({
       if (json?.slip) {
         onSavedSlip(json.slip as SavedScannedSlip);
       }
-      setSaveFeedback('Saved improved slip to your account');
+      setSaveFeedback('Saved');
       setTimeout(() => setSaveFeedback(null), 3000);
     } catch {
       setSaveError('Network error saving improved slip.');
@@ -366,437 +274,527 @@ export default function SlipStage2Results({
     }
   };
 
-  const hasToggleableSuggestions = analysis.legs.some(
-    (l) => l.verdict === 'REMOVE' || (l.verdict === 'CHANGE' && Boolean(l.alternative))
-  );
+  // Plain-words verdict summary e.g. "2 keep, 3 risky, 2 remove"
+  const verdictParts: string[] = [
+    `${analysis.counts.keep} keep`,
+    `${analysis.counts.change} risky`,
+    `${analysis.counts.remove} remove`,
+  ];
+  if (analysis.counts.cantAnalyse > 0) {
+    verdictParts.push(`${analysis.counts.cantAnalyse} can't analyse`);
+  }
+  const plainVerdictSummary = verdictParts.join(', ');
 
   return (
     <div
-      className="bg-[var(--surface)] border border-[var(--accent)]/40 rounded-[18px] p-3.5 sm:p-5 space-y-5 min-w-0 max-w-full overflow-hidden"
+      className="space-y-4 min-w-0 max-w-full"
       data-testid="stage2-analysis-results"
     >
-      {/* Header & Honest Line */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[var(--line)] pb-3 min-w-0">
-        <div className="space-y-1 min-w-0">
-          <div className="flex items-center gap-2 text-[var(--accent)] font-display text-[17px] font-bold min-w-0">
-            <Sparkles className="w-5 h-5 shrink-0" />
-            <span className="min-w-0 break-words">Stage 2 slip analysis and suggestions</span>
-          </div>
-          <p className="text-[12px] text-[var(--text-2)] break-words">
-            {analysis.counts.keep} keep · {analysis.counts.remove} remove · {analysis.counts.change} change
-            {analysis.counts.cantAnalyse > 0
-              ? ` · ${analysis.counts.cantAnalyse} can't analyse`
-              : ''}
-            {' · '}
-            <span className="font-semibold text-[var(--text)]">{HONEST_SLIP_NOTICE}</span>
-          </p>
-        </div>
-
-        {hasAnalysedLegs && (
-          <span className="self-start sm:self-auto px-2.5 py-1 rounded-[8px] bg-[var(--surface-2)] border border-[var(--line)] text-[11px] font-semibold text-[var(--text-2)] whitespace-nowrap shrink-0">
-            Slip calibration applied
-          </span>
-        )}
-      </div>
-
-      {/* High Abstention Banner */}
-      {analysis.highAbstentionWarning && (
-        <div
-          className="p-3.5 rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] text-[12.5px] flex items-start gap-2.5 min-w-0 max-w-full"
-          data-testid="high-abstention-warning"
+      {/* Top Summary Card (only shown with hit/odds metrics when at least 1 leg was analysed) */}
+      {hasAnalysedLegs ? (
+        <section
+          className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3.5 min-w-0 max-w-full"
+          data-testid="stage2-top-summary"
         >
-          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-          <span className="min-w-0 break-words">{cleanDisplayText(analysis.highAbstentionWarning)}</span>
-        </div>
-      )}
-
-      {/* Low-Odds Parlay Warning */}
-      {hasAnalysedLegs && analysis.lowOddsSlipNote && (
-        <div
-          className="p-3.5 rounded-[12px] bg-[var(--danger-soft)]/50 border border-[var(--danger)]/40 text-[var(--text)] text-[12.5px] flex items-start gap-2.5 min-w-0 max-w-full"
-          data-testid="low-odds-slip-warning"
-        >
-          <AlertTriangle className="w-4 h-4 text-[var(--danger)] shrink-0 mt-0.5" />
-          <span className="min-w-0 break-words">{cleanDisplayText(analysis.lowOddsSlipNote)}</span>
-        </div>
-      )}
-
-      {/* No Analysed Legs: Re-check CTA instead of empty comparison/N/A metrics */}
-      {!hasAnalysedLegs && onReCheck && (
-        <div
-          className="p-3.5 rounded-[14px] bg-[var(--surface-2)] border border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0"
-          data-testid="stage2-empty-recheck-bar"
-        >
-          <p className="text-[12.5px] text-[var(--text-2)] min-w-0 break-words">
-            No legs on this slip could be analysed right now. Edit teams, league, or market above and try again.
-          </p>
-          <button
-            type="button"
-            onClick={onReCheck}
-            disabled={isReChecking}
-            data-testid="stage2-recheck-btn"
-            className="min-h-[42px] px-4 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            {isReChecking ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <RefreshCw className="w-4 h-4" />
-            )}
-            <span>Re-check</span>
-          </button>
-        </div>
-      )}
-
-      {/* Slip-Level Comparison Grid (only when at least 1 leg was analysed) */}
-      {hasAnalysedLegs && (
-        <div className={`grid ${comparisonColClass} gap-3 min-w-0`}>
-          <SummaryComparisonCard
-            summary={analysis.currentSlip}
-            isActivePreset={originalMatchesActive && hasToggleableSuggestions}
-            onSelectPreset={
-              hasToggleableSuggestions ? () => onChangeToggles({}) : undefined
-            }
-            presetLabel={hasToggleableSuggestions ? 'View original legs' : undefined}
-          />
-          {showSafer && (
-            <SummaryComparisonCard
-              summary={analysis.improvedSlipSafer}
-              isActivePreset={saferMatchesActive}
-              onSelectPreset={() =>
-                onChangeToggles(buildDefaultToggles(analysis.legs, 'safer'))
-              }
-              presetLabel="Apply Safer (Slip A)"
-            />
-          )}
-          {showBalanced && (
-            <SummaryComparisonCard
-              summary={analysis.improvedSlipBalanced}
-              isActivePreset={balancedMatchesActive}
-              onSelectPreset={() =>
-                onChangeToggles(buildDefaultToggles(analysis.legs, 'balanced'))
-              }
-              presetLabel="Apply Balanced (Slip B)"
-            />
-          )}
-        </div>
-      )}
-
-      {/* Live Interactive Toggled Slip Bar (only when at least 1 leg was analysed) */}
-      {hasAnalysedLegs && (
-        <div
-          className="p-3.5 sm:p-4 rounded-[14px] bg-[var(--surface-2)] border border-[var(--accent)]/35 space-y-3 min-w-0 max-w-full overflow-hidden"
-          data-testid="stage2-live-summary"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
-            <div className="min-w-0">
-              <h3 className="font-display text-[14.5px] font-bold text-[var(--text)]">
-                Live customized slip
-              </h3>
-              <p className="text-[11.5px] text-[var(--text-2)] break-words">
-                {hasToggleableSuggestions
-                  ? 'Toggle any Remove or Change suggestion below to watch combined odds and hit chance update live.'
-                  : 'Copy, save, or share your reviewed slip.'}
-              </p>
-            </div>
-            <span className="self-start sm:self-auto px-2.5 py-1 rounded-[8px] bg-[var(--surface)] border border-[var(--line)] text-[11.5px] font-semibold text-[var(--text)] tabular-nums whitespace-nowrap shrink-0">
-              {liveSummary.legsCount} active {liveSummary.legsCount === 1 ? 'leg' : 'legs'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 min-w-0">
-            <div className="p-2.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-              <div className="text-[10.5px] text-[var(--text-3)] break-words">
-                {liveSummary.combinedOddsIsEstimate
-                  ? 'Combined odds (estimate)'
-                  : 'Combined odds'}
+          <div className="flex flex-col gap-2 min-w-0">
+            <div className="flex items-start justify-between gap-2 min-w-0">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-2 text-[var(--accent)] font-display text-[17px] font-bold min-w-0">
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span className="min-w-0 break-words">Slip verdict</span>
+                </div>
+                <p
+                  data-testid="stage2-plain-verdict"
+                  className="text-[14px] font-semibold text-[var(--text)] break-words"
+                >
+                  {plainVerdictSummary}
+                </p>
               </div>
-              <div className="text-[16px] font-bold font-mono tabular-nums text-[var(--text)] mt-0.5 truncate">
+              <span className="px-2.5 py-1 rounded-[8px] bg-[var(--surface-2)] text-[11px] font-semibold text-[var(--text-2)] tabular-nums whitespace-nowrap shrink-0">
+                {liveSummary.legsCount} {liveSummary.legsCount === 1 ? 'leg' : 'legs'}
+              </span>
+            </div>
+
+            {/* Colour + Text Verdict Legend / Counts (never colour alone) */}
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--accent-soft)] text-[var(--accent)] text-[11.5px] font-semibold whitespace-nowrap">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Keep {analysis.counts.keep}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--medium-soft)] text-[var(--medium)] text-[11.5px] font-semibold whitespace-nowrap">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>Risky {analysis.counts.change}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--danger-soft)] text-[var(--danger)] text-[11.5px] font-semibold whitespace-nowrap">
+                <XCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Remove {analysis.counts.remove}</span>
+              </span>
+              {analysis.counts.cantAnalyse > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--surface-2)] text-[var(--text-2)] text-[11.5px] font-semibold whitespace-nowrap">
+                  <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Can&apos;t analyse {analysis.counts.cantAnalyse}</span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* 3-Metric Strip: Combined odds | Model hit chance | Break-even hit chance */}
+          <div
+            className="grid grid-cols-3 gap-2 min-w-0"
+            data-testid="stage2-live-summary"
+          >
+            <div className="p-2.5 rounded-[12px] bg-[var(--surface-2)] min-w-0">
+              <div className="text-[11px] text-[var(--text-2)] break-words">
+                {liveSummary.combinedOddsIsEstimate ? 'Odds (est.)' : 'Combined odds'}
+              </div>
+              <div className="text-[16px] sm:text-[18px] font-bold font-mono tabular-nums text-[var(--text)] mt-0.5 truncate">
                 {fmtOdds(liveSummary.combinedOdds)}
               </div>
             </div>
 
-            <div className="p-2.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-              <div className="text-[10.5px] text-[var(--text-3)] break-words">Estimated hit chance</div>
-              <div className="text-[16px] font-bold font-mono tabular-nums text-[var(--accent)] mt-0.5 truncate">
-                {liveSummary.estimatedHitChancePct !== null
-                  ? `${liveSummary.estimatedHitChancePct.toFixed(1)}%`
-                  : 'N/A'}
+            <div className="p-2.5 rounded-[12px] bg-[var(--surface-2)] min-w-0">
+              <div className="text-[11px] text-[var(--text-2)] break-words">Model hit</div>
+              <div className="flex items-baseline gap-1 mt-0.5 flex-wrap min-w-0">
+                <span className="text-[16px] sm:text-[18px] font-bold font-mono tabular-nums text-[var(--accent)]">
+                  {liveSummary.estimatedHitChancePct !== null
+                    ? `${liveSummary.estimatedHitChancePct.toFixed(1)}%`
+                    : 'N/A'}
+                </span>
+                {hasAnyActiveToggle && liveSummary.hitChanceDeltaPctPoints !== null && (
+                  <span
+                    className={`text-[10.5px] font-semibold tabular-nums ${
+                      liveSummary.hitChanceDeltaPctPoints >= 0
+                        ? 'text-[var(--accent)]'
+                        : 'text-[var(--danger)]'
+                    }`}
+                  >
+                    {fmtSignedPts(liveSummary.hitChanceDeltaPctPoints)}
+                  </span>
+                )}
               </div>
             </div>
 
-            <div className="p-2.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-              <div className="text-[10.5px] text-[var(--text-3)] break-words">Change vs current</div>
+            <div className="p-2.5 rounded-[12px] bg-[var(--surface-2)] min-w-0">
+              <div className="text-[11px] text-[var(--text-2)] break-words">Break even</div>
               <div
-                className={`text-[16px] font-bold font-mono tabular-nums mt-0.5 truncate ${
-                  (liveSummary.hitChanceDeltaPctPoints ?? 0) >= 0
-                    ? 'text-[var(--accent)]'
-                    : 'text-[var(--danger)]'
-                }`}
+                data-testid="stage2-breakeven-chance"
+                className="text-[16px] sm:text-[18px] font-bold font-mono tabular-nums text-[var(--text)] mt-0.5 truncate"
               >
-                {fmtSignedPts(liveSummary.hitChanceDeltaPctPoints)}
-              </div>
-            </div>
-
-            <div className="p-2.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-              <div className="text-[10.5px] text-[var(--text-3)] break-words">Model fair legs</div>
-              <div className="text-[16px] font-bold font-mono tabular-nums text-[var(--text)] mt-0.5 truncate">
-                {liveSummary.modelFairLegsCount}
+                {fmtBreakEvenChance(liveSummary.combinedOdds)}
               </div>
             </div>
           </div>
 
-          {liveSummary.penaltiesApplied.length > 0 && (
-            <div className="text-[11px] text-[var(--text-2)] break-words min-w-0">
-              <span className="font-semibold text-[var(--text)]">Slip corrections: </span>
-              {liveSummary.penaltiesApplied.map((p) => cleanDisplayText(p)).join(' · ')}
+          {/* Low-Odds Warning / High Abstention Banner */}
+          {analysis.lowOddsSlipNote && (
+            <div
+              className="p-3 rounded-[12px] bg-[var(--danger-soft)]/50 text-[var(--text)] text-[12.5px] flex items-start gap-2 min-w-0"
+              data-testid="low-odds-slip-warning"
+            >
+              <AlertTriangle className="w-4 h-4 text-[var(--danger)] shrink-0 mt-0.5" />
+              <span className="min-w-0 break-words">{cleanDisplayText(analysis.lowOddsSlipNote)}</span>
             </div>
           )}
 
-          {/* Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2 pt-1 min-w-0">
+          {analysis.highAbstentionWarning && (
+            <div
+              className="p-3 rounded-[12px] bg-[var(--surface-2)] text-[var(--text-2)] text-[12.5px] flex items-start gap-2 min-w-0"
+              data-testid="high-abstention-warning"
+            >
+              <ShieldAlert className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+              <span className="min-w-0 break-words">{cleanDisplayText(analysis.highAbstentionWarning)}</span>
+            </div>
+          )}
+
+          {/* Copy / Save / Share Compact Row */}
+          <div className="flex flex-wrap items-center gap-2 pt-0.5 min-w-0">
             <button
               type="button"
               onClick={() => void handleCopyImproved()}
-              className="min-h-[42px] px-3.5 sm:px-4 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] hover:border-[var(--accent)] text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-1.5 max-w-full"
+              className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--surface-2)] hover:bg-[var(--surface-2)]/80 text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-1.5 min-w-0"
             >
-              {copyFeedback ? <Check className="w-4 h-4 text-[var(--accent)] shrink-0" /> : <Copy className="w-4 h-4 text-[var(--accent)] shrink-0" />}
-              <span className="truncate">{copyFeedback || 'Copy improved slip as text'}</span>
+              {copyFeedback ? (
+                <Check className="w-4 h-4 text-[var(--accent)] shrink-0" />
+              ) : (
+                <Copy className="w-4 h-4 text-[var(--accent)] shrink-0" />
+              )}
+              <span className="truncate">{copyFeedback || 'Copy slip'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleSaveImproved()}
               disabled={isSavingImproved}
-              className="min-h-[42px] px-4 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+              className="min-h-[44px] px-4 rounded-[10px] bg-[var(--surface-2)] hover:bg-[var(--surface-2)]/80 text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-1.5 disabled:opacity-50 shrink-0"
             >
               {isSavingImproved ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <BookmarkCheck className="w-4 h-4" />
+                <BookmarkCheck className="w-4 h-4 text-[var(--accent)]" />
               )}
-              <span>Save</span>
+              <span>{saveFeedback || 'Save'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleShareImproved()}
-              className="min-h-[42px] px-4 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] hover:border-[var(--accent)] text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-1.5 shrink-0"
+              className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--surface-2)] hover:bg-[var(--surface-2)]/80 text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-1.5 shrink-0"
             >
               <Share2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
               <span>{shareFeedback || 'Share'}</span>
             </button>
           </div>
 
-          {saveFeedback && (
-            <div className="text-[12px] text-[var(--accent)] font-medium break-words">{saveFeedback}</div>
-          )}
           {saveError && (
             <div className="text-[12px] text-[var(--danger)] font-medium break-words">{saveError}</div>
           )}
-        </div>
+        </section>
+      ) : (
+        /* Empty / 0-Analysed Legs Card */
+        <section
+          className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3 min-w-0 max-w-full"
+          data-testid="stage2-empty-recheck-bar"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2 font-display text-[16px] font-bold text-[var(--text)] min-w-0">
+                <HelpCircle className="w-4 h-4 text-[var(--text-2)] shrink-0" />
+                <span className="min-w-0 break-words">No legs could be analysed yet</span>
+              </div>
+              <p className="text-[12.5px] text-[var(--text-2)] break-words">
+                Edit teams or markets above and re-check, or scan a different slip.
+              </p>
+            </div>
+            {onReCheck && (
+              <button
+                type="button"
+                onClick={onReCheck}
+                disabled={isReChecking}
+                data-testid="stage2-recheck-btn"
+                className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {isReChecking ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-4 h-4" />
+                )}
+                <span>Re-check</span>
+              </button>
+            )}
+          </div>
+        </section>
       )}
 
-      {/* Per-Leg Verdict Breakdown */}
-      <div className="space-y-3 min-w-0">
-        <h3 className="font-display text-[14.5px] font-bold text-[var(--text)]">
-          Per leg verdicts
-        </h3>
-
+      {/* Per-Leg Cards */}
+      <div className="space-y-2.5 min-w-0">
         {analysis.legs.map((leg) => {
-          const style = verdictStyle(leg.verdict);
-          const VerdictIcon = style.icon;
+          const vp = getVerdictPresentation(leg.verdict);
+          const VerdictIcon = vp.icon;
           const toggleOn = Boolean(toggles[leg.legId]);
           const isToggleable =
             leg.verdict === 'REMOVE' || (leg.verdict === 'CHANGE' && Boolean(leg.alternative));
+          const isCantAnalyse = leg.verdict === 'CANT_ANALYSE';
+          const isWhyOpen = Boolean(expandedWhy[leg.legId]);
           const leagueDisplay = cleanDisplayText(leg.league || 'League not identified');
 
+          const modelPctVal =
+            typeof leg.calibratedProbability === 'number'
+              ? Math.max(0, Math.min(100, leg.calibratedProbability * 100))
+              : null;
+          const needsPctVal =
+            typeof leg.breakEvenProbability === 'number'
+              ? Math.max(0, Math.min(100, leg.breakEvenProbability * 100))
+              : null;
+
           return (
-            <div
+            <article
               key={leg.legId}
-              className={`p-3.5 rounded-[14px] border space-y-2.5 min-w-0 max-w-full overflow-hidden ${style.card}`}
+              className={`p-3.5 sm:p-4 rounded-[16px] border space-y-2.5 min-w-0 max-w-full ${vp.card}`}
               data-testid={`stage2-leg-${leg.legId}`}
             >
-              <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
-                <div className="space-y-1 min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] border text-[11px] font-bold uppercase tracking-wide shrink-0 ${style.badge}`}
-                    >
-                      <VerdictIcon className="w-3.5 h-3.5" />
-                      <span>{cleanDisplayText(leg.verdictLabel)}</span>
-                    </span>
-                    <span className="text-[13.5px] font-bold text-[var(--text)] break-words min-w-0">
-                      {cleanDisplayText(leg.homeTeam)} vs {cleanDisplayText(leg.awayTeam)}
-                    </span>
-                    <span
-                      data-testid={`stage2-leg-league-${leg.legId}`}
-                      className="px-2 py-0.5 rounded-[6px] bg-[var(--surface)] border border-[var(--line)] text-[11px] text-[var(--text-2)] max-w-full truncate"
-                    >
-                      {leagueDisplay}
-                    </span>
+              {/* 1. Teams & League + Colour/Text Verdict Pill */}
+              <div className="flex items-start justify-between gap-2 min-w-0">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="text-[14px] font-bold text-[var(--text)] leading-[1.3] break-words min-w-0">
+                    {cleanDisplayText(leg.homeTeam)} vs {cleanDisplayText(leg.awayTeam)}
                   </div>
-                  <div className="text-[12.5px] text-[var(--text)] break-words min-w-0">
-                    Selected: <span className="font-semibold">{cleanDisplayText(leg.selection)}</span>
-                    {leg.slipOdds !== null && (
-                      <span className="font-mono tabular-nums text-[var(--text-2)]">
-                        {' '}at {leg.slipOdds.toFixed(2)}
-                      </span>
-                    )}
-                    {leg.valueComparisonLine && (
-                      <span className="text-[11.5px] text-[var(--text-2)]">
-                        {' '}· {cleanDisplayText(leg.valueComparisonLine)}
-                      </span>
-                    )}
+                  <div
+                    data-testid={`stage2-leg-league-${leg.legId}`}
+                    className="text-[11.5px] text-[var(--text-2)] break-words min-w-0"
+                  >
+                    {leagueDisplay}
                   </div>
                 </div>
 
-                {isToggleable && (
-                  <button
-                    type="button"
-                    onClick={() => handleToggleLeg(leg.legId)}
-                    className={`min-h-[36px] px-3 rounded-[9px] border text-[12px] font-semibold flex items-center gap-1.5 max-w-full shrink-0 ${
-                      toggleOn
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-                        : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
-                    }`}
-                  >
-                    {toggleOn ? (
-                      <ToggleRight className="w-4 h-4 shrink-0" />
-                    ) : (
-                      <ToggleLeft className="w-4 h-4 shrink-0" />
-                    )}
-                    <span className="truncate">
-                      {leg.verdict === 'REMOVE'
-                        ? toggleOn
-                          ? 'Removed from improved slip'
-                          : 'Kept on slip'
-                        : toggleOn
-                        ? 'Swapped to alternative'
-                        : 'Keeping original pick'}
-                    </span>
-                  </button>
+                <span
+                  data-testid={`stage2-leg-verdict-${leg.legId}`}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] border text-[11.5px] font-bold shrink-0 whitespace-nowrap ${vp.badge}`}
+                >
+                  <VerdictIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{vp.label}</span>
+                </span>
+              </div>
+
+              {/* 2. Plain-Word Pick & Your Odds */}
+              <div className="flex items-baseline justify-between gap-2 pt-0.5 min-w-0 flex-wrap">
+                <span className="text-[13.5px] font-semibold text-[var(--text)] break-words min-w-0">
+                  {cleanDisplayText(leg.selection)}
+                </span>
+                {leg.slipOdds !== null && (
+                  <span className="text-[12.5px] font-mono tabular-nums font-semibold text-[var(--text-2)] shrink-0 whitespace-nowrap">
+                    Odds {leg.slipOdds.toFixed(2)}
+                  </span>
                 )}
               </div>
 
-              {/* Plain-language Reason */}
-              <p className="text-[12.5px] text-[var(--text-2)] leading-[1.5] break-words min-w-0">
+              {/* 3. Two-Bar Comparison (Model % vs Needs % at this price) */}
+              {modelPctVal !== null && (
+                <div
+                  className="space-y-1.5 pt-1 min-w-0"
+                  data-testid={`stage2-leg-bars-${leg.legId}`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2 text-[11.5px] min-w-0">
+                      <span className="font-medium text-[var(--text)] truncate">Model</span>
+                      <span className="font-mono font-bold tabular-nums text-[var(--text)] shrink-0">
+                        {modelPctVal.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${vp.barColor}`}
+                        style={{ width: `${Math.max(4, modelPctVal)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {needsPctVal !== null && leg.slipOdds !== null ? (
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2 text-[11.5px] min-w-0">
+                        <span className="text-[var(--text-2)] truncate">
+                          Needs at {leg.slipOdds.toFixed(2)}
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums text-[var(--text-2)] shrink-0">
+                          {needsPctVal.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[var(--text-3)]/70 transition-all"
+                          style={{ width: `${Math.max(4, needsPctVal)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-[var(--text-3)]">
+                      Add slip odds in the editor to compare break even price.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 4. One Short Reason Line (short grey reason for CANT_ANALYSE, never an error) */}
+              <p
+                className={`text-[12.5px] leading-[1.45] break-words min-w-0 ${
+                  isCantAnalyse ? 'text-[var(--text-3)]' : 'text-[var(--text-2)]'
+                }`}
+              >
                 {cleanDisplayText(leg.reason)}
               </p>
 
-              {/* Model Metrics Row */}
-              {leg.calibratedProbability !== null && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11.5px] min-w-0">
-                  <div className="p-2 rounded-[8px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-                    <div className="text-[10px] text-[var(--text-3)] truncate">Model prob</div>
-                    <div className="font-bold font-mono tabular-nums text-[var(--text)] truncate">
-                      {fmtPct(leg.calibratedProbability)}
-                    </div>
+              {/* Suggested Alternative Quick Line (when Risky / CHANGE) */}
+              {leg.verdict === 'CHANGE' && leg.alternative && (
+                <div className="p-2.5 rounded-[10px] bg-[var(--surface-2)] flex items-center justify-between gap-2 text-[12px] min-w-0 flex-wrap">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <ArrowRight className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="font-medium text-[var(--text)] break-words min-w-0">
+                      Swap: {cleanDisplayText(leg.alternative.selection)} ({fmtPct(leg.alternative.calibratedProbability)})
+                    </span>
                   </div>
+                  <span className="text-[11px] font-mono font-semibold text-[var(--accent)] shrink-0">
+                    {leg.alternative.odds.toFixed(2)} ({cleanDisplayText(leg.alternative.priceLabel)})
+                  </span>
+                </div>
+              )}
 
-                  <div className="p-2 rounded-[8px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-                    <div className="text-[10px] text-[var(--text-3)] truncate">League base and lift</div>
-                    <div className="font-bold font-mono tabular-nums text-[var(--text)] truncate">
-                      {fmtPct(leg.baseRate)} ({fmtSignedPts(leg.lift !== null ? leg.lift * 100 : null)})
-                    </div>
-                  </div>
+              {/* 5. "Why" Expander Row + Optional Per-Leg Toggle */}
+              {!isCantAnalyse && (
+                <div className="pt-1 flex items-center justify-between gap-2 min-w-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleWhy(leg.legId)}
+                    aria-expanded={isWhyOpen}
+                    data-testid={`stage2-why-btn-${leg.legId}`}
+                    className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] text-[12px] font-semibold text-[var(--text)] hover:text-[var(--accent)] flex items-center gap-1.5 shrink-0"
+                  >
+                    <span>Why</span>
+                    {isWhyOpen ? (
+                      <ChevronUp className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 shrink-0" />
+                    )}
+                  </button>
 
-                  <div className="p-2 rounded-[8px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-                    <div className="text-[10px] text-[var(--text-3)] truncate">Tier and quality</div>
-                    <div className="font-bold font-mono tabular-nums text-[var(--text)] truncate">
-                      {leg.tier || 'LOW'} · {leg.dataQualityScore !== null ? `${Math.round(leg.dataQualityScore * 100)}%` : 'N/A'}
-                    </div>
-                  </div>
-
-                  <div className="p-2 rounded-[8px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-                    <div className="text-[10px] text-[var(--text-3)] truncate">Break even odds</div>
-                    <div className="font-bold font-mono tabular-nums text-[var(--text)] truncate">
-                      {fmtOdds(leg.breakEvenOdds)}
-                      {leg.breakEvenProbability !== null && leg.breakEvenProbability !== undefined
-                        ? ` (${fmtPct(leg.breakEvenProbability)})`
-                        : ''}
-                    </div>
-                  </div>
-
-                  <div className="p-2 rounded-[8px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-                    <div className="text-[10px] text-[var(--text-3)] truncate">Value vs slip odds</div>
-                    <div
-                      className={`font-bold font-mono tabular-nums truncate ${
-                        leg.ev !== null && leg.ev >= 0
-                          ? 'text-[var(--accent)]'
-                          : leg.ev !== null
-                          ? 'text-[var(--danger)]'
-                          : 'text-[var(--text-2)]'
+                  {isToggleable && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleLeg(leg.legId)}
+                      className={`min-h-[44px] px-3 rounded-[10px] text-[12px] font-semibold flex items-center gap-1.5 max-w-full shrink-0 ${
+                        toggleOn
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'bg-[var(--surface-2)] text-[var(--text-2)]'
                       }`}
                     >
-                      {fmtEv(leg.ev)}
-                    </div>
-                  </div>
-
-                  <div className="p-2 rounded-[8px] bg-[var(--surface)] border border-[var(--line)] min-w-0">
-                    <div className="text-[10px] text-[var(--text-3)] truncate">Head to head</div>
-                    <div className="font-semibold text-[var(--text)] truncate" title={leg.h2hEffect || ''}>
-                      {cleanDisplayText(leg.h2hEffect || 'Neutral')}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Team News / Risk Flags */}
-              {(leg.teamNewsPending || leg.riskFlags.length > 0) && (
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] min-w-0">
-                  {leg.teamNewsPending && (
-                    <span className="px-2 py-0.5 rounded-[6px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] font-medium">
-                      Team news pending
-                    </span>
-                  )}
-                  {leg.riskFlags.map((flag, idx) => (
-                    <span
-                      key={idx}
-                      className="px-2 py-0.5 rounded-[6px] bg-[var(--surface)] border border-[var(--line)] text-[var(--text-2)] inline-flex items-center gap-1 max-w-full break-words"
-                    >
-                      <AlertTriangle className="w-3 h-3 text-[var(--medium)] shrink-0" />
-                      <span className="min-w-0 break-words">{cleanDisplayText(flag)}</span>
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {/* Suggested Alternative Box */}
-              {leg.verdict === 'CHANGE' && leg.alternative && (
-                <div className="p-3 rounded-[10px] bg-[var(--surface)] border border-[var(--medium)]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12px] min-w-0">
-                  <div className="space-y-0.5 min-w-0 flex-1">
-                    <div className="flex items-start gap-1.5 font-semibold text-[var(--text)] min-w-0">
-                      <ArrowRight className="w-3.5 h-3.5 text-[var(--accent)] shrink-0 mt-0.5" />
-                      <span className="min-w-0 break-words">
-                        Suggested Market board swap: {cleanDisplayText(leg.alternative.selection)}
+                      {toggleOn ? (
+                        <ToggleRight className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <ToggleLeft className="w-4 h-4 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {leg.verdict === 'REMOVE'
+                          ? toggleOn
+                            ? 'Dropped'
+                            : 'Drop leg'
+                          : toggleOn
+                          ? 'Swapped'
+                          : 'Use swap'}
                       </span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Expanded "Why" Details */}
+              {!isCantAnalyse && isWhyOpen && (
+                <div
+                  data-testid={`stage2-why-panel-${leg.legId}`}
+                  className="p-3 rounded-[12px] bg-[var(--surface-2)] space-y-2 text-[12px] min-w-0"
+                >
+                  {leg.valueComparisonLine && (
+                    <div className="text-[var(--text)] font-medium break-words">
+                      Price check: {cleanDisplayText(leg.valueComparisonLine)}
                     </div>
-                    <div className="text-[11.5px] text-[var(--text-2)] tabular-nums break-words min-w-0">
-                      Model probability {fmtPct(leg.alternative.calibratedProbability)} · Lift{' '}
-                      {fmtSignedPts(leg.alternative.lift * 100)} · Tier {leg.alternative.tier}
+                  )}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 min-w-0">
+                    <div className="min-w-0">
+                      <div className="text-[10.5px] text-[var(--text-3)]">League base &amp; lift</div>
+                      <div className="font-mono font-semibold text-[var(--text)] tabular-nums truncate">
+                        {fmtPct(leg.baseRate)} ({fmtSignedPts(leg.lift !== null ? leg.lift * 100 : null)})
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10.5px] text-[var(--text-3)]">Tier &amp; quality</div>
+                      <div className="font-mono font-semibold text-[var(--text)] tabular-nums truncate">
+                        {leg.tier || 'LOW'} · {leg.dataQualityScore !== null ? `${Math.round(leg.dataQualityScore * 100)}%` : 'N/A'}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10.5px] text-[var(--text-3)]">Fair odds</div>
+                      <div className="font-mono font-semibold text-[var(--text)] tabular-nums truncate">
+                        {fmtOdds(leg.breakEvenOdds)}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10.5px] text-[var(--text-3)]">Value vs price</div>
+                      <div
+                        className={`font-mono font-semibold tabular-nums truncate ${
+                          leg.ev !== null && leg.ev >= 0
+                            ? 'text-[var(--accent)]'
+                            : leg.ev !== null
+                            ? 'text-[var(--danger)]'
+                            : 'text-[var(--text-2)]'
+                        }`}
+                      >
+                        {fmtEv(leg.ev)}
+                      </div>
+                    </div>
+                    <div className="col-span-2 sm:col-span-2 min-w-0">
+                      <div className="text-[10.5px] text-[var(--text-3)]">Head to head</div>
+                      <div className="font-medium text-[var(--text)] break-words">
+                        {cleanDisplayText(leg.h2hEffect || 'Neutral')}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="text-left sm:text-right shrink-0">
-                    <div className="font-mono font-bold text-[13px] text-[var(--accent)] tabular-nums">
-                      {leg.alternative.odds.toFixed(2)}
+                  {(leg.teamNewsPending || leg.riskFlags.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 min-w-0">
+                      {leg.teamNewsPending && (
+                        <span className="px-2 py-0.5 rounded-[6px] bg-[var(--medium-soft)] text-[var(--medium)] text-[11px] font-medium">
+                          Team news pending
+                        </span>
+                      )}
+                      {leg.riskFlags.map((flag, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-0.5 rounded-[6px] bg-[var(--surface)] text-[var(--text-2)] text-[11px] break-words max-w-full"
+                        >
+                          {cleanDisplayText(flag)}
+                        </span>
+                      ))}
                     </div>
-                    <div className="text-[10.5px] font-semibold text-[var(--text-2)]">
-                      {cleanDisplayText(leg.alternative.priceLabel)}
-                    </div>
-                  </div>
+                  )}
                 </div>
               )}
-            </div>
+            </article>
           );
         })}
       </div>
 
       {/* Honest & Responsible Gambling Footer */}
-      <div className="pt-3 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11.5px] text-[var(--text-2)] min-w-0">
+      <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11.5px] text-[var(--text-2)] min-w-0">
         <span className="font-semibold text-[var(--text)] break-words">{HONEST_SLIP_NOTICE}.</span>
         <span className="break-words">{RESPONSIBLE_GAMBLING_LINE}</span>
       </div>
+
+      {/* Sticky Bottom Action Bar (at least 44px tall for thumbs; Apply safer slip shown only when it makes a difference) */}
+      {(showSafer || onRescan) && (
+        <div
+          data-testid="stage2-sticky-bar"
+          className="fixed left-0 right-0 bottom-[calc(62px+max(16px,env(safe-area-inset-bottom,0px)))] md:sticky md:bottom-3 z-30 px-4 md:px-0 pointer-events-none"
+        >
+          <div className="max-w-[430px] md:max-w-full mx-auto bg-[var(--surface)]/95 backdrop-blur-md border border-[var(--line)] rounded-[14px] p-2 shadow-lg flex items-center gap-2 pointer-events-auto min-w-0">
+            {showSafer && (
+              saferMatchesActive ? (
+                <button
+                  type="button"
+                  onClick={() => onChangeToggles({})}
+                  data-testid="sticky-reset-slip-btn"
+                  className="flex-1 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] text-[var(--text)] text-[13px] font-semibold flex items-center justify-center gap-1.5 min-w-0"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Reset slip</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeToggles(buildDefaultToggles(analysis.legs, 'safer'))
+                  }
+                  data-testid="sticky-apply-safer-btn"
+                  className="flex-1 min-h-[44px] px-3 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold flex items-center justify-center gap-1.5 min-w-0"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Apply safer slip</span>
+                </button>
+              )
+            )}
+
+            {onRescan && (
+              <button
+                type="button"
+                onClick={onRescan}
+                data-testid="sticky-rescan-btn"
+                className={`${
+                  showSafer ? 'shrink-0 px-4' : 'flex-1 px-4'
+                } min-h-[44px] rounded-[10px] bg-[var(--surface-2)] hover:bg-[var(--surface-2)]/80 text-[var(--text)] text-[13px] font-semibold flex items-center justify-center gap-1.5`}
+              >
+                <RefreshCw className="w-4 h-4 shrink-0" />
+                <span>Rescan</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
