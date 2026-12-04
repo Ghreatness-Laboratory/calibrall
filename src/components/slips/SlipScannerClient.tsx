@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
   Camera,
@@ -17,6 +18,7 @@ import {
   Bookmark,
   Loader2,
   Info,
+  X,
 } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
 import { SLIP_SCANNER_CONFIG, getSlipScannerTierPolicy } from '@/lib/tiers';
@@ -97,7 +99,7 @@ export default function SlipScannerClient() {
     scansRemainingToday: policy.dailyScanLimit,
   });
 
-  const [inputMode, setInputMode] = useState<'image' | 'text'>('image');
+  const [inputMode, setInputMode] = useState<'image' | 'text' | 'manual'>('image');
   const [textInput, setTextInput] = useState<string>('');
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [isRematching, setIsRematching] = useState<boolean>(false);
@@ -107,6 +109,9 @@ export default function SlipScannerClient() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
   const [compressionNote, setCompressionNote] = useState<string | null>(null);
+  const [noticeExpanded, setNoticeExpanded] = useState<boolean>(false);
+  const [deleteSheetOpen, setDeleteSheetOpen] = useState<boolean>(false);
+  const [mounted, setMounted] = useState<boolean>(false);
 
   const [bookmakerName, setBookmakerName] = useState<string>('');
   const [totalOddsRead, setTotalOddsRead] = useState<number | null>(null);
@@ -123,7 +128,6 @@ export default function SlipScannerClient() {
   const [savedSlips, setSavedSlips] = useState<SavedScannedSlip[]>([]);
 
   // Manual add leg form state
-  const [showAddForm, setShowAddForm] = useState<boolean>(false);
   const [newHome, setNewHome] = useState<string>('');
   const [newAway, setNewAway] = useState<string>('');
   const [newLeague, setNewLeague] = useState<string>('');
@@ -134,6 +138,24 @@ export default function SlipScannerClient() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!deleteSheetOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDeleteSheetOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [deleteSheetOpen]);
 
   const loadQuotaAndSaved = useCallback(async () => {
     if (!isAuthenticated) return;
@@ -411,7 +433,6 @@ export default function SlipScannerClient() {
       if (res.ok && Array.isArray(json.legs)) {
         setLegs(json.legs);
         setHasScanResult(true);
-        setShowAddForm(false);
         setNewHome('');
         setNewAway('');
         setNewLeague('');
@@ -523,6 +544,7 @@ export default function SlipScannerClient() {
       const json = await res.json().catch(() => ({}));
       if (res.ok) {
         setSavedSlips([]);
+        setDeleteSheetOpen(false);
         setNoticeMessage(json?.message || 'All saved slips deleted from your account.');
       } else {
         setErrorMessage(json?.error || 'Could not delete saved slips.');
@@ -539,38 +561,38 @@ export default function SlipScannerClient() {
     : `${quota.scansRemainingToday ?? 0} of ${quota.dailyScanLimit} scans left today`;
 
   return (
-    <div className="space-y-4 py-1">
+    <div className="space-y-3.5 py-1 min-w-0 max-w-full overflow-x-clip">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-        <div className="space-y-1 min-w-0">
-          <div className="flex items-center gap-2 text-[12px] text-[var(--text-2)]">
-            <Link href="/predictions" className="hover:text-[var(--accent)] transition-colors">
-              Analysis
-            </Link>
-            <span>/</span>
-            <span className="text-[var(--text)] font-medium">Bet Slip Scanner</span>
-          </div>
-          <h1 className="font-display text-[26px] font-bold leading-[1.15] text-[var(--text)] tracking-[-0.02em]">
+      <div className="space-y-1 min-w-0">
+        <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-2)] min-w-0">
+          <Link href="/predictions" className="hover:text-[var(--accent)] transition-colors shrink-0">
+            Analysis
+          </Link>
+          <span>/</span>
+          <span className="text-[var(--text)] font-medium truncate">Bet Slip Scanner</span>
+        </div>
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <h1 className="font-display text-[21px] sm:text-[24px] font-bold leading-[1.2] text-[var(--text)] tracking-[-0.02em] truncate min-w-0">
             Bet slip scanner
           </h1>
-          <p className="text-[12.5px] text-[var(--text-2)] leading-[1.5]">
-            Upload a screenshot, capture with your camera, or paste legs for fixture matching and review.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="px-3 py-2 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[12px] font-medium text-[var(--text)] tabular-nums whitespace-nowrap">
+          <span
+            data-testid="slip-scan-quota-chip"
+            className="px-2.5 py-1 rounded-full bg-[var(--surface)] border border-[var(--line)] text-[11px] font-medium text-[var(--text-2)] tabular-nums whitespace-nowrap shrink-0"
+          >
             {quotaRemainingText}
           </span>
         </div>
+        <p className="text-[12.5px] text-[var(--text-2)] leading-[1.45]">
+          Upload a screenshot, capture with your camera, or paste legs for fixture matching and review.
+        </p>
       </div>
 
       {/* Premium Gate */}
       {!quota.enabled && (
-        <div className="bg-[var(--surface)] border border-[var(--medium)]/40 rounded-[18px] p-5 space-y-3">
-          <div className="flex items-start gap-3">
+        <div className="bg-[var(--surface)] border border-[var(--medium)]/40 rounded-[18px] p-4 sm:p-5 space-y-3 min-w-0">
+          <div className="flex items-start gap-3 min-w-0">
             <Lock className="w-5 h-5 text-[var(--medium)] shrink-0 mt-0.5" />
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
                 Premium access required
               </h2>
@@ -591,66 +613,85 @@ export default function SlipScannerClient() {
         </div>
       )}
 
-      {/* Privacy & Booking Code Notice */}
-      <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[14px] p-3.5 text-[12px] text-[var(--text-2)] space-y-1.5">
-        <div className="flex items-start gap-2">
-          <ShieldCheck className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
-          <span>
-            Privacy: Uploaded slip images are discarded immediately after extraction. Account numbers, balances, names, and booking codes are never stored.
-          </span>
-        </div>
-        <div className="flex items-start gap-2">
-          <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
-          <span>
-            Booking codes cannot be resolved because there is no bookmaker API. Upload the legs view or type/paste the legs directly.
-          </span>
+      {/* Compact Merged Privacy & Booking Code Notice */}
+      <div
+        data-testid="slip-scan-notice-box"
+        className="bg-[var(--surface)] border border-[var(--line)] rounded-[12px] px-3 py-2 text-[12px] text-[var(--text-2)] min-w-0 max-w-full"
+      >
+        <div className="flex items-start justify-between gap-2 min-w-0">
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <ShieldCheck className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+            <span className={noticeExpanded ? 'leading-[1.45] break-words' : 'truncate leading-[1.45]'}>
+              Slip images are deleted right after reading. Booking codes can&apos;t be read, so upload the legs view or paste the legs.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNoticeExpanded((v) => !v)}
+            data-testid="slip-scan-notice-toggle"
+            className="text-[11.5px] font-semibold text-[var(--accent)] hover:underline shrink-0 whitespace-nowrap py-0.5 px-1"
+          >
+            {noticeExpanded ? 'Less' : 'More'}
+          </button>
         </div>
       </div>
 
       {/* Input Section */}
       {quota.enabled && (
-        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-4">
-          {/* Mode Tabs */}
-          <div className="flex items-center justify-between gap-2 flex-wrap border-b border-[var(--line)] pb-3">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setInputMode('image')}
-                className={`min-h-[44px] px-4 rounded-[12px] text-[13px] font-semibold flex items-center gap-2 border transition-colors whitespace-nowrap ${
-                  inputMode === 'image'
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Upload className="w-4 h-4" />
-                <span>Screenshot or photo</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setInputMode('text')}
-                className={`min-h-[44px] px-4 rounded-[12px] text-[13px] font-semibold flex items-center gap-2 border transition-colors whitespace-nowrap ${
-                  inputMode === 'text'
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                }`}
-              >
-                <FileText className="w-4 h-4" />
-                <span>Type or paste the legs</span>
-              </button>
-            </div>
-
+        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 sm:p-4 space-y-3.5 min-w-0 max-w-full">
+          {/* 3-Option Equal-Width Segmented Control */}
+          <div
+            role="tablist"
+            aria-label="Input mode"
+            data-testid="slip-scan-mode-switch"
+            className="grid grid-cols-3 gap-1 p-1 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] min-w-0 w-full"
+          >
             <button
               type="button"
-              onClick={() => setShowAddForm((v) => !v)}
-              className="min-h-[44px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] text-[12.5px] font-medium text-[var(--text)] hover:border-[var(--accent)] flex items-center gap-1.5 whitespace-nowrap"
+              role="tab"
+              aria-selected={inputMode === 'image'}
+              onClick={() => setInputMode('image')}
+              className={`min-h-[40px] px-1.5 rounded-[9px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap min-w-0 ${
+                inputMode === 'image'
+                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-sm border border-[var(--line)]'
+                  : 'text-[var(--text-2)] hover:text-[var(--text)]'
+              }`}
             >
-              <Plus className="w-4 h-4 text-[var(--accent)]" />
-              <span>Manual add leg</span>
+              <Camera className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
+              <span className="truncate">Photo</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inputMode === 'text'}
+              onClick={() => setInputMode('text')}
+              className={`min-h-[40px] px-1.5 rounded-[9px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap min-w-0 ${
+                inputMode === 'text'
+                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-sm border border-[var(--line)]'
+                  : 'text-[var(--text-2)] hover:text-[var(--text)]'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
+              <span className="truncate">Paste text</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inputMode === 'manual'}
+              onClick={() => setInputMode('manual')}
+              className={`min-h-[40px] px-1.5 rounded-[9px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap min-w-0 ${
+                inputMode === 'manual'
+                  ? 'bg-[var(--surface)] text-[var(--accent)] shadow-sm border border-[var(--line)]'
+                  : 'text-[var(--text-2)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
+              <span className="truncate">Add manually</span>
             </button>
           </div>
 
           {inputMode === 'image' ? (
-            <div className="space-y-3">
+            <div className="space-y-3 min-w-0">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -676,13 +717,25 @@ export default function SlipScannerClient() {
               />
 
               <div
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  if (!isScanning) fileInputRef.current?.click();
+                }}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && !isScanning) {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
                   const file = e.dataTransfer.files?.[0];
                   if (file) void handleImageBlob(file);
                 }}
-                className="border border-dashed border-[var(--border-strong)] rounded-[14px] bg-[var(--surface-2)] p-6 text-center space-y-3"
+                data-testid="slip-scan-upload-card"
+                className="border border-dashed border-[var(--border-strong)] rounded-[14px] bg-[var(--surface-2)] p-4 sm:p-6 text-center space-y-3 cursor-pointer min-w-0 max-w-full"
               >
                 {isScanning ? (
                   <div className="flex flex-col items-center gap-2 py-4">
@@ -696,37 +749,43 @@ export default function SlipScannerClient() {
                   </div>
                 ) : (
                   <>
-                    <p className="text-[13.5px] font-semibold text-[var(--text)]">
+                    <p className="text-[13.5px] font-semibold text-[var(--text)] [@media(pointer:fine)]:lg:hidden">
+                      Upload a screenshot or take a photo
+                    </p>
+                    <p className="hidden [@media(pointer:fine)]:lg:block text-[13.5px] font-semibold text-[var(--text)]">
                       Drop PNG, JPG, or WebP slip here, or paste from clipboard (Ctrl+V / Cmd+V)
                     </p>
-                    <p className="text-[12px] text-[var(--text-2)]">
-                      Images are compressed client side under 1.5 MB before upload.
-                    </p>
-                    <div className="flex items-center justify-center gap-2.5 flex-wrap pt-1">
+                    <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-center gap-2.5 pt-0.5 min-w-0">
                       <button
                         type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold flex items-center gap-2 whitespace-nowrap"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          fileInputRef.current?.click();
+                        }}
+                        className="min-h-[44px] px-3 sm:px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
                       >
-                        <Upload className="w-4 h-4" />
-                        <span>Choose image</span>
+                        <Upload className="w-4 h-4 shrink-0" />
+                        <span className="truncate">Choose image</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => cameraInputRef.current?.click()}
-                        className="min-h-[44px] px-4 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[var(--text)] hover:border-[var(--accent)] text-[13px] font-semibold flex items-center gap-2 whitespace-nowrap"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          cameraInputRef.current?.click();
+                        }}
+                        className="min-h-[44px] px-3 sm:px-4 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[var(--text)] hover:border-[var(--accent)] text-[13px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
                       >
-                        <Camera className="w-4 h-4 text-[var(--accent)]" />
-                        <span>Take photo</span>
+                        <Camera className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <span className="truncate">Take photo</span>
                       </button>
                     </div>
                   </>
                 )}
               </div>
             </div>
-          ) : (
-            <form onSubmit={handleTextSubmit} className="space-y-3">
-              <label className="block text-[12px] text-[var(--text-2)]">
+          ) : inputMode === 'text' ? (
+            <form onSubmit={handleTextSubmit} className="space-y-3 min-w-0">
+              <label className="block text-[12px] text-[var(--text-2)] break-words">
                 One leg per line (for example: <span className="font-mono text-[var(--text)]">Arsenal vs Chelsea | Over 2.5 goals | 1.85</span>)
               </label>
               <textarea
@@ -747,59 +806,52 @@ export default function SlipScannerClient() {
                 </button>
               </div>
             </form>
-          )}
-
-          {/* Manual Add Leg Form */}
-          {showAddForm && (
-            <form
-              onSubmit={handleManualAddLeg}
-              className="border-t border-[var(--line)] pt-4 space-y-3"
-            >
-              <div className="text-[13px] font-semibold text-[var(--text)]">Add leg manually</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          ) : (
+            <form onSubmit={handleManualAddLeg} className="space-y-3 min-w-0">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 min-w-0">
                 <input
                   type="text"
                   value={newHome}
                   onChange={(e) => setNewHome(e.target.value)}
                   placeholder="Home team (required)"
-                  className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
+                  className="w-full min-w-0 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
                 />
                 <input
                   type="text"
                   value={newAway}
                   onChange={(e) => setNewAway(e.target.value)}
                   placeholder="Away team (required)"
-                  className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
+                  className="w-full min-w-0 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
                 />
                 <input
                   type="text"
                   value={newLeague}
                   onChange={(e) => setNewLeague(e.target.value)}
                   placeholder="League (optional)"
-                  className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
+                  className="w-full min-w-0 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
                 />
                 <input
                   type="text"
                   value={newMarket}
                   onChange={(e) => setNewMarket(e.target.value)}
                   placeholder="Market label (e.g. O/U 2.5, 1X2, GG)"
-                  className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
+                  className="w-full min-w-0 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
                 />
                 <input
                   type="text"
                   value={newSelection}
                   onChange={(e) => setNewSelection(e.target.value)}
                   placeholder="Selection (required, e.g. Over 2.5)"
-                  className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
+                  className="w-full min-w-0 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)]"
                 />
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2 min-w-0">
                   <input
                     type="number"
                     step="0.25"
                     value={newLine}
                     onChange={(e) => setNewLine(e.target.value)}
                     placeholder="Line"
-                    className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)] tabular-nums"
+                    className="w-full min-w-0 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)] tabular-nums"
                   />
                   <input
                     type="number"
@@ -808,24 +860,17 @@ export default function SlipScannerClient() {
                     value={newOdds}
                     onChange={(e) => setNewOdds(e.target.value)}
                     placeholder="Odds"
-                    className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)] tabular-nums"
+                    className="w-full min-w-0 min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)] tabular-nums"
                   />
                 </div>
               </div>
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddForm(false)}
-                  className="min-h-[40px] px-3.5 rounded-[10px] border border-[var(--line)] text-[12.5px] text-[var(--text-2)]"
-                >
-                  Cancel
-                </button>
+              <div className="flex items-center justify-end">
                 <button
                   type="submit"
                   disabled={isRematching}
-                  className="min-h-[40px] px-4 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold flex items-center gap-1.5"
+                  className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                 >
-                  <Plus className="w-4 h-4" />
+                  {isRematching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                   <span>Add leg</span>
                 </button>
               </div>
@@ -861,7 +906,7 @@ export default function SlipScannerClient() {
                 Verify teams, market, line, odds, and matched fixtures before Stage 2 analysis.
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => void rematchLegs(legs)}
@@ -871,27 +916,19 @@ export default function SlipScannerClient() {
                 <RefreshCw className={`w-3.5 h-3.5 ${isRematching ? 'animate-spin' : ''}`} />
                 <span>Refresh matches</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setShowAddForm(true)}
-                className="min-h-[40px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[12px] font-medium text-[var(--text)] hover:border-[var(--accent)] flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>Add leg</span>
-              </button>
             </div>
           </div>
 
           {/* Slip Summary Metrics Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)]">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 min-w-0">
+            <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] min-w-0">
               <div className="text-[11px] text-[var(--text-2)]">Bookmaker</div>
               <input
                 type="text"
                 value={bookmakerName}
                 onChange={(e) => setBookmakerName(e.target.value)}
                 placeholder="Not shown"
-                className="mt-1 w-full bg-transparent text-[13.5px] font-semibold text-[var(--text)] focus:outline-none"
+                className="mt-1 w-full min-w-0 bg-transparent text-[13.5px] font-semibold text-[var(--text)] focus:outline-none"
               />
             </div>
             <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)]">
@@ -1165,35 +1202,40 @@ export default function SlipScannerClient() {
       )}
 
       {/* Saved Confirmed Slips & Privacy Delete */}
-      <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Bookmark className="w-4 h-4 text-[var(--accent)]" />
-            <h3 className="font-display text-[15px] font-semibold text-[var(--text)]">
+      <div
+        className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2.5 min-w-0 max-w-full"
+        data-testid="saved-slips-section"
+      >
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Bookmark className="w-4 h-4 text-[var(--accent)] shrink-0" />
+            <h3 className="font-display text-[15px] font-semibold text-[var(--text)] truncate">
               Saved confirmed slips
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleDeleteSavedSlips()}
-            disabled={savedSlips.length === 0 || isDeletingSaved}
-            className="min-h-[40px] px-3.5 rounded-[10px] border border-[var(--danger)]/40 bg-[var(--danger-soft)]/50 text-[var(--danger)] text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap"
-          >
-            {isDeletingSaved ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-            <span>Delete my saved slips</span>
-          </button>
+          {savedSlips.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setDeleteSheetOpen(true)}
+              data-testid="delete-saved-slips-trigger"
+              className="min-h-[36px] px-3 rounded-[10px] border border-[var(--danger)]/40 bg-[var(--danger-soft)]/50 text-[var(--danger)] text-[12px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete saved slips</span>
+            </button>
+          )}
         </div>
 
         {savedSlips.length === 0 ? (
-          <p className="text-[12.5px] text-[var(--text-2)]">
-            No saved scanned slips on your account.
+          <p className="text-[12px] text-[var(--text-3)]" data-testid="no-saved-slips-text">
+            No saved slips yet
           </p>
         ) : (
-          <div className="space-y-2.5">
+          <div className="space-y-2.5 min-w-0">
             {savedSlips.map((slip) => (
               <div
                 key={slip.id}
-                className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12.5px]"
+                className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12.5px] min-w-0"
               >
                 <div className="space-y-0.5 min-w-0">
                   <div className="font-semibold text-[var(--text)] truncate">
@@ -1204,7 +1246,7 @@ export default function SlipScannerClient() {
                     {slip.legs.map((l) => `${l.homeTeam} vs ${l.awayTeam}`).join(' · ')}
                   </div>
                 </div>
-                <div className="text-right shrink-0 font-mono tabular-nums text-[12px]">
+                <div className="text-left sm:text-right shrink-0 font-mono tabular-nums text-[12px]">
                   <span className="text-[var(--accent)] font-bold">
                     {formatOddsVal(slip.totalOddsRecomputed ?? slip.totalOddsRead)}
                   </span>
@@ -1217,6 +1259,73 @@ export default function SlipScannerClient() {
           </div>
         )}
       </div>
+
+      {/* Delete Confirmation Sheet */}
+      {mounted &&
+        deleteSheetOpen &&
+        createPortal(
+          <div
+            className="fixed inset-x-0 top-0 bottom-[calc(62px+max(16px,env(safe-area-inset-bottom,0px)))] z-[110] bg-black/60 backdrop-blur-[2px] flex items-end justify-center md:bottom-0 md:items-center md:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Delete saved slips"
+            data-testid="delete-saved-slips-sheet"
+            onClick={() => !isDeletingSaved && setDeleteSheetOpen(false)}
+          >
+            <div
+              className="w-full max-w-[430px] md:max-w-[420px] bg-[var(--surface)] border-t md:border border-[var(--line)] rounded-t-[20px] md:rounded-[20px] shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="md:hidden pt-2 pb-1 flex justify-center">
+                <span className="w-9 h-1 rounded-full bg-[var(--border-strong)]" />
+              </div>
+              <div className="px-4 py-3 border-b border-[var(--line)] flex items-center justify-between gap-2">
+                <h2 className="font-display text-[16px] font-semibold text-[var(--text)]">
+                  Delete saved slips
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setDeleteSheetOpen(false)}
+                  disabled={isDeletingSaved}
+                  aria-label="Close confirmation"
+                  className="w-9 h-9 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[var(--text-2)] flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="px-4 py-4 space-y-2 text-[13px] text-[var(--text-2)] leading-[1.5]">
+                <p>
+                  Delete all {savedSlips.length} saved {savedSlips.length === 1 ? 'slip' : 'slips'} from your account? This cannot be undone.
+                </p>
+              </div>
+              <div className="px-4 py-3 border-t border-[var(--line)] flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDeleteSheetOpen(false)}
+                  disabled={isDeletingSaved}
+                  className="flex-1 min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] text-[13px] font-medium text-[var(--text)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteSavedSlips()}
+                  disabled={isDeletingSaved}
+                  data-testid="confirm-delete-saved-slips"
+                  className="flex-1 min-h-[44px] px-4 rounded-[12px] bg-[var(--danger)] text-white text-[13px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  {isDeletingSaved ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-4 h-4" />
+                  )}
+                  <span>Delete all</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       <p className="text-center text-[11.5px] text-[var(--text-3)] pt-1">
         {RESPONSIBLE_GAMBLING_LINE}
