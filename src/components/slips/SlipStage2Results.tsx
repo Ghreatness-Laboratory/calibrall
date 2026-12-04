@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -10,6 +11,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   HelpCircle,
   Loader2,
   RefreshCw,
@@ -19,9 +21,14 @@ import {
   Sparkles,
   ToggleLeft,
   ToggleRight,
+  X,
   XCircle,
 } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import {
+  generateShareResultPng,
+  type GeneratedShareResultImage,
+} from '@/lib/slips/shareResultImage';
 import {
   buildConfirmedLegsFromToggles,
   buildDefaultToggles,
@@ -140,9 +147,32 @@ export default function SlipStage2Results({
   const [expandedWhy, setExpandedWhy] = useState<Record<string, boolean>>({});
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [isGeneratingShare, setIsGeneratingShare] = useState<boolean>(false);
+  const [sharePreview, setSharePreview] = useState<GeneratedShareResultImage | null>(null);
+  const [canWebShareFile, setCanWebShareFile] = useState<boolean>(false);
+  const [mounted, setMounted] = useState<boolean>(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSavingImproved, setIsSavingImproved] = useState<boolean>(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!sharePreview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSharePreview(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [sharePreview]);
 
   const hasAnalysedLegs = analysis.counts.analysed > 0;
   const showSafer =
@@ -209,29 +239,70 @@ export default function SlipStage2Results({
     }
   };
 
-  const handleShareImproved = async () => {
+  const handleOpenShareResult = async () => {
+    if (!hasAnalysedLegs || isGeneratingShare) return;
+    setShareError(null);
     setShareFeedback(null);
-    const text = formatImprovedSlipAsText({
-      summary: liveSummary,
-      legs: analysis.legs,
-      toggles,
-      bookmakerName: analysis.bookmakerName,
-    });
+    setIsGeneratingShare(true);
     try {
-      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        await navigator.share({
-          title: 'Calibrall slip review',
-          text,
-        });
-        setShareFeedback('Shared');
-      } else {
-        await navigator.clipboard.writeText(text);
-        setShareFeedback('Copied');
+      const generated = await generateShareResultPng(analysis);
+      if (!generated) {
+        setShareError('At least one analysed leg is required to share a result.');
+        return;
       }
-      setTimeout(() => setShareFeedback(null), 2600);
+      let nativeSupported = false;
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          const testFile = new File([generated.blob], generated.fileName, { type: 'image/png' });
+          nativeSupported =
+            typeof navigator.canShare !== 'function' ||
+            navigator.canShare({ files: [testFile] });
+        } catch {
+          nativeSupported = false;
+        }
+      }
+      setCanWebShareFile(nativeSupported);
+      setSharePreview(generated);
     } catch {
-      // User cancelled share or clipboard blocked
+      setShareError('Unable to generate share image right now.');
+    } finally {
+      setIsGeneratingShare(false);
     }
+  };
+
+  const handleNativeShareFile = async () => {
+    if (!sharePreview || typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+      return;
+    }
+    try {
+      const file = new File([sharePreview.blob], sharePreview.fileName, { type: 'image/png' });
+      await navigator.share({
+        title: 'Calibrall slip verdict',
+        text: sharePreview.data.verdictSummary,
+        files: [file],
+      });
+      setShareFeedback('Shared');
+      setTimeout(() => setShareFeedback(null), 2600);
+    } catch (err: unknown) {
+      const name = err && typeof err === 'object' && 'name' in err ? String((err as { name: string }).name) : '';
+      if (name !== 'AbortError') {
+        setCanWebShareFile(false);
+      }
+    }
+  };
+
+  const handleDownloadSharePng = () => {
+    if (!sharePreview) return;
+    const url = URL.createObjectURL(sharePreview.blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = sharePreview.fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setShareFeedback('Downloaded');
+    setTimeout(() => setShareFeedback(null), 2600);
   };
 
   const handleSaveImproved = async () => {
@@ -437,16 +508,24 @@ export default function SlipStage2Results({
 
             <button
               type="button"
-              onClick={() => void handleShareImproved()}
-              className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--surface-2)] hover:bg-[var(--surface-2)]/80 text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-1.5 shrink-0"
+              onClick={() => void handleOpenShareResult()}
+              disabled={isGeneratingShare}
+              data-testid="share-result-btn"
+              className="min-h-[44px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold flex items-center gap-1.5 disabled:opacity-50 shrink-0 whitespace-nowrap"
             >
-              <Share2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
-              <span>{shareFeedback || 'Share'}</span>
+              {isGeneratingShare ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <Share2 className="w-4 h-4 shrink-0" />
+              )}
+              <span>{shareFeedback || 'Share result'}</span>
             </button>
           </div>
 
-          {saveError && (
-            <div className="text-[12px] text-[var(--danger)] font-medium break-words">{saveError}</div>
+          {(saveError || shareError) && (
+            <div className="text-[12px] text-[var(--danger)] font-medium break-words">
+              {saveError || shareError}
+            </div>
           )}
         </section>
       ) : (
@@ -795,6 +874,87 @@ export default function SlipStage2Results({
           </div>
         </div>
       )}
+
+      {/* Share Result 1080x1350 Portrait Preview Modal */}
+      {mounted &&
+        sharePreview &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[120] bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-3"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Share result preview"
+            data-testid="share-result-modal"
+            onClick={() => setSharePreview(null)}
+          >
+            <div
+              className="w-full max-w-[380px] max-h-[calc(100dvh-24px)] bg-[var(--surface)] border border-[var(--line)] rounded-[20px] shadow-2xl flex flex-col overflow-hidden min-w-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-3 border-b border-[var(--line)] flex items-center justify-between gap-2 min-w-0 shrink-0">
+                <div className="min-w-0">
+                  <h2 className="font-display text-[16px] font-bold text-[var(--text)] truncate">
+                    Share result
+                  </h2>
+                  <p className="text-[11.5px] text-[var(--text-2)] tabular-nums">
+                    {sharePreview.width}×{sharePreview.height} portrait PNG
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSharePreview(null)}
+                  aria-label="Close share preview"
+                  data-testid="share-result-close-btn"
+                  className="min-w-[44px] min-h-[44px] rounded-[10px] bg-[var(--surface-2)] text-[var(--text-2)] flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3.5 overflow-y-auto space-y-2.5 min-w-0">
+                <img
+                  src={sharePreview.dataUrl}
+                  width={sharePreview.width}
+                  height={sharePreview.height}
+                  alt="Calibrall slip verdict share card"
+                  data-testid="share-result-preview-img"
+                  className="w-full max-w-[280px] aspect-[4/5] rounded-[14px] mx-auto block object-contain border border-[var(--line)]"
+                />
+                <p className="text-[11.5px] text-center text-[var(--text-2)] break-words">
+                  Personal details hidden: no account, bookmaker, code, or stake.
+                </p>
+              </div>
+
+              <div className="px-4 py-3 border-t border-[var(--line)] flex flex-wrap items-center gap-2 shrink-0 min-w-0">
+                {canWebShareFile && (
+                  <button
+                    type="button"
+                    onClick={() => void handleNativeShareFile()}
+                    data-testid="share-result-native-btn"
+                    className="flex-1 min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Share2 className="w-4 h-4 shrink-0" />
+                    <span>Share image</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDownloadSharePng}
+                  data-testid="share-result-download-btn"
+                  className={`flex-1 min-h-[44px] px-4 rounded-[12px] text-[13px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                    canWebShareFile
+                      ? 'bg-[var(--surface-2)] text-[var(--text)]'
+                      : 'bg-[var(--accent-fill)] text-[var(--accent-ink)]'
+                  }`}
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Download PNG</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
