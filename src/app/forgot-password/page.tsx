@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { Mail, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { getSupabaseBrowserClient } from '@/lib/supabase/browser';
+import { getClientAuthOrigin } from '@/lib/auth/redirectUtils';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
@@ -23,7 +24,7 @@ export default function ForgotPasswordPage() {
 
     setSubmitting(true);
     try {
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const origin = getClientAuthOrigin();
       const redirectTo = `${origin}/auth/callback?next=/reset-password`;
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
         redirectTo,

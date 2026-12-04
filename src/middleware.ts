@@ -18,6 +18,20 @@ export interface MiddlewareDependencies {
   ) => Promise<ServerAuthSession | null>;
 }
 
+function redirectWithRefreshedCookies(
+  targetUrl: URL | string,
+  sourceResponse: NextResponse
+): NextResponse {
+  const redirectRes = NextResponse.redirect(targetUrl);
+  for (const c of sourceResponse.cookies.getAll()) {
+    redirectRes.cookies.set(c);
+  }
+  redirectRes.headers.set('Cache-Control', 'private, no-cache, no-store, must-revalidate, max-age=0');
+  redirectRes.headers.set('Pragma', 'no-cache');
+  redirectRes.headers.set('Expires', '0');
+  return redirectRes;
+}
+
 export async function handleAuthMiddleware(
   request: NextRequest,
   deps?: MiddlewareDependencies
@@ -44,14 +58,37 @@ export async function handleAuthMiddleware(
     return NextResponse.next();
   }
 
-  const response = NextResponse.next({
-    request: {
-      headers: request.headers,
-    },
-  });
+  // Never block or interfere with /auth/callback or /auth/* exchange routes
+  if (pathname === '/auth/callback' || pathname.startsWith('/auth/')) {
+    const authRes = NextResponse.next();
+    authRes.headers.set('Cache-Control', 'private, no-cache, no-store, must-revalidate, max-age=0');
+    return authRes;
+  }
 
-  const getSession = deps?.getSession ?? getMiddlewareAuthSession;
-  const session = await getSession(request, response);
+  // If an OAuth provider or Site-URL fallback lands on /?code=... or /?token_hash=...&type=...,
+  // immediately route to /auth/callback so the PKCE exchange happens server-side on the redirect response.
+  if (
+    pathname === '/' &&
+    (request.nextUrl.searchParams.has('code') ||
+      (request.nextUrl.searchParams.has('token_hash') && request.nextUrl.searchParams.has('type')))
+  ) {
+    const callbackUrl = new URL(`/auth/callback${search || ''}`, request.url);
+    const redirectRes = NextResponse.redirect(callbackUrl);
+    redirectRes.headers.set('Cache-Control', 'private, no-cache, no-store, must-revalidate, max-age=0');
+    return redirectRes;
+  }
+
+  const responseHolder = {
+    response: NextResponse.next({
+      request: {
+        headers: request.headers,
+      },
+    }),
+  };
+
+  const session = deps?.getSession
+    ? await deps.getSession(request, responseHolder.response)
+    : await getMiddlewareAuthSession(request, responseHolder);
 
   // /admin and /admin/* routes strictly require role === 'admin'; non-admins and visitors get 404
   if (isAdminPagePath(pathname)) {
@@ -60,7 +97,7 @@ export async function handleAuthMiddleware(
       notFoundRes.headers.set('Cache-Control', 'no-store, max-age=0');
       return notFoundRes;
     }
-    return response;
+    return responseHolder.response;
   }
 
   // Redirect already signed-in users away from /login and /signup
@@ -71,28 +108,26 @@ export async function handleAuthMiddleware(
       const target = isExpiredAllowedPagePath(safeTarget.split('?')[0])
         ? safeTarget
         : '/pricing?reason=trial_ended';
-      return NextResponse.redirect(new URL(target, request.url));
+      return redirectWithRefreshedCookies(new URL(target, request.url), responseHolder.response);
     }
     const requestedNext = request.nextUrl.searchParams.get('next');
     const target = isSafeRedirectPath(requestedNext);
-    return NextResponse.redirect(new URL(target, request.url));
+    return redirectWithRefreshedCookies(new URL(target, request.url), responseHolder.response);
   }
 
   // Expired authenticated accounts may only visit landing, /pricing, /account, /settings, /terms, /privacy
   if (session && !session.entitlements.hasModelAccess) {
     if (isExpiredAllowedPagePath(pathname)) {
-      return response;
+      return responseHolder.response;
     }
     const pricingUrl = new URL('/pricing', request.url);
     pricingUrl.searchParams.set('reason', 'trial_ended');
-    const redirectRes = NextResponse.redirect(pricingUrl);
-    redirectRes.headers.set('Cache-Control', 'no-store, max-age=0');
-    return redirectRes;
+    return redirectWithRefreshedCookies(pricingUrl, responseHolder.response);
   }
 
   // Public pages allow visitors without login
   if (isPublicPagePath(pathname)) {
-    return response;
+    return responseHolder.response;
   }
 
   // All other non-public routes require a valid signed-in session
@@ -100,12 +135,10 @@ export async function handleAuthMiddleware(
     const loginUrl = new URL('/login', request.url);
     const fullTarget = `${pathname}${search || ''}`;
     loginUrl.searchParams.set('next', fullTarget);
-    const redirectRes = NextResponse.redirect(loginUrl);
-    redirectRes.headers.set('Cache-Control', 'no-store, max-age=0');
-    return redirectRes;
+    return redirectWithRefreshedCookies(loginUrl, responseHolder.response);
   }
 
-  return response;
+  return responseHolder.response;
 }
 
 export async function middleware(request: NextRequest) {

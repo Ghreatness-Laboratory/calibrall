@@ -104,19 +104,62 @@ export function AuthProvider({
 
   useEffect(() => {
     setUser(initialUser);
+    if (initialUser) {
+      setIsLoading(false);
+    }
   }, [initialUser]);
 
   useEffect(() => {
-    if (!isBrowserSupabaseConfigured()) return;
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) return;
+    let active = true;
+    const browserConfigured = isBrowserSupabaseConfigured();
+    const supabase = browserConfigured ? getSupabaseBrowserClient() : null;
+
+    // When SSR had no initialUser, verify whether a browser session already exists
+    // (or is still initializing) before settling isLoading -> false.
+    if (!initialUser) {
+      setIsLoading(true);
+      (async () => {
+        try {
+          if (supabase) {
+            const { data } = await supabase.auth.getSession();
+            if (!active) return;
+            if (data?.session) {
+              await refreshProfile();
+              return;
+            }
+          } else {
+            // Local/cookie fallback check in case client navigated before SSR refresh
+            await refreshProfile();
+            return;
+          }
+        } catch {
+          // ignore
+        } finally {
+          if (active) setIsLoading(false);
+        }
+      })();
+    }
+
+    if (!supabase) {
+      return () => {
+        active = false;
+      };
+    }
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event) => {
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (!active) return;
       if (event === 'SIGNED_OUT') {
         setUser(null);
+        setIsLoading(false);
         await clearAllClientUserCaches();
+      } else if (event === 'INITIAL_SESSION') {
+        if (session) {
+          await refreshProfile();
+        } else {
+          setIsLoading(false);
+        }
       } else if (
         event === 'SIGNED_IN' ||
         event === 'TOKEN_REFRESHED' ||
@@ -127,9 +170,10 @@ export function AuthProvider({
     });
 
     return () => {
+      active = false;
       subscription.unsubscribe();
     };
-  }, [refreshProfile]);
+  }, [initialUser, refreshProfile]);
 
   const signOutAndClearCaches = useCallback(
     async (redirectTo: string = '/login') => {

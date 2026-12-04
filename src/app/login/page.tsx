@@ -1,27 +1,23 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LogIn, Mail, Lock, AlertCircle, Loader2 } from 'lucide-react';
 import { getSupabaseBrowserClient, isBrowserSupabaseConfigured } from '@/lib/supabase/browser';
 import { useAuth } from '@/lib/context/AuthContext';
-
-function sanitizeNextTarget(raw: string | null): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) {
-    return '/fixtures';
-  }
-  if (raw.startsWith('/login') || raw.startsWith('/signup') || raw.startsWith('/auth/callback')) {
-    return '/fixtures';
-  }
-  return raw;
-}
+import {
+  getClientAuthOrigin,
+  sanitizeNextRedirect,
+  saveNextRedirectCookie,
+} from '@/lib/auth/redirectUtils';
+import { isExpiredAllowedPagePath } from '@/lib/auth/routeAccess';
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { refreshProfile, isSupabaseAuthConfigured } = useAuth();
-  const nextTarget = sanitizeNextTarget(searchParams.get('next'));
+  const { user, isAuthenticated, isLoading, refreshProfile, isSupabaseAuthConfigured } = useAuth();
+  const nextTarget = sanitizeNextRedirect(searchParams.get('next'));
   const callbackError = searchParams.get('error');
 
   const [email, setEmail] = useState('');
@@ -33,6 +29,15 @@ function LoginForm() {
   );
 
   const authReady = isSupabaseAuthConfigured || isBrowserSupabaseConfigured();
+
+  useEffect(() => {
+    if (isLoading || !isAuthenticated || callbackError) return;
+    const dest =
+      user && user.hasModelAccess === false && !isExpiredAllowedPagePath(nextTarget.split('?')[0])
+        ? '/pricing?reason=trial_ended'
+        : nextTarget;
+    router.replace(dest);
+  }, [isLoading, isAuthenticated, callbackError, user, nextTarget, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,7 +125,8 @@ function LoginForm() {
     }
     setOauthLoading(true);
     try {
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const origin = getClientAuthOrigin();
+      saveNextRedirectCookie(nextTarget);
       const redirectTo = `${origin}/auth/callback?next=${encodeURIComponent(nextTarget)}`;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
@@ -135,6 +141,17 @@ function LoginForm() {
       setOauthLoading(false);
     }
   };
+
+  if (isLoading || (isAuthenticated && !callbackError)) {
+    return (
+      <div className="max-w-md mx-auto py-12 flex flex-col items-center justify-center gap-3 text-center">
+        <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
+        <p className="text-[13px] font-medium text-[var(--text-2)]">
+          {isAuthenticated ? 'Redirecting to Calibrall...' : 'Checking your session...'}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-md mx-auto py-6 sm:py-10 space-y-5">
@@ -257,7 +274,14 @@ function LoginForm() {
 
       <p className="text-center text-[12.5px] text-[var(--text-2)]">
         New to Calibrall?{' '}
-        <Link href="/signup" className="text-[var(--accent)] font-semibold hover:underline">
+        <Link
+          href={
+            searchParams.get('next')
+              ? `/signup?next=${encodeURIComponent(nextTarget)}`
+              : '/signup'
+          }
+          className="text-[var(--accent)] font-semibold hover:underline"
+        >
           Start your 7-day free trial
         </Link>
       </p>

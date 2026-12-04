@@ -1,28 +1,24 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { UserPlus, Mail, Lock, User, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { getSupabaseBrowserClient, isBrowserSupabaseConfigured } from '@/lib/supabase/browser';
 import { useAuth } from '@/lib/context/AuthContext';
 import { isDisposableEmail } from '@/lib/auth/disposableDomains';
-
-function sanitizeNextTarget(raw: string | null): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) {
-    return '/fixtures';
-  }
-  if (raw.startsWith('/login') || raw.startsWith('/signup') || raw.startsWith('/auth/callback')) {
-    return '/fixtures';
-  }
-  return raw;
-}
+import {
+  getClientAuthOrigin,
+  sanitizeNextRedirect,
+  saveNextRedirectCookie,
+} from '@/lib/auth/redirectUtils';
+import { isExpiredAllowedPagePath } from '@/lib/auth/routeAccess';
 
 function SignupForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { refreshProfile, isSupabaseAuthConfigured } = useAuth();
-  const nextTarget = sanitizeNextTarget(searchParams.get('next'));
+  const { user, isAuthenticated, isLoading, refreshProfile, isSupabaseAuthConfigured } = useAuth();
+  const nextTarget = sanitizeNextRedirect(searchParams.get('next'));
 
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -34,6 +30,15 @@ function SignupForm() {
   const [verificationSent, setVerificationSent] = useState(false);
 
   const authReady = isSupabaseAuthConfigured || isBrowserSupabaseConfigured();
+
+  useEffect(() => {
+    if (isLoading || !isAuthenticated) return;
+    const dest =
+      user && user.hasModelAccess === false && !isExpiredAllowedPagePath(nextTarget.split('?')[0])
+        ? '/pricing?reason=trial_ended'
+        : nextTarget;
+    router.replace(dest);
+  }, [isLoading, isAuthenticated, user, nextTarget, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,7 +92,7 @@ function SignupForm() {
 
     setSubmitting(true);
     try {
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const origin = getClientAuthOrigin();
       const emailRedirectTo = `${origin}/auth/callback?next=${encodeURIComponent(nextTarget)}`;
 
       const { data, error } = await supabase.auth.signUp({
@@ -136,7 +141,8 @@ function SignupForm() {
     }
     setOauthLoading(true);
     try {
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const origin = getClientAuthOrigin();
+      saveNextRedirectCookie(nextTarget);
       const redirectTo = `${origin}/auth/callback?next=${encodeURIComponent(nextTarget)}`;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
@@ -151,6 +157,17 @@ function SignupForm() {
       setOauthLoading(false);
     }
   };
+
+  if (isLoading || isAuthenticated) {
+    return (
+      <div className="max-w-md mx-auto py-12 flex flex-col items-center justify-center gap-3 text-center">
+        <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
+        <p className="text-[13px] font-medium text-[var(--text-2)]">
+          {isAuthenticated ? 'Redirecting to Calibrall...' : 'Checking your session...'}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-md mx-auto py-6 sm:py-10 space-y-5">
@@ -313,7 +330,14 @@ function SignupForm() {
 
       <p className="text-center text-[12.5px] text-[var(--text-2)]">
         Already have an account?{' '}
-        <Link href="/login" className="text-[var(--accent)] font-semibold hover:underline">
+        <Link
+          href={
+            searchParams.get('next')
+              ? `/login?next=${encodeURIComponent(nextTarget)}`
+              : '/login'
+          }
+          className="text-[var(--accent)] font-semibold hover:underline"
+        >
           Log in
         </Link>
       </p>

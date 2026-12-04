@@ -8,6 +8,7 @@ import {
   verifyLocalSessionToken,
   type LocalSessionTokenPayload,
 } from '@/lib/auth/localSession';
+import { sanitizeNextRedirect } from '@/lib/auth/redirectUtils';
 
 export type AccountRole = 'user' | 'admin';
 export type AccountTier = 'free' | 'pro' | 'premium';
@@ -312,20 +313,7 @@ export function computeEffectiveEntitlements(profile: {
 }
 
 export function isSafeRedirectPath(raw: string | null | undefined): string {
-  if (!raw || typeof raw !== 'string') return '/fixtures';
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
-    return '/fixtures';
-  }
-  if (
-    trimmed.startsWith('/login') ||
-    trimmed.startsWith('/signup') ||
-    trimmed.startsWith('/forgot-password') ||
-    trimmed.startsWith('/auth/callback')
-  ) {
-    return '/fixtures';
-  }
-  return trimmed;
+  return sanitizeNextRedirect(raw, '/fixtures');
 }
 
 export function mapRowToProfile(
@@ -437,8 +425,65 @@ export async function fetchOrProvisionProfile(
     error = legacy.error;
   }
 
-  // Idempotent existing profile path: never restarts or extends trial on repeat sign-in
+  // Idempotent existing profile path: never restarts or extends an existing trial
   if (!error && data) {
+    // Safety net: if an earlier signup path left a non-admin profile with NULL trial_ends_at,
+    // NULL tier_expires_at, tier='free', and NO trial_claims record yet, provision its initial trial once.
+    const normExistingEmail = String(data.email || email || '').trim().toLowerCase();
+    if (
+      normalizeRole(data.role) !== 'admin' &&
+      normalizeTier(data.tier) === 'free' &&
+      !data.trial_ends_at &&
+      !data.tier_expires_at &&
+      normExistingEmail
+    ) {
+      const { data: priorClaim } = await serviceClient
+        .from('trial_claims')
+        .select('trial_started_at, trial_ends_at')
+        .eq('email_normalized', normExistingEmail)
+        .maybeSingle();
+
+      if (!priorClaim) {
+        await serviceClient
+          .from('trial_claims')
+          .upsert(
+            {
+              email_normalized: normExistingEmail,
+              first_user_id: userId,
+              trial_started_at: initialTrial.trialStartedAt,
+              trial_ends_at: initialTrial.trialEndsAt,
+              created_at: nowIso,
+            },
+            { onConflict: 'email_normalized', ignoreDuplicates: true }
+          );
+
+        const { data: confirmedClaim } = await serviceClient
+          .from('trial_claims')
+          .select('trial_started_at, trial_ends_at')
+          .eq('email_normalized', normExistingEmail)
+          .maybeSingle();
+
+        const claimStart = String(confirmedClaim?.trial_started_at || initialTrial.trialStartedAt);
+        const claimEnd = String(confirmedClaim?.trial_ends_at || initialTrial.trialEndsAt);
+        const claimEndMs = Date.parse(claimEnd);
+        const claimTier: AccountTier =
+          Number.isFinite(claimEndMs) && claimEndMs > nowMs ? TRIAL_TIER : 'free';
+
+        await serviceClient
+          .from('profiles')
+          .update({
+            tier: claimTier,
+            trial_started_at: claimStart,
+            trial_ends_at: claimEnd,
+          })
+          .eq('id', userId);
+
+        data.tier = claimTier;
+        data.trial_started_at = claimStart;
+        data.trial_ends_at = claimEnd;
+      }
+    }
+
     const transition = evaluateDuePendingTierTransition({
       role: data.role,
       tier: data.tier,
@@ -670,12 +715,21 @@ export function buildLocalFallbackSession(
 
 /**
  * Middleware-specific auth resolver supporting NextRequest + NextResponse cookie refresh
+ * (recreating NextResponse.next({ request }) so Server Components see refreshed cookies too)
  * and local signed session cookie fallback when remote Supabase Auth is unset.
  */
 export async function getMiddlewareAuthSession(
   request: NextRequest,
-  response: NextResponse
+  responseOrHolder: NextResponse | { response: NextResponse }
 ): Promise<ServerAuthSession | null> {
+  const getRes = () =>
+    responseOrHolder instanceof NextResponse ? responseOrHolder : responseOrHolder.response;
+  const setRes = (nextRes: NextResponse) => {
+    if (!(responseOrHolder instanceof NextResponse)) {
+      responseOrHolder.response = nextRes;
+    }
+  };
+
   const { url, anonKey, isAuthConfigured } = getServerSupabaseConfig();
   if (!isAuthConfigured) {
     if (!isLocalAuthAllowed()) {
@@ -699,8 +753,13 @@ export async function getMiddlewareAuthSession(
         },
         setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+          if (!(responseOrHolder instanceof NextResponse)) {
+            const refreshedRes = NextResponse.next({ request });
+            setRes(refreshedRes);
+          }
+          const targetRes = getRes();
           cookiesToSet.forEach(({ name, value, options }) =>
-            response.cookies.set(name, value, options)
+            targetRes.cookies.set(name, value, options)
           );
         },
       },

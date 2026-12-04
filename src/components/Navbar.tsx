@@ -18,6 +18,7 @@ import DropdownInstallItem from '@/components/pwa/DropdownInstallItem';
 import TrialBanner from '@/components/TrialBanner';
 import { useSport } from '@/lib/context/SportContext';
 import { useAuth } from '@/lib/context/AuthContext';
+import { sanitizeNextRedirect } from '@/lib/auth/redirectUtils';
 
 export default function Navbar() {
   const pathname = usePathname();
@@ -339,20 +340,35 @@ export default function Navbar() {
               </div>
             </div>
           ) : (
-            <div className="flex items-center gap-2 shrink-0">
-              <Link
-                href="/login"
-                className="min-h-[36px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[12.5px] font-medium text-[var(--text)] flex items-center justify-center whitespace-nowrap touch-press"
-              >
-                Log in
-              </Link>
-              <Link
-                href="/signup"
-                className="min-h-[36px] px-3 rounded-[10px] bg-[var(--accent-fill)] hover:opacity-95 text-[var(--accent-ink)] text-[12.5px] font-bold flex items-center justify-center whitespace-nowrap touch-press"
-              >
-                Sign up
-              </Link>
-            </div>
+            (() => {
+              const isPublicSubpage =
+                pathname &&
+                pathname !== '/' &&
+                pathname !== '/login' &&
+                pathname !== '/signup' &&
+                pathname !== '/forgot-password' &&
+                pathname !== '/reset-password' &&
+                !pathname.startsWith('/auth');
+              const authNextQuery = isPublicSubpage
+                ? `?next=${encodeURIComponent(sanitizeNextRedirect(pathname))}`
+                : '';
+              return (
+                <div className="flex items-center gap-2 shrink-0">
+                  <Link
+                    href={`/login${authNextQuery}`}
+                    className="min-h-[36px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[12.5px] font-medium text-[var(--text)] flex items-center justify-center whitespace-nowrap touch-press"
+                  >
+                    Log in
+                  </Link>
+                  <Link
+                    href={`/signup${authNextQuery}`}
+                    className="min-h-[36px] px-3 rounded-[10px] bg-[var(--accent-fill)] hover:opacity-95 text-[var(--accent-ink)] text-[12.5px] font-bold flex items-center justify-center whitespace-nowrap touch-press"
+                  >
+                    Sign up
+                  </Link>
+                </div>
+              );
+            })()
           )}
         </div>
 

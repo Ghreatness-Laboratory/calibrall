@@ -1,8 +1,8 @@
 // Calibrall Service Worker
-// Version: 1.0.11
+// Version: 1.0.12
 // Brand: Every call, on record.
 
-const CACHE_VERSION = 'calibrall-v1.0.11';
+const CACHE_VERSION = 'calibrall-v1.0.12';
 const PRECACHE_NAME = `calibrall-precache-${CACHE_VERSION}`;
 const STATIC_CACHE_NAME = `calibrall-static-${CACHE_VERSION}`;
 const DATA_CACHE_NAME = `calibrall-data-${CACHE_VERSION}`;
@@ -135,9 +135,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never cache auth endpoints, account endpoints, revalidate endpoint, payment flows, or mutations
+  // Never cache auth endpoints, OAuth callback params, account endpoints, revalidate endpoint, payment flows, or mutations
   if (
+    url.pathname === '/auth' ||
+    url.pathname.startsWith('/auth/') ||
     url.pathname.includes('/auth') ||
+    url.searchParams.has('code') ||
+    url.searchParams.has('token_hash') ||
     url.pathname.includes('/api/auth') ||
     url.pathname.includes('/api/account') ||
     url.pathname.includes('/api/admin') ||
@@ -294,6 +298,14 @@ self.addEventListener('fetch', (event) => {
   // Navigation requests (HTML pages)
   // Policy: Network-first; only cache public non-personalized routes so signed-in pages never bleed across users.
   if (request.mode === 'navigate') {
+    if (
+      url.pathname === '/auth' ||
+      url.pathname.startsWith('/auth/') ||
+      url.searchParams.has('code') ||
+      url.searchParams.has('token_hash')
+    ) {
+      return;
+    }
     const publicCacheable = ['/', '/about', '/creators', '/terms', '/privacy', '/offline'].includes(url.pathname);
     event.respondWith(
       (async () => {
