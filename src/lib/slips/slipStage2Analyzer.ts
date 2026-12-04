@@ -6,15 +6,29 @@ import {
   type FixtureStatisticalContext,
 } from '@/lib/data/fixtureStatistics';
 import { matchesStore, type StoredOddsSnapshot } from '@/lib/data/matchesStore';
+import { getEvaluatedFixture } from '@/lib/data/provider';
 import { getMarketBaseline } from '@/lib/prediction/baselines';
 import { isTeamNewsEnabled } from '@/lib/prediction/featureFlags';
-import { resolveFootballMarketLabelAndScope } from '@/lib/prediction/marketCatalog';
+import {
+  loadStoredFootballPicksBatch,
+  type StoredFootballPickBundle,
+} from '@/lib/prediction/footballPickPersistence';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
 import { SLIP_SCANNER_STAGE2_CONFIG } from '@/lib/tiers';
 import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
-import type { Fixture, FixtureContext, MarketPrediction } from '@/types';
-import { matchAndMapSlipLegs } from './fixtureMatcher';
-import { detectUnsupportedSlipItem, mapBookmakerMarketToCanonical } from './marketDictionary';
+import type {
+  Fixture,
+  FixtureContext,
+  H2HPanelData,
+  MarketBoardEntry,
+  MarketPrediction,
+} from '@/types';
+import { matchAndMapSlipLegs, resolveTeamsAndLeagueContext } from './fixtureMatcher';
+import {
+  detectUnsupportedSlipItem,
+  formatSlipScopedSelectionLabel,
+  mapBookmakerMarketToCanonical,
+} from './marketDictionary';
 import type {
   ConfirmedScannedSlipLeg,
   SlipLegRemoveReasonCode,
@@ -279,18 +293,13 @@ function selectBoardAlternative(params: {
   const chosen = candidates[0];
   const homeClean = cleanDisplayText(displayName(fixture.homeTeam));
   const awayClean = cleanDisplayText(displayName(fixture.awayTeam));
-  const scoped = resolveFootballMarketLabelAndScope({
+  const scopedSelection = formatSlipScopedSelectionLabel({
     marketCode: chosen.pred.marketCode,
-    optionType: chosen.pred.optionType,
-    marketCategory: chosen.pred.marketCategory,
-    rawMarketName: chosen.pred.marketName,
-    rawSelection: chosen.pred.selection,
     homeTeam: homeClean,
     awayTeam: awayClean,
-    period: chosen.pred.period,
-    side: chosen.pred.side,
     line: chosen.pred.line,
-    multiGoalsMeta: chosen.pred.multiGoalsMeta,
+    selection: chosen.pred.selection,
+    canonicalLabel: chosen.pred.marketName,
   });
 
   const fairOdds = Math.max(1.02, roundOdds(1 / Math.max(0.05, chosen.prob)));
@@ -302,8 +311,8 @@ function selectBoardAlternative(params: {
   return {
     marketCode: chosen.pred.marketCode,
     marketFamily: chosen.pred.marketFamily || chosen.pred.marketCategory || 'unknown',
-    marketName: cleanDisplayText(scoped.marketName || chosen.pred.marketName),
-    selection: cleanDisplayText(scoped.selection || chosen.pred.selection),
+    marketName: cleanDisplayText(chosen.pred.marketName || scopedSelection),
+    selection: scopedSelection,
     line: chosen.pred.line ?? null,
     calibratedProbability: Number(chosen.prob.toFixed(4)),
     baseRate: Number(chosen.baseRate.toFixed(4)),
@@ -318,35 +327,147 @@ function selectBoardAlternative(params: {
   };
 }
 
+function boardEntryToCandidatePrediction(params: {
+  entry: MarketBoardEntry;
+  fixture: Fixture;
+  dataQualityScore: number;
+  h2hConflictDetected: boolean;
+}): MarketPrediction | null {
+  const { entry, fixture, dataQualityScore, h2hConflictDetected } = params;
+  if (typeof entry.calibratedProbability !== 'number' || !Number.isFinite(entry.calibratedProbability)) {
+    return null;
+  }
+  const prob = entry.calibratedProbability;
+  const base = getMarketBaseline(entry.marketCode, fixture.competition.code).baseRate;
+  const lift = prob - base;
+  const tier: 'HIGH' | 'MEDIUM' | 'LOW' =
+    prob >= 0.72 && lift >= 0.04 ? 'HIGH' : prob >= 0.6 && lift >= 0.02 ? 'MEDIUM' : 'LOW';
+
+  return {
+    id: `${fixture.id}_${entry.marketCode}`,
+    fixtureId: fixture.id,
+    marketCode: entry.marketCode,
+    optionType: entry.optionType as any,
+    marketCategory: entry.marketCategory as any,
+    marketName: entry.marketName,
+    marketScope: entry.marketScope,
+    selection: entry.selection,
+    period: entry.marketCode.startsWith('FH_') ? 'FIRST_HALF' : 'REGULAR_TIME',
+    modelProbability: prob,
+    calibratedProbability: prob,
+    baselineProbability: base,
+    edgeOverBaseline: lift,
+    modelConfidence: tier === 'MEDIUM' ? 'MODERATE' : tier,
+    confidenceTier: tier,
+    qualificationStatus: entry.recommended ? 'QUALIFIED_PROBABILITY' : 'UNQUALIFIED_MARGINAL',
+    rankingScore: Math.round(prob * 100),
+    isTopPick: Boolean(entry.isTopPick),
+    settlementStatus: 'PENDING',
+    evidenceTier: tier === 'HIGH' ? 'Tier 1' : 'Tier 2',
+    dataQualityScore,
+    settlementRule: '',
+    isProbabilityBasedAnalysis: true,
+    stateTags: [],
+    lineupStatus: 'pre-lineup',
+    topFactorContributions: [],
+    h2hConflictDetected,
+    abstainReason: entry.reasonNotRecommended === 'not enough history' ? 'Insufficient history' : undefined,
+  };
+}
+
+function resolveLegLeagueDisplay(params: {
+  leg: ConfirmedScannedSlipLeg;
+  fixture?: Fixture | null;
+  competitionCode?: string | null;
+}): {
+  leagueName: string;
+  competitionCode: string | null;
+  isCoveredLeague: boolean;
+} {
+  const { leg, fixture, competitionCode } = params;
+  if (fixture?.competition?.name) {
+    return {
+      leagueName: cleanDisplayText(fixture.competition.name),
+      competitionCode: fixture.competition.code || competitionCode || null,
+      isCoveredLeague: true,
+    };
+  }
+  const ctx = resolveTeamsAndLeagueContext({
+    homeTeam: leg.homeTeam,
+    awayTeam: leg.awayTeam,
+    declaredLeague: leg.league,
+    matchedCompetitionCode: competitionCode ?? leg.matchedCompetitionCode,
+  });
+  return {
+    leagueName: cleanDisplayText(ctx.leagueName || leg.league || 'League not identified'),
+    competitionCode: ctx.competitionCode ?? competitionCode ?? leg.matchedCompetitionCode ?? null,
+    isCoveredLeague: ctx.isCoveredLeague,
+  };
+}
+
 function makeUnanalysableLeg(params: {
   leg: ConfirmedScannedSlipLeg;
   index: number;
   reason: string;
   abstained?: boolean;
+  fixture?: Fixture | null;
   kickoffTime?: string | null;
   competitionId?: string | null;
   competitionCode?: string | null;
 }): Stage2LegAnalysis {
-  const { leg, index, reason, abstained = false } = params;
+  const { leg, index, reason, abstained = false, fixture } = params;
+  const leagueInfo = resolveLegLeagueDisplay({
+    leg,
+    fixture,
+    competitionCode: params.competitionCode,
+  });
+  const slipOdds =
+    typeof leg.odds === 'number' && Number.isFinite(leg.odds) && leg.odds > 1
+      ? roundOdds(leg.odds)
+      : null;
+  const breakEvenProbability =
+    slipOdds !== null ? Number((1 / slipOdds).toFixed(4)) : null;
+  const valueComparisonLine =
+    slipOdds !== null && breakEvenProbability !== null
+      ? cleanDisplayText(
+          `at ${slipOdds.toFixed(2)} this needs ${(breakEvenProbability * 100).toFixed(1)}% to break even`
+        )
+      : null;
+
+  const canonicalCode = normalizeCanonicalMarketCode(leg.marketCode);
+  const displaySelection =
+    canonicalCode && leg.marketStatus === 'mapped'
+      ? formatSlipScopedSelectionLabel({
+          marketCode: canonicalCode,
+          homeTeam: fixture ? displayName(fixture.homeTeam) : leg.homeTeam,
+          awayTeam: fixture ? displayName(fixture.awayTeam) : leg.awayTeam,
+          line: leg.line,
+          rawMarketText: leg.rawMarketText,
+          selection: leg.selection,
+          canonicalLabel: leg.canonicalLabel,
+        })
+      : cleanDisplayText(leg.selection || leg.rawMarketText || 'Unknown selection');
+
   return {
     legId: leg.id,
     index,
-    homeTeam: cleanDisplayText(leg.homeTeam || 'Unknown home'),
-    awayTeam: cleanDisplayText(leg.awayTeam || 'Unknown away'),
-    league: cleanDisplayText(leg.league || leg.matchedCompetitionCode || 'Uncovered league'),
-    competitionId: params.competitionId ?? null,
-    competitionCode: params.competitionCode ?? leg.matchedCompetitionCode ?? null,
-    kickoffTime: params.kickoffTime ?? leg.matchedKickoffTime ?? (leg.kickoffDateTime || null),
+    homeTeam: cleanDisplayText(fixture ? displayName(fixture.homeTeam) : leg.homeTeam || 'Unknown home'),
+    awayTeam: cleanDisplayText(fixture ? displayName(fixture.awayTeam) : leg.awayTeam || 'Unknown away'),
+    league: leagueInfo.leagueName,
+    competitionId: params.competitionId ?? fixture?.competitionId ?? null,
+    competitionCode: leagueInfo.competitionCode,
+    kickoffTime:
+      params.kickoffTime ??
+      fixture?.kickoffTime ??
+      leg.matchedKickoffTime ??
+      (leg.kickoffDateTime || null),
     rawMarketText: cleanDisplayText(leg.rawMarketText || ''),
-    selection: cleanDisplayText(leg.selection || leg.rawMarketText || 'Unknown selection'),
+    selection: displaySelection,
     marketCode: leg.marketCode || null,
     marketFamily: leg.marketFamily || 'unknown',
     canonicalLabel: cleanDisplayText(leg.canonicalLabel || 'Uncovered market'),
     line: leg.line ?? null,
-    slipOdds:
-      typeof leg.odds === 'number' && Number.isFinite(leg.odds) && leg.odds > 1
-        ? roundOdds(leg.odds)
-        : null,
+    slipOdds,
     verdict: 'CANT_ANALYSE',
     verdictLabel: "Can't analyse",
     reason: cleanDisplayText(reason),
@@ -368,6 +489,8 @@ function makeUnanalysableLeg(params: {
     teamNewsNote: null,
     ev: null,
     breakEvenOdds: null,
+    breakEvenProbability,
+    valueComparisonLine,
     alternative: null,
     riskFlags: [],
   };
@@ -469,10 +592,84 @@ export async function analyzeConfirmedSlip(params: {
     }
   }
 
-  // Batch load real bookmaker snapshots for matched fixtures
   const matchedIds = Array.from(
     new Set(normalizedLegs.map((l) => l.matchedFixtureId).filter((id): id is string => Boolean(id)))
   );
+
+  // Batch load stored model outputs (football_picks) & fallback to the exact same
+  // getEvaluatedFixture loader used by /api/v1/fixtures/[id]/predictions when missing.
+  const canUseStoredOutputs =
+    !opts.fixturesOverride && !opts.statsOverrideByFixtureId && !opts.contextsOverrideByFixtureId;
+  const storedBundlesById = canUseStoredOutputs
+    ? await loadStoredFootballPicksBatch(matchedIds).catch(() => new Map<string, StoredFootballPickBundle>())
+    : new Map<string, StoredFootballPickBundle>();
+
+  const evaluatedByFixtureId = new Map<
+    string,
+    {
+      fixture: Fixture;
+      stats: FixtureStatisticalContext;
+      context: FixtureContext;
+      predictions: MarketPrediction[];
+      marketBoard: MarketBoardEntry[];
+      h2hPanel?: H2HPanelData;
+    }
+  >();
+
+  if (canUseStoredOutputs) {
+    for (const fid of matchedIds) {
+      const existingFix = fixtureById.get(fid);
+      const bundle = storedBundlesById.get(fid);
+      const board = bundle?.writtenExplanation?.marketBoard;
+      if (existingFix && bundle && Array.isArray(board) && board.length > 0 && bundle.serverStats) {
+        const stats = bundle.serverStats;
+        const context = buildFixtureContextFromStats(existingFix, stats);
+        const dataQ = stats.dataCoverageScore ?? 0.9;
+        const h2hConflict = Boolean(bundle.writtenExplanation?.h2hPanel?.conflictDetected);
+        const preds = board
+          .map((entry) =>
+            boardEntryToCandidatePrediction({
+              entry,
+              fixture: existingFix,
+              dataQualityScore: dataQ,
+              h2hConflictDetected: h2hConflict,
+            })
+          )
+          .filter((p): p is MarketPrediction => p !== null);
+
+        evaluatedByFixtureId.set(fid, {
+          fixture: existingFix,
+          stats,
+          context,
+          predictions: preds,
+          marketBoard: board,
+          h2hPanel: bundle.writtenExplanation?.h2hPanel,
+        });
+        continue;
+      }
+
+      // Stored football_picks row not yet materialized -> invoke the exact same loader as Match Detail
+      try {
+        const evaluated = await getEvaluatedFixture(fid);
+        if (evaluated) {
+          fixtureById.set(fid, evaluated.fixture);
+          const stats = evaluated.fixture.serverStats || getFixtureStatistics(evaluated.fixture);
+          evaluatedByFixtureId.set(fid, {
+            fixture: evaluated.fixture,
+            stats,
+            context: evaluated.context,
+            predictions: evaluated.predictions || [],
+            marketBoard: evaluated.writtenExplanation?.marketBoard || [],
+            h2hPanel: evaluated.writtenExplanation?.h2hPanel,
+          });
+        }
+      } catch {
+        // Handled safely per leg below
+      }
+    }
+  }
+
+  // Batch load real bookmaker snapshots for matched fixtures
   let snapshotsByMatchId: Record<string, StoredOddsSnapshot[]> = opts.snapshotsByMatchId || {};
   if (!opts.snapshotsByMatchId && matchedIds.length > 0) {
     try {
@@ -540,10 +737,12 @@ export async function analyzeConfirmedSlip(params: {
 
     const canonicalCode = normalizeCanonicalMarketCode(leg.marketCode);
     if (!canonicalCode || leg.marketStatus === 'unmapped') {
+      const unmatchedFix = leg.matchedFixtureId ? fixtureById.get(leg.matchedFixtureId) : null;
       analysedLegs.push(
         makeUnanalysableLeg({
           leg,
           index: idx,
+          fixture: unmatchedFix,
           reason: 'Market wording could not be mapped to a supported match market',
           abstained: true,
         })
@@ -553,15 +752,30 @@ export async function analyzeConfirmedSlip(params: {
 
     const fixture = leg.matchedFixtureId ? fixtureById.get(leg.matchedFixtureId) : undefined;
     if (!fixture || leg.matchStatus === 'no_data' || leg.matchStatus === 'ambiguous') {
+      const leagueCtx = resolveTeamsAndLeagueContext({
+        homeTeam: leg.homeTeam,
+        awayTeam: leg.awayTeam,
+        declaredLeague: leg.league,
+        matchedCompetitionCode: leg.matchedCompetitionCode,
+      });
+      const noMatchReason =
+        leg.matchStatus === 'ambiguous'
+          ? 'Fixture match is ambiguous so the model abstains instead of guessing'
+          : leagueCtx.isCoveredLeague && leagueCtx.leagueName
+          ? `${leagueCtx.leagueName} is a covered league, but no upcoming fixture for ${cleanDisplayText(
+              leg.homeTeam
+            )} vs ${cleanDisplayText(leg.awayTeam)} is in the current schedule.`
+          : leagueCtx.leagueName
+          ? `${leagueCtx.leagueName} is not in the active upcoming fixtures schedule.`
+          : 'Match is not in the active upcoming fixtures schedule.';
+
       analysedLegs.push(
         makeUnanalysableLeg({
           leg,
           index: idx,
-          reason:
-            leg.matchStatus === 'ambiguous'
-              ? 'Fixture match is ambiguous so the model abstains instead of guessing'
-              : 'Match or competition is not covered in current stored fixture history',
+          reason: noMatchReason,
           abstained: true,
+          competitionCode: leagueCtx.competitionCode,
         })
       );
       continue;
@@ -573,7 +787,12 @@ export async function analyzeConfirmedSlip(params: {
       STARTED_STATUSES.has(String(fixture.status || '').toUpperCase()) ||
       (Number.isFinite(kickoffMs) && kickoffMs <= nowMs);
 
-    const stats = opts.statsOverrideByFixtureId?.[fixture.id] ?? getFixtureStatistics(fixture);
+    const hydratedEval = evaluatedByFixtureId.get(fixture.id);
+    const stats =
+      opts.statsOverrideByFixtureId?.[fixture.id] ??
+      hydratedEval?.stats ??
+      fixture.serverStats ??
+      getFixtureStatistics(fixture);
     const homeSamples = stats.homeSampleMatches ?? stats.sampleSizeMatches ?? 0;
     const awaySamples = stats.awaySampleMatches ?? stats.sampleSizeMatches ?? 0;
     const minTeamSamples = Math.min(homeSamples, awaySamples);
@@ -585,25 +804,46 @@ export async function analyzeConfirmedSlip(params: {
     const isNoDataStored =
       Boolean(stats.insufficientData) && !stats.hasRealTeamStrength && minTeamSamples === 0;
 
+    const slipOdds =
+      typeof leg.odds === 'number' && Number.isFinite(leg.odds) && leg.odds > 1
+        ? roundOdds(leg.odds)
+        : null;
+    const breakEvenProbability =
+      slipOdds !== null ? Number((1 / slipOdds).toFixed(4)) : null;
+    const valueComparisonLine =
+      slipOdds !== null && breakEvenProbability !== null
+        ? cleanDisplayText(
+            `at ${slipOdds.toFixed(2)} this needs ${(breakEvenProbability * 100).toFixed(1)}% to break even`
+          )
+        : null;
+
+    const homeClean = cleanDisplayText(displayName(fixture.homeTeam));
+    const awayClean = cleanDisplayText(displayName(fixture.awayTeam));
+    const scopedSelection = formatSlipScopedSelectionLabel({
+      marketCode: canonicalCode,
+      homeTeam: homeClean,
+      awayTeam: awayClean,
+      line: leg.line,
+      rawMarketText: leg.rawMarketText,
+      selection: leg.selection,
+      canonicalLabel: leg.canonicalLabel,
+    });
+
     if (alreadyStarted && (isNoDataStored || isStaleData)) {
-      const slipOdds =
-        typeof leg.odds === 'number' && Number.isFinite(leg.odds) && leg.odds > 1
-          ? roundOdds(leg.odds)
-          : null;
       analysedLegs.push({
         legId: leg.id,
         index: idx,
-        homeTeam: cleanDisplayText(displayName(fixture.homeTeam)),
-        awayTeam: cleanDisplayText(displayName(fixture.awayTeam)),
+        homeTeam: homeClean,
+        awayTeam: awayClean,
         league: cleanDisplayText(fixture.competition.name),
         competitionId: fixture.competitionId,
         competitionCode: fixture.competition.code,
         kickoffTime: fixture.kickoffTime,
         rawMarketText: cleanDisplayText(leg.rawMarketText),
-        selection: cleanDisplayText(leg.selection),
+        selection: scopedSelection,
         marketCode: canonicalCode,
         marketFamily: leg.marketFamily,
-        canonicalLabel: cleanDisplayText(leg.canonicalLabel),
+        canonicalLabel: scopedSelection,
         line: leg.line ?? null,
         slipOdds,
         verdict: 'REMOVE',
@@ -629,6 +869,8 @@ export async function analyzeConfirmedSlip(params: {
         teamNewsNote: null,
         ev: null,
         breakEvenOdds: null,
+        breakEvenProbability,
+        valueComparisonLine,
         alternative: null,
         riskFlags: ['Match already started or finished'],
       });
@@ -640,6 +882,7 @@ export async function analyzeConfirmedSlip(params: {
         makeUnanalysableLeg({
           leg,
           index: idx,
+          fixture,
           reason:
             stats.noRecommendationReason ||
             'No stored match history for one or both teams, so model abstains',
@@ -653,24 +896,20 @@ export async function analyzeConfirmedSlip(params: {
     }
 
     if (isStaleData) {
-      const slipOdds =
-        typeof leg.odds === 'number' && Number.isFinite(leg.odds) && leg.odds > 1
-          ? roundOdds(leg.odds)
-          : null;
       analysedLegs.push({
         legId: leg.id,
         index: idx,
-        homeTeam: cleanDisplayText(displayName(fixture.homeTeam)),
-        awayTeam: cleanDisplayText(displayName(fixture.awayTeam)),
+        homeTeam: homeClean,
+        awayTeam: awayClean,
         league: cleanDisplayText(fixture.competition.name),
         competitionId: fixture.competitionId,
         competitionCode: fixture.competition.code,
         kickoffTime: fixture.kickoffTime,
         rawMarketText: cleanDisplayText(leg.rawMarketText),
-        selection: cleanDisplayText(leg.selection),
+        selection: scopedSelection,
         marketCode: canonicalCode,
         marketFamily: leg.marketFamily,
-        canonicalLabel: cleanDisplayText(leg.canonicalLabel),
+        canonicalLabel: scopedSelection,
         line: leg.line ?? null,
         slipOdds,
         verdict: 'REMOVE',
@@ -697,6 +936,8 @@ export async function analyzeConfirmedSlip(params: {
         teamNewsNote: 'Team news pending',
         ev: null,
         breakEvenOdds: null,
+        breakEvenProbability,
+        valueComparisonLine,
         alternative: null,
         riskFlags: ['Stale match data'],
       });
@@ -705,17 +946,28 @@ export async function analyzeConfirmedSlip(params: {
 
     const context =
       opts.contextsOverrideByFixtureId?.[fixture.id] ??
+      hydratedEval?.context ??
       buildFixtureContextFromStats(fixture, stats);
 
-    const evalResult = evaluateFixtureMarkets(context);
-    const matchedPred = evalResult.predictions.find((p) => p.marketCode === canonicalCode);
+    const evalPredictions =
+      hydratedEval && !opts.statsOverrideByFixtureId && !opts.contextsOverrideByFixtureId
+        ? hydratedEval.predictions
+        : evaluateFixtureMarkets(context).predictions;
+    const evalH2hPanel = hydratedEval?.h2hPanel;
+    const boardEntry = hydratedEval?.marketBoard?.find((b) => b.marketCode === canonicalCode);
+    const matchedPred = evalPredictions.find((p) => p.marketCode === canonicalCode);
 
     if (!matchedPred) {
+      const notModelledMsg =
+        boardEntry?.reasonNotRecommended === 'disabled by policy'
+          ? 'This market is disabled by model policy for recommendations'
+          : 'Market not modelled';
       analysedLegs.push(
         makeUnanalysableLeg({
           leg,
           index: idx,
-          reason: `Market ${leg.canonicalLabel || canonicalCode} is not covered for this fixture`,
+          fixture,
+          reason: notModelledMsg,
           abstained: true,
           kickoffTime: fixture.kickoffTime,
           competitionId: fixture.competitionId,
@@ -759,14 +1011,14 @@ export async function analyzeConfirmedSlip(params: {
 
     const h2hMeetingsCount =
       matchedPred.evidence?.h2h?.meetingsCount ??
-      evalResult.h2hPanel?.meetingsCount ??
+      evalH2hPanel?.meetingsCount ??
       context.h2hMeetingsCount ??
       0;
     const h2hConflictDetected = Boolean(matchedPred.h2hConflictDetected);
     const h2hEffectRaw =
       matchedPred.h2hEffectLine ||
       matchedPred.evidence?.h2h?.effectLine ||
-      evalResult.h2hPanel?.effectLine ||
+      evalH2hPanel?.effectLine ||
       (h2hMeetingsCount > 0
         ? `${h2hMeetingsCount} recent ${h2hMeetingsCount === 1 ? 'meeting' : 'meetings'} checked`
         : 'Limited head to head sample');
@@ -779,10 +1031,6 @@ export async function analyzeConfirmedSlip(params: {
       effectiveSampleCount < cfg.minHistoryMatches ||
       Boolean(context.stateTags?.includes('low-sample'));
 
-    const slipOdds =
-      typeof leg.odds === 'number' && Number.isFinite(leg.odds) && leg.odds > 1
-        ? roundOdds(leg.odds)
-        : null;
     const ev = computeLegEv(matchedPred, calibratedProbability, slipOdds);
     const breakEvenOdds = roundOdds(1 / Math.max(0.05, calibratedProbability));
 
@@ -823,18 +1071,22 @@ export async function analyzeConfirmedSlip(params: {
       if (removeReasonCodes.includes('already_started')) {
         parts.push(`Match has already started or finished (${fixture.status}).`);
       }
-      if (removeReasonCodes.includes('below_min_probability')) {
+      if (
+        removeReasonCodes.includes('negative_ev') &&
+        slipOdds !== null &&
+        breakEvenProbability !== null
+      ) {
         parts.push(
-          `Calibrated chance ${formatPct(calibratedProbability)} is below the ${formatPct(
-            cfg.minProbability
-          )} minimum.`
+          `Model ${formatPct(calibratedProbability)}, needs ${formatPct(
+            breakEvenProbability
+          )} at ${slipOdds.toFixed(2)}: remove.`
         );
       }
-      if (removeReasonCodes.includes('negative_ev') && slipOdds !== null && ev !== null) {
+      if (removeReasonCodes.includes('below_min_probability')) {
         parts.push(
-          `Slip odds ${slipOdds.toFixed(2)} give negative expected value ${formatSignedPct(
-            ev
-          )} (need ${breakEvenOdds.toFixed(2)} to break even at ${formatPct(calibratedProbability)}).`
+          `Model ${formatPct(calibratedProbability)} is below the ${formatPct(
+            cfg.minProbability
+          )} minimum.`
         );
       }
       if (removeReasonCodes.includes('thin_history')) {
@@ -852,7 +1104,7 @@ export async function analyzeConfirmedSlip(params: {
       // Check Market board for a strictly better alternative in the same match
       alternative = selectBoardAlternative({
         fixture,
-        predictions: evalResult.predictions,
+        predictions: evalPredictions,
         currentMarketCode: canonicalCode,
         currentProb: calibratedProbability,
         currentLift: lift,
@@ -867,42 +1119,53 @@ export async function analyzeConfirmedSlip(params: {
           alternative.oddsSource === 'real_bookmaker'
             ? `stored price ${alternative.odds.toFixed(2)}`
             : `Model fair odds ${alternative.odds.toFixed(2)}`;
+        const priceClause =
+          slipOdds !== null && breakEvenProbability !== null
+            ? `, needs ${formatPct(breakEvenProbability)} at ${slipOdds.toFixed(2)}`
+            : '';
         reason = cleanDisplayText(
-          `Same match ${alternative.selection} carries ${formatPct(
-            alternative.calibratedProbability
-          )} calibrated chance (${formatSignedPct(alternative.lift)} lift above ${formatPct(
-            alternative.baseRate
-          )} league average) vs ${formatPct(calibratedProbability)} on your pick (${priceNote}).`
+          `Model ${formatPct(calibratedProbability)}${priceClause}: change to ${
+            alternative.selection
+          } (${formatPct(alternative.calibratedProbability)}, ${priceNote}).`
         );
       } else if (calibratedProbability >= cfg.keepMinProbability && lift >= cfg.keepMinLift) {
         verdict = 'KEEP';
-        const evClause =
-          ev !== null && slipOdds !== null
-            ? ` Expected value ${formatSignedPct(ev)} at ${slipOdds.toFixed(
-                2
-              )} odds (break even ${breakEvenOdds.toFixed(2)}).`
-            : ` Break even odds ${breakEvenOdds.toFixed(2)}.`;
+        const priceClause =
+          slipOdds !== null && breakEvenProbability !== null
+            ? `, needs ${formatPct(breakEvenProbability)} at ${slipOdds.toFixed(2)}`
+            : '';
         reason = cleanDisplayText(
-          `Calibrated chance ${formatPct(calibratedProbability)} (${formatSignedPct(
+          `Model ${formatPct(calibratedProbability)}${priceClause}: keep (${formatSignedPct(
             lift
-          )} above ${formatPct(baseRate)} league base rate) with no red flags.${evClause}`
+          )} vs ${formatPct(baseRate)} league base rate, no red flags).`
         );
       } else {
         // Low lift with no stronger alternative on the Market board -> REMOVE
         verdict = 'REMOVE';
         removeReasonCodes.push('low_lift');
+        const priceClause =
+          slipOdds !== null && breakEvenProbability !== null
+            ? `, needs ${formatPct(breakEvenProbability)} at ${slipOdds.toFixed(2)}`
+            : '';
         reason = cleanDisplayText(
-          `Calibrated chance ${formatPct(calibratedProbability)} sits only ${formatSignedPct(
+          `Model ${formatPct(calibratedProbability)}${priceClause} sits only ${formatSignedPct(
             lift
           )} vs ${formatPct(baseRate)} league average (below ${formatSignedPct(
             cfg.keepMinLift
-          )} minimum lift) with no stronger alternative on the market board.`
+          )} minimum lift): remove.`
         );
       }
     }
 
-    const homeClean = cleanDisplayText(displayName(fixture.homeTeam));
-    const awayClean = cleanDisplayText(displayName(fixture.awayTeam));
+    const finalSelection = formatSlipScopedSelectionLabel({
+      marketCode: canonicalCode,
+      homeTeam: homeClean,
+      awayTeam: awayClean,
+      line: matchedPred.line ?? leg.line,
+      rawMarketText: leg.rawMarketText,
+      selection: leg.selection,
+      canonicalLabel: leg.canonicalLabel,
+    });
 
     analysedLegs.push({
       legId: leg.id,
@@ -914,10 +1177,10 @@ export async function analyzeConfirmedSlip(params: {
       competitionCode: fixture.competition.code,
       kickoffTime: fixture.kickoffTime,
       rawMarketText: cleanDisplayText(leg.rawMarketText),
-      selection: cleanDisplayText(leg.selection || matchedPred.selection),
+      selection: finalSelection,
       marketCode: canonicalCode,
       marketFamily: matchedPred.marketFamily || leg.marketFamily,
-      canonicalLabel: cleanDisplayText(leg.canonicalLabel || matchedPred.marketName),
+      canonicalLabel: finalSelection,
       line: matchedPred.line ?? leg.line ?? null,
       slipOdds,
       verdict,
@@ -941,6 +1204,8 @@ export async function analyzeConfirmedSlip(params: {
       teamNewsNote: cleanDisplayText(teamNewsNote),
       ev,
       breakEvenOdds,
+      breakEvenProbability,
+      valueComparisonLine,
       alternative,
       riskFlags: riskFlags.map((f) => cleanDisplayText(f)),
     });
@@ -964,7 +1229,7 @@ export async function analyzeConfirmedSlip(params: {
   const highAbstentionWarning =
     counts.total > 0 && (abstentionRatio >= cfg.highAbstentionRatio || counts.analysed === 0)
       ? cleanDisplayText(
-          `Model abstained or could not analyse ${abstainedOrUncoveredCount} of ${counts.total} legs due to uncovered markets, missing history, or stale data. We show what is verifiable rather than forcing advice.`
+          `Model abstained or could not analyse ${abstainedOrUncoveredCount} of ${counts.total} legs due to unscheduled fixtures, unmodelled markets, or missing data.`
         )
       : null;
 
@@ -978,6 +1243,20 @@ export async function analyzeConfirmedSlip(params: {
     calibrationRows: compactCalibrationRows,
     baselineHitChancePct: null,
   });
+
+  const pricedOdds = analysedLegs
+    .map((l) => l.slipOdds)
+    .filter((o): o is number => typeof o === 'number' && Number.isFinite(o) && o > 1);
+  const lowOddsLegsCount = pricedOdds.filter((o) => o < 1.2).length;
+  const lowOddsSlipNote =
+    analysedLegs.length >= 2 &&
+    pricedOdds.length >= 2 &&
+    lowOddsLegsCount > pricedOdds.length / 2 &&
+    currentSlip.combinedOdds !== null
+      ? cleanDisplayText(
+          `${analysedLegs.length} legs at very low odds: one miss loses the whole slip while the total pays only ${currentSlip.combinedOdds.toFixed(2)}.`
+        )
+      : null;
 
   const defaultTogglesSafer = buildDefaultToggles(analysedLegs, 'safer');
   const improvedSlipSafer = recomputeSlipSummaryFromToggles({
@@ -1016,6 +1295,7 @@ export async function analyzeConfirmedSlip(params: {
     legs: analysedLegs,
     counts,
     highAbstentionWarning,
+    lowOddsSlipNote,
     currentSlip,
     improvedSlipSafer,
     improvedSlipBalanced,

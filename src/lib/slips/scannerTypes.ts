@@ -82,6 +82,9 @@ export interface ScannedSlipLeg {
   matchedFixture: MatchedFixtureCandidate | null;
   candidateFixtures: MatchedFixtureCandidate[];
   includedForAnalysis: boolean;
+  inferredLeague?: string | null;
+  inferredCompetitionCode?: string | null;
+  inferredLeagueCovered?: boolean;
 }
 
 export interface SlipScanQuotaStatus {
@@ -225,6 +228,8 @@ export interface Stage2LegAnalysis {
   teamNewsNote: string | null;
   ev: number | null;
   breakEvenOdds: number | null;
+  breakEvenProbability?: number | null;
+  valueComparisonLine?: string | null;
   alternative: Stage2AlternativeSuggestion | null;
   riskFlags: string[];
 }
@@ -292,6 +297,7 @@ export interface Stage2AnalysisResult {
   legs: Stage2LegAnalysis[];
   counts: Stage2AnalysisCounts;
   highAbstentionWarning: string | null;
+  lowOddsSlipNote?: string | null;
   currentSlip: Stage2SlipSummaryMetrics;
   improvedSlipSafer: Stage2SlipSummaryMetrics;
   improvedSlipBalanced: Stage2SlipSummaryMetrics;

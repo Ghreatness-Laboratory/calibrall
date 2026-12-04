@@ -23,6 +23,7 @@ import {
 import { useAuth } from '@/lib/context/AuthContext';
 import { SLIP_SCANNER_CONFIG, getSlipScannerTierPolicy } from '@/lib/tiers';
 import { compressSlipImageClient } from '@/lib/slips/clientImageCompress';
+import { formatSlipScopedSelectionLabel } from '@/lib/slips/marketDictionary';
 import {
   ConfirmedScannedSlipLeg,
   MatchedFixtureCandidate,
@@ -306,7 +307,7 @@ export default function SlipScannerClient() {
     return () => window.removeEventListener('paste', onWindowPaste);
   }, [quota.enabled, isScanning, handleImageBlob]);
 
-  const rematchLegs = async (updatedLegs: ScannedSlipLeg[]) => {
+  const rematchLegs = async (updatedLegs: ScannedSlipLeg[]): Promise<ScannedSlipLeg[] | null> => {
     setIsRematching(true);
     setErrorMessage(null);
     try {
@@ -329,15 +330,64 @@ export default function SlipScannerClient() {
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(json.legs)) {
-        setLegs(json.legs);
+        const nextLegs = json.legs as ScannedSlipLeg[];
+        setLegs(nextLegs);
         setStage2Analysis(null);
+        return nextLegs;
       } else {
         setErrorMessage(json?.error || 'Failed to rematch legs.');
+        return null;
       }
     } catch {
       setErrorMessage('Unable to reach fixture matching endpoint.');
+      return null;
     } finally {
       setIsRematching(false);
+    }
+  };
+
+  const handleReCheckStage2 = async () => {
+    if (legs.length === 0) return;
+    const rematched = await rematchLegs(legs);
+    const activeLegs = rematched || legs;
+    const unresolvedAmbiguous = activeLegs.some(
+      (l) => l.includedForAnalysis && l.matchStatus === 'ambiguous' && !l.matchedFixture
+    );
+    if (unresolvedAmbiguous) {
+      setErrorMessage('Choose the intended fixture for ambiguous matches before re-checking.');
+      return;
+    }
+    const confirmedLegs = activeLegs.map(toConfirmedLeg);
+    setIsAnalysingStage2(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetch('/api/slip-scan/analyse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookmakerName: bookmakerName.trim() || null,
+          totalOddsRead,
+          stake: stakeRead,
+          legs: confirmedLegs,
+          scanAlreadyCharged: true,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (json?.quota) setQuota(json.quota);
+        setErrorMessage(json?.error || 'Unable to re-check slip legs right now.');
+        return;
+      }
+      const analysisResult = json as Stage2AnalysisResult;
+      if (analysisResult.quota) setQuota(analysisResult.quota);
+      setScanAlreadyCharged(true);
+      setConfirmedLegsSnapshot(confirmedLegs);
+      setStage2Analysis(analysisResult);
+      setStage2Toggles(buildDefaultToggles(analysisResult.legs, 'safer'));
+    } catch {
+      setErrorMessage('Network error while re-checking slip legs.');
+    } finally {
+      setIsAnalysingStage2(false);
     }
   };
 
@@ -881,28 +931,28 @@ export default function SlipScannerClient() {
 
       {/* Alerts */}
       {errorMessage && (
-        <div className="p-3.5 rounded-[12px] bg-[var(--danger-soft)] border border-[var(--danger)]/35 text-[var(--danger)] text-[13px] flex items-start gap-2">
+        <div className="p-3.5 rounded-[12px] bg-[var(--danger-soft)] border border-[var(--danger)]/35 text-[var(--danger)] text-[13px] flex items-start gap-2 min-w-0 max-w-full">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{errorMessage}</span>
+          <span className="min-w-0 break-words">{errorMessage}</span>
         </div>
       )}
 
       {noticeMessage && (
-        <div className="p-3.5 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[var(--accent)] text-[12.5px] flex items-start gap-2">
+        <div className="p-3.5 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[var(--accent)] text-[12.5px] flex items-start gap-2 min-w-0 max-w-full">
           <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{noticeMessage}</span>
+          <span className="min-w-0 break-words">{noticeMessage}</span>
         </div>
       )}
 
       {/* Confirmation Screen */}
       {hasScanResult && (
-        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
-            <div>
+        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 sm:p-4 space-y-4 min-w-0 max-w-full overflow-hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[var(--line)] pb-3 min-w-0">
+            <div className="min-w-0">
               <h2 className="font-display text-[17px] font-bold text-[var(--text)]">
                 Review and confirm slip legs
               </h2>
-              <p className="text-[12px] text-[var(--text-2)]">
+              <p className="text-[12px] text-[var(--text-2)] break-words">
                 Verify teams, market, line, odds, and matched fixtures before Stage 2 analysis.
               </p>
             </div>
@@ -922,7 +972,7 @@ export default function SlipScannerClient() {
           {/* Slip Summary Metrics Bar */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 min-w-0">
             <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] min-w-0">
-              <div className="text-[11px] text-[var(--text-2)]">Bookmaker</div>
+              <div className="text-[11px] text-[var(--text-2)] truncate">Bookmaker</div>
               <input
                 type="text"
                 value={bookmakerName}
@@ -931,21 +981,21 @@ export default function SlipScannerClient() {
                 className="mt-1 w-full min-w-0 bg-transparent text-[13.5px] font-semibold text-[var(--text)] focus:outline-none"
               />
             </div>
-            <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)]">
-              <div className="text-[11px] text-[var(--text-2)]">Total odds (as read)</div>
-              <div className="mt-1 text-[15px] font-bold text-[var(--text)] font-mono tabular-nums">
+            <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] min-w-0">
+              <div className="text-[11px] text-[var(--text-2)] truncate">Total odds (as read)</div>
+              <div className="mt-1 text-[15px] font-bold text-[var(--text)] font-mono tabular-nums truncate">
                 {formatOddsVal(totalOddsRead)}
               </div>
             </div>
-            <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)]">
-              <div className="text-[11px] text-[var(--text-2)]">Total odds (recomputed)</div>
-              <div className="mt-1 text-[15px] font-bold text-[var(--accent)] font-mono tabular-nums">
+            <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] min-w-0">
+              <div className="text-[11px] text-[var(--text-2)] truncate">Total odds (recomputed)</div>
+              <div className="mt-1 text-[15px] font-bold text-[var(--accent)] font-mono tabular-nums truncate">
                 {formatOddsVal(totalOddsRecomputed)}
               </div>
             </div>
-            <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)]">
-              <div className="text-[11px] text-[var(--text-2)]">Stake (if visible)</div>
-              <div className="mt-1 text-[15px] font-bold text-[var(--text)] font-mono tabular-nums">
+            <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] min-w-0">
+              <div className="text-[11px] text-[var(--text-2)] truncate">Stake (if visible)</div>
+              <div className="mt-1 text-[15px] font-bold text-[var(--text)] font-mono tabular-nums truncate">
                 {stakeRead !== null ? stakeRead.toLocaleString('en-US') : 'N/A'}
               </div>
             </div>
@@ -953,139 +1003,167 @@ export default function SlipScannerClient() {
 
           {/* Editable Legs List */}
           {legs.length === 0 ? (
-            <div className="p-6 text-center rounded-[14px] bg-[var(--surface-2)] border border-[var(--line)] space-y-2">
+            <div className="p-6 text-center rounded-[14px] bg-[var(--surface-2)] border border-[var(--line)] space-y-2 min-w-0">
               <p className="text-[13.5px] font-semibold text-[var(--text)]">No legs in list</p>
               <p className="text-[12px] text-[var(--text-2)]">
                 Add a leg manually or upload another slip screenshot.
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3 min-w-0">
               {legs.map((leg, idx) => {
                 const lowTeams = leg.confidence.teams.band === 'low';
                 const lowMarket = leg.confidence.market.band === 'low' || leg.confidence.selection.band === 'low';
                 const lowOdds = leg.confidence.odds.band === 'low';
                 const isUnsupported = leg.marketMapping.status === 'unsupported';
+                const legLeagueLabel =
+                  leg.matchedFixture?.competitionName ||
+                  leg.inferredLeague ||
+                  leg.league ||
+                  'League not identified';
+                const scopedSelectionLabel = formatSlipScopedSelectionLabel({
+                  marketCode: leg.marketMapping.marketCode,
+                  homeTeam: leg.homeTeam,
+                  awayTeam: leg.awayTeam,
+                  line: leg.line,
+                  rawMarketText: leg.rawMarketText,
+                  selection: leg.selection,
+                  canonicalLabel: leg.marketMapping.canonicalLabel,
+                });
 
                 return (
                   <div
                     key={leg.id}
-                    className={`p-3.5 rounded-[14px] border space-y-3 ${
+                    className={`p-3.5 rounded-[14px] border space-y-3 min-w-0 max-w-full overflow-hidden ${
                       isUnsupported
                         ? 'bg-[var(--danger-soft)]/40 border-[var(--danger)]/40'
                         : 'bg-[var(--surface-2)] border-[var(--line)]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[12px] font-mono font-bold text-[var(--text-2)] tabular-nums">
-                          Leg {idx + 1}
-                        </span>
-                        {isUnsupported ? (
-                          <span className="px-2 py-0.5 rounded-[6px] bg-[var(--danger-soft)] border border-[var(--danger)]/40 text-[11px] font-semibold text-[var(--danger)]">
-                            Can&apos;t analyse ({leg.marketMapping.unsupportedReason || 'Unsupported'})
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="flex flex-col gap-1 min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                          <span className="text-[12px] font-mono font-bold text-[var(--text-2)] tabular-nums shrink-0">
+                            Leg {idx + 1}
                           </span>
-                        ) : leg.marketMapping.status === 'mapped' ? (
-                          <span className="px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[11px] font-semibold text-[var(--accent)]">
-                            {leg.marketMapping.canonicalLabel} · {leg.marketMapping.marketCode}
+                          <span
+                            data-testid={`editor-leg-league-${idx}`}
+                            className="px-2 py-0.5 rounded-[6px] bg-[var(--surface)] border border-[var(--line)] text-[11px] font-medium text-[var(--text-2)] max-w-full truncate"
+                          >
+                            {legLeagueLabel}
                           </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-[6px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[11px] font-semibold text-[var(--medium)]">
-                            Unresolved market wording
-                          </span>
-                        )}
+                        </div>
+                        <div className="min-w-0">
+                          {isUnsupported ? (
+                            <span className="inline-block px-2 py-0.5 rounded-[6px] bg-[var(--danger-soft)] border border-[var(--danger)]/40 text-[11px] font-semibold text-[var(--danger)] max-w-full break-words">
+                              Can&apos;t analyse ({leg.marketMapping.unsupportedReason || 'Unsupported'})
+                            </span>
+                          ) : leg.marketMapping.status === 'mapped' ? (
+                            <span
+                              data-testid={`editor-leg-label-${idx}`}
+                              className="inline-block px-2 py-0.5 rounded-[6px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[11px] font-semibold text-[var(--accent)] max-w-full break-words"
+                            >
+                              {scopedSelectionLabel}
+                            </span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 rounded-[6px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[11px] font-semibold text-[var(--medium)] max-w-full break-words">
+                              Unresolved market wording
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <button
                         type="button"
                         onClick={() => handleRemoveLeg(leg.id)}
-                        className="min-h-[36px] px-2.5 rounded-[8px] border border-[var(--line)] text-[12px] text-[var(--danger)] hover:bg-[var(--danger-soft)] flex items-center gap-1"
+                        className="min-h-[36px] px-2.5 rounded-[8px] border border-[var(--line)] text-[12px] text-[var(--danger)] hover:bg-[var(--danger-soft)] flex items-center gap-1 shrink-0 whitespace-nowrap"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        <span>Remove leg</span>
+                        <span className="hidden sm:inline">Remove leg</span>
+                        <span className="sm:hidden">Remove</span>
                       </button>
                     </div>
 
                     {leg.isUnreadable && (
-                      <div className="p-2 rounded-[8px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[11.5px] text-[var(--medium)] flex items-center gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        <span>
+                      <div className="p-2 rounded-[8px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[11.5px] text-[var(--medium)] flex items-start gap-1.5 min-w-0">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span className="min-w-0 break-words">
                           {leg.unreadableReason || 'Unreadable item left unresolved; please enter details manually.'}
                         </span>
                       </div>
                     )}
 
                     {/* Editable Inputs Grid */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] text-[var(--text-2)] mb-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 min-w-0">
+                      <div className="min-w-0">
+                        <label className="block text-[11px] text-[var(--text-2)] mb-1 truncate">
                           Home team {lowTeams && <span className="text-[var(--medium)] font-semibold">Low confidence</span>}
                         </label>
                         <input
                           type="text"
                           value={leg.homeTeam}
                           onChange={(e) => handleLegFieldChange(leg.id, 'homeTeam', e.target.value)}
-                          className={`w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border text-[12.5px] text-[var(--text)] ${
+                          className={`w-full min-w-0 max-w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border text-[12.5px] text-[var(--text)] ${
                             lowTeams ? 'border-[var(--medium)]' : 'border-[var(--line)]'
                           }`}
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] text-[var(--text-2)] mb-1">
+                      <div className="min-w-0">
+                        <label className="block text-[11px] text-[var(--text-2)] mb-1 truncate">
                           Away team {lowTeams && <span className="text-[var(--medium)] font-semibold">Low confidence</span>}
                         </label>
                         <input
                           type="text"
                           value={leg.awayTeam}
                           onChange={(e) => handleLegFieldChange(leg.id, 'awayTeam', e.target.value)}
-                          className={`w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border text-[12.5px] text-[var(--text)] ${
+                          className={`w-full min-w-0 max-w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border text-[12.5px] text-[var(--text)] ${
                             lowTeams ? 'border-[var(--medium)]' : 'border-[var(--line)]'
                           }`}
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] text-[var(--text-2)] mb-1">
+                      <div className="min-w-0">
+                        <label className="block text-[11px] text-[var(--text-2)] mb-1 truncate">
                           Printed market {lowMarket && <span className="text-[var(--medium)] font-semibold">Low confidence</span>}
                         </label>
                         <input
                           type="text"
                           value={leg.rawMarketText}
                           onChange={(e) => handleLegFieldChange(leg.id, 'rawMarketText', e.target.value)}
-                          className={`w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border text-[12.5px] text-[var(--text)] ${
+                          className={`w-full min-w-0 max-w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border text-[12.5px] text-[var(--text)] ${
                             lowMarket ? 'border-[var(--medium)]' : 'border-[var(--line)]'
                           }`}
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] text-[var(--text-2)] mb-1">
+                      <div className="min-w-0">
+                        <label className="block text-[11px] text-[var(--text-2)] mb-1 truncate">
                           Selection {lowMarket && <span className="text-[var(--medium)] font-semibold">Check</span>}
                         </label>
                         <input
                           type="text"
                           value={leg.selection}
                           onChange={(e) => handleLegFieldChange(leg.id, 'selection', e.target.value)}
-                          className={`w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border text-[12.5px] text-[var(--text)] ${
+                          className={`w-full min-w-0 max-w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border text-[12.5px] text-[var(--text)] ${
                             lowMarket ? 'border-[var(--medium)]' : 'border-[var(--line)]'
                           }`}
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] text-[var(--text-2)] mb-1">Line</label>
+                      <div className="min-w-0">
+                        <label className="block text-[11px] text-[var(--text-2)] mb-1 truncate">Line</label>
                         <input
                           type="number"
                           step="0.25"
                           value={leg.line ?? ''}
                           onChange={(e) => handleLegFieldChange(leg.id, 'line', e.target.value)}
-                          className="w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] text-[12.5px] text-[var(--text)] font-mono tabular-nums"
+                          className="w-full min-w-0 max-w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] text-[12.5px] text-[var(--text)] font-mono tabular-nums"
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] text-[var(--text-2)] mb-1">
+                      <div className="min-w-0">
+                        <label className="block text-[11px] text-[var(--text-2)] mb-1 truncate">
                           Odds {lowOdds && <span className="text-[var(--medium)] font-semibold">Low confidence</span>}
                         </label>
                         <input
@@ -1094,7 +1172,7 @@ export default function SlipScannerClient() {
                           min="1.01"
                           value={leg.odds ?? ''}
                           onChange={(e) => handleLegFieldChange(leg.id, 'odds', e.target.value)}
-                          className={`w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border text-[12.5px] text-[var(--text)] font-mono tabular-nums ${
+                          className={`w-full min-w-0 max-w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border text-[12.5px] text-[var(--text)] font-mono tabular-nums ${
                             lowOdds ? 'border-[var(--medium)]' : 'border-[var(--line)]'
                           }`}
                         />
@@ -1103,46 +1181,52 @@ export default function SlipScannerClient() {
 
                     {/* Fixture Matching Status Row */}
                     {!isUnsupported && (
-                      <div className="pt-2 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12px]">
+                      <div className="pt-2 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12px] min-w-0">
                         {leg.matchStatus === 'matched' && leg.matchedFixture && (
-                          <div className="flex items-center gap-2 text-[var(--text)]">
-                            <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                            <span>
+                          <div className="flex items-start gap-2 text-[var(--text)] min-w-0">
+                            <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                            <span className="min-w-0 break-words">
                               Matched: <strong>{leg.matchedFixture.homeTeamName} vs {leg.matchedFixture.awayTeamName}</strong> · {leg.matchedFixture.competitionName} ·{' '}
-                              <span className="font-mono tabular-nums">{formatKickoffShort(leg.matchedFixture.kickoffTime)}</span>
-                            </span>
-                            <span className="text-[11px] text-[var(--accent)] font-mono tabular-nums">
-                              ({Math.round(leg.matchConfidence * 100)}%)
+                              <span className="font-mono tabular-nums">{formatKickoffShort(leg.matchedFixture.kickoffTime)}</span>{' '}
+                              <span className="text-[11px] text-[var(--accent)] font-mono tabular-nums">
+                                ({Math.round(leg.matchConfidence * 100)}%)
+                              </span>
                             </span>
                           </div>
                         )}
 
                         {leg.matchStatus === 'already_started_or_finished' && leg.matchedFixture && (
-                          <div className="flex items-center gap-2 text-[var(--medium)]">
-                            <AlertTriangle className="w-4 h-4 shrink-0" />
-                            <span>
-                              Already kicked off or finished: <strong>{leg.matchedFixture.homeTeamName} vs {leg.matchedFixture.awayTeamName}</strong> ({leg.matchedFixture.status})
+                          <div className="flex items-start gap-2 text-[var(--medium)] min-w-0">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span className="min-w-0 break-words">
+                              Already kicked off or finished: <strong>{leg.matchedFixture.homeTeamName} vs {leg.matchedFixture.awayTeamName}</strong> ({leg.matchedFixture.competitionName}, {leg.matchedFixture.status})
                             </span>
                           </div>
                         )}
 
                         {leg.matchStatus === 'no_data' && (
-                          <div className="flex items-center gap-2 text-[var(--text-2)]">
-                            <Info className="w-4 h-4 text-[var(--medium)] shrink-0" />
-                            <span>No data: fixture or league is not covered in current stored matches.</span>
+                          <div className="flex items-start gap-2 text-[var(--text-2)] min-w-0">
+                            <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+                            <span className="min-w-0 break-words">
+                              {leg.inferredLeagueCovered && leg.inferredLeague
+                                ? `${leg.inferredLeague} is covered, but no upcoming ${leg.homeTeam} vs ${leg.awayTeam} fixture is in the current schedule.`
+                                : leg.inferredLeague || leg.league
+                                ? `${leg.inferredLeague || leg.league}: no upcoming fixture found in the active schedule.`
+                                : 'No upcoming fixture found in the active schedule.'}
+                            </span>
                           </div>
                         )}
 
                         {leg.matchStatus === 'ambiguous' && (
-                          <div className="w-full space-y-1.5">
-                            <div className="flex items-center gap-1.5 text-[var(--medium)] font-medium">
-                              <AlertTriangle className="w-4 h-4 shrink-0" />
-                              <span>Multiple possible fixtures found. Choose the exact match:</span>
+                          <div className="w-full min-w-0 space-y-1.5">
+                            <div className="flex items-start gap-1.5 text-[var(--medium)] font-medium min-w-0">
+                              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                              <span className="min-w-0 break-words">Multiple possible fixtures found. Choose the exact match:</span>
                             </div>
                             <select
                               value={leg.matchedFixture?.fixtureId || ''}
                               onChange={(e) => handleSelectCandidateFixture(leg.id, e.target.value)}
-                              className="w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border border-[var(--medium)] text-[12.5px] text-[var(--text)]"
+                              className="w-full min-w-0 max-w-full min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface)] border border-[var(--medium)] text-[12.5px] text-[var(--text)]"
                             >
                               <option value="">Select matching fixture...</option>
                               {leg.candidateFixtures.map((c) => (
@@ -1162,22 +1246,22 @@ export default function SlipScannerClient() {
           )}
 
           {/* Save Option + Confirm CTA */}
-          <div className="pt-3 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-[12.5px] text-[var(--text)] cursor-pointer select-none min-h-[44px]">
+          <div className="pt-3 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+            <label className="inline-flex items-start sm:items-center gap-2 text-[12.5px] text-[var(--text)] cursor-pointer select-none min-h-[44px] min-w-0">
               <input
                 type="checkbox"
                 checked={saveSlipChecked}
                 onChange={(e) => setSaveSlipChecked(e.target.checked)}
-                className="w-4 h-4 accent-[var(--accent-fill)]"
+                className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0 accent-[var(--accent-fill)]"
               />
-              <span>Save confirmed legs to my account (no image or booking code stored)</span>
+              <span className="min-w-0 break-words">Save confirmed legs to my account (no image or booking code stored)</span>
             </label>
 
             <button
               type="button"
               onClick={() => void handleConfirmLooksRight()}
               disabled={legs.length === 0 || isSaving || isAnalysingStage2}
-              className="min-h-[44px] px-5 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13.5px] font-bold flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap"
+              className="w-full sm:w-auto min-h-[44px] px-5 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13.5px] font-bold flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {isSaving || isAnalysingStage2 ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -1198,6 +1282,8 @@ export default function SlipScannerClient() {
           toggles={stage2Toggles}
           onChangeToggles={setStage2Toggles}
           onSavedSlip={(saved) => setSavedSlips((prev) => [saved, ...prev])}
+          onReCheck={() => void handleReCheckStage2()}
+          isReChecking={isRematching || isAnalysingStage2}
         />
       )}
 

@@ -1,3 +1,4 @@
+import { cleanDisplayText } from '@/lib/utils/formatText';
 import { MappedMarketResult } from './scannerTypes';
 
 export interface MarketMapInput {
@@ -121,6 +122,67 @@ function formatAhCode(side: 'HOME' | 'AWAY', line: number): string {
   return `AH_${side}_${sign}${absStr}`;
 }
 
+function stripDiacriticsLower(s: string): string {
+  return String(s || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s.+\/-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const SLIP_TEAM_SHORT_ALIASES: Record<string, string[]> = {
+  psg: ['paris saint germain', 'paris sg'],
+  'paris saint germain': ['psg'],
+  bayern: ['fc bayern munchen', 'bayern munich'],
+  'man utd': ['manchester united'],
+  'man united': ['manchester united'],
+  'man city': ['manchester city'],
+  spurs: ['tottenham hotspur', 'tottenham'],
+  wolves: ['wolverhampton wanderers', 'wolverhampton'],
+  sheff: ['sheffield'],
+  'sheffield utd': ['sheffield united'],
+  'west ham': ['west ham united'],
+  sporting: ['sporting clube de portugal', 'sporting cp'],
+  maritimo: ['maritimo madeira', 'cs maritimo'],
+};
+
+function buildTeamTokens(teamName?: string | null): string[] {
+  const norm = stripDiacriticsLower(teamName || '');
+  if (!norm) return [];
+  const stopWords = new Set(['fc', 'afc', 'cf', 'sc', 'ac', 'as', 'us', 'ss', 'cd', 'ud', 'rc', 'rcd', 'sv', 'de', 'da', 'do', 'club', 'united', 'city', '1909', '07']);
+  const tokens = new Set<string>([norm]);
+  for (const part of norm.split(/\s+/)) {
+    if (part.length >= 3 && !stopWords.has(part)) {
+      tokens.add(part);
+    }
+  }
+  const aliasHits = SLIP_TEAM_SHORT_ALIASES[norm];
+  if (aliasHits) {
+    for (const a of aliasHits) tokens.add(a);
+  }
+  for (const [alias, expansions] of Object.entries(SLIP_TEAM_SHORT_ALIASES)) {
+    if (norm.includes(alias) || expansions.some((e) => norm.includes(e))) {
+      tokens.add(alias);
+      for (const e of expansions) tokens.add(e);
+    }
+  }
+  return Array.from(tokens).filter((t) => t.length >= 3);
+}
+
+function textMatchesTeam(text: string, teamName?: string | null, otherTeamName?: string | null): boolean {
+  const normText = stripDiacriticsLower(text);
+  if (!normText) return false;
+  const tokens = buildTeamTokens(teamName);
+  if (tokens.length === 0) return false;
+  const otherTokens = new Set(buildTeamTokens(otherTeamName));
+  return tokens.some((tok) => {
+    if (otherTokens.has(tok)) return false;
+    return normText.includes(tok) && new RegExp(`\\b${escapeRegExp(tok)}\\b`, 'i').test(normText);
+  });
+}
+
 function detectTeamSideFromText(
   rawMarketText: string,
   selection: string,
@@ -128,31 +190,13 @@ function detectTeamSideFromText(
   awayTeam?: string | null
 ): 'HOME' | 'AWAY' | null {
   const combined = `${rawMarketText} ${selection}`.toLowerCase();
-  const home = String(homeTeam || '').trim().toLowerCase();
-  const away = String(awayTeam || '').trim().toLowerCase();
+  const homeMatchMarket = textMatchesTeam(rawMarketText, homeTeam, awayTeam) && !textMatchesTeam(rawMarketText, awayTeam, homeTeam);
+  const homeMatchSel = textMatchesTeam(selection, homeTeam, awayTeam) && !textMatchesTeam(selection, awayTeam, homeTeam);
+  if (homeMatchMarket || homeMatchSel) return 'HOME';
 
-  if (home && home.length >= 3) {
-    const homeTokens = home.split(/\s+/).filter((t) => t.length >= 3 && t !== 'fc' && t !== 'afc');
-    if (combined.includes(home) || homeTokens.some((tok) => new RegExp(`\\b${escapeRegExp(tok)}\\b`, 'i').test(combined))) {
-      // Avoid collision when both team names appear in combined title ("Arsenal vs Chelsea")
-      const appearsInMarketOnly =
-        rawMarketText.toLowerCase().includes(home) && !rawMarketText.toLowerCase().includes(away || '__none__');
-      const appearsInSelection =
-        selection.toLowerCase().includes(home) && !selection.toLowerCase().includes(away || '__none__');
-      if (appearsInMarketOnly || appearsInSelection) return 'HOME';
-    }
-  }
-
-  if (away && away.length >= 3) {
-    const awayTokens = away.split(/\s+/).filter((t) => t.length >= 3 && t !== 'fc' && t !== 'afc');
-    if (combined.includes(away) || awayTokens.some((tok) => new RegExp(`\\b${escapeRegExp(tok)}\\b`, 'i').test(combined))) {
-      const appearsInMarketOnly =
-        rawMarketText.toLowerCase().includes(away) && !rawMarketText.toLowerCase().includes(home || '__none__');
-      const appearsInSelection =
-        selection.toLowerCase().includes(away) && !selection.toLowerCase().includes(home || '__none__');
-      if (appearsInMarketOnly || appearsInSelection) return 'AWAY';
-    }
-  }
+  const awayMatchMarket = textMatchesTeam(rawMarketText, awayTeam, homeTeam) && !textMatchesTeam(rawMarketText, homeTeam, awayTeam);
+  const awayMatchSel = textMatchesTeam(selection, awayTeam, homeTeam) && !textMatchesTeam(selection, homeTeam, awayTeam);
+  if (awayMatchMarket || awayMatchSel) return 'AWAY';
 
   if (
     /\b(home|team\s*1|t1|it1|w1|p1|host)\b/i.test(combined) ||
@@ -184,10 +228,8 @@ function normalizeHtFtToken(tok: string, homeTeam?: string | null, awayTeam?: st
   if (t === '1' || t === 'home' || t === 'w1' || t === 'p1' || t === 'h') return '1';
   if (t === 'x' || t === 'draw' || t === 'd') return 'X';
   if (t === '2' || t === 'away' || t === 'w2' || t === 'p2' || t === 'a') return '2';
-  const h = (homeTeam || '').trim().toLowerCase();
-  const a = (awayTeam || '').trim().toLowerCase();
-  if (h && t.includes(h)) return '1';
-  if (a && t.includes(a)) return '2';
+  if (textMatchesTeam(t, homeTeam, awayTeam)) return '1';
+  if (textMatchesTeam(t, awayTeam, homeTeam)) return '2';
   return null;
 }
 
@@ -510,50 +552,66 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
     }
   }
 
-  // 9. Double Chance (1X, X2, 12, Home or Draw, Away or Draw, Home or Away)
+  // 9. Double Chance (1X, X2, 12, Home or Draw, Away or Draw, Home or Away, <Team> or Draw)
+  const hasOrDrawClause = /\b(or\s+draw|draw\s+or|or\s+tie|or\s+x)\b/i.test(combined);
+  const sideForOrDraw = hasOrDrawClause
+    ? detectTeamSideFromText(rawMarket, rawSel, input.homeTeam, input.awayTeam)
+    : null;
+  const bothTeamsNoDraw =
+    /\b\w+\s+or\s+\w+/i.test(selLower) &&
+    textMatchesTeam(rawSel, input.homeTeam, input.awayTeam) &&
+    textMatchesTeam(rawSel, input.awayTeam, input.homeTeam);
+
   if (
     /\b(double\s*chance|dc)\b/i.test(combined) ||
     /^(1x|x2|12|1\/x|x\/2|1\/2)$/i.test(selLower) ||
     /\b(home\s+or\s+draw|draw\s+or\s+home|away\s+or\s+draw|draw\s+or\s+away|home\s+or\s+away|or\s+draw|no\s+draw)\b/i.test(
-      selLower
-    )
+      combined
+    ) ||
+    bothTeamsNoDraw
   ) {
     if (
       /\b(1x|1\/x|home\s+or\s+draw|draw\s+or\s+home|1\s*or\s*x|1\s+or\s+draw)\b/i.test(selLower) ||
-      /\b(home\s+or\s+draw)\b/i.test(combined)
+      /\b(home\s+or\s+draw|draw\s+or\s+home)\b/i.test(combined) ||
+      sideForOrDraw === 'HOME'
     ) {
       return {
         status: 'mapped',
         marketCode: 'DC_1X',
         marketFamily: 'double_chance',
         canonicalLabel: 'Double chance',
-        normalizedSelection: 'Home or Draw (1X)',
+        normalizedSelection: input.homeTeam ? `${input.homeTeam} or draw` : 'Home or Draw (1X)',
         line: null,
       };
     }
     if (
       /\b(x2|x\/2|away\s+or\s+draw|draw\s+or\s+away|x\s*or\s*2|2\s+or\s+draw)\b/i.test(selLower) ||
-      /\b(away\s+or\s+draw)\b/i.test(combined)
+      /\b(away\s+or\s+draw|draw\s+or\s+away)\b/i.test(combined) ||
+      sideForOrDraw === 'AWAY'
     ) {
       return {
         status: 'mapped',
         marketCode: 'DC_X2',
         marketFamily: 'double_chance',
         canonicalLabel: 'Double chance',
-        normalizedSelection: 'Away or Draw (X2)',
+        normalizedSelection: input.awayTeam ? `${input.awayTeam} or draw` : 'Away or Draw (X2)',
         line: null,
       };
     }
     if (
       /\b(12|1\/2|home\s+or\s+away|1\s*or\s*2|no\s+draw)\b/i.test(selLower) ||
-      /\b(home\s+or\s+away)\b/i.test(combined)
+      /\b(home\s+or\s+away)\b/i.test(combined) ||
+      bothTeamsNoDraw
     ) {
       return {
         status: 'mapped',
         marketCode: 'DC_12',
         marketFamily: 'double_chance',
         canonicalLabel: 'Double chance',
-        normalizedSelection: 'Home or Away (12)',
+        normalizedSelection:
+          input.homeTeam && input.awayTeam
+            ? `${input.homeTeam} or ${input.awayTeam}`
+            : 'Home or Away (12)',
         line: null,
       };
     }
@@ -576,7 +634,7 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
         marketCode: `FH_GOALS_${prefix}${lineCodeSuffix(line)}`,
         marketFamily: 'first_half_goals',
         canonicalLabel: '1st half goals',
-        normalizedSelection: `1st half ${dir === 'OVER' ? 'Over' : 'Under'} ${line} goals`,
+        normalizedSelection: `1st half match goals: ${dir === 'OVER' ? 'Over' : 'Under'} ${line}`,
         line,
       };
     }
@@ -597,12 +655,14 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
     const line = extractNumericLine(rawSel, input.line) ?? extractNumericLine(rawMarket, null);
     if (dir && line !== null && line >= 0.5 && line <= 5.5) {
       const prefix = dir === 'OVER' ? 'O' : 'U';
+      const scopedTeam =
+        sideHint === 'HOME' ? input.homeTeam?.trim() || 'Home' : input.awayTeam?.trim() || 'Away';
       return {
         status: 'mapped',
         marketCode: `TEAM_GOALS_${sideHint}_${prefix}${lineCodeSuffix(line)}`,
         marketFamily: 'team_goals',
-        canonicalLabel: `${sideHint === 'HOME' ? 'Home' : 'Away'} team goals`,
-        normalizedSelection: `${sideHint === 'HOME' ? 'Home' : 'Away'} ${dir === 'OVER' ? 'Over' : 'Under'} ${line} goals`,
+        canonicalLabel: `${scopedTeam} goals`,
+        normalizedSelection: `${scopedTeam} goals: ${dir === 'OVER' ? 'Over' : 'Under'} ${line}`,
         line,
       };
     }
@@ -624,8 +684,8 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
       status: 'mapped',
       marketCode: `TOTAL_GOALS_${prefix}${suf}`,
       marketFamily: 'over_under_goals',
-      canonicalLabel: 'Match total goals',
-      normalizedSelection: `${dirGoals === 'OVER' ? 'Over' : 'Under'} ${lineGoals} goals`,
+      canonicalLabel: 'Match goals',
+      normalizedSelection: `Match goals: ${dirGoals === 'OVER' ? 'Over' : 'Under'} ${lineGoals}`,
       line: lineGoals,
     };
   }
@@ -641,19 +701,28 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
     Boolean(input.homeTeam || input.awayTeam);
 
   if (isResultContext) {
-    const home = (input.homeTeam || '').trim().toLowerCase();
-    const away = (input.awayTeam || '').trim().toLowerCase();
+    const selNorm = stripDiacriticsLower(rawSel);
+    const homeNorm = stripDiacriticsLower(input.homeTeam || '');
+    const awayNorm = stripDiacriticsLower(input.awayTeam || '');
+    const homeWinTokens = buildTeamTokens(input.homeTeam);
+    const awayWinTokens = buildTeamTokens(input.awayTeam);
 
     if (
       /^(1|w1|p1|home|home\s*win|team\s*1|1\s*win)$/i.test(selLower) ||
-      (home && home.length >= 3 && (selLower === home || selLower === `${home} win` || selLower === `${home} to win`))
+      (homeNorm &&
+        (selNorm === homeNorm ||
+          selNorm === `${homeNorm} win` ||
+          selNorm === `${homeNorm} to win` ||
+          homeWinTokens.some(
+            (tok) => selNorm === tok || selNorm === `${tok} win` || selNorm === `${tok} to win`
+          )))
     ) {
       return {
         status: 'mapped',
         marketCode: '1X2_HOME',
         marketFamily: 'match_result',
-        canonicalLabel: 'Match result (1X2)',
-        normalizedSelection: 'Home Win (1)',
+        canonicalLabel: 'Match result',
+        normalizedSelection: input.homeTeam ? `${input.homeTeam} win` : 'Home Win',
         line: null,
       };
     }
@@ -666,22 +735,28 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
         status: 'mapped',
         marketCode: '1X2_DRAW',
         marketFamily: 'match_result',
-        canonicalLabel: 'Match result (1X2)',
-        normalizedSelection: 'Draw (X)',
+        canonicalLabel: 'Match result',
+        normalizedSelection: 'Match result: Draw',
         line: null,
       };
     }
 
     if (
       /^(2|w2|p2|away|away\s*win|team\s*2|2\s*win)$/i.test(selLower) ||
-      (away && away.length >= 3 && (selLower === away || selLower === `${away} win` || selLower === `${away} to win`))
+      (awayNorm &&
+        (selNorm === awayNorm ||
+          selNorm === `${awayNorm} win` ||
+          selNorm === `${awayNorm} to win` ||
+          awayWinTokens.some(
+            (tok) => selNorm === tok || selNorm === `${tok} win` || selNorm === `${tok} to win`
+          )))
     ) {
       return {
         status: 'mapped',
         marketCode: '1X2_AWAY',
         marketFamily: 'match_result',
-        canonicalLabel: 'Match result (1X2)',
-        normalizedSelection: 'Away Win (2)',
+        canonicalLabel: 'Match result',
+        normalizedSelection: input.awayTeam ? `${input.awayTeam} win` : 'Away Win',
         line: null,
       };
     }
@@ -695,4 +770,155 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
     normalizedSelection: rawSel || rawMarket,
     line: typeof input.line === 'number' && Number.isFinite(input.line) ? input.line : null,
   };
+}
+
+function parseLineFromSuffix(raw: string): number | null {
+  const digits = raw.replace(/[^0-9]/g, '');
+  if (!digits) return null;
+  if (digits.length >= 2 && (digits.endsWith('5') || digits.endsWith('0'))) {
+    const val = Number(`${digits.slice(0, -1)}.${digits.slice(-1)}`);
+    return Number.isFinite(val) ? val : null;
+  }
+  const val = Number(digits);
+  return Number.isFinite(val) ? val : null;
+}
+
+/**
+ * Formats a canonical slip market selection with explicit human-readable scope
+ * ("Bologna goals: Under 2.5", "Match goals: Under 4.5", "Bayern or draw") and ZERO internal IDs.
+ */
+export function formatSlipScopedSelectionLabel(params: {
+  marketCode?: string | null;
+  homeTeam?: string | null;
+  awayTeam?: string | null;
+  line?: number | null;
+  rawMarketText?: string | null;
+  selection?: string | null;
+  canonicalLabel?: string | null;
+}): string {
+  const code = String(params.marketCode || '').trim().toUpperCase();
+  const home = cleanDisplayText((params.homeTeam || '').trim() || 'Home');
+  const away = cleanDisplayText((params.awayTeam || '').trim() || 'Away');
+
+  if (code === '1X2_HOME') return cleanDisplayText(`${home} win`);
+  if (code === '1X2_AWAY') return cleanDisplayText(`${away} win`);
+  if (code === '1X2_DRAW') return 'Match result: Draw';
+  if (code === 'DC_1X') return cleanDisplayText(`${home} or draw`);
+  if (code === 'DC_X2') return cleanDisplayText(`${away} or draw`);
+  if (code === 'DC_12') return cleanDisplayText(`${home} or ${away}`);
+  if (code === 'BTTS_YES') return 'Both teams to score: Yes';
+  if (code === 'BTTS_NO') return 'Both teams to score: No';
+  if (code === 'DNB_HOME' || code === 'AH_HOME_P0' || code === 'AH_HOME_M0') {
+    return cleanDisplayText(`${home} draw no bet`);
+  }
+  if (code === 'DNB_AWAY' || code === 'AH_AWAY_P0' || code === 'AH_AWAY_M0') {
+    return cleanDisplayText(`${away} draw no bet`);
+  }
+
+  if (code.startsWith('TEAM_GOALS_HOME_')) {
+    const isOver = code.includes('_O');
+    const line = params.line ?? parseLineFromSuffix(code.replace(/^TEAM_GOALS_HOME_[OU]/, '')) ?? 0.5;
+    return cleanDisplayText(`${home} goals: ${isOver ? 'Over' : 'Under'} ${line}`);
+  }
+  if (code.startsWith('TEAM_GOALS_AWAY_')) {
+    const isOver = code.includes('_O');
+    const line = params.line ?? parseLineFromSuffix(code.replace(/^TEAM_GOALS_AWAY_[OU]/, '')) ?? 0.5;
+    return cleanDisplayText(`${away} goals: ${isOver ? 'Over' : 'Under'} ${line}`);
+  }
+  if (code.startsWith('TOTAL_GOALS_')) {
+    const isOver = code.includes('_O');
+    const isPush = code.includes('_PUSH');
+    const suffix = code.replace(/^TOTAL_GOALS_[OU]/, '').replace('_PUSH', '');
+    const line = params.line ?? parseLineFromSuffix(suffix) ?? 2.5;
+    return cleanDisplayText(
+      `Match goals: ${isOver ? 'Over' : 'Under'} ${line}${isPush ? ' (push at 2)' : ''}`
+    );
+  }
+  if (code.startsWith('FH_GOALS_')) {
+    const isOver = code.includes('_O');
+    const line = params.line ?? parseLineFromSuffix(code.replace(/^FH_GOALS_[OU]/, '')) ?? 0.5;
+    return cleanDisplayText(`1st half match goals: ${isOver ? 'Over' : 'Under'} ${line}`);
+  }
+  if (code.startsWith('TEAM_CORNERS_HOME_')) {
+    const isOver = code.includes('_O');
+    const line = params.line ?? parseLineFromSuffix(code.replace(/^TEAM_CORNERS_HOME_[OU]/, '')) ?? 3.5;
+    return cleanDisplayText(`${home} corners: ${isOver ? 'Over' : 'Under'} ${line}`);
+  }
+  if (code.startsWith('TEAM_CORNERS_AWAY_')) {
+    const isOver = code.includes('_O');
+    const line = params.line ?? parseLineFromSuffix(code.replace(/^TEAM_CORNERS_AWAY_[OU]/, '')) ?? 3.5;
+    return cleanDisplayText(`${away} corners: ${isOver ? 'Over' : 'Under'} ${line}`);
+  }
+  if (code.startsWith('CORNERS_') || code.startsWith('TOTAL_CORNERS_')) {
+    const isOver = code.includes('_O');
+    const line = params.line ?? parseLineFromSuffix(code.replace(/^(?:TOTAL_)?CORNERS_[OU]/, '')) ?? 9.5;
+    return cleanDisplayText(`Match corners: ${isOver ? 'Over' : 'Under'} ${line}`);
+  }
+  if (code.startsWith('TEAM_CARDS_HOME_')) {
+    const isOver = code.includes('_O');
+    const line = params.line ?? parseLineFromSuffix(code.replace(/^TEAM_CARDS_HOME_[OU]/, '')) ?? 1.5;
+    return cleanDisplayText(`${home} cards: ${isOver ? 'Over' : 'Under'} ${line}`);
+  }
+  if (code.startsWith('TEAM_CARDS_AWAY_')) {
+    const isOver = code.includes('_O');
+    const line = params.line ?? parseLineFromSuffix(code.replace(/^TEAM_CARDS_AWAY_[OU]/, '')) ?? 1.5;
+    return cleanDisplayText(`${away} cards: ${isOver ? 'Over' : 'Under'} ${line}`);
+  }
+  if (code.startsWith('CARDS_')) {
+    const isOver = code.includes('_O');
+    const line = params.line ?? parseLineFromSuffix(code.replace(/^CARDS_[OU]/, '')) ?? 4.5;
+    return cleanDisplayText(`Match cards: ${isOver ? 'Over' : 'Under'} ${line}`);
+  }
+  if (code.startsWith('BOOKING_POINTS_')) {
+    const isOver = code.includes('_O');
+    const line = params.line ?? parseLineFromSuffix(code.replace(/^BOOKING_POINTS_[OU]/, '')) ?? 40.5;
+    return cleanDisplayText(`Match card points: ${isOver ? 'Over' : 'Under'} ${line}`);
+  }
+  if (code.startsWith('TEAM_MULTI_GOALS_HOME_')) {
+    const m = code.match(/TEAM_MULTI_GOALS_HOME_(\d+)_(\d+)/);
+    if (m) return cleanDisplayText(`${home} multi goals: ${m[1]} to ${m[2]}`);
+  }
+  if (code.startsWith('TEAM_MULTI_GOALS_AWAY_')) {
+    const m = code.match(/TEAM_MULTI_GOALS_AWAY_(\d+)_(\d+)/);
+    if (m) return cleanDisplayText(`${away} multi goals: ${m[1]} to ${m[2]}`);
+  }
+  if (code.startsWith('FH_MULTI_GOALS_')) {
+    const m = code.match(/FH_MULTI_GOALS_(\d+)_(\d+)/);
+    if (m) return cleanDisplayText(`1st half multi goals: ${m[1]} to ${m[2]}`);
+  }
+  if (code.startsWith('MULTI_GOALS_')) {
+    const m = code.match(/MULTI_GOALS_(\d+)_(\d+)/);
+    if (m) return cleanDisplayText(`Match multi goals: ${m[1]} to ${m[2]}`);
+  }
+  if (code.startsWith('AH_')) {
+    const isHome = code.startsWith('AH_HOME_');
+    const team = isHome ? home : away;
+    const isNeg = code.includes('_M');
+    const rawNum = code.replace(/^AH_(?:HOME|AWAY)_[MP]/, '').replace('_', '.');
+    const val = params.line ?? (Number(rawNum) * (isNeg ? -1 : 1));
+    const signStr = Number.isFinite(val) ? (val > 0 ? `+${val}` : val < 0 ? `\u2212${Math.abs(val)}` : '0') : '';
+    return cleanDisplayText(`${team} Asian handicap ${signStr}`);
+  }
+  if (code.startsWith('EH_')) {
+    const isHome = code.startsWith('EH_HOME_');
+    const team = isHome ? home : away;
+    const isNeg = code.includes('_M');
+    const rawNum = code.replace(/^EH_(?:HOME|AWAY)_[MP]/, '').replace('_', '.');
+    const val = params.line ?? (Number(rawNum) * (isNeg ? -1 : 1));
+    const signStr = Number.isFinite(val) ? (val > 0 ? `+${val}` : val < 0 ? `\u2212${Math.abs(val)}` : '0') : '';
+    return cleanDisplayText(`${team} handicap ${signStr}`);
+  }
+  if (code.startsWith('HTFT_')) {
+    const m = code.match(/^HTFT_([12X])_([12X])$/);
+    if (m) {
+      const tok = (t: string) => (t === '1' ? home : t === '2' ? away : 'Draw');
+      return cleanDisplayText(`Halftime / Fulltime: ${tok(m[1])} / ${tok(m[2])}`);
+    }
+  }
+  if (code === 'HSH_1ST') return 'Highest scoring half: 1st half';
+  if (code === 'HSH_2ND') return 'Highest scoring half: 2nd half';
+  if (code === 'HSH_EQUAL') return 'Highest scoring half: Equal';
+
+  const fallbackRaw = params.selection || params.canonicalLabel || params.rawMarketText || 'Market';
+  return cleanDisplayText(fallbackRaw);
 }

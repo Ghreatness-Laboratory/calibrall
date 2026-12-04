@@ -3,6 +3,8 @@ import { getLocalDatabase } from '../lib/supabase/client';
 import { isDisabledRecommendationMarket } from '../lib/markets';
 import { getSlipScannerTierPolicy, SLIP_SCANNER_STAGE2_CONFIG } from '../lib/tiers';
 import { analyzeConfirmedSlip } from '../lib/slips/slipStage2Analyzer';
+import { matchAndMapSlipLegs } from '../lib/slips/fixtureMatcher';
+import { formatSlipScopedSelectionLabel } from '../lib/slips/marketDictionary';
 import {
   buildDefaultToggles,
   computeProductOdds,
@@ -544,6 +546,219 @@ async function main() {
     assert.equal(publicPicksAfter, publicPicksBefore);
   }
 
+  // TEST 7: Scoped labels with zero internal IDs + 7-leg real-DB verification + Market not modelled + break-even value line + low-odds note
+  assert.equal(
+    formatSlipScopedSelectionLabel({
+      marketCode: 'TEAM_GOALS_HOME_U25',
+      homeTeam: 'Bologna',
+      awayTeam: 'Roma',
+      line: 2.5,
+    }),
+    'Bologna goals: Under 2.5'
+  );
+  assert.equal(
+    formatSlipScopedSelectionLabel({
+      marketCode: 'TOTAL_GOALS_U45',
+      homeTeam: 'Toulouse',
+      awayTeam: 'PSG',
+      line: 4.5,
+    }),
+    'Match goals: Under 4.5'
+  );
+  assert.equal(
+    formatSlipScopedSelectionLabel({
+      marketCode: 'DC_1X',
+      homeTeam: 'Bayern',
+      awayTeam: 'Paderborn',
+    }),
+    'Bayern or draw'
+  );
+
+  const sevenRawLegs = [
+    {
+      homeTeam: 'Bayern',
+      awayTeam: 'Paderborn',
+      league: null,
+      kickoffDateTime: null,
+      rawMarketText: 'Double Chance',
+      selection: 'Bayern or draw',
+      line: null,
+      odds: 1.05,
+    },
+    {
+      homeTeam: 'Bologna',
+      awayTeam: 'Roma',
+      league: null,
+      kickoffDateTime: null,
+      rawMarketText: 'Home Team Goals',
+      selection: 'Bologna Under 2.5',
+      line: 2.5,
+      odds: 1.09,
+    },
+    {
+      homeTeam: 'Toulouse',
+      awayTeam: 'PSG',
+      league: null,
+      kickoffDateTime: null,
+      rawMarketText: 'Total Goals',
+      selection: 'Under 4.5',
+      line: 4.5,
+      odds: 1.15,
+    },
+    {
+      homeTeam: 'Alaves',
+      awayTeam: 'Espanyol',
+      league: null,
+      kickoffDateTime: null,
+      rawMarketText: 'Total Goals',
+      selection: 'Under 4.5',
+      line: 4.5,
+      odds: 1.08,
+    },
+    {
+      homeTeam: 'Sheffield United',
+      awayTeam: 'West Ham',
+      league: null,
+      kickoffDateTime: null,
+      rawMarketText: 'Double Chance',
+      selection: '1X',
+      line: null,
+      odds: 1.24,
+    },
+    {
+      homeTeam: 'Telstar',
+      awayTeam: 'Groningen',
+      league: null,
+      kickoffDateTime: null,
+      rawMarketText: 'Total Goals',
+      selection: 'Under 4.5',
+      line: 4.5,
+      odds: 1.12,
+    },
+    {
+      homeTeam: 'Sporting',
+      awayTeam: 'Maritimo Madeira',
+      league: null,
+      kickoffDateTime: null,
+      rawMarketText: 'Match Result',
+      selection: 'Sporting win',
+      line: null,
+      odds: 1.14,
+    },
+  ];
+
+  const matchedSeven = await matchAndMapSlipLegs(
+    sevenRawLegs.map((r) => ({
+      ...r,
+      confidence: {
+        teams: { score: 1, band: 'high' as const },
+        market: { score: 1, band: 'high' as const },
+        selection: { score: 1, band: 'high' as const },
+        line: { score: 1, band: 'high' as const },
+        odds: { score: 1, band: 'high' as const },
+        dateLeague: { score: 1, band: 'high' as const },
+      },
+    }))
+  );
+
+  assert.equal(matchedSeven[5].inferredLeague, 'Eredivisie');
+  assert.equal(matchedSeven[5].inferredLeagueCovered, true);
+  assert.equal(matchedSeven[6].inferredLeague, 'Primeira Liga');
+  assert.equal(matchedSeven[6].inferredLeagueCovered, true);
+
+  const sevenConfirmed: ConfirmedScannedSlipLeg[] = matchedSeven.map((l) => ({
+    id: l.id,
+    homeTeam: l.homeTeam,
+    awayTeam: l.awayTeam,
+    league: l.league,
+    kickoffDateTime: l.kickoffDateTime,
+    rawMarketText: l.rawMarketText,
+    selection: l.selection,
+    line: l.line,
+    odds: l.odds,
+    marketCode: l.marketMapping.marketCode,
+    marketFamily: l.marketMapping.marketFamily,
+    canonicalLabel: l.marketMapping.canonicalLabel,
+    marketStatus: l.marketMapping.status,
+    matchStatus: l.matchStatus,
+    matchConfidence: l.matchConfidence,
+    matchedFixtureId: l.matchedFixture?.fixtureId ?? null,
+    matchedCompetitionCode: l.matchedFixture?.competitionCode ?? null,
+    matchedKickoffTime: l.matchedFixture?.kickoffTime ?? null,
+  }));
+
+  const sevenStage2 = await analyzeConfirmedSlip({
+    bookmakerName: 'TestBook',
+    totalOddsRead: computeProductOdds(sevenConfirmed.map((l) => l.odds)),
+    legs: sevenConfirmed,
+  });
+
+  // Verify the 5 matched legs in data/supabase.db were analysed with real probabilities (never "0 matches stored")
+  assert.equal(sevenStage2.counts.analysed, 5);
+  for (let i = 0; i < 5; i++) {
+    const leg = sevenStage2.legs[i];
+    assert.ok(leg.calibratedProbability !== null, `Leg ${i} missing calibratedProbability`);
+    assert.equal(
+      /0 matches stored/i.test(leg.reason),
+      false,
+      `Leg ${i} had 0 matches bug: ${leg.reason}`
+    );
+    assert.equal(
+      /\b[A-Z]{2,}[A-Z0-9]*_[A-Z0-9_]+\b/.test(leg.selection),
+      false,
+      `Internal ID leaked in selection: ${leg.selection}`
+    );
+    assert.equal(
+      /\b[A-Z]{2,}[A-Z0-9]*_[A-Z0-9_]+\b/.test(leg.reason),
+      false,
+      `Internal ID leaked in reason: ${leg.reason}`
+    );
+  }
+
+  // Value comparison check for 1.05 leg
+  assert.equal(
+    sevenStage2.legs[0].valueComparisonLine,
+    'at 1.05 this needs 95.2% to break even'
+  );
+  // Low-odds parlay warning check (6 of 7 priced < 1.20)
+  assert.ok(
+    sevenStage2.lowOddsSlipNote && sevenStage2.lowOddsSlipNote.includes('very low odds'),
+    `Expected lowOddsSlipNote, got: ${sevenStage2.lowOddsSlipNote}`
+  );
+
+  // Primeira Liga & Eredivisie coverage check (never "Uncovered league")
+  assert.equal(sevenStage2.legs[5].league, 'Eredivisie');
+  assert.equal(/uncovered league/i.test(sevenStage2.legs[5].reason), false);
+  assert.equal(sevenStage2.legs[6].league, 'Primeira Liga');
+  assert.equal(/uncovered league/i.test(sevenStage2.legs[6].reason), false);
+
+  // Market not modelled check on a hydrated fixture
+  const unmodelledLegRes = await analyzeConfirmedSlip({
+    legs: [
+      makeConfirmedLeg({
+        id: 'unmodelled_1',
+        homeTeam: 'Strong Home FC',
+        awayTeam: 'Weak Away FC',
+        league: 'Premier League',
+        selection: 'Exact Score 9:9',
+        marketCode: 'EXACT_SCORE_9_9',
+        marketStatus: 'mapped',
+        odds: 15.0,
+        matchedFixtureId: fKeep.id,
+        matchedCompetitionCode: 'PL',
+      }),
+    ],
+    options: {
+      fixturesOverride: fixtures,
+      statsOverrideByFixtureId,
+      contextsOverrideByFixtureId,
+      nowMs,
+    },
+  });
+  assert.equal(unmodelledLegRes.counts.analysed, 0);
+  assert.equal(unmodelledLegRes.legs[0].verdict, 'CANT_ANALYSE');
+  assert.equal(unmodelledLegRes.legs[0].reason, 'Market not modelled');
+
   console.log(
     JSON.stringify(
       {
@@ -557,6 +772,10 @@ async function main() {
           'high_abstention_warning',
           'tier_limits_and_zero_pii_admin_counter',
           'public_record_isolated',
+          'seven_leg_real_db_hydration_no_zero_matches_bug',
+          'eredivisie_and_primeira_liga_covered_league_recognition',
+          'scoped_labels_zero_internal_ids_and_breakeven_value_line',
+          'market_not_modelled_reason_when_missing_from_board',
         ],
       },
       null,

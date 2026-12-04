@@ -1,5 +1,6 @@
-import { CANONICAL_COMPETITIONS } from '@/lib/data/canonicalCompetitions';
+import { CANONICAL_COMPETITIONS, getCanonicalCompetition } from '@/lib/data/canonicalCompetitions';
 import { CANONICAL_TEAMS } from '@/lib/data/canonicalTeams';
+import { hasFreeFixturesCoverage } from '@/lib/data/providerBudget';
 import { TEAM_STRENGTH_DATABASE } from '@/lib/data/teamDatabase';
 import manualOverrides from '@/lib/data/teamNameOverrides.json';
 import { getFixturesFromDatabase } from '@/lib/data/fixturesDatabase';
@@ -31,7 +32,7 @@ function normalizeText(raw: string): string {
     .toLowerCase()
     .replace(/&/g, ' and ')
     .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\b(fc|afc|cf|sc|ac|as|us|ss|cd|ud|rc|rcd|fk|nk|bk|if|sk|sv|vfb|tsg|rb|club|deportivo|atletico|sporting)\b/g, ' ')
+    .replace(/\b(fc|afc|cf|sc|ac|as|us|ss|cd|ud|rc|rcd|fk|nk|bk|if|sk|sv|vfb|tsg|rb|club|deportivo|atletico)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -58,6 +59,9 @@ const COMMON_BOOKMAKER_TEAM_EXPANSIONS: Record<string, string[]> = {
   'west brom': ['west bromwich albion'],
   sheff: ['sheffield'],
   'sheff utd': ['sheffield united'],
+  'sheffield utd': ['sheffield united', 'sheffield united fc'],
+  'sheffield united': ['sheffield united fc'],
+  'west ham': ['west ham united', 'west ham united fc'],
   'sheff wed': ['sheffield wednesday'],
   psg: ['paris saint germain', 'paris sg'],
   om: ['olympique marseille', 'marseille'],
@@ -66,10 +70,24 @@ const COMMON_BOOKMAKER_TEAM_EXPANSIONS: Record<string, string[]> = {
   ac: ['ac milan'],
   milan: ['ac milan'],
   atleti: ['atletico madrid'],
-  'atletico': ['atletico madrid'],
+  atletico: ['atletico madrid'],
   barca: ['fc barcelona', 'barcelona'],
   real: ['real madrid'],
-  bayern: ['fc bayern munich', 'bayern munchen'],
+  bayern: ['fc bayern munich', 'fc bayern munchen', 'bayern munchen'],
+  paderborn: ['sc paderborn 07', 'sc paderborn'],
+  bologna: ['bologna fc 1909', 'bologna fc'],
+  roma: ['as roma'],
+  toulouse: ['toulouse fc'],
+  alaves: ['deportivo alaves'],
+  espanyol: ['rcd espanyol de barcelona', 'rcd espanyol'],
+  telstar: ['sc telstar', 'telstar'],
+  groningen: ['fc groningen', 'groningen'],
+  sporting: ['sporting clube de portugal', 'sporting cp'],
+  'sporting cp': ['sporting clube de portugal', 'sporting'],
+  'sporting lisbon': ['sporting clube de portugal', 'sporting cp'],
+  maritimo: ['cs maritimo', 'maritimo', 'maritimo madeira'],
+  'maritimo madeira': ['maritimo', 'cs maritimo'],
+  'cs maritimo': ['maritimo'],
   dortmund: ['borussia dortmund'],
   bvb: ['borussia dortmund'],
   gladbach: ['borussia monchengladbach'],
@@ -83,6 +101,8 @@ const COMMON_BOOKMAKER_TEAM_EXPANSIONS: Record<string, string[]> = {
   forest: ['nottingham forest'],
   brighton: ['brighton hove albion', 'brighton and hove albion'],
 };
+
+let cachedTeamCompLookup: Map<string, string> | null = null;
 
 function getAliasLookup(): Map<string, Set<string>> {
   if (cachedAliasLookup) return cachedAliasLookup;
@@ -111,8 +131,112 @@ function getAliasLookup(): Map<string, Set<string>> {
     addGroup(cid, [cleanAlias]);
   }
 
+  // Extra bookmaker / regional club name variants
+  addGroup('team_maritimo', ['Maritimo', 'Marítimo', 'Maritimo Madeira', 'CS Marítimo', 'CS Maritimo']);
+  addGroup('team_sportingcp', ['Sporting', 'Sporting CP', 'Sporting Lisbon', 'Sporting Clube de Portugal']);
+  addGroup('team_telstar', ['Telstar', 'SC Telstar']);
+  addGroup('team_groningen', ['Groningen', 'FC Groningen']);
+
   cachedAliasLookup = map;
   return map;
+}
+
+function getTeamCompetitionLookup(): Map<string, string> {
+  if (cachedTeamCompLookup) return cachedTeamCompLookup;
+  const compMap = new Map<string, string>();
+  for (const t of Object.values(CANONICAL_TEAMS)) {
+    if (t.canonicalId && t.competitionCode) {
+      compMap.set(t.canonicalId, t.competitionCode);
+    }
+  }
+  for (const t of Object.values(TEAM_STRENGTH_DATABASE)) {
+    if (t.id && t.competitionCode && !compMap.has(t.id)) {
+      compMap.set(t.id, t.competitionCode);
+    }
+  }
+  cachedTeamCompLookup = compMap;
+  return compMap;
+}
+
+export interface InferredTeamsLeagueContext {
+  homeTeamId: string | null;
+  awayTeamId: string | null;
+  competitionCode: string | null;
+  leagueName: string | null;
+  isCoveredLeague: boolean;
+}
+
+function findKnownTeamIdByName(rawName: string): string | null {
+  const variants = buildInputVariants(rawName);
+  if (variants.length === 0) return null;
+  const aliasLookup = getAliasLookup();
+
+  for (const [teamId, aliases] of aliasLookup.entries()) {
+    for (const v of variants) {
+      if (aliases.has(v)) return teamId;
+    }
+  }
+
+  let bestId: string | null = null;
+  let bestScore = 0;
+  for (const [teamId, aliases] of aliasLookup.entries()) {
+    for (const v of variants) {
+      for (const a of aliases) {
+        const sim = stringSimilarity(v, a);
+        if (sim > bestScore) {
+          bestScore = sim;
+          bestId = teamId;
+        }
+      }
+    }
+  }
+  return bestScore >= 0.84 ? bestId : null;
+}
+
+export function resolveTeamsAndLeagueContext(params: {
+  homeTeam?: string | null;
+  awayTeam?: string | null;
+  declaredLeague?: string | null;
+  matchedCompetitionCode?: string | null;
+}): InferredTeamsLeagueContext {
+  const homeTeamId = params.homeTeam ? findKnownTeamIdByName(params.homeTeam) : null;
+  const awayTeamId = params.awayTeam ? findKnownTeamIdByName(params.awayTeam) : null;
+  const teamCompMap = getTeamCompetitionLookup();
+
+  const homeRawCode = homeTeamId ? teamCompMap.get(homeTeamId) || null : null;
+  const awayRawCode = awayTeamId ? teamCompMap.get(awayTeamId) || null : null;
+
+  let resolvedComp =
+    (params.matchedCompetitionCode ? getCanonicalCompetition(params.matchedCompetitionCode) : null) ||
+    (params.declaredLeague ? getCanonicalCompetition(params.declaredLeague) : null);
+
+  if (!resolvedComp && homeRawCode && awayRawCode) {
+    const homeComp = getCanonicalCompetition(homeRawCode);
+    const awayComp = getCanonicalCompetition(awayRawCode);
+    if (homeComp && awayComp && homeComp.code === awayComp.code) {
+      resolvedComp = homeComp;
+    } else if (homeComp && !awayComp) {
+      resolvedComp = homeComp;
+    } else if (awayComp && !homeComp) {
+      resolvedComp = awayComp;
+    }
+  } else if (!resolvedComp && (homeRawCode || awayRawCode)) {
+    resolvedComp = getCanonicalCompetition((homeRawCode || awayRawCode)!);
+  }
+
+  const competitionCode = resolvedComp?.code || null;
+  const leagueName = resolvedComp?.name || (params.declaredLeague?.trim() || null);
+  const coverage = competitionCode ? hasFreeFixturesCoverage(competitionCode) : { hasFreeSource: false };
+
+  return {
+    homeTeamId,
+    awayTeamId,
+    competitionCode,
+    leagueName,
+    isCoveredLeague: Boolean(
+      coverage.hasFreeSource || (resolvedComp && (resolvedComp.isActive || resolvedComp.tier === 1))
+    ),
+  };
 }
 
 function buildInputVariants(rawName: string): string[] {
@@ -480,12 +604,24 @@ export async function matchAndMapSlipLegs(
           }
         : matchSingleLegToFixtures(leg, fixtures, nowMs);
 
+    const leagueCtx = resolveTeamsAndLeagueContext({
+      homeTeam,
+      awayTeam,
+      declaredLeague: league || null,
+      matchedCompetitionCode: fixtureMatch.matchedFixture?.competitionCode || null,
+    });
+    const resolvedLeagueName =
+      fixtureMatch.matchedFixture?.competitionName ||
+      league ||
+      leagueCtx.leagueName ||
+      '';
+
     return {
       id: `leg_${idx + 1}_${Date.now().toString(36)}`,
       index: idx,
       homeTeam,
       awayTeam,
-      league,
+      league: resolvedLeagueName,
       kickoffDateTime,
       rawMarketText,
       selection,
@@ -500,6 +636,10 @@ export async function matchAndMapSlipLegs(
       matchedFixture: fixtureMatch.matchedFixture,
       candidateFixtures: fixtureMatch.candidateFixtures,
       includedForAnalysis: marketMapping.status !== 'unsupported',
+      inferredLeague: resolvedLeagueName || null,
+      inferredCompetitionCode:
+        fixtureMatch.matchedFixture?.competitionCode || leagueCtx.competitionCode || null,
+      inferredLeagueCovered: fixtureMatch.matchedFixture ? true : leagueCtx.isCoveredLeague,
     };
   });
 }
