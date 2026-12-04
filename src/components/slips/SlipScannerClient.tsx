@@ -28,7 +28,11 @@ import {
   ScannedSlipLeg,
   SlipExtractionResult,
   SlipScanQuotaStatus,
+  Stage2AnalysisResult,
+  Stage2SuggestionToggleMap,
 } from '@/lib/slips/scannerTypes';
+import { buildDefaultToggles, RESPONSIBLE_GAMBLING_LINE } from '@/lib/slips/slipStage2Summary';
+import SlipStage2Results from './SlipStage2Results';
 
 function computeClientRecomputedOdds(legs: ScannedSlipLeg[]): number | null {
   const valid = legs
@@ -110,12 +114,11 @@ export default function SlipScannerClient() {
   const [legs, setLegs] = useState<ScannedSlipLeg[]>([]);
   const [hasScanResult, setHasScanResult] = useState<boolean>(false);
   const [saveSlipChecked, setSaveSlipChecked] = useState<boolean>(false);
-  const [stage2ConfirmedPayload, setStage2ConfirmedPayload] = useState<{
-    confirmedAt: string;
-    legs: ConfirmedScannedSlipLeg[];
-    totalOddsRead: number | null;
-    totalOddsRecomputed: number | null;
-  } | null>(null);
+  const [scanAlreadyCharged, setScanAlreadyCharged] = useState<boolean>(false);
+  const [isAnalysingStage2, setIsAnalysingStage2] = useState<boolean>(false);
+  const [stage2Analysis, setStage2Analysis] = useState<Stage2AnalysisResult | null>(null);
+  const [stage2Toggles, setStage2Toggles] = useState<Stage2SuggestionToggleMap>({});
+  const [confirmedLegsSnapshot, setConfirmedLegsSnapshot] = useState<ConfirmedScannedSlipLeg[]>([]);
 
   const [savedSlips, setSavedSlips] = useState<SavedScannedSlip[]>([]);
 
@@ -162,7 +165,14 @@ export default function SlipScannerClient() {
     setStakeRead(data.stake);
     setLegs(data.legs || []);
     setHasScanResult(true);
-    setStage2ConfirmedPayload(null);
+    setStage2Analysis(null);
+    setStage2Toggles({});
+    setConfirmedLegsSnapshot([]);
+    const chargedThisScan =
+      data.sourceMode !== 'manual' &&
+      !data.cacheHit &&
+      ((data.legs && data.legs.length > 0) || Boolean(data.containsBookingCodeNotice));
+    setScanAlreadyCharged(chargedThisScan);
     if (data.quota) setQuota(data.quota);
     if (data.bookingCodeMessage) {
       setNoticeMessage(data.bookingCodeMessage);
@@ -298,7 +308,7 @@ export default function SlipScannerClient() {
       const json = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(json.legs)) {
         setLegs(json.legs);
-        setStage2ConfirmedPayload(null);
+        setStage2Analysis(null);
       } else {
         setErrorMessage(json?.error || 'Failed to rematch legs.');
       }
@@ -314,7 +324,7 @@ export default function SlipScannerClient() {
     field: 'homeTeam' | 'awayTeam' | 'league' | 'rawMarketText' | 'selection' | 'line' | 'odds',
     value: string
   ) => {
-    setStage2ConfirmedPayload(null);
+    setStage2Analysis(null);
     setLegs((prev) =>
       prev.map((leg) => {
         if (leg.id !== legId) return leg;
@@ -332,7 +342,7 @@ export default function SlipScannerClient() {
   };
 
   const handleSelectCandidateFixture = (legId: string, fixtureId: string) => {
-    setStage2ConfirmedPayload(null);
+    setStage2Analysis(null);
     setLegs((prev) =>
       prev.map((leg) => {
         if (leg.id !== legId) return leg;
@@ -351,7 +361,7 @@ export default function SlipScannerClient() {
   };
 
   const handleRemoveLeg = (legId: string) => {
-    setStage2ConfirmedPayload(null);
+    setStage2Analysis(null);
     setLegs((prev) => prev.filter((l) => l.id !== legId));
   };
 
@@ -409,7 +419,8 @@ export default function SlipScannerClient() {
         setNewSelection('');
         setNewLine('');
         setNewOdds('');
-        setStage2ConfirmedPayload(null);
+        setStage2Analysis(null);
+        setScanAlreadyCharged(false);
       } else {
         setErrorMessage(json?.error || 'Could not add and match leg.');
       }
@@ -472,12 +483,36 @@ export default function SlipScannerClient() {
       }
     }
 
-    setStage2ConfirmedPayload({
-      confirmedAt: new Date().toISOString(),
-      legs: confirmedLegs,
-      totalOddsRead,
-      totalOddsRecomputed,
-    });
+    setIsAnalysingStage2(true);
+    try {
+      const res = await fetch('/api/slip-scan/analyse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookmakerName: bookmakerName.trim() || null,
+          totalOddsRead,
+          stake: stakeRead,
+          legs: confirmedLegs,
+          scanAlreadyCharged,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (json?.quota) setQuota(json.quota);
+        setErrorMessage(json?.error || 'Unable to analyse slip legs right now.');
+        return;
+      }
+      const analysisResult = json as Stage2AnalysisResult;
+      if (analysisResult.quota) setQuota(analysisResult.quota);
+      setScanAlreadyCharged(true);
+      setConfirmedLegsSnapshot(confirmedLegs);
+      setStage2Analysis(analysisResult);
+      setStage2Toggles(buildDefaultToggles(analysisResult.legs, 'safer'));
+    } catch {
+      setErrorMessage('Network error while running Stage 2 slip analysis.');
+    } finally {
+      setIsAnalysingStage2(false);
+    }
   };
 
   const handleDeleteSavedSlips = async () => {
@@ -1104,34 +1139,29 @@ export default function SlipScannerClient() {
             <button
               type="button"
               onClick={() => void handleConfirmLooksRight()}
-              disabled={legs.length === 0 || isSaving}
+              disabled={legs.length === 0 || isSaving || isAnalysingStage2}
               className="min-h-[44px] px-5 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13.5px] font-bold flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap"
             >
-              {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-              <span>Looks right, analyse</span>
+              {isSaving || isAnalysingStage2 ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
+              <span>{isAnalysingStage2 ? 'Analysing legs...' : 'Looks right, analyse'}</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* Stage 1 Confirmed Ready Banner */}
-      {stage2ConfirmedPayload && (
-        <div className="bg-[var(--surface)] border border-[var(--accent)]/40 rounded-[18px] p-4 space-y-2">
-          <div className="flex items-center gap-2 text-[var(--accent)] font-display text-[15px] font-bold">
-            <CheckCircle2 className="w-5 h-5" />
-            <span>Slip confirmed for Stage 2 analysis</span>
-          </div>
-          <p className="text-[12.5px] text-[var(--text-2)] tabular-nums">
-            {stage2ConfirmedPayload.legs.filter((l) => l.marketStatus !== 'unsupported').length} analysable legs confirmed
-            {stage2ConfirmedPayload.legs.some((l) => l.marketStatus === 'unsupported')
-              ? ` (${stage2ConfirmedPayload.legs.filter((l) => l.marketStatus === 'unsupported').length} marked Can't analyse and excluded)`
-              : ''}
-            {' · '}Recomputed odds {formatOddsVal(stage2ConfirmedPayload.totalOddsRecomputed)}
-            {stage2ConfirmedPayload.totalOddsRead !== null
-              ? ` · Slip odds ${formatOddsVal(stage2ConfirmedPayload.totalOddsRead)}`
-              : ''}. Stage 2 leg calibration and joint slip evaluation will attach here next.
-          </p>
-        </div>
+      {/* Stage 2 Analysis & Improved Slips */}
+      {stage2Analysis && (
+        <SlipStage2Results
+          analysis={stage2Analysis}
+          confirmedLegs={confirmedLegsSnapshot}
+          toggles={stage2Toggles}
+          onChangeToggles={setStage2Toggles}
+          onSavedSlip={(saved) => setSavedSlips((prev) => [saved, ...prev])}
+        />
       )}
 
       {/* Saved Confirmed Slips & Privacy Delete */}
@@ -1187,6 +1217,10 @@ export default function SlipScannerClient() {
           </div>
         )}
       </div>
+
+      <p className="text-center text-[11.5px] text-[var(--text-3)] pt-1">
+        {RESPONSIBLE_GAMBLING_LINE}
+      </p>
     </div>
   );
 }

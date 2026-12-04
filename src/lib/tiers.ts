@@ -263,6 +263,19 @@ export const SLIP_SCANNER_CONFIG = {
   maxImageBytesServer: 2_500_000,
 } as const;
 
+export const SLIP_SCANNER_STAGE2_CONFIG = {
+  minProbability: 0.55,
+  keepMinProbability: 0.55,
+  keepMinLift: 0.01,
+  minEvForKeep: 0.0,
+  minHistoryMatches: 10,
+  staleMaxDays: 21,
+  changeMinAltProbability: 0.60,
+  changeMinAltLift: 0.01,
+  changeMinProbGain: 0.05,
+  highAbstentionRatio: 0.4,
+} as const;
+
 export interface SlipScannerTierPolicy {
   tier: AccountTierId;
   isAdmin: boolean;

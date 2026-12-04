@@ -5,7 +5,12 @@ import {
   persistenceBackendInfo,
 } from '@/lib/supabase/client';
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
-import { ConfirmedScannedSlipLeg, SavedScannedSlip } from './scannerTypes';
+import {
+  AdminScannedSlipsSummary,
+  ConfirmedScannedSlipLeg,
+  SavedScannedSlip,
+  Stage2AnalysisCounts,
+} from './scannerTypes';
 
 function ensureLocalSlipScanTables(db: any): void {
   if (!db) return;
@@ -31,6 +36,17 @@ function ensureLocalSlipScanTables(db: any): void {
         confirmed_for_stage2 INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS scanned_slip_analyses (
+        id TEXT PRIMARY KEY,
+        analyzed_date TEXT NOT NULL,
+        total_legs INTEGER NOT NULL DEFAULT 0,
+        analysed_legs INTEGER NOT NULL DEFAULT 0,
+        keep_count INTEGER NOT NULL DEFAULT 0,
+        remove_count INTEGER NOT NULL DEFAULT 0,
+        change_count INTEGER NOT NULL DEFAULT 0,
+        cant_analyse_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
     `);
   } catch {
@@ -332,3 +348,136 @@ export async function deleteAllUserSavedScannedSlips(userId: string): Promise<nu
 
   return 0;
 }
+
+/**
+ * Stores strictly anonymous aggregate verdict counts per analysed slip.
+ * Contains zero user_id, team names, bookmakers, or personal identifiers.
+ */
+export async function recordAnonymizedSlipAnalysisCounts(
+  counts: Stage2AnalysisCounts
+): Promise<string | null> {
+  const id = `scan_stat_${crypto.randomUUID()}`;
+  const nowIso = new Date().toISOString();
+  const analyzedDate = nowIso.slice(0, 10);
+  const row = {
+    id,
+    analyzed_date: analyzedDate,
+    total_legs: Math.max(0, Math.round(counts.total)),
+    analysed_legs: Math.max(0, Math.round(counts.analysed)),
+    keep_count: Math.max(0, Math.round(counts.keep)),
+    remove_count: Math.max(0, Math.round(counts.remove)),
+    change_count: Math.max(0, Math.round(counts.change)),
+    cant_analyse_count: Math.max(0, Math.round(counts.cantAnalyse)),
+    created_at: nowIso,
+  };
+
+  try {
+    const backend = persistenceBackendInfo();
+    const serviceClient = getSupabaseServiceClient();
+    if (backend.isRemoteSupabase && serviceClient) {
+      const { error } = await serviceClient.from('scanned_slip_analyses').insert(row);
+      if (!error) return id;
+      return null;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        ensureLocalSlipScanTables(db);
+        db.prepare(`
+          INSERT INTO scanned_slip_analyses (
+            id, analyzed_date, total_legs, analysed_legs,
+            keep_count, remove_count, change_count, cant_analyse_count, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          row.id,
+          row.analyzed_date,
+          row.total_legs,
+          row.analysed_legs,
+          row.keep_count,
+          row.remove_count,
+          row.change_count,
+          row.cant_analyse_count,
+          row.created_at
+        );
+        return id;
+      }
+    }
+  } catch {
+    // non-fatal telemetry
+  }
+  return null;
+}
+
+export async function getAdminScannedSlipsSummary(): Promise<AdminScannedSlipsSummary> {
+  const empty: AdminScannedSlipsSummary = {
+    totalCount: 0,
+    totalLegs: 0,
+    verdictMix: {
+      keep: 0,
+      remove: 0,
+      change: 0,
+      cantAnalyse: 0,
+    },
+  };
+
+  try {
+    const backend = persistenceBackendInfo();
+    const serviceClient = getSupabaseServiceClient();
+    if (backend.isRemoteSupabase && serviceClient) {
+      const { data, error } = await serviceClient
+        .from('scanned_slip_analyses')
+        .select('total_legs, keep_count, remove_count, change_count, cant_analyse_count');
+      if (!error && Array.isArray(data)) {
+        return data.reduce<AdminScannedSlipsSummary>(
+          (acc, row: any) => ({
+            totalCount: acc.totalCount + 1,
+            totalLegs: acc.totalLegs + Number(row?.total_legs || 0),
+            verdictMix: {
+              keep: acc.verdictMix.keep + Number(row?.keep_count || 0),
+              remove: acc.verdictMix.remove + Number(row?.remove_count || 0),
+              change: acc.verdictMix.change + Number(row?.change_count || 0),
+              cantAnalyse: acc.verdictMix.cantAnalyse + Number(row?.cant_analyse_count || 0),
+            },
+          }),
+          empty
+        );
+      }
+      return empty;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        ensureLocalSlipScanTables(db);
+        const row = db
+          .prepare(`
+            SELECT
+              COUNT(*) AS total_count,
+              COALESCE(SUM(total_legs), 0) AS total_legs,
+              COALESCE(SUM(keep_count), 0) AS keep_count,
+              COALESCE(SUM(remove_count), 0) AS remove_count,
+              COALESCE(SUM(change_count), 0) AS change_count,
+              COALESCE(SUM(cant_analyse_count), 0) AS cant_analyse_count
+            FROM scanned_slip_analyses
+          `)
+          .get() as any;
+
+        return {
+          totalCount: Number(row?.total_count || 0),
+          totalLegs: Number(row?.total_legs || 0),
+          verdictMix: {
+            keep: Number(row?.keep_count || 0),
+            remove: Number(row?.remove_count || 0),
+            change: Number(row?.change_count || 0),
+            cantAnalyse: Number(row?.cant_analyse_count || 0),
+          },
+        };
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+  return empty;
+}
+

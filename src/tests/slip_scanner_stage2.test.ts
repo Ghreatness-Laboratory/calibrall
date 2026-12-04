@@ -1,0 +1,571 @@
+import assert from 'node:assert/strict';
+import { getLocalDatabase } from '../lib/supabase/client';
+import { isDisabledRecommendationMarket } from '../lib/markets';
+import { getSlipScannerTierPolicy, SLIP_SCANNER_STAGE2_CONFIG } from '../lib/tiers';
+import { analyzeConfirmedSlip } from '../lib/slips/slipStage2Analyzer';
+import {
+  buildDefaultToggles,
+  computeProductOdds,
+  formatImprovedSlipAsText,
+  HONEST_SLIP_NOTICE,
+  recomputeSlipSummaryFromToggles,
+  RESPONSIBLE_GAMBLING_LINE,
+} from '../lib/slips/slipStage2Summary';
+import {
+  getAdminScannedSlipsSummary,
+  recordAnonymizedSlipAnalysisCounts,
+} from '../lib/slips/scannedSlipStore';
+import { roundOdds } from '../lib/slips/slipProbability';
+import {
+  buildFixtureContextFromStats,
+  type FixtureStatisticalContext,
+} from '../lib/data/fixtureStatistics';
+import type { ConfirmedScannedSlipLeg } from '../lib/slips/scannerTypes';
+import type { Fixture, FixtureContext } from '../types';
+
+function makeTestFixture(params: {
+  id: string;
+  compCode: string;
+  compName: string;
+  homeName: string;
+  awayName: string;
+  kickoffTime: string;
+  status?: Fixture['status'];
+  homeAttackRating?: number;
+  homeDefenseRating?: number;
+  awayAttackRating?: number;
+  awayDefenseRating?: number;
+}): Fixture {
+  return {
+    id: params.id,
+    providerId: params.id,
+    source: 'test_only_stage2',
+    competitionId: `comp_${params.compCode.toLowerCase()}`,
+    competition: {
+      id: `comp_${params.compCode.toLowerCase()}`,
+      code: params.compCode,
+      name: params.compName,
+      country: 'Test',
+      tier: 1,
+      avgGoalsPerGame: 2.75,
+      avgCornersPerGame: 10.2,
+      avgCardsPerGame: 4.1,
+      isActive: true,
+    },
+    seasonYear: '2026-27',
+    homeTeam: {
+      id: `home_${params.id}`,
+      name: params.homeName,
+      shortName: params.homeName,
+      tla: params.homeName.slice(0, 3).toUpperCase(),
+      crestUrl: '',
+      attackRating: params.homeAttackRating ?? 1.35,
+      defenseRating: params.homeDefenseRating ?? 0.78,
+    },
+    awayTeam: {
+      id: `away_${params.id}`,
+      name: params.awayName,
+      shortName: params.awayName,
+      tla: params.awayName.slice(0, 3).toUpperCase(),
+      crestUrl: '',
+      attackRating: params.awayAttackRating ?? 0.85,
+      defenseRating: params.awayDefenseRating ?? 1.4,
+    },
+    kickoffTime: params.kickoffTime,
+    matchday: 14,
+    status: params.status || 'TIMED',
+    dataFreshness: 'test_fixture',
+    isDemo: false,
+    sport: 'football',
+  };
+}
+
+function makeRichStats(overrides?: Partial<FixtureStatisticalContext>): FixtureStatisticalContext {
+  return {
+    homeXg: 2.05,
+    awayXg: 0.92,
+    expectedCornersHome: 6.1,
+    expectedCornersAway: 3.9,
+    expectedCards: 4.1,
+    uncertaintyScore: 0.12,
+    dataCoverageScore: 0.92,
+    sampleSizeMatches: 16,
+    homeSampleMatches: 16,
+    awaySampleMatches: 16,
+    hasRealTeamStrength: true,
+    insufficientData: false,
+    lineupConfirmed: false,
+    homeAvgScored: 2.1,
+    homeAvgConceded: 0.78,
+    awayAvgScored: 0.92,
+    awayAvgConceded: 1.65,
+    h2hMeetingsCount: 6,
+    h2hAvgTotalGoals: 2.8,
+    ...overrides,
+  };
+}
+
+function makeRichContext(
+  fixture: Fixture,
+  statsOverrides?: Partial<FixtureStatisticalContext>,
+  ctxOverrides?: Partial<FixtureContext>
+): FixtureContext {
+  const stats = makeRichStats(statsOverrides);
+  return {
+    ...buildFixtureContextFromStats(fixture, stats),
+    ...ctxOverrides,
+  };
+}
+
+function makeConfirmedLeg(
+  partial: Partial<ConfirmedScannedSlipLeg> & {
+    id: string;
+    homeTeam: string;
+    awayTeam: string;
+    selection: string;
+    marketCode: string | null;
+    odds: number | null;
+  }
+): ConfirmedScannedSlipLeg {
+  return {
+    id: partial.id,
+    homeTeam: partial.homeTeam,
+    awayTeam: partial.awayTeam,
+    league: partial.league || 'Premier League',
+    kickoffDateTime: partial.kickoffDateTime || '2026-12-05T15:00:00Z',
+    rawMarketText: partial.rawMarketText || partial.selection,
+    selection: partial.selection,
+    line: partial.line ?? null,
+    odds: partial.odds,
+    marketCode: partial.marketCode,
+    marketFamily: partial.marketFamily || 'match_result',
+    canonicalLabel: partial.canonicalLabel || partial.selection,
+    marketStatus: partial.marketStatus || (partial.marketCode ? 'mapped' : 'unmapped'),
+    matchStatus: partial.matchStatus || 'matched',
+    matchConfidence: partial.matchConfidence ?? 0.98,
+    matchedFixtureId: partial.matchedFixtureId ?? null,
+    matchedCompetitionCode: partial.matchedCompetitionCode ?? 'PL',
+    matchedKickoffTime: partial.matchedKickoffTime ?? '2026-12-05T15:00:00Z',
+  };
+}
+
+async function main() {
+  const nowMs = Date.parse('2026-12-03T18:00:00Z');
+
+  // Fixtures covering: strong keep, swap candidate, weak low-prob draw, started match, thin history
+  const fKeep = makeTestFixture({
+    id: 'test_s2_keep',
+    compCode: 'PL',
+    compName: 'Premier League',
+    homeName: 'Strong Home FC',
+    awayName: 'Weak Away FC',
+    kickoffTime: '2026-12-05T15:00:00Z',
+    homeAttackRating: 1.75,
+    homeDefenseRating: 0.65,
+    awayAttackRating: 0.65,
+    awayDefenseRating: 1.6,
+  });
+  const fChange = makeTestFixture({
+    id: 'test_s2_change',
+    compCode: 'PD',
+    compName: 'La Liga',
+    homeName: 'Home Favorites FC',
+    awayName: 'Visitors FC',
+    kickoffTime: '2026-12-06T17:00:00Z',
+    homeAttackRating: 1.65,
+    homeDefenseRating: 0.7,
+    awayAttackRating: 0.72,
+    awayDefenseRating: 1.5,
+  });
+  const fLowProb = makeTestFixture({
+    id: 'test_s2_lowprob',
+    compCode: 'SA',
+    compName: 'Serie A',
+    homeName: 'Milan Test',
+    awayName: 'Parma Test',
+    kickoffTime: '2026-12-06T19:45:00Z',
+  });
+  const fStarted = makeTestFixture({
+    id: 'test_s2_started',
+    compCode: 'BL1',
+    compName: 'Bundesliga',
+    homeName: 'Bayern Test',
+    awayName: 'Bremen Test',
+    kickoffTime: '2026-12-03T17:00:00Z',
+    status: 'IN_PLAY',
+  });
+  const fThin = makeTestFixture({
+    id: 'test_s2_thin',
+    compCode: 'FL1',
+    compName: 'Ligue 1',
+    homeName: 'Paris Test',
+    awayName: 'Nantes Test',
+    kickoffTime: '2026-12-06T20:00:00Z',
+  });
+
+  const fixtures = [fKeep, fChange, fLowProb, fStarted, fThin];
+  const statsOverrideByFixtureId: Record<string, FixtureStatisticalContext> = {
+    [fKeep.id]: makeRichStats({
+      homeXg: 2.35,
+      awayXg: 0.58,
+    }),
+    [fChange.id]: makeRichStats({
+      homeXg: 2.15,
+      awayXg: 0.68,
+      // Give low card propensity so disabled under-bookings market would otherwise look tempting
+      expectedCards: 2.6,
+    }),
+    [fLowProb.id]: makeRichStats(),
+    [fStarted.id]: makeRichStats(),
+    [fThin.id]: makeRichStats({
+      sampleSizeMatches: 5,
+      homeSampleMatches: 5,
+      awaySampleMatches: 6,
+    }),
+  };
+
+  const contextsOverrideByFixtureId: Record<string, FixtureContext> = {
+    [fKeep.id]: makeRichContext(fKeep, statsOverrideByFixtureId[fKeep.id]),
+    [fChange.id]: makeRichContext(fChange, statsOverrideByFixtureId[fChange.id]),
+    [fLowProb.id]: makeRichContext(fLowProb),
+    [fStarted.id]: makeRichContext(fStarted),
+    [fThin.id]: makeRichContext(
+      fThin,
+      statsOverrideByFixtureId[fThin.id],
+      {
+        stateTags: ['low-sample'],
+      }
+    ),
+  };
+
+  // Leg 1: Double Chance 1X on fKeep with generous odds so EV >= 0 and prob is top -> KEEP or CHANGE
+  // Wait: let's pick DC_1X on fKeep (~92% prob) at 1.25 odds (break even ~1.09 -> EV positive, highest safe market -> KEEP!)
+  // Leg 2: 1X2_HOME on fChange (~74% prob) at 1.48 odds -> Market board has DC_1X (~92% prob, > +5% higher prob, good lift) -> CHANGE!
+  // Leg 3: 1X2_DRAW on fLowProb (~17% prob) at 3.60 odds -> below minProbability -> REMOVE!
+  // Leg 4: 1X2_HOME on fStarted (IN_PLAY) -> alreadyStarted ALWAYS flagged -> REMOVE!
+  // Leg 5: CARDS_U45 (Under 4.5 bookings, disabled market) -> CANT_ANALYSE!
+  const confirmedLegs: ConfirmedScannedSlipLeg[] = [
+    makeConfirmedLeg({
+      id: 'leg_keep',
+      homeTeam: 'Strong Home FC',
+      awayTeam: 'Weak Away FC',
+      league: 'Premier League',
+      selection: 'Double Chance 1X',
+      marketCode: 'DC_1X',
+      odds: 1.25,
+      matchedFixtureId: fKeep.id,
+      matchedCompetitionCode: 'PL',
+    }),
+    makeConfirmedLeg({
+      id: 'leg_change',
+      homeTeam: 'Home Favorites FC',
+      awayTeam: 'Visitors FC',
+      league: 'La Liga',
+      selection: 'Home Favorites Win',
+      marketCode: '1X2_HOME',
+      odds: 1.48,
+      matchedFixtureId: fChange.id,
+      matchedCompetitionCode: 'PD',
+    }),
+    makeConfirmedLeg({
+      id: 'leg_lowprob',
+      homeTeam: 'Milan Test',
+      awayTeam: 'Parma Test',
+      league: 'Serie A',
+      selection: 'Draw',
+      marketCode: '1X2_DRAW',
+      odds: 3.6,
+      matchedFixtureId: fLowProb.id,
+      matchedCompetitionCode: 'SA',
+    }),
+    makeConfirmedLeg({
+      id: 'leg_started',
+      homeTeam: 'Bayern Test',
+      awayTeam: 'Bremen Test',
+      league: 'Bundesliga',
+      selection: 'Bayern Win',
+      marketCode: '1X2_HOME',
+      odds: 1.35,
+      matchedFixtureId: fStarted.id,
+      matchedCompetitionCode: 'BL1',
+      matchStatus: 'already_started_or_finished',
+      matchedKickoffTime: fStarted.kickoffTime,
+    }),
+    makeConfirmedLeg({
+      id: 'leg_disabled',
+      homeTeam: 'Home Favorites FC',
+      awayTeam: 'Visitors FC',
+      league: 'La Liga',
+      rawMarketText: 'Bookings Under 4.5',
+      selection: 'Under 4.5 Cards',
+      marketCode: 'CARDS_U45',
+      odds: 1.55,
+      matchedFixtureId: fChange.id,
+      matchedCompetitionCode: 'PD',
+    }),
+    makeConfirmedLeg({
+      id: 'leg_thin',
+      homeTeam: 'Paris Test',
+      awayTeam: 'Nantes Test',
+      league: 'Ligue 1',
+      selection: 'Paris Win',
+      marketCode: '1X2_HOME',
+      odds: 1.65,
+      matchedFixtureId: fThin.id,
+      matchedCompetitionCode: 'FL1',
+    }),
+  ];
+
+  const analysis = await analyzeConfirmedSlip({
+    bookmakerName: 'Bet9ja',
+    totalOddsRead: roundOdds(1.25 * 1.48 * 3.6 * 1.35 * 1.55 * 1.65),
+    stake: 1000,
+    legs: confirmedLegs,
+    options: {
+      fixturesOverride: fixtures,
+      statsOverrideByFixtureId,
+      contextsOverrideByFixtureId,
+      teamNewsEnabledOverride: false,
+      nowMs,
+    },
+  });
+
+  // TEST 1: REMOVE probability threshold rule
+  for (const leg of analysis.legs) {
+    if (leg.verdict === 'REMOVE' && leg.removeReasonCodes.includes('below_min_probability')) {
+      assert.ok(
+        leg.calibratedProbability !== null &&
+          leg.calibratedProbability < SLIP_SCANNER_STAGE2_CONFIG.minProbability,
+        `below_min_probability REMOVE leg had prob=${leg.calibratedProbability}`
+      );
+    }
+  }
+  const lowProbLeg = analysis.legs.find((l) => l.legId === 'leg_lowprob')!;
+  assert.equal(lowProbLeg.verdict, 'REMOVE');
+  assert.ok(lowProbLeg.removeReasonCodes.includes('below_min_probability'));
+  assert.ok(lowProbLeg.calibratedProbability! < SLIP_SCANNER_STAGE2_CONFIG.minProbability);
+
+  // Additional direct assertion: test every REMOVE leg whose ONLY reason would be low probability never exceeds minProbability
+  const cleanAboveMinLeg = analysis.legs.find((l) => l.legId === 'leg_keep')!;
+  assert.equal(cleanAboveMinLeg.verdict, 'KEEP');
+  assert.ok(cleanAboveMinLeg.calibratedProbability! >= SLIP_SCANNER_STAGE2_CONFIG.keepMinProbability);
+  assert.ok(cleanAboveMinLeg.teamNewsPending === true);
+
+  // TEST 2: Started game is ALWAYS flagged
+  const startedLeg = analysis.legs.find((l) => l.legId === 'leg_started')!;
+  assert.equal(startedLeg.alreadyStarted, true);
+  assert.equal(startedLeg.verdict, 'REMOVE');
+  assert.ok(startedLeg.removeReasonCodes.includes('already_started'));
+  assert.ok(startedLeg.riskFlags.some((f) => /started/i.test(f)));
+
+  // Thin history leg must be flagged REMOVE
+  const thinLeg = analysis.legs.find((l) => l.legId === 'leg_thin')!;
+  assert.equal(thinLeg.isThinHistory, true);
+  assert.equal(thinLeg.verdict, 'REMOVE');
+  assert.ok(thinLeg.removeReasonCodes.includes('thin_history'));
+
+  // TEST 3: No suggestion comes from a disabled market (and disabled user leg is CANT_ANALYSE)
+  const disabledUserLeg = analysis.legs.find((l) => l.legId === 'leg_disabled')!;
+  assert.equal(disabledUserLeg.verdict, 'CANT_ANALYSE');
+  assert.equal(disabledUserLeg.verdictLabel, "Can't analyse");
+
+  for (const leg of analysis.legs) {
+    if (leg.alternative) {
+      assert.equal(
+        isDisabledRecommendationMarket({
+          marketCode: leg.alternative.marketCode,
+          marketFamily: leg.alternative.marketFamily,
+          marketName: leg.alternative.marketName,
+          selection: leg.alternative.selection,
+        }),
+        false,
+        `Alternative came from disabled market: ${leg.alternative.marketCode}`
+      );
+      assert.equal(leg.alternative.marketCode.startsWith('CARDS_U'), false);
+    }
+  }
+
+  const changeLeg = analysis.legs.find((l) => l.legId === 'leg_change')!;
+  assert.equal(changeLeg.verdict, 'CHANGE');
+  assert.ok(changeLeg.alternative !== null);
+  assert.ok(changeLeg.alternative!.calibratedProbability > changeLeg.calibratedProbability!);
+  assert.equal(changeLeg.alternative!.oddsSource, 'model_fair');
+  assert.equal(changeLeg.alternative!.priceLabel, 'Model fair odds');
+
+  // TEST 4: Combined odds strictly equal product of leg odds across Current, Slip A, Slip B, and live toggles
+  const expectedCurrentProduct = computeProductOdds(confirmedLegs.map((l) => l.odds));
+  assert.equal(analysis.currentSlip.combinedOdds, expectedCurrentProduct);
+  assert.equal(
+    analysis.currentSlip.combinedOdds,
+    roundOdds(1.25 * 1.48 * 3.6 * 1.35 * 1.55 * 1.65)
+  );
+
+  // Slip A drops REMOVE legs (leg_lowprob, leg_started, leg_thin), leaving leg_keep (1.25), leg_change (1.48), leg_disabled (1.55)
+  const expectedSaferProduct = roundOdds(1.25 * 1.48 * 1.55);
+  assert.equal(analysis.improvedSlipSafer.combinedOdds, expectedSaferProduct);
+  assert.equal(analysis.improvedSlipSafer.combinedOddsIsEstimate, false);
+  assert.ok(
+    analysis.improvedSlipSafer.estimatedHitChancePct! >
+      analysis.currentSlip.estimatedHitChancePct!
+  );
+
+  // Slip B swaps leg_change to alternative odds
+  const expectedBalancedProduct = roundOdds(1.25 * changeLeg.alternative!.odds * 1.55);
+  assert.equal(analysis.improvedSlipBalanced.combinedOdds, expectedBalancedProduct);
+  assert.equal(analysis.improvedSlipBalanced.combinedOddsIsEstimate, true);
+  assert.ok(
+    analysis.improvedSlipBalanced.estimatedHitChancePct! >=
+      analysis.improvedSlipSafer.estimatedHitChancePct!
+  );
+
+  // Live toggle verification: turn OFF removal of leg_lowprob -> combinedOdds updates to exact product including 3.60
+  const customToggles = buildDefaultToggles(analysis.legs, 'balanced');
+  customToggles['leg_lowprob'] = false;
+  const customSummary = recomputeSlipSummaryFromToggles({
+    variant: 'custom',
+    title: 'Custom',
+    subtitle: 'Custom',
+    legs: analysis.legs,
+    toggles: customToggles,
+    calibrationRows: analysis.calibrationTableRows,
+    baselineHitChancePct: analysis.currentSlip.estimatedHitChancePct,
+  });
+  assert.equal(
+    customSummary.combinedOdds,
+    roundOdds(1.25 * changeLeg.alternative!.odds * 3.6 * 1.55)
+  );
+  assert.ok(customSummary.estimatedHitChancePct! < analysis.improvedSlipBalanced.estimatedHitChancePct!);
+
+  // Honest line, 18+ compliance, copy text, and zero ASCII hyphens/underscores in displayed copy
+  assert.equal(analysis.honestNotice, HONEST_SLIP_NOTICE);
+  assert.equal(analysis.responsibleFooter, RESPONSIBLE_GAMBLING_LINE);
+  assert.ok(analysis.responsibleFooter.includes('18+'));
+  const shareText = formatImprovedSlipAsText({
+    summary: analysis.improvedSlipBalanced,
+    legs: analysis.legs,
+    toggles: analysis.defaultTogglesBalanced,
+    bookmakerName: analysis.bookmakerName,
+  });
+  assert.ok(shareText.includes('Model fair odds'));
+  assert.ok(shareText.includes(HONEST_SLIP_NOTICE));
+  assert.ok(shareText.includes('18+'));
+
+  for (const leg of analysis.legs) {
+    assert.equal(/[-_]/.test(leg.reason), false, `Hyphen/underscore in reason: ${leg.reason}`);
+    assert.equal(/[-_]/.test(leg.verdictLabel), false);
+    if (leg.h2hEffect) {
+      assert.equal(/[-_]/.test(leg.h2hEffect), false, `Hyphen/underscore in h2hEffect: ${leg.h2hEffect}`);
+    }
+  }
+
+  // TEST 5: High abstention warning when >= 40% legs abstain or cannot be analysed
+  const abstentionSlip = await analyzeConfirmedSlip({
+    legs: [
+      makeConfirmedLeg({
+        id: 'abs_1',
+        homeTeam: 'Unknown One',
+        awayTeam: 'Unknown Two',
+        selection: 'Anytime Goalscorer: Player X',
+        marketCode: null,
+        marketStatus: 'unsupported',
+        matchStatus: 'no_data',
+        odds: 2.4,
+      }),
+      makeConfirmedLeg({
+        id: 'abs_2',
+        homeTeam: 'Unknown Three',
+        awayTeam: 'Unknown Four',
+        selection: 'Unknown Draw',
+        marketCode: '1X2_DRAW',
+        marketStatus: 'mapped',
+        matchStatus: 'no_data',
+        odds: 3.1,
+      }),
+      makeConfirmedLeg({
+        id: 'abs_3',
+        homeTeam: 'Strong Home FC',
+        awayTeam: 'Weak Away FC',
+        selection: 'Double Chance 1X',
+        marketCode: 'DC_1X',
+        odds: 1.25,
+        matchedFixtureId: fKeep.id,
+      }),
+    ],
+    options: {
+      fixturesOverride: fixtures,
+      statsOverrideByFixtureId,
+      contextsOverrideByFixtureId,
+      nowMs,
+    },
+  });
+  assert.ok(abstentionSlip.highAbstentionWarning && abstentionSlip.highAbstentionWarning.length > 20);
+  assert.equal(abstentionSlip.counts.cantAnalyse, 2);
+
+  // TEST 6: Per-plan daily scan limits & public ledger isolation & anonymized admin telemetry
+  assert.equal(getSlipScannerTierPolicy('free', false).dailyScanLimit, 0);
+  assert.equal(getSlipScannerTierPolicy('pro', false).dailyScanLimit, 0);
+  assert.equal(getSlipScannerTierPolicy('premium', false).dailyScanLimit, 5);
+  assert.equal(getSlipScannerTierPolicy('free', true).dailyScanLimit, null);
+
+  const db = getLocalDatabase();
+  const publicSlipsBefore = db
+    ? Number((db.prepare('SELECT COUNT(*) as c FROM daily_slip_sets').get() as any)?.c || 0)
+    : 0;
+  const publicPicksBefore = db
+    ? Number((db.prepare('SELECT COUNT(*) as c FROM football_picks').get() as any)?.c || 0)
+    : 0;
+
+  const insertedId = await recordAnonymizedSlipAnalysisCounts(analysis.counts);
+  assert.ok(insertedId && insertedId.startsWith('scan_stat_'));
+  const summaryAfter = await getAdminScannedSlipsSummary();
+  assert.ok(summaryAfter.totalCount >= 1);
+  assert.ok(summaryAfter.verdictMix.keep >= 1);
+
+  if (db) {
+    // Verify schema has zero PII columns
+    const cols = (db.prepare('PRAGMA table_info(scanned_slip_analyses)').all() as any[]).map(
+      (c) => c.name
+    );
+    assert.equal(cols.includes('user_id'), false);
+    assert.equal(cols.includes('bookmaker_name'), false);
+    assert.equal(cols.includes('legs_json'), false);
+
+    // Clean up test telemetry row
+    db.prepare('DELETE FROM scanned_slip_analyses WHERE id = ?').run(insertedId);
+
+    // Confirm zero spillover into public record tables
+    const publicSlipsAfter = Number(
+      (db.prepare('SELECT COUNT(*) as c FROM daily_slip_sets').get() as any)?.c || 0
+    );
+    const publicPicksAfter = Number(
+      (db.prepare('SELECT COUNT(*) as c FROM football_picks').get() as any)?.c || 0
+    );
+    assert.equal(publicSlipsAfter, publicSlipsBefore);
+    assert.equal(publicPicksAfter, publicPicksBefore);
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        passed: true,
+        checks: [
+          'remove_probability_below_minimum_enforced',
+          'started_game_always_flagged',
+          'no_disabled_market_suggestions',
+          'combined_odds_equals_leg_odds_product',
+          'live_toggles_recompute_odds_and_hit_chance',
+          'high_abstention_warning',
+          'tier_limits_and_zero_pii_admin_counter',
+          'public_record_isolated',
+        ],
+      },
+      null,
+      2
+    )
+  );
+}
+
+main().catch((err) => {
+  console.error('STAGE 2 SLIP SCANNER TEST FAILED:', err);
+  process.exit(1);
+});

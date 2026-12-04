@@ -99,6 +99,16 @@ interface OverviewResponse {
       status: 'calibrated' | 'uncalibrated_small_sample';
     }>;
   };
+  scannedSlips?: {
+    totalCount: number;
+    totalLegs: number;
+    verdictMix: {
+      keep: number;
+      remove: number;
+      change: number;
+      cantAnalyse: number;
+    };
+  };
 }
 
 interface CatchupProgressState {
@@ -784,6 +794,53 @@ export default function AdminOverviewSection() {
           </div>
         </div>
       )}
+
+      {/* Anonymized Scanned Slips Counter (Zero Personal Data) */}
+      <div
+        className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3"
+        data-testid="admin-scanned-slips-counter"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
+              Scanned slips
+            </h3>
+            <p className="text-[12px] text-[var(--text-2)]">
+              Anonymous aggregate count and verdict mix. User slips are never added to the public record and zero personal data is logged.
+            </p>
+          </div>
+          <span className="px-2.5 py-1 rounded-[8px] text-[12px] font-bold bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30 tabular-nums">
+            {(data.scannedSlips?.totalCount ?? 0).toLocaleString()} slips ({(data.scannedSlips?.totalLegs ?? 0).toLocaleString()} legs)
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[12px]">
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)]">
+            <div className="text-[10.5px] text-[var(--text-3)]">Keep verdicts</div>
+            <div className="text-[15px] font-semibold text-[var(--accent)] tabular-nums mt-0.5">
+              {(data.scannedSlips?.verdictMix.keep ?? 0).toLocaleString()}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)]">
+            <div className="text-[10.5px] text-[var(--text-3)]">Remove verdicts</div>
+            <div className="text-[15px] font-semibold text-[var(--danger)] tabular-nums mt-0.5">
+              {(data.scannedSlips?.verdictMix.remove ?? 0).toLocaleString()}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)]">
+            <div className="text-[10.5px] text-[var(--text-3)]">Change verdicts</div>
+            <div className="text-[15px] font-semibold text-[var(--medium)] tabular-nums mt-0.5">
+              {(data.scannedSlips?.verdictMix.change ?? 0).toLocaleString()}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)]">
+            <div className="text-[10.5px] text-[var(--text-3)]">Can&apos;t analyse</div>
+            <div className="text-[15px] font-semibold text-[var(--text-2)] tabular-nums mt-0.5">
+              {(data.scannedSlips?.verdictMix.cantAnalyse ?? 0).toLocaleString()}
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* Matches per League Data Status */}
       <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3">

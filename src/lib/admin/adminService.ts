@@ -50,6 +50,7 @@ import {
   runSyncStep,
   type SyncStepName,
 } from '@/lib/data/syncStepService';
+import { getAdminScannedSlipsSummary } from '@/lib/slips/scannedSlipStore';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 
 export interface GoalRunsCalibrationSummary {
@@ -859,6 +860,7 @@ export async function getAdminOverview() {
     payments: paymentsSummary,
     goalRunsCalibration,
     slipCalibration: getSlipCalibrationTable(),
+    scannedSlips: await getAdminScannedSlipsSummary(),
   };
 }
 

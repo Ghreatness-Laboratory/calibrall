@@ -156,3 +156,161 @@ export function makeFieldConfidence(score: number, reason?: string): FieldConfid
     ...(reason ? { reason } : {}),
   };
 }
+
+export type SlipLegVerdict = 'KEEP' | 'REMOVE' | 'CHANGE' | 'CANT_ANALYSE';
+
+export type SlipLegRemoveReasonCode =
+  | 'below_min_probability'
+  | 'negative_ev'
+  | 'already_started'
+  | 'stale_data'
+  | 'h2h_conflict'
+  | 'thin_history'
+  | 'low_lift';
+
+export type Stage2SuggestionOddsSource = 'real_bookmaker' | 'model_fair';
+
+export interface Stage2AlternativeSuggestion {
+  marketCode: string;
+  marketFamily: string;
+  marketName: string;
+  selection: string;
+  line: number | null;
+  calibratedProbability: number;
+  baseRate: number;
+  lift: number;
+  tier: 'HIGH' | 'MEDIUM' | 'LOW';
+  odds: number;
+  oddsSource: Stage2SuggestionOddsSource;
+  priceLabel: string;
+  breakEvenOdds: number;
+  ev: number | null;
+  probGain: number;
+}
+
+export interface Stage2LegAnalysis {
+  legId: string;
+  index: number;
+  homeTeam: string;
+  awayTeam: string;
+  league: string;
+  competitionId: string | null;
+  competitionCode: string | null;
+  kickoffTime: string | null;
+  rawMarketText: string;
+  selection: string;
+  marketCode: string | null;
+  marketFamily: string;
+  canonicalLabel: string;
+  line: number | null;
+  slipOdds: number | null;
+  verdict: SlipLegVerdict;
+  verdictLabel: string;
+  reason: string;
+  removeReasonCodes: SlipLegRemoveReasonCode[];
+  alreadyStarted: boolean;
+  isUnsupportedOrUncovered: boolean;
+  abstained: boolean;
+  calibratedProbability: number | null;
+  baseRate: number | null;
+  lift: number | null;
+  tier: 'HIGH' | 'MEDIUM' | 'LOW' | null;
+  dataQualityScore: number | null;
+  sampleMatchesCount: number | null;
+  isThinHistory: boolean;
+  h2hEffect: string | null;
+  h2hConflictDetected: boolean;
+  h2hMeetingsCount: number;
+  teamNewsPending: boolean;
+  teamNewsNote: string | null;
+  ev: number | null;
+  breakEvenOdds: number | null;
+  alternative: Stage2AlternativeSuggestion | null;
+  riskFlags: string[];
+}
+
+export type Stage2SuggestionToggleMap = Record<string, boolean>;
+
+export interface Stage2WeakestLegInfo {
+  legId: string;
+  matchLabel: string;
+  selection: string;
+  calibratedProbability: number;
+}
+
+export interface Stage2SlipSummaryMetrics {
+  variant: 'current' | 'safer' | 'balanced' | 'custom';
+  title: string;
+  subtitle: string;
+  legsCount: number;
+  analysedLegsCount: number;
+  unanalysedLegsCount: number;
+  includedLegIds: string[];
+  droppedLegIds: string[];
+  swappedLegIds: string[];
+  combinedOdds: number | null;
+  combinedOddsIsEstimate: boolean;
+  modelFairLegsCount: number;
+  rawJointProbability: number | null;
+  estimatedHitChance: number | null;
+  estimatedHitChancePct: number | null;
+  hitChanceDeltaPctPoints: number | null;
+  calibrationStatus: 'calibrated' | 'uncalibrated_small_sample';
+  calibrationFactor: number;
+  penaltiesApplied: string[];
+  weakestLegs: Stage2WeakestLegInfo[];
+  honestNotice: string;
+  responsibleFooter: string;
+}
+
+export interface Stage2CalibrationRowCompact {
+  legsCount: number;
+  sampleSlips: number;
+  distinctDates: number;
+  predictedHitRatePct: number;
+  actualHitRatePct: number;
+  diffPctPoints: number;
+  calibrationFactor: number;
+  status: 'calibrated' | 'uncalibrated_small_sample';
+}
+
+export interface Stage2AnalysisCounts {
+  total: number;
+  analysed: number;
+  keep: number;
+  remove: number;
+  change: number;
+  cantAnalyse: number;
+  abstained: number;
+}
+
+export interface Stage2AnalysisResult {
+  analyzedAt: string;
+  bookmakerName: string | null;
+  totalOddsRead: number | null;
+  stake: number | null;
+  legs: Stage2LegAnalysis[];
+  counts: Stage2AnalysisCounts;
+  highAbstentionWarning: string | null;
+  currentSlip: Stage2SlipSummaryMetrics;
+  improvedSlipSafer: Stage2SlipSummaryMetrics;
+  improvedSlipBalanced: Stage2SlipSummaryMetrics;
+  defaultTogglesSafer: Stage2SuggestionToggleMap;
+  defaultTogglesBalanced: Stage2SuggestionToggleMap;
+  calibrationTableRows: Stage2CalibrationRowCompact[];
+  honestNotice: string;
+  responsibleFooter: string;
+  quota?: SlipScanQuotaStatus;
+}
+
+export interface AdminScannedSlipsSummary {
+  totalCount: number;
+  totalLegs: number;
+  verdictMix: {
+    keep: number;
+    remove: number;
+    change: number;
+    cantAnalyse: number;
+  };
+}
+

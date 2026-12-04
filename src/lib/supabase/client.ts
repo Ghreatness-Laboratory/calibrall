@@ -859,6 +859,17 @@ export function getLocalDatabase(): any {
           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS scanned_slip_analyses (
+          id TEXT PRIMARY KEY,
+          analyzed_date TEXT NOT NULL,
+          total_legs INTEGER NOT NULL DEFAULT 0,
+          analysed_legs INTEGER NOT NULL DEFAULT 0,
+          keep_count INTEGER NOT NULL DEFAULT 0,
+          remove_count INTEGER NOT NULL DEFAULT 0,
+          change_count INTEGER NOT NULL DEFAULT 0,
+          cant_analyse_count INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS local_auth_users (
           id TEXT PRIMARY KEY,
           email TEXT UNIQUE NOT NULL,
@@ -880,6 +891,7 @@ export function getLocalDatabase(): any {
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_slip_build_usage_user_date ON slip_build_usage(user_id, usage_date);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_slip_scan_usage_user_date ON slip_scan_usage(user_id, usage_date);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_scanned_slips_user_created ON scanned_slips(user_id, created_at DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_scanned_slip_analyses_date ON scanned_slip_analyses(analyzed_date DESC, created_at DESC);'); } catch (_) {}
 
       // Ensure columns exist on older tables
       try { db.exec('ALTER TABLE profiles ADD COLUMN pending_tier TEXT;'); } catch (_) {}
