@@ -250,7 +250,7 @@ export async function sweepAndRecordExplanationIssues(
   if (sport === 'all' || sport === 'football') {
     try {
       const { getFootballDataProvider } = await import('@/lib/data/provider');
-      const { getFixtureStatistics, buildFixtureContextFromStats } = await import('@/lib/data/seedData');
+      const { getFixtureStatistics, buildFixtureContextFromStats } = await import('@/lib/data/fixtureStatistics');
       const { evaluateCanonicalFootballSlate } = await import('./canonicalHeadlinePick');
       const { syncSlateExplanations } = await import('./explanationGenerator');
 

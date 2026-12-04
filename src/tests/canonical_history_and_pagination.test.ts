@@ -6,7 +6,7 @@ import {
 import { fetchAllRows } from '../lib/supabase/pagination';
 import { matchesStore } from '../lib/data/matchesStore';
 import { getLocalDatabase } from '../lib/supabase/client';
-import { getFixtureStatistics } from '../lib/data/seedData';
+import { getFixtureStatistics } from '../lib/data/fixtureStatistics';
 import type { Fixture } from '../types';
 
 async function runTests() {
@@ -72,6 +72,31 @@ async function runTests() {
   const testPrefix = 'test_canon_pag_';
   const db = getLocalDatabase();
   try {
+    const existingRowCount = db
+      ? Number((db.prepare('SELECT COUNT(*) as c FROM matches').get() as { c: number } | undefined)?.c || 0)
+      : 0;
+
+    if (db && existingRowCount <= 1000) {
+      db.prepare(`
+        INSERT OR IGNORE INTO teams (id, name, short_name, competition_code)
+        VALUES ('team_man_city', 'Manchester City FC', 'Man City', 'PL'),
+               ('team_fulham', 'Fulham FC', 'Fulham', 'PL')
+      `).run();
+      const insertStmt = db.prepare(`
+        INSERT OR REPLACE INTO matches (
+          id, provider_id, competition_code, season, matchday,
+          home_team_id, away_team_id, home_team_name, away_team_name,
+          kickoff_time, kickoff_date, status, home_score, away_score, result, source
+        ) VALUES (?, ?, 'PL', '2025/2026', ?, 'team_man_city', 'team_fulham', 'Man City', 'Fulham', ?, ?, 'FINISHED', 2, 1, 'H', 'test-suite')
+      `);
+      const baseMs = Date.UTC(2020, 0, 1);
+      for (let i = 0; i < 1005; i++) {
+        const dt = new Date(baseMs + i * 86_400_000).toISOString();
+        const pid = `${testPrefix}bulk_${i}`;
+        insertStmt.run(pid, pid, (i % 38) + 1, dt, dt.slice(0, 10));
+      }
+    }
+
     const sampleDate = '2026-10-18T14:00:00Z';
     const upsertRes = await matchesStore.upsertMatches([
       {

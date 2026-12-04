@@ -11,7 +11,7 @@ import {
   computeNBASeason,
   getNBATeamStats,
   getAllNBATeamsList,
-} from './nbaSeedData';
+} from '../basketball/teamCatalog';
 import {
   SyncMode,
   FIXTURE_STALE_LIMIT_MINUTES,

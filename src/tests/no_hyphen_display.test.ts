@@ -10,20 +10,9 @@ import {
   formatBinRange 
 } from '../lib/utils/formatText';
 import { 
-  VERIFIED_PERFORMANCE_REPORT, 
-  SEED_FIXTURES 
-} from '../lib/data/seedData';
-import { 
-  VERIFIED_NBA_PERFORMANCE_REPORT, 
-  NBA_SEED_FIXTURES 
-} from '../lib/data/nbaSeedData';
-import { 
   SUPPORTED_OPTIONS_CATALOGUE, 
   formatSelectionName 
 } from '../lib/prediction/marketCatalog';
-import { 
-  ModelRegistryService 
-} from '../lib/prediction/modelRegistry';
 
 export function runGlobalTextRuleTests(): { passed: boolean; failures: string[] } {
   const failures: string[] = [];
@@ -63,7 +52,7 @@ export function runGlobalTextRuleTests(): { passed: boolean; failures: string[] 
     }
   }
 
-  // 2. formatSignedValue tests
+  // 2. formatSignedValue & helper tests
   const signedNegative = formatSignedValue(-5.5);
   checkClean(signedNegative, 'formatSignedValue(-5.5)');
   if (!signedNegative.startsWith('\u2212')) {
@@ -76,49 +65,22 @@ export function runGlobalTextRuleTests(): { passed: boolean; failures: string[] 
     failures.push(`Expected formatSignedValue(3.2) to start with +, got "${signedPositive}"`);
   }
 
+  checkClean(formatProbability(0.642), 'formatProbability(0.642)');
+  checkClean(formatCleanOdds(1.85), 'formatCleanOdds(1.85)');
+
   // 3. formatSnakeCase tests
   const snakeFormatted = formatSnakeCase('over_under_total');
   checkClean(snakeFormatted, 'formatSnakeCase("over_under_total")');
 
-  // 4. Test Seed Data Calibration Buckets
-  for (const b of VERIFIED_PERFORMANCE_REPORT.calibrationBuckets) {
-    const cleanRange = cleanDisplayText(b.binRange);
-    checkClean(cleanRange, `Football bin range ${b.binRange}`);
+  // 4. Test Calibration Bin Range & Settlement Reason Formatting
+  for (let i = 0; i < 10; i++) {
+    const binRange = formatBinRange(i * 0.1, (i + 1) * 0.1);
+    checkClean(binRange, `Calibration bin range ${i}`);
   }
+  checkClean(cleanDisplayText('FT 2-1, 3 goals'), 'Settled reason FT 2-1');
+  checkClean(cleanDisplayText('HT 1-0, 1 goal'), 'Settled reason HT 1-0');
 
-  for (const b of VERIFIED_NBA_PERFORMANCE_REPORT.calibrationBuckets) {
-    const cleanRange = cleanDisplayText(b.binRange);
-    checkClean(cleanRange, `NBA bin range ${b.binRange}`);
-  }
-
-  // 5. Test Performance Reports Display Strings
-  checkClean(cleanDisplayText(VERIFIED_PERFORMANCE_REPORT.outOfSampleValidationWindow), 'Football holdout window');
-  checkClean(cleanDisplayText(VERIFIED_NBA_PERFORMANCE_REPORT.outOfSampleValidationWindow), 'NBA holdout window');
-
-  for (const sub of VERIFIED_PERFORMANCE_REPORT.byMarketCategory) {
-    checkClean(cleanDisplayText(sub.category), `Football subcategory ${sub.category}`);
-    checkClean(cleanDisplayText(sub.name), `Football subcategory name ${sub.name}`);
-  }
-  for (const sub of VERIFIED_NBA_PERFORMANCE_REPORT.byMarketCategory) {
-    checkClean(cleanDisplayText(sub.category), `NBA subcategory ${sub.category}`);
-    checkClean(cleanDisplayText(sub.name), `NBA subcategory name ${sub.name}`);
-  }
-
-  // 6. Test Model Registry
-  const experiments = ModelRegistryService.getExperimentRegistry();
-  for (const exp of experiments) {
-    checkClean(cleanDisplayText(exp.experimentId), `Experiment ID ${exp.experimentId}`);
-    checkClean(cleanDisplayText(exp.modelName), `Experiment Name ${exp.modelName}`);
-    checkClean(cleanDisplayText(exp.trainingWindow), `Experiment TrainingWindow ${exp.trainingWindow}`);
-  }
-
-  const clusters = ModelRegistryService.getWeeklyMissAnalysis();
-  for (const fc of clusters) {
-    checkClean(cleanDisplayText(fc.clusterId), `Failure Cluster ID ${fc.clusterId}`);
-    checkClean(cleanDisplayText(fc.groupName), `Failure Cluster Name ${fc.groupName}`);
-  }
-
-  // 7. Test Market Catalog Formatter
+  // 5. Test Market Catalog Formatter
   for (const opt of Object.values(SUPPORTED_OPTIONS_CATALOGUE)) {
     checkClean(cleanDisplayText(opt.title), `Market option ${opt.type} title`);
     checkClean(cleanDisplayText(opt.description), `Market option ${opt.type} description`);

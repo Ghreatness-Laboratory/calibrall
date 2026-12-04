@@ -258,20 +258,58 @@ export function settleMarketPrediction(
       selection: prediction.selection,
       line: prediction.line,
       settlementStatus: 'PENDING',
-      actualStatValue: `${stats.homeScore}-${stats.awayScore}`,
-      lineComparisonText: `In play / Pending (${stats.homeScore}-${stats.awayScore})`,
+      actualStatValue: `${stats.homeScore} to ${stats.awayScore}`,
+      lineComparisonText: `In play or pending (${stats.homeScore} to ${stats.awayScore})`,
       settledAt: now,
-      settlementRuleApplied: 'Awaiting full-time conclusion.',
+      settlementRuleApplied: 'Awaiting full time conclusion.',
     };
   }
 
   const homeG = stats.homeScore;
   const awayG = stats.awayScore;
   const totalG = homeG + awayG;
+  const scoreLabel = `FT ${homeG} to ${awayG}`;
+  const goalsSuffix = `${totalG} ${totalG === 1 ? 'goal' : 'goals'}`;
   const corners = stats.totalCorners;
   const cards = stats.totalCardPoints;
   const code = prediction.marketCode.toUpperCase();
-  const line = prediction.line ?? 2.5;
+
+  const parseLineSuffix = (fallback: number): number => {
+    if (typeof prediction.line === 'number' && Number.isFinite(prediction.line)) {
+      return prediction.line;
+    }
+    const m = code.match(/_[OU](\d+)(?:_PUSH)?$/);
+    if (m) {
+      const digits = m[1];
+      if (digits.length === 2) return Number(`${digits[0]}.${digits[1]}`);
+      if (digits.length === 3) return Number(`${digits.slice(0, 2)}.${digits[2]}`);
+      return Number(digits);
+    }
+    return fallback;
+  };
+
+  const parseHandicapLine = (fallback: number): number => {
+    if (typeof prediction.handicapLine === 'number' && Number.isFinite(prediction.handicapLine)) {
+      return prediction.handicapLine;
+    }
+    if (typeof prediction.line === 'number' && Number.isFinite(prediction.line)) {
+      return prediction.line;
+    }
+    const signedMatch = code.match(/_(P|M)([0-9]+(?:[_.]?[0-9]+)?)$/);
+    if (signedMatch) {
+      const sign = signedMatch[1] === 'M' ? -1 : 1;
+      const num = Number(signedMatch[2].replace('_', '.'));
+      if (Number.isFinite(num)) return sign * num;
+    }
+    const rawMatch = code.match(/_(-?\d+(?:\.\d+)?)$/);
+    if (rawMatch) {
+      const num = Number(rawMatch[1]);
+      if (Number.isFinite(num)) return num;
+    }
+    return fallback;
+  };
+
+  const line = parseLineSuffix(2.5);
 
   let status: SettlementStatus = 'LOST';
   let actualValue: number | string = totalG;
@@ -279,103 +317,182 @@ export function settleMarketPrediction(
 
   // 1. MATCH RESULT (1X2)
   if (code.includes('1X2_HOME') || code.includes('MATCH_RESULT_HOME')) {
-    actualValue = `${homeG}-${awayG}`;
+    actualValue = `${homeG} to ${awayG}`;
     status = homeG > awayG ? 'WON' : 'LOST';
-    comparisonText = `Score: ${homeG}-${awayG} (Home ${homeG > awayG ? 'won' : 'did not win'})`;
+    comparisonText = `${scoreLabel}, ${goalsSuffix} (Home ${homeG > awayG ? 'won' : 'did not win'})`;
   } else if (code.includes('1X2_AWAY') || code.includes('MATCH_RESULT_AWAY')) {
-    actualValue = `${homeG}-${awayG}`;
+    actualValue = `${homeG} to ${awayG}`;
     status = awayG > homeG ? 'WON' : 'LOST';
-    comparisonText = `Score: ${homeG}-${awayG} (Away ${awayG > homeG ? 'won' : 'did not win'})`;
+    comparisonText = `${scoreLabel}, ${goalsSuffix} (Away ${awayG > homeG ? 'won' : 'did not win'})`;
   } else if (code.includes('1X2_DRAW') || code.includes('MATCH_RESULT_DRAW')) {
-    actualValue = `${homeG}-${awayG}`;
+    actualValue = `${homeG} to ${awayG}`;
     status = homeG === awayG ? 'WON' : 'LOST';
-    comparisonText = `Score: ${homeG}-${awayG} (${homeG === awayG ? 'Draw' : 'Decisive winner'})`;
+    comparisonText = `${scoreLabel}, ${goalsSuffix} (${homeG === awayG ? 'Draw' : 'Decisive winner'})`;
   }
 
   // 2. DOUBLE CHANCE
   else if (code.includes('DC_1X')) {
-    actualValue = `${homeG}-${awayG}`;
+    actualValue = `${homeG} to ${awayG}`;
     status = homeG >= awayG ? 'WON' : 'LOST';
-    comparisonText = `Score: ${homeG}-${awayG} (Home win or draw: ${homeG >= awayG ? 'Hit' : 'Miss'})`;
+    comparisonText = `${scoreLabel}, ${goalsSuffix} (Home win or draw)`;
   } else if (code.includes('DC_X2')) {
-    actualValue = `${homeG}-${awayG}`;
+    actualValue = `${homeG} to ${awayG}`;
     status = awayG >= homeG ? 'WON' : 'LOST';
-    comparisonText = `Score: ${homeG}-${awayG} (Away win or draw: ${awayG >= homeG ? 'Hit' : 'Miss'})`;
+    comparisonText = `${scoreLabel}, ${goalsSuffix} (Away win or draw)`;
   } else if (code.includes('DC_12')) {
-    actualValue = `${homeG}-${awayG}`;
+    actualValue = `${homeG} to ${awayG}`;
     status = homeG !== awayG ? 'WON' : 'LOST';
-    comparisonText = `Score: ${homeG}-${awayG} (No draw: ${homeG !== awayG ? 'Hit' : 'Miss'})`;
+    comparisonText = `${scoreLabel}, ${goalsSuffix} (${homeG !== awayG ? 'No draw hit' : 'Draw'})`;
+  }
+
+  // 2b. DRAW NO BET (DNB)
+  else if (code.startsWith('DNB_') || code.includes('DRAW_NO_BET')) {
+    actualValue = `${homeG} to ${awayG}`;
+    const isHome = code.includes('HOME');
+    if (homeG === awayG) {
+      status = 'PUSH';
+      comparisonText = `${scoreLabel}, draw (Push refund)`;
+    } else if (isHome ? homeG > awayG : awayG > homeG) {
+      status = 'WON';
+      comparisonText = `${scoreLabel}, ${goalsSuffix} (${isHome ? 'Home' : 'Away'} won)`;
+    } else {
+      status = 'LOST';
+      comparisonText = `${scoreLabel}, ${goalsSuffix} (${isHome ? 'Away' : 'Home'} won)`;
+    }
+  }
+
+  // 2c. ASIAN HANDICAP (supports quarter, half, integer lines including HALF_WON & PUSH)
+  else if (code.startsWith('AH_') || code.includes('ASIAN_HANDICAP') || prediction.optionType === 'asian_handicap') {
+    const ahLine = parseHandicapLine(0);
+    const isAway = code.includes('AWAY') || code.includes('_DOG_');
+    const teamMargin = isAway ? awayG - homeG : homeG - awayG;
+    const adjustedDiff = Number((teamMargin + ahLine).toFixed(4));
+    actualValue = `${homeG} to ${awayG}`;
+
+    const isQuarter = Math.abs(((Math.abs(ahLine) * 4) % 2) - 1) < 1e-6;
+    if (isQuarter) {
+      if (adjustedDiff >= 0.5 - 1e-6) {
+        status = 'WON';
+        comparisonText = `${scoreLabel}, line ${ahLine >= 0 ? `+${ahLine}` : ahLine} won`;
+      } else if (Math.abs(adjustedDiff - 0.25) < 1e-6) {
+        status = 'HALF_WON';
+        comparisonText = `${scoreLabel}, line ${ahLine >= 0 ? `+${ahLine}` : ahLine} half won`;
+      } else if (Math.abs(adjustedDiff) < 1e-6) {
+        status = 'PUSH';
+        comparisonText = `${scoreLabel}, line ${ahLine >= 0 ? `+${ahLine}` : ahLine} push`;
+      } else {
+        status = 'LOST';
+        comparisonText = `${scoreLabel}, line ${ahLine >= 0 ? `+${ahLine}` : ahLine} lost`;
+      }
+    } else if (adjustedDiff > 1e-6) {
+      status = 'WON';
+      comparisonText = `${scoreLabel}, line ${ahLine >= 0 ? `+${ahLine}` : ahLine} won`;
+    } else if (Math.abs(adjustedDiff) < 1e-6) {
+      status = 'PUSH';
+      comparisonText = `${scoreLabel}, line ${ahLine >= 0 ? `+${ahLine}` : ahLine} push`;
+    } else {
+      status = 'LOST';
+      comparisonText = `${scoreLabel}, line ${ahLine >= 0 ? `+${ahLine}` : ahLine} lost`;
+    }
+  }
+
+  // 2d. EUROPEAN HANDICAP (3-way)
+  else if (code.startsWith('EH_') || prediction.optionType === 'european_handicap') {
+    const ehLine = parseHandicapLine(-1);
+    const isAway = code.includes('AWAY');
+    const diff = (isAway ? awayG - homeG : homeG - awayG) + ehLine;
+    actualValue = `${homeG} to ${awayG}`;
+    status = diff > 0 ? 'WON' : 'LOST';
+    comparisonText = `${scoreLabel}, ${goalsSuffix}`;
   }
 
   // 3. BOTH TEAMS TO SCORE (BTTS)
   else if (code.includes('BTTS_YES')) {
-    actualValue = `${homeG}-${awayG}`;
+    actualValue = `${homeG} to ${awayG}`;
     const bothScored = homeG > 0 && awayG > 0;
     status = bothScored ? 'WON' : 'LOST';
-    comparisonText = `Both scored: ${bothScored ? 'Yes' : 'No'} (${homeG}-${awayG})`;
+    comparisonText = `${scoreLabel}, both scored ${bothScored ? 'yes' : 'no'}`;
   } else if (code.includes('BTTS_NO')) {
-    actualValue = `${homeG}-${awayG}`;
+    actualValue = `${homeG} to ${awayG}`;
     const cleanSheet = homeG === 0 || awayG === 0;
     status = cleanSheet ? 'WON' : 'LOST';
-    comparisonText = `Clean sheet kept: ${cleanSheet ? 'Yes' : 'No'} (${homeG}-${awayG})`;
+    comparisonText = `${scoreLabel}, clean sheet ${cleanSheet ? 'yes' : 'no'}`;
   }
 
-  // 4. TOTAL GOALS OVER / UNDER (with Push on whole lines)
+  // 4. TEAM TOTAL GOALS
+  else if (code.startsWith('TEAM_GOALS_HOME_') || code.startsWith('TEAM_GOALS_AWAY_')) {
+    const isHomeTeam = code.startsWith('TEAM_GOALS_HOME_');
+    const teamG = isHomeTeam ? homeG : awayG;
+    const isOver = code.includes('_O');
+    actualValue = teamG;
+    if (teamG === line) {
+      status = 'PUSH';
+      comparisonText = `${scoreLabel}, team goals ${teamG} vs ${line} (Push)`;
+    } else if (isOver ? teamG > line : teamG < line) {
+      status = 'WON';
+      comparisonText = `${scoreLabel}, team goals ${teamG} vs ${line}`;
+    } else {
+      status = 'LOST';
+      comparisonText = `${scoreLabel}, team goals ${teamG} vs ${line}`;
+    }
+  }
+
+  // 4b. TOTAL GOALS OVER / UNDER (with Push on whole lines)
   else if (code.includes('TOTAL_GOALS_O') || (prediction.optionType === 'over_under_goals' && prediction.selection.toLowerCase().includes('over'))) {
     actualValue = totalG;
     if (totalG === line) {
       status = 'PUSH';
-      comparisonText = `Goals: ${totalG} vs line ${line} (Push - Stake refunded)`;
+      comparisonText = `${scoreLabel}, ${goalsSuffix} vs line ${line} (Push)`;
     } else if (totalG > line) {
       status = 'WON';
-      comparisonText = `Goals: ${totalG} vs line ${line} (Over hit)`;
+      comparisonText = `${scoreLabel}, ${goalsSuffix}`;
     } else {
       status = 'LOST';
-      comparisonText = `Goals: ${totalG} vs line ${line} (Under)`;
+      comparisonText = `${scoreLabel}, ${goalsSuffix}`;
     }
   } else if (code.includes('TOTAL_GOALS_U') || (prediction.optionType === 'over_under_goals' && prediction.selection.toLowerCase().includes('under'))) {
     actualValue = totalG;
     if (totalG === line) {
       status = 'PUSH';
-      comparisonText = `Goals: ${totalG} vs line ${line} (Push - Stake refunded)`;
+      comparisonText = `${scoreLabel}, ${goalsSuffix} vs line ${line} (Push)`;
     } else if (totalG < line) {
       status = 'WON';
-      comparisonText = `Goals: ${totalG} vs line ${line} (Under hit)`;
+      comparisonText = `${scoreLabel}, ${goalsSuffix}`;
     } else {
       status = 'LOST';
-      comparisonText = `Goals: ${totalG} vs line ${line} (Over)`;
+      comparisonText = `${scoreLabel}, ${goalsSuffix}`;
     }
   }
 
   // 5. CORNERS OVER / UNDER
   else if (code.includes('CORNERS') || prediction.optionType === 'corners') {
     actualValue = corners;
-    const isOver = prediction.selection.toLowerCase().includes('over');
+    const isOver = code.includes('_O') || prediction.selection.toLowerCase().includes('over');
     if (corners === line) {
       status = 'PUSH';
-      comparisonText = `Corners: ${corners} vs line ${line} (Push)`;
+      comparisonText = `${scoreLabel}, ${corners} corners vs ${line} (Push)`;
     } else if (isOver ? corners > line : corners < line) {
       status = 'WON';
-      comparisonText = `Corners: ${corners} vs line ${line} (${isOver ? 'Over hit' : 'Under hit'})`;
+      comparisonText = `${scoreLabel}, ${corners} corners`;
     } else {
       status = 'LOST';
-      comparisonText = `Corners: ${corners} vs line ${line} (${isOver ? 'Under' : 'Over'})`;
+      comparisonText = `${scoreLabel}, ${corners} corners`;
     }
   }
 
   // 6. CARDS OVER / UNDER
   else if (code.includes('CARDS') || code.includes('BOOKINGS') || prediction.optionType === 'bookings') {
     actualValue = cards;
-    const isOver = prediction.selection.toLowerCase().includes('over');
+    const isOver = !code.includes('_U') && !prediction.selection.toLowerCase().includes('under');
     if (cards === line) {
       status = 'PUSH';
-      comparisonText = `Cards: ${cards} vs line ${line} (Push)`;
+      comparisonText = `${scoreLabel}, ${cards} cards vs ${line} (Push)`;
     } else if (isOver ? cards > line : cards < line) {
       status = 'WON';
-      comparisonText = `Cards: ${cards} vs line ${line} (${isOver ? 'Over hit' : 'Under hit'})`;
+      comparisonText = `${scoreLabel}, ${cards} cards`;
     } else {
       status = 'LOST';
-      comparisonText = `Cards: ${cards} vs line ${line} (${isOver ? 'Under' : 'Over'})`;
+      comparisonText = `${scoreLabel}, ${cards} cards`;
     }
   }
 
@@ -398,20 +515,20 @@ export function settleMarketPrediction(
         const htGoals = stats.homeHalfTimeScore + stats.awayHalfTimeScore;
         actualValue = htGoals;
         status = htGoals >= minG && htGoals <= maxG ? 'WON' : 'LOST';
-        comparisonText = `1st half goals: ${htGoals} vs band ${minG} to ${maxG} (${status === 'WON' ? 'Hit' : 'Miss'})`;
+        comparisonText = `HT ${stats.homeHalfTimeScore} to ${stats.awayHalfTimeScore}, ${htGoals} ${htGoals === 1 ? 'goal' : 'goals'}`;
       }
     } else if (code.startsWith('TEAM_MULTI_GOALS_HOME_')) {
       actualValue = homeG;
       status = homeG >= minG && homeG <= maxG ? 'WON' : 'LOST';
-      comparisonText = `Home goals: ${homeG} vs band ${minG} to ${maxG} (${status === 'WON' ? 'Hit' : 'Miss'})`;
+      comparisonText = `${scoreLabel}, home ${homeG} ${homeG === 1 ? 'goal' : 'goals'}`;
     } else if (code.startsWith('TEAM_MULTI_GOALS_AWAY_')) {
       actualValue = awayG;
       status = awayG >= minG && awayG <= maxG ? 'WON' : 'LOST';
-      comparisonText = `Away goals: ${awayG} vs band ${minG} to ${maxG} (${status === 'WON' ? 'Hit' : 'Miss'})`;
+      comparisonText = `${scoreLabel}, away ${awayG} ${awayG === 1 ? 'goal' : 'goals'}`;
     } else {
       actualValue = totalG;
       status = totalG >= minG && totalG <= maxG ? 'WON' : 'LOST';
-      comparisonText = `90m total goals: ${totalG} vs band ${minG} to ${maxG} (${status === 'WON' ? 'Hit' : 'Miss'})`;
+      comparisonText = `${scoreLabel}, ${goalsSuffix}`;
     }
   }
 
@@ -436,29 +553,76 @@ export function settleMarketPrediction(
     };
   }
 
-  // 7. HALF TIME MARKETS
-  else if (code.includes('FH_') || code.includes('HSH_') || prediction.period === 'FIRST_HALF') {
-    const htGoals = stats.homeHalfTimeScore + stats.awayHalfTimeScore;
-    const secondHalfGoals = totalG - htGoals;
+  // 6d. COMBO MARKETS
+  else if (code.startsWith('COMBO_')) {
+    actualValue = `${homeG} to ${awayG}`;
+    let hit = false;
+    if (code === 'COMBO_DRAW_OR_O25') hit = homeG === awayG || totalG > 2.5;
+    else if (code === 'COMBO_1X_O15') hit = homeG >= awayG && totalG > 1.5;
+    else if (code === 'COMBO_X2_O15') hit = awayG >= homeG && totalG > 1.5;
+    else if (code === 'COMBO_1_O15') hit = homeG > awayG && totalG > 1.5;
+    else if (code === 'COMBO_1_BTTS') hit = homeG > awayG && homeG > 0 && awayG > 0;
+    else if (code === 'COMBO_1X_U35') hit = homeG >= awayG && totalG < 3.5;
+    status = hit ? 'WON' : 'LOST';
+    comparisonText = `${scoreLabel}, ${goalsSuffix}`;
+  }
 
-    if (code.includes('HSH_2ND')) {
-      actualValue = `1H: ${htGoals}, 2H: ${secondHalfGoals}`;
-      status = secondHalfGoals > htGoals ? 'WON' : 'LOST';
-      comparisonText = `Half scoring: 1H ${htGoals} vs 2H ${secondHalfGoals} (${secondHalfGoals > htGoals ? '2nd half highest' : 'Not 2nd half highest'})`;
-    } else if (code.includes('FH_GOALS_O05')) {
-      actualValue = htGoals;
-      status = htGoals >= 1 ? 'WON' : 'LOST';
-      comparisonText = `1st half goals: ${htGoals} vs line 0.5 (${htGoals >= 1 ? 'Hit' : '0-0 HT'})`;
+  // 7. HALF TIME & SECOND HALF MARKETS
+  else if (code.includes('FH_') || code.includes('HSH_') || code.startsWith('2H_') || prediction.period === 'FIRST_HALF') {
+    if (stats.hasRealHalfTimeScores === false) {
+      actualValue = 'HT score unavailable';
+      status = 'VOID';
+      comparisonText = 'Half time score unavailable; selection voided.';
     } else {
-      actualValue = htGoals;
-      status = htGoals > 0 ? 'WON' : 'LOST';
-      comparisonText = `1st half result: ${stats.homeHalfTimeScore}-${stats.awayHalfTimeScore}`;
+      const htGoals = stats.homeHalfTimeScore + stats.awayHalfTimeScore;
+      const secondHalfGoals = totalG - htGoals;
+      const secondHome = homeG - stats.homeHalfTimeScore;
+      const secondAway = awayG - stats.awayHalfTimeScore;
+
+      if (code.includes('HSH_2ND')) {
+        actualValue = `1H ${htGoals}, 2H ${secondHalfGoals}`;
+        status = secondHalfGoals > htGoals ? 'WON' : 'LOST';
+        comparisonText = `${scoreLabel}, 1H ${htGoals} vs 2H ${secondHalfGoals}`;
+      } else if (code.includes('HSH_1ST')) {
+        actualValue = `1H ${htGoals}, 2H ${secondHalfGoals}`;
+        status = htGoals > secondHalfGoals ? 'WON' : 'LOST';
+        comparisonText = `${scoreLabel}, 1H ${htGoals} vs 2H ${secondHalfGoals}`;
+      } else if (code.includes('HSH_EQUAL')) {
+        actualValue = `1H ${htGoals}, 2H ${secondHalfGoals}`;
+        status = htGoals === secondHalfGoals ? 'WON' : 'LOST';
+        comparisonText = `${scoreLabel}, 1H ${htGoals} vs 2H ${secondHalfGoals}`;
+      } else if (code === '2H_RESULT_HOME') {
+        actualValue = `2H ${secondHome} to ${secondAway}`;
+        status = secondHome > secondAway ? 'WON' : 'LOST';
+        comparisonText = `${scoreLabel}, 2H ${secondHome} to ${secondAway}`;
+      } else if (code === '2H_RESULT_DRAW') {
+        actualValue = `2H ${secondHome} to ${secondAway}`;
+        status = secondHome === secondAway ? 'WON' : 'LOST';
+        comparisonText = `${scoreLabel}, 2H ${secondHome} to ${secondAway}`;
+      } else if (code === '2H_RESULT_AWAY') {
+        actualValue = `2H ${secondHome} to ${secondAway}`;
+        status = secondAway > secondHome ? 'WON' : 'LOST';
+        comparisonText = `${scoreLabel}, 2H ${secondHome} to ${secondAway}`;
+      } else if (code.includes('FH_GOALS_O')) {
+        const fhLine = parseLineSuffix(0.5);
+        actualValue = htGoals;
+        status = htGoals > fhLine ? 'WON' : 'LOST';
+        comparisonText = `HT ${stats.homeHalfTimeScore} to ${stats.awayHalfTimeScore}, ${htGoals} ${htGoals === 1 ? 'goal' : 'goals'}`;
+      } else if (code.includes('FH_GOALS_U')) {
+        const fhLine = parseLineSuffix(1.5);
+        actualValue = htGoals;
+        status = htGoals < fhLine ? 'WON' : 'LOST';
+        comparisonText = `HT ${stats.homeHalfTimeScore} to ${stats.awayHalfTimeScore}, ${htGoals} ${htGoals === 1 ? 'goal' : 'goals'}`;
+      } else {
+        actualValue = htGoals;
+        status = htGoals > 0 ? 'WON' : 'LOST';
+        comparisonText = `HT ${stats.homeHalfTimeScore} to ${stats.awayHalfTimeScore}`;
+      }
     }
   } else {
-    // Default fallback
-    actualValue = `${homeG}-${awayG}`;
-    status = 'WON';
-    comparisonText = `Score: ${homeG}-${awayG}`;
+    actualValue = `${homeG} to ${awayG}`;
+    status = 'VOID';
+    comparisonText = `${scoreLabel}, unsupported settlement rule`;
   }
 
   return {
@@ -469,7 +633,7 @@ export function settleMarketPrediction(
     actualStatValue: actualValue,
     lineComparisonText: comparisonText,
     settledAt: now,
-    settlementRuleApplied: prediction.settlementRule || 'Standard regular time 90-minute rules.',
+    settlementRuleApplied: prediction.settlementRule || 'Standard regular time 90 minute rules.',
   };
 }
 

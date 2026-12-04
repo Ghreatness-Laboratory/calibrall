@@ -1,5 +1,5 @@
 import { getFootballDataProvider } from '../src/lib/data/provider';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '../src/lib/data/seedData';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '../src/lib/data/fixtureStatistics';
 import { DixonColesV25Engine } from '../src/lib/prediction/v25/dixonColesV25';
 import { FeatureLayerEngine } from '../src/lib/prediction/v25/featureLayer';
 import { evaluateFixtureMarkets, selectDiversifiedSlatePicks } from '../src/lib/prediction/marketSelection';

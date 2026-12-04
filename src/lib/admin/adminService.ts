@@ -36,7 +36,7 @@ import { getSlipCalibrationTable } from '@/lib/slips/slipCalibration';
 import { fetchAllRows } from '@/lib/supabase/pagination';
 import { settleGoalRunMarket } from '@/lib/prediction/settlementEngine';
 import { getFixturesFromDatabase, matchesDayFilter } from '@/lib/data/fixturesDatabase';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/seedData';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
 import { evaluateCanonicalFootballSlate } from '@/lib/prediction/canonicalHeadlinePick';
 import {
   buildFootballPickDbRow,
@@ -2585,7 +2585,7 @@ export async function recomputeTodaysPicks(adminSession: ServerAuthSession | nul
     const isUpcoming = item.fixture.status === 'TIMED' || item.fixture.status === 'SCHEDULED';
     const kickoffMs = Date.parse(item.fixture.kickoffTime);
     const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
-    if (!isPreKickoff && storedExisting.has(item.fixture.id)) continue;
+    if (!isPreKickoff) continue;
 
     pickRowsToPersist.push(
       buildFootballPickDbRow({

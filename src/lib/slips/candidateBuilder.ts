@@ -4,7 +4,7 @@ import {
   MarketPrediction,
 } from '@/types';
 import { getFootballDataProvider } from '@/lib/data/provider';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/seedData';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
 import { matchesStore, StoredOddsSnapshot } from '@/lib/data/matchesStore';
 import { evaluateFixtureMarkets, EvaluatedFixtureResult } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';

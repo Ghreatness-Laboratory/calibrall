@@ -27,8 +27,8 @@ import {
 } from './picker';
 import { generateBasketballExplanation } from '@/lib/prediction/explanationGenerator';
 import { resolveBasketballMarketLabelAndScope } from '@/lib/prediction/marketCatalog';
-import { cleanDisplayText } from '@/lib/utils/formatText';
-import type { Fixture, WrittenMatchAlternate } from '@/types';
+import { formatBinRange, cleanDisplayText } from '@/lib/utils/formatText';
+import type { CalibrationBucket, Fixture, WrittenMatchAlternate } from '@/types';
 
 export interface BasketballForwardLeagueBreakdown {
   league: BasketballLeague;
@@ -37,6 +37,8 @@ export interface BasketballForwardLeagueBreakdown {
   won: number;
   lost: number;
   pushed: number;
+  voided: number;
+  hitRate: number | null;
   brierScore: number | null;
   logLoss: number | null;
 }
@@ -48,6 +50,8 @@ export interface BasketballForwardMarketBreakdown {
   won: number;
   lost: number;
   pushed: number;
+  voided: number;
+  hitRate: number | null;
   brierScore: number | null;
   logLoss: number | null;
 }
@@ -56,15 +60,19 @@ export interface BasketballForwardSummary {
   sport: 'basketball';
   totalPicks: number;
   settledCount: number;
+  settledTodayCount: number;
   pendingCount: number;
   wonCount: number;
   lostCount: number;
   pushCount: number;
   voidCount: number;
+  hitRate: number | null;
   brierScore: number | null;
   logLoss: number | null;
+  pricedTotalCount: number;
   pricedSettledCount: number;
   yieldRoi: number | null;
+  calibrationBuckets: CalibrationBucket[];
   byLeague: BasketballForwardLeagueBreakdown[];
   byMarketCategory: BasketballForwardMarketBreakdown[];
 }
@@ -80,15 +88,20 @@ export interface BasketballForwardPickRow {
   awayTeamName: string;
   kickoffUtc: string | null;
   recordedAt: string;
+  modelVersion: string;
   marketCode: BasketballMarketCode;
   marketCategory: BasketballMarketCategory;
+  marketLabel: string;
   selection: string;
   line: number;
   projectedMean: number | null;
   projectedStd: number | null;
   rawProbability: number | null;
   modelProbability: number;
+  hasRealPrice: boolean;
   marketOdds: number | null;
+  bookmakerName: string | null;
+  oddsRecordedAt: string | null;
   impliedProbability: number | null;
   expectedValue: number | null;
   isModelLine: boolean;
@@ -102,6 +115,7 @@ export interface BasketballForwardPickRow {
   reasoning?: Record<string, any>;
   alternates?: WrittenMatchAlternate[];
   settlementStatus: 'PENDING' | 'WON' | 'LOST' | 'PUSH' | 'VOID';
+  settledReason: string;
   actualValue: number | null;
   actualScore: string | null;
   brierError: number | null;
@@ -109,28 +123,99 @@ export interface BasketballForwardPickRow {
   settledAt: string | null;
 }
 
+export interface BasketballForwardQueryFilters {
+  league?: string;
+  market?: string;
+  tier?: string;
+  result?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface BasketballForwardRecordResponse {
+  summary: BasketballForwardSummary;
+  items: BasketballForwardPickRow[];
+  totalFiltered: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  filterOptions: {
+    leagues: string[];
+    markets: string[];
+    tiers: string[];
+  };
+}
+
+function isRealBasketballBookmaker(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const s = raw.trim();
+  if (!s) return false;
+  return !/model line|no market price|no price|probability only/i.test(s);
+}
+
+function computeCalibrationBucketsFromPoints(
+  points: Array<{ p: number; outcome: number }>
+): CalibrationBucket[] {
+  if (points.length === 0) return [];
+  const buckets: CalibrationBucket[] = [];
+  for (let i = 0; i < 10; i++) {
+    const low = i * 0.1;
+    const high = (i + 1) * 0.1;
+    const members = points.filter((pt) =>
+      i === 9 ? pt.p >= low && pt.p <= high + 1e-9 : pt.p >= low && pt.p < high
+    );
+    if (members.length === 0) continue;
+    const predMean = members.reduce((acc, m) => acc + m.p, 0) / members.length;
+    const obsMean = members.reduce((acc, m) => acc + m.outcome, 0) / members.length;
+    buckets.push({
+      binRange: formatBinRange(low, high),
+      binCenter: Number(((low + high) / 2).toFixed(2)),
+      predictedProbMean: Number(predMean.toFixed(4)),
+      observedFrequency: Number(obsMean.toFixed(4)),
+      sampleCount: members.length,
+    });
+  }
+  return buckets;
+}
+
+function buildBbCategoryLabel(cat: BasketballMarketCategory | string): string {
+  switch (cat) {
+    case 'game_total':
+      return 'Game total';
+    case 'home_total':
+      return 'Home team total';
+    case 'away_total':
+      return 'Away team total';
+    case 'h1_game_total':
+      return '1st half game total';
+    case 'h1_team_total':
+      return '1st half team total';
+    default:
+      return cleanDisplayText(String(cat));
+  }
+}
+
 export function computeBasketballPickHash(payload: {
   gameId: string;
-  kickoffUtc: string;
+  kickoffUtc?: string;
   recordedAt: string;
   modelVersion: string;
   marketCode: string;
   line: number;
   probability: number;
-  marketOdds: number | null;
+  marketOdds?: number | null;
 }): string {
-  const canonical = [
-    payload.gameId,
-    payload.kickoffUtc,
-    payload.recordedAt,
-    payload.modelVersion,
-    payload.marketCode,
-    payload.line.toFixed(1),
-    payload.probability.toFixed(4),
-    payload.marketOdds !== null ? payload.marketOdds.toFixed(3) : 'NO_PRICE',
-  ].join('|');
-
-  return 'sha256_' + crypto.createHash('sha256').update(canonical, 'utf8').digest('hex').slice(0, 32);
+  const canonical = JSON.stringify({
+    fixture: String(payload.gameId),
+    market: String(payload.marketCode),
+    line: Number(Number(payload.line).toFixed(4)),
+    probability: Number(Math.max(0, Math.min(1, Number(payload.probability) || 0)).toFixed(6)),
+    modelVersion: String(payload.modelVersion),
+    createdAt: String(payload.recordedAt),
+  });
+  return '0x' + crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 
 function makePickId(gameId: string, category: BasketballMarketCategory, side: string): string {
@@ -266,6 +351,14 @@ export async function recordPreTipoffBasketballPicks(params: {
 
     const expl = ev.writtenExplanation || generateBasketballExplanation({ fixture: stubFixture, evaluation: ev });
 
+    const hasRealOdds = Boolean(
+      !pick.isModelLine &&
+        typeof pick.marketOdds === 'number' &&
+        pick.marketOdds > 1.0 &&
+        isRealBasketballBookmaker(pick.bookmakerName || pick.priceSource) &&
+        pick.oddsRecordedAt
+    );
+
     return {
       id,
       game_id: game.id,
@@ -280,16 +373,18 @@ export async function recordPreTipoffBasketballPicks(params: {
       projected_std: pick.projectedStd,
       raw_probability: pick.rawProbability,
       model_probability: pick.calibratedProbability,
-      market_odds: pick.marketOdds,
-      implied_probability: pick.impliedProbability,
-      expected_value: pick.isModelLine ? null : pick.expectedValue,
+      market_odds: hasRealOdds ? pick.marketOdds : null,
+      bookmaker_name: hasRealOdds ? cleanDisplayText(String(pick.bookmakerName || pick.priceSource)) : null,
+      odds_recorded_at: hasRealOdds ? String(pick.oddsRecordedAt) : null,
+      implied_probability: hasRealOdds ? pick.impliedProbability : null,
+      expected_value: hasRealOdds ? pick.expectedValue : null,
       model_version: BASKETBALL_MODEL_VERSION,
       model_confidence: pick.modelConfidence,
       confidence_tier: pick.tier,
       qualification_status: pick.qualificationStatus,
       is_top_pick: pick.isTopPick ? 1 : 0,
-      is_model_line: pick.isModelLine ? 1 : 0,
-      price_source: pick.priceSource,
+      is_model_line: hasRealOdds ? 0 : 1,
+      price_source: hasRealOdds ? cleanDisplayText(String(pick.bookmakerName || pick.priceSource)) : 'Probability only, no market price',
       evidence_json: {
         evidenceLine: pick.evidenceLine,
         side: pick.side,
@@ -583,256 +678,77 @@ export async function settlePendingBasketballPicks(): Promise<{
   };
 }
 
-/**
- * Reads separate basketball forward ledger summary strictly from bb_picks + bb_settlements via RPC (with paginated fallback).
- */
-export async function getBasketballForwardSummary(): Promise<BasketballForwardSummary> {
-  const empty: BasketballForwardSummary = {
+function buildSettledBasketballReason(
+  status: 'PENDING' | 'WON' | 'LOST' | 'PUSH' | 'VOID',
+  actualScore: string | null,
+  actualValue: number | null,
+  voidedReason: string | null
+): string {
+  if (status === 'PENDING') return 'Awaiting final';
+  if (status === 'VOID') return cleanDisplayText(voidedReason || actualScore || 'Voided');
+  const cleanScore = actualScore ? cleanDisplayText(actualScore) : null;
+  if (cleanScore && actualValue !== null && Number.isFinite(actualValue)) {
+    const scorePart = cleanScore.startsWith('1H') || cleanScore.startsWith('FT') ? cleanScore : `FT ${cleanScore}`;
+    return `${scorePart}, ${actualValue} pts`;
+  }
+  if (cleanScore) {
+    return cleanScore.startsWith('1H') || cleanScore.startsWith('FT') ? cleanScore : `FT ${cleanScore}`;
+  }
+  if (actualValue !== null && Number.isFinite(actualValue)) {
+    return `${actualValue} pts`;
+  }
+  return status === 'PUSH' ? 'Push' : 'Settled';
+}
+
+function emptyBasketballSummary(): BasketballForwardSummary {
+  return {
     sport: 'basketball',
     totalPicks: 0,
     settledCount: 0,
+    settledTodayCount: 0,
     pendingCount: 0,
     wonCount: 0,
     lostCount: 0,
     pushCount: 0,
     voidCount: 0,
+    hitRate: null,
     brierScore: null,
     logLoss: null,
+    pricedTotalCount: 0,
     pricedSettledCount: 0,
     yieldRoi: null,
+    calibrationBuckets: [],
     byLeague: [],
     byMarketCategory: [],
   };
-
-  if (!isSupabaseConfigured || !supabase) return empty;
-
-  try {
-    const { data: rpcData, error: rpcErr } = await supabase.rpc('get_bb_forward_summary');
-    if (!rpcErr && rpcData) {
-      const parsed = typeof rpcData === 'string' ? JSON.parse(rpcData) : rpcData;
-      return {
-        sport: 'basketball',
-        totalPicks: Number(parsed.totalPicks) || 0,
-        settledCount: Number(parsed.settledCount) || 0,
-        pendingCount: Number(parsed.pendingCount) || 0,
-        wonCount: Number(parsed.wonCount) || 0,
-        lostCount: Number(parsed.lostCount) || 0,
-        pushCount: Number(parsed.pushCount) || 0,
-        voidCount: Number(parsed.voidCount) || 0,
-        brierScore: parsed.brierScore !== null && parsed.brierScore !== undefined ? Number(parsed.brierScore) : null,
-        logLoss: parsed.logLoss !== null && parsed.logLoss !== undefined ? Number(parsed.logLoss) : null,
-        pricedSettledCount: Number(parsed.pricedSettledCount) || 0,
-        yieldRoi: parsed.yieldRoi !== null && parsed.yieldRoi !== undefined ? Number(parsed.yieldRoi) : null,
-        byLeague: Array.isArray(parsed.byLeague) ? parsed.byLeague : [],
-        byMarketCategory: Array.isArray(parsed.byMarketCategory) ? parsed.byMarketCategory : [],
-      };
-    }
-  } catch {
-    // Fall back cleanly to paginated reads if RPC not yet applied
-  }
-
-  try {
-    const [{ data: picks }, { data: settlements }] = await Promise.all([
-      fetchAllRows<any>((from, to) =>
-        supabase.from('bb_picks').select('*').order('id', { ascending: true }).range(from, to)
-      ),
-      fetchAllRows<any>((from, to) =>
-        supabase.from('bb_settlements').select('*').order('id', { ascending: true }).range(from, to)
-      ),
-    ]);
-
-    if (!picks || picks.length === 0) return empty;
-    const settMap = new Map<string, any>();
-    for (const s of settlements || []) settMap.set(String(s.pick_id), s);
-
-    let settledCount = 0;
-    let pendingCount = 0;
-    let wonCount = 0;
-    let lostCount = 0;
-    let pushCount = 0;
-    let voidCount = 0;
-    let brierSum = 0;
-    let brierN = 0;
-    let llSum = 0;
-    let llN = 0;
-    let pricedSettledCount = 0;
-    let pricedProfit = 0;
-
-    const leagueAgg = new Map<BasketballLeague, BasketballForwardLeagueBreakdown & { brierSum: number; llSum: number }>();
-    const catAgg = new Map<BasketballMarketCategory, BasketballForwardMarketBreakdown & { brierSum: number; llSum: number }>();
-
-    for (const p of picks) {
-      const s = settMap.get(String(p.id));
-      const status = (s?.settlement_status || 'PENDING') as 'PENDING' | 'WON' | 'LOST' | 'PUSH' | 'VOID';
-      const lg = p.league as BasketballLeague;
-      const cat = p.market_category as BasketballMarketCategory;
-
-      const lRow = leagueAgg.get(lg) || {
-        league: lg,
-        totalPicks: 0,
-        gradedCount: 0,
-        won: 0,
-        lost: 0,
-        pushed: 0,
-        brierScore: null,
-        logLoss: null,
-        brierSum: 0,
-        llSum: 0,
-      };
-      const cRow = catAgg.get(cat) || {
-        marketCategory: cat,
-        totalPicks: 0,
-        gradedCount: 0,
-        won: 0,
-        lost: 0,
-        pushed: 0,
-        brierScore: null,
-        logLoss: null,
-        brierSum: 0,
-        llSum: 0,
-      };
-
-      lRow.totalPicks++;
-      cRow.totalPicks++;
-
-      if (status === 'PENDING') pendingCount++;
-      else if (status === 'VOID') voidCount++;
-      else if (status === 'PUSH') {
-        settledCount++;
-        pushCount++;
-        lRow.pushed++;
-        cRow.pushed++;
-        if (p.market_odds !== null && p.market_odds !== undefined) pricedSettledCount++;
-      } else if (status === 'WON' || status === 'LOST') {
-        settledCount++;
-        if (status === 'WON') {
-          wonCount++;
-          lRow.won++;
-          cRow.won++;
-        } else {
-          lostCount++;
-          lRow.lost++;
-          cRow.lost++;
-        }
-        lRow.gradedCount++;
-        cRow.gradedCount++;
-
-        if (s?.brier_error !== null && s?.brier_error !== undefined) {
-          const be = Number(s.brier_error);
-          brierSum += be;
-          brierN++;
-          lRow.brierSum += be;
-          cRow.brierSum += be;
-        }
-        if (s?.log_loss !== null && s?.log_loss !== undefined) {
-          const ll = Number(s.log_loss);
-          llSum += ll;
-          llN++;
-          lRow.llSum += ll;
-          cRow.llSum += ll;
-        }
-        if (p.market_odds !== null && p.market_odds !== undefined && Number(p.market_odds) > 1.01) {
-          pricedSettledCount++;
-          pricedProfit += status === 'WON' ? Number(p.market_odds) - 1 : -1;
-        }
-      }
-
-      leagueAgg.set(lg, lRow);
-      catAgg.set(cat, cRow);
-    }
-
-    return {
-      sport: 'basketball',
-      totalPicks: picks.length,
-      settledCount,
-      pendingCount,
-      wonCount,
-      lostCount,
-      pushCount,
-      voidCount,
-      brierScore: brierN > 0 ? Math.round((brierSum / brierN) * 10000) / 10000 : null,
-      logLoss: llN > 0 ? Math.round((llSum / llN) * 10000) / 10000 : null,
-      pricedSettledCount,
-      yieldRoi: pricedSettledCount > 0 ? Math.round(((pricedProfit * 100) / pricedSettledCount) * 100) / 100 : null,
-      byLeague: Array.from(leagueAgg.values()).map((r) => ({
-        league: r.league,
-        totalPicks: r.totalPicks,
-        gradedCount: r.gradedCount,
-        won: r.won,
-        lost: r.lost,
-        pushed: r.pushed,
-        brierScore: r.gradedCount > 0 ? Math.round((r.brierSum / r.gradedCount) * 10000) / 10000 : null,
-        logLoss: r.gradedCount > 0 ? Math.round((r.llSum / r.gradedCount) * 10000) / 10000 : null,
-      })),
-      byMarketCategory: Array.from(catAgg.values()).map((r) => ({
-        marketCategory: r.marketCategory,
-        totalPicks: r.totalPicks,
-        gradedCount: r.gradedCount,
-        won: r.won,
-        lost: r.lost,
-        pushed: r.pushed,
-        brierScore: r.gradedCount > 0 ? Math.round((r.brierSum / r.gradedCount) * 10000) / 10000 : null,
-        logLoss: r.gradedCount > 0 ? Math.round((r.llSum / r.gradedCount) * 10000) / 10000 : null,
-      })),
-    };
-  } catch {
-    return empty;
-  }
 }
 
-export async function getBasketballForwardRecords(limit = 50): Promise<BasketballForwardPickRow[]> {
-  if (!isSupabaseConfigured || !supabase) return [];
-
-  try {
-    const { data: picks, error } = await supabase
-      .from('bb_picks')
-      .select('*')
-      .order('recorded_at', { ascending: false })
-      .limit(limit);
-
-    if (error || !Array.isArray(picks) || picks.length === 0) return [];
-
-    const pickIds = picks.map((p: any) => String(p.id));
-    const gameIds = Array.from(new Set(picks.map((p: any) => String(p.game_id))));
-
-    const settMap = new Map<string, any>();
-    for (const chunk of chunkArray(pickIds, 200)) {
-      const { data: setts } = await supabase.from('bb_settlements').select('*').in('pick_id', chunk);
-      for (const s of setts || []) settMap.set(String(s.pick_id), s);
-    }
-
-    const gameMap = new Map<string, any>();
-    const teamIds = new Set<string>();
-    for (const chunk of chunkArray(gameIds, 200)) {
-      const { data: games } = await supabase
-        .from('bb_games')
-        .select('id, home_id, away_id, game_date')
-        .in('id', chunk);
-      for (const g of games || []) {
-        gameMap.set(String(g.id), g);
-        teamIds.add(String(g.home_id));
-        teamIds.add(String(g.away_id));
-      }
-    }
-
-    const teamMap = new Map<string, string>();
-    for (const chunk of chunkArray(Array.from(teamIds), 200)) {
-      const { data: teams } = await supabase.from('bb_teams').select('id, name').in('id', chunk);
-      for (const t of teams || []) teamMap.set(String(t.id), String(t.name));
-    }
-
-    return picks.map((p: any) => {
+function hydrateBasketballPickRows(
+  picks: any[],
+  settMap: Map<string, any>,
+  gameMap: Map<string, any>,
+  teamMap: Map<string, string>
+): BasketballForwardPickRow[] {
+  return picks
+    .filter((p) => {
+      const kMs = Date.parse(String(p.kickoff_utc || ''));
+      const rMs = Date.parse(String(p.recorded_at || ''));
+      if (!Number.isFinite(kMs) || !Number.isFinite(rMs)) return false;
+      return rMs < kMs;
+    })
+    .map((p) => {
       const s = settMap.get(String(p.id));
       const g = gameMap.get(String(p.game_id));
       const homeName = g ? teamMap.get(String(g.home_id)) || String(g.home_id) : 'Home';
       const awayName = g ? teamMap.get(String(g.away_id)) || String(g.away_id) : 'Away';
+
       let evObj: any = {};
       try {
         evObj = typeof p.evidence_json === 'string' ? JSON.parse(p.evidence_json) : p.evidence_json || {};
       } catch {
         evObj = {};
       }
-      let reasoningObj: Record<string, any> | undefined = undefined;
+      let reasoningObj: Record<string, any> | undefined;
       try {
         if (p.reasoning_json) {
           reasoningObj = typeof p.reasoning_json === 'string' ? JSON.parse(p.reasoning_json) : p.reasoning_json;
@@ -840,7 +756,7 @@ export async function getBasketballForwardRecords(limit = 50): Promise<Basketbal
       } catch {
         reasoningObj = undefined;
       }
-      let alternatesArr: WrittenMatchAlternate[] | undefined = undefined;
+      let alternatesArr: WrittenMatchAlternate[] | undefined;
       try {
         if (p.alternates_json) {
           const parsedAlt = typeof p.alternates_json === 'string' ? JSON.parse(p.alternates_json) : p.alternates_json;
@@ -870,6 +786,43 @@ export async function getBasketballForwardRecords(limit = 50): Promise<Basketbal
         awayTeam: cleanDisplayText(awayName),
       });
 
+      const isModelLineFlag = Boolean(p.is_model_line === 1 || p.is_model_line === true);
+      const rawOdds = p.market_odds !== null && p.market_odds !== undefined ? Number(p.market_odds) : null;
+      const rawBookie = p.bookmaker_name ? String(p.bookmaker_name) : (!isModelLineFlag ? String(p.price_source || '') : '');
+      const rawOddsTs = p.odds_recorded_at ? String(p.odds_recorded_at) : null;
+      const hasRealPrice = Boolean(
+        !isModelLineFlag &&
+          rawOdds !== null &&
+          Number.isFinite(rawOdds) &&
+          rawOdds > 1.0 &&
+          isRealBasketballBookmaker(rawBookie) &&
+          rawOddsTs
+      );
+
+      const voidedReason = p.voided_reason ? String(p.voided_reason) : null;
+      let settlementStatus = (s?.settlement_status || 'PENDING') as 'PENDING' | 'WON' | 'LOST' | 'PUSH' | 'VOID';
+      if (voidedReason && settlementStatus === 'PENDING') {
+        settlementStatus = 'VOID';
+      }
+
+      const actualValue = s?.actual_value !== null && s?.actual_value !== undefined ? Number(s.actual_value) : null;
+      const actualScore = s?.actual_score ? cleanDisplayText(String(s.actual_score)) : null;
+      const modelProb = Number(p.model_probability);
+      const modelVersion = String(p.model_version || BASKETBALL_MODEL_VERSION);
+      const line = Number(p.line);
+      const recordedAt = String(p.recorded_at || '');
+      const recordHash =
+        p.record_hash && String(p.record_hash).startsWith('0x')
+          ? String(p.record_hash)
+          : computeBasketballPickHash({
+              gameId: String(p.game_id),
+              recordedAt,
+              modelVersion,
+              marketCode: String(p.market_code),
+              line,
+              probability: modelProb,
+            });
+
       return {
         id: String(p.id),
         gameId: String(p.game_id),
@@ -879,38 +832,336 @@ export async function getBasketballForwardRecords(limit = 50): Promise<Basketbal
         matchLabel: cleanDisplayText(`${homeName} vs ${awayName}`),
         homeTeamName: cleanDisplayText(homeName),
         awayTeamName: cleanDisplayText(awayName),
-        kickoffUtc: p.kickoff_utc || null,
-        recordedAt: String(p.recorded_at || ''),
+        kickoffUtc: p.kickoff_utc ? String(p.kickoff_utc) : null,
+        recordedAt,
+        modelVersion,
         marketCode: p.market_code as BasketballMarketCode,
         marketCategory: p.market_category as BasketballMarketCategory,
+        marketLabel: buildBbCategoryLabel(p.market_category),
         selection: cleanDisplayText(scopedBb.selection || String(p.selection)),
-        line: Number(p.line),
+        line,
         projectedMean: p.projected_mean !== null && p.projected_mean !== undefined ? Number(p.projected_mean) : null,
         projectedStd: p.projected_std !== null && p.projected_std !== undefined ? Number(p.projected_std) : null,
         rawProbability: p.raw_probability !== null && p.raw_probability !== undefined ? Number(p.raw_probability) : null,
-        modelProbability: Number(p.model_probability),
-        marketOdds: p.market_odds !== null && p.market_odds !== undefined ? Number(p.market_odds) : null,
-        impliedProbability: p.implied_probability !== null && p.implied_probability !== undefined ? Number(p.implied_probability) : null,
-        expectedValue: p.expected_value !== null && p.expected_value !== undefined ? Number(p.expected_value) : null,
-        isModelLine: Boolean(p.is_model_line === 1 || p.is_model_line === true),
-        priceSource: String(p.price_source || 'model line - no market price'),
+        modelProbability: modelProb,
+        hasRealPrice,
+        marketOdds: hasRealPrice ? rawOdds : null,
+        bookmakerName: hasRealPrice ? cleanDisplayText(rawBookie) : null,
+        oddsRecordedAt: hasRealPrice ? rawOddsTs : null,
+        impliedProbability: hasRealPrice && rawOdds ? Number((1 / rawOdds).toFixed(4)) : null,
+        expectedValue:
+          hasRealPrice && p.expected_value !== null && p.expected_value !== undefined
+            ? Number(p.expected_value)
+            : null,
+        isModelLine: !hasRealPrice,
+        priceSource: hasRealPrice ? cleanDisplayText(rawBookie) : 'No real price saved',
         confidenceTier: String(p.confidence_tier || 'MEDIUM'),
         qualificationStatus: String(p.qualification_status || ''),
         isTopPick: Boolean(p.is_top_pick === 1 || p.is_top_pick === true),
-        recordHash: String(p.record_hash || ''),
+        recordHash,
         evidenceLine: String(evObj.evidenceLine || ''),
         summary: p.summary ? String(p.summary) : undefined,
         reasoning: reasoningObj,
         alternates: alternatesArr,
-        settlementStatus: (s?.settlement_status || 'PENDING') as 'PENDING' | 'WON' | 'LOST' | 'PUSH' | 'VOID',
-        actualValue: s?.actual_value !== null && s?.actual_value !== undefined ? Number(s.actual_value) : null,
-        actualScore: s?.actual_score || null,
+        settlementStatus,
+        settledReason: buildSettledBasketballReason(settlementStatus, actualScore, actualValue, voidedReason),
+        actualValue,
+        actualScore,
         brierError: s?.brier_error !== null && s?.brier_error !== undefined ? Number(s.brier_error) : null,
         logLoss: s?.log_loss !== null && s?.log_loss !== undefined ? Number(s.log_loss) : null,
-        settledAt: s?.settled_at || null,
+        settledAt: s?.settled_at ? String(s.settled_at) : null,
       };
     });
+}
+
+function summarizeBasketballRows(rows: BasketballForwardPickRow[], todayDateUtc: string): BasketballForwardSummary {
+  if (rows.length === 0) return emptyBasketballSummary();
+
+  let settledCount = 0;
+  let settledTodayCount = 0;
+  let pendingCount = 0;
+  let wonCount = 0;
+  let lostCount = 0;
+  let pushCount = 0;
+  let voidCount = 0;
+  let brierSum = 0;
+  let brierN = 0;
+  let llSum = 0;
+  let llN = 0;
+  let pricedTotalCount = 0;
+  let pricedSettledCount = 0;
+  let pricedProfit = 0;
+  const calPoints: Array<{ p: number; outcome: number }> = [];
+
+  const leagueAgg = new Map<
+    BasketballLeague,
+    BasketballForwardLeagueBreakdown & { brierSum: number; llSum: number }
+  >();
+  const catAgg = new Map<
+    BasketballMarketCategory,
+    BasketballForwardMarketBreakdown & { brierSum: number; llSum: number }
+  >();
+
+  for (const row of rows) {
+    if (row.hasRealPrice) pricedTotalCount++;
+
+    const lRow = leagueAgg.get(row.league) || {
+      league: row.league,
+      totalPicks: 0,
+      gradedCount: 0,
+      won: 0,
+      lost: 0,
+      pushed: 0,
+      voided: 0,
+      hitRate: null,
+      brierScore: null,
+      logLoss: null,
+      brierSum: 0,
+      llSum: 0,
+    };
+    const cRow = catAgg.get(row.marketCategory) || {
+      marketCategory: row.marketCategory,
+      totalPicks: 0,
+      gradedCount: 0,
+      won: 0,
+      lost: 0,
+      pushed: 0,
+      voided: 0,
+      hitRate: null,
+      brierScore: null,
+      logLoss: null,
+      brierSum: 0,
+      llSum: 0,
+    };
+
+    lRow.totalPicks++;
+    cRow.totalPicks++;
+
+    const settledDay = (row.settledAt || row.kickoffUtc || '').slice(0, 10);
+    if (row.settlementStatus === 'PENDING') {
+      pendingCount++;
+    } else if (row.settlementStatus === 'VOID') {
+      voidCount++;
+      lRow.voided++;
+      cRow.voided++;
+    } else if (row.settlementStatus === 'PUSH') {
+      settledCount++;
+      pushCount++;
+      lRow.pushed++;
+      cRow.pushed++;
+      if (settledDay === todayDateUtc) settledTodayCount++;
+      if (row.hasRealPrice && row.marketOdds) pricedSettledCount++;
+    } else if (row.settlementStatus === 'WON' || row.settlementStatus === 'LOST') {
+      settledCount++;
+      if (settledDay === todayDateUtc) settledTodayCount++;
+      const p = Math.max(0.001, Math.min(0.999, row.modelProbability));
+      const outcome = row.settlementStatus === 'WON' ? 1 : 0;
+      calPoints.push({ p, outcome });
+
+      if (row.settlementStatus === 'WON') {
+        wonCount++;
+        lRow.won++;
+        cRow.won++;
+      } else {
+        lostCount++;
+        lRow.lost++;
+        cRow.lost++;
+      }
+      lRow.gradedCount++;
+      cRow.gradedCount++;
+
+      const be = row.brierError !== null ? row.brierError : Math.pow(p - outcome, 2);
+      const ll = row.logLoss !== null ? row.logLoss : -(outcome * Math.log(p) + (1 - outcome) * Math.log(1 - p));
+      brierSum += be;
+      brierN++;
+      llSum += ll;
+      llN++;
+      lRow.brierSum += be;
+      lRow.llSum += ll;
+      cRow.brierSum += be;
+      cRow.llSum += ll;
+
+      if (row.hasRealPrice && row.marketOdds) {
+        pricedSettledCount++;
+        pricedProfit += row.settlementStatus === 'WON' ? row.marketOdds - 1 : -1;
+      }
+    }
+
+    leagueAgg.set(row.league, lRow);
+    catAgg.set(row.marketCategory, cRow);
+  }
+
+  const decisive = wonCount + lostCount;
+  return {
+    sport: 'basketball',
+    totalPicks: rows.length,
+    settledCount,
+    settledTodayCount,
+    pendingCount,
+    wonCount,
+    lostCount,
+    pushCount,
+    voidCount,
+    hitRate: decisive > 0 ? Math.round((wonCount / decisive) * 10000) / 10000 : null,
+    brierScore: brierN > 0 ? Math.round((brierSum / brierN) * 10000) / 10000 : null,
+    logLoss: llN > 0 ? Math.round((llSum / llN) * 10000) / 10000 : null,
+    pricedTotalCount,
+    pricedSettledCount,
+    yieldRoi: pricedSettledCount > 0 ? Math.round(((pricedProfit * 100) / pricedSettledCount) * 100) / 100 : null,
+    calibrationBuckets: computeCalibrationBucketsFromPoints(calPoints),
+    byLeague: Array.from(leagueAgg.values()).map((r) => ({
+      league: r.league,
+      totalPicks: r.totalPicks,
+      gradedCount: r.gradedCount,
+      won: r.won,
+      lost: r.lost,
+      pushed: r.pushed,
+      voided: r.voided,
+      hitRate: r.gradedCount > 0 ? Math.round((r.won / r.gradedCount) * 10000) / 10000 : null,
+      brierScore: r.gradedCount > 0 ? Math.round((r.brierSum / r.gradedCount) * 10000) / 10000 : null,
+      logLoss: r.gradedCount > 0 ? Math.round((r.llSum / r.gradedCount) * 10000) / 10000 : null,
+    })),
+    byMarketCategory: Array.from(catAgg.values()).map((r) => ({
+      marketCategory: r.marketCategory,
+      totalPicks: r.totalPicks,
+      gradedCount: r.gradedCount,
+      won: r.won,
+      lost: r.lost,
+      pushed: r.pushed,
+      voided: r.voided,
+      hitRate: r.gradedCount > 0 ? Math.round((r.won / r.gradedCount) * 10000) / 10000 : null,
+      brierScore: r.gradedCount > 0 ? Math.round((r.brierSum / r.gradedCount) * 10000) / 10000 : null,
+      logLoss: r.gradedCount > 0 ? Math.round((r.llSum / r.gradedCount) * 10000) / 10000 : null,
+    })),
+  };
+}
+
+async function fetchAllHydratedBasketballRows(): Promise<BasketballForwardPickRow[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+
+  const [{ data: picks }, { data: settlements }] = await Promise.all([
+    fetchAllRows<any>((from, to) =>
+      supabase
+        .from('bb_picks')
+        .select('*')
+        .order('kickoff_utc', { ascending: false })
+        .order('recorded_at', { ascending: false })
+        .range(from, to)
+    ),
+    fetchAllRows<any>((from, to) =>
+      supabase.from('bb_settlements').select('*').order('id', { ascending: true }).range(from, to)
+    ),
+  ]);
+
+  if (!Array.isArray(picks) || picks.length === 0) return [];
+
+  const settMap = new Map<string, any>();
+  for (const s of settlements || []) settMap.set(String(s.pick_id), s);
+
+  const gameIds = Array.from(new Set(picks.map((p: any) => String(p.game_id))));
+  const gameMap = new Map<string, any>();
+  const teamIds = new Set<string>();
+  for (const chunk of chunkArray(gameIds, 200)) {
+    const { data: games } = await supabase
+      .from('bb_games')
+      .select('id, home_id, away_id, game_date')
+      .in('id', chunk);
+    for (const g of games || []) {
+      gameMap.set(String(g.id), g);
+      teamIds.add(String(g.home_id));
+      teamIds.add(String(g.away_id));
+    }
+  }
+
+  const teamMap = new Map<string, string>();
+  for (const chunk of chunkArray(Array.from(teamIds), 200)) {
+    const { data: teams } = await supabase.from('bb_teams').select('id, name').in('id', chunk);
+    for (const t of teams || []) teamMap.set(String(t.id), String(t.name));
+  }
+
+  const hydrated = hydrateBasketballPickRows(picks, settMap, gameMap, teamMap);
+  hydrated.sort((a, b) => {
+    const ka = Date.parse(a.kickoffUtc || a.recordedAt) || 0;
+    const kb = Date.parse(b.kickoffUtc || b.recordedAt) || 0;
+    if (kb !== ka) return kb - ka;
+    return (Date.parse(b.recordedAt) || 0) - (Date.parse(a.recordedAt) || 0);
+  });
+  return hydrated;
+}
+
+/**
+ * Reads separate basketball forward ledger summary strictly from bb_picks + bb_settlements.
+ */
+export async function getBasketballForwardSummary(): Promise<BasketballForwardSummary> {
+  try {
+    const rows = await fetchAllHydratedBasketballRows();
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    return summarizeBasketballRows(rows, todayUtc);
+  } catch {
+    return emptyBasketballSummary();
+  }
+}
+
+export async function getBasketballForwardRecords(limit = 50): Promise<BasketballForwardPickRow[]> {
+  try {
+    const rows = await fetchAllHydratedBasketballRows();
+    return rows.slice(0, limit);
   } catch {
     return [];
+  }
+}
+
+export async function queryBasketballForwardRecords(
+  filters: BasketballForwardQueryFilters = {}
+): Promise<BasketballForwardRecordResponse> {
+  const pageSize = Math.max(1, Math.min(50, Number(filters.pageSize) || 20));
+  const requestedPage = Math.max(1, Number(filters.page) || 1);
+
+  try {
+    const allRows = await fetchAllHydratedBasketballRows();
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    const summary = summarizeBasketballRows(allRows, todayUtc);
+
+    const leagues = Array.from(new Set(allRows.map((r) => r.league))).sort();
+    const markets = Array.from(new Set(allRows.map((r) => r.marketCategory))).sort();
+    const tiers = Array.from(new Set(allRows.map((r) => r.confidenceTier))).sort();
+
+    const filtered = allRows.filter((row) => {
+      if (filters.league && filters.league !== 'ALL' && row.league !== filters.league) return false;
+      if (filters.market && filters.market !== 'ALL' && row.marketCategory !== filters.market) return false;
+      if (filters.tier && filters.tier !== 'ALL' && row.confidenceTier !== filters.tier) return false;
+      if (filters.result && filters.result !== 'ALL' && row.settlementStatus !== filters.result) return false;
+
+      const dateStr = (row.kickoffUtc || row.recordedAt || '').slice(0, 10);
+      if (filters.dateFrom && dateStr && dateStr < filters.dateFrom) return false;
+      if (filters.dateTo && dateStr && dateStr > filters.dateTo) return false;
+      return true;
+    });
+
+    const totalFiltered = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const start = (page - 1) * pageSize;
+    const items = filtered.slice(start, start + pageSize);
+
+    return {
+      summary,
+      items,
+      totalFiltered,
+      page,
+      pageSize,
+      totalPages,
+      filterOptions: { leagues, markets, tiers },
+    };
+  } catch {
+    return {
+      summary: emptyBasketballSummary(),
+      items: [],
+      totalFiltered: 0,
+      page: 1,
+      pageSize,
+      totalPages: 1,
+      filterOptions: { leagues: [], markets: [], tiers: [] },
+    };
   }
 }

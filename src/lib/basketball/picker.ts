@@ -55,6 +55,8 @@ export interface BasketballPickCandidate {
   expectedValue: number | null; // Strictly null when isModelLine === true
   isModelLine: boolean;
   priceSource: string; // Bookmaker name or "model line - no market price"
+  bookmakerName?: string | null;
+  oddsRecordedAt?: string | null;
   tier: BasketballPickTier;
   modelConfidence: 'VERY_HIGH' | 'HIGH' | 'MODERATE' | 'LOW';
   qualificationStatus:
@@ -394,6 +396,8 @@ export function evaluateBasketballGameMarkets(params: {
         expectedValue: hasPrice ? chosen.ev : null,
         isModelLine: !hasPrice,
         priceSource: hasPrice ? bestQuote.bookmaker : MODEL_LINE_PRICE_LABEL,
+        bookmakerName: hasPrice ? bestQuote.bookmaker : null,
+        oddsRecordedAt: hasPrice ? bestQuote.observed_at : null,
         tier: tierInfo.tier,
         modelConfidence: tierInfo.modelConfidence,
         qualificationStatus: tierInfo.qualificationStatus,
@@ -509,6 +513,8 @@ export function evaluateBasketballGameMarkets(params: {
         expectedValue: null, // Strictly NEVER compute EV without a real bookmaker price
         isModelLine: true,
         priceSource: MODEL_LINE_PRICE_LABEL,
+        bookmakerName: null,
+        oddsRecordedAt: null,
         tier: tierInfo.tier,
         modelConfidence: tierInfo.modelConfidence,
         qualificationStatus: tierInfo.qualificationStatus,

@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getLocalDatabase } from '@/lib/supabase/client';
-import { forwardPickLedger } from '@/lib/prediction/forwardPickLedger';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { extractMatchStats, settleMarketPrediction } from '@/lib/prediction/settlementEngine';
+import type { Fixture, MarketPrediction } from '@/types';
 import type {
   SlipCalibrationBandRow,
   SlipCalibrationLegRow,
@@ -114,29 +115,136 @@ function loadHistoricalSettledLegPointsFromLocalDb(): HistoricalSettledLegPoint[
     // Non-fatal in client/restricted bundles
   }
 
-  // Also include forward football ledger settled picks (chronological, distinct match per day)
+  // Also include real pre-kickoff football picks settled from finished fixtures
   try {
-    const perf = forwardPickLedger.getForwardRecordMetrics();
-    for (const p of perf.settledPicks || []) {
-      if (p.settlementStatus !== 'WON' && p.settlementStatus !== 'LOST') continue;
-      if (!Number.isFinite(p.probability) || p.probability < 0.5 || p.probability > 0.985) continue;
-      const dateIso = String(p.kickoffTime || '').slice(0, 10);
-      if (!dateIso) continue;
-      const key = `${dateIso}:${p.fixtureId}`;
-      if (seenGameDateKey.has(key)) continue;
-      seenGameDateKey.add(key);
-      const kickoffMs = Date.parse(p.kickoffTime);
-      out.push({
-        pickId: p.id,
-        gameId: p.fixtureId,
-        dateIso,
-        kickoffMs: Number.isFinite(kickoffMs) ? kickoffMs : Date.parse(`${dateIso}T12:00:00.000Z`),
-        sport: 'football',
-        league: p.competitionCode || 'FB',
-        marketCode: p.marketCode,
-        calibratedProbability: p.probability,
-        won: p.settlementStatus === 'WON',
-      });
+    const db = getLocalDatabase();
+    if (db) {
+      const fbRows = db
+        .prepare(
+          `SELECT
+             p.fixture_id,
+             p.competition_code,
+             p.kickoff_time,
+             p.recorded_at,
+             p.market_code,
+             p.selection,
+             p.line,
+             p.calibrated_probability,
+             f.status,
+             f.home_score,
+             f.away_score,
+             f.payload_json
+           FROM football_picks p
+           JOIN fixtures f ON f.id = p.fixture_id
+           WHERE p.market_code IS NOT NULL
+             AND p.recorded_at IS NOT NULL
+             AND p.kickoff_time IS NOT NULL
+             AND p.recorded_at < p.kickoff_time
+             AND f.status = 'FINISHED'
+             AND f.home_score IS NOT NULL
+             AND f.away_score IS NOT NULL
+             AND p.calibrated_probability IS NOT NULL
+             AND p.calibrated_probability >= 0.50
+             AND p.calibrated_probability <= 0.985
+           ORDER BY p.kickoff_time ASC`
+        )
+        .all() as any[];
+
+      for (const r of fbRows) {
+        const prob = Number(r.calibrated_probability);
+        if (!Number.isFinite(prob) || prob < 0.5 || prob > 0.985) continue;
+        const dateIso = String(r.kickoff_time || '').slice(0, 10);
+        if (!dateIso) continue;
+        const key = `${dateIso}:${r.fixture_id}`;
+        if (seenGameDateKey.has(key)) continue;
+
+        let payload: any = {};
+        try {
+          if (r.payload_json) payload = JSON.parse(String(r.payload_json));
+        } catch {
+          payload = {};
+        }
+
+        const stubFix: Fixture = {
+          id: String(r.fixture_id),
+          providerId: String(r.fixture_id),
+          competitionId: String(payload?.competition?.id || `comp_${String(r.competition_code || 'PL').toLowerCase()}`),
+          competition: {
+            id: `comp_${String(r.competition_code || 'PL').toLowerCase()}`,
+            code: String(r.competition_code || 'PL'),
+            name: String(r.competition_code || 'PL'),
+            country: '',
+            emblemUrl: '',
+            tier: 1,
+            avgGoalsPerGame: 2.6,
+            avgCornersPerGame: 9.5,
+            avgCardsPerGame: 3.8,
+            isActive: true,
+          },
+          seasonYear: '',
+          homeTeam: { id: 'h', name: 'Home', shortName: 'Home', tla: 'HOM', crestUrl: '' },
+          awayTeam: { id: 'a', name: 'Away', shortName: 'Away', tla: 'AWA', crestUrl: '' },
+          kickoffTime: String(r.kickoff_time),
+          matchday: 1,
+          status: 'FINISHED',
+          homeScore: Number(r.home_score),
+          awayScore: Number(r.away_score),
+          homeHalfTimeScore: typeof payload?.homeHalfTimeScore === 'number' ? payload.homeHalfTimeScore : undefined,
+          awayHalfTimeScore: typeof payload?.awayHalfTimeScore === 'number' ? payload.awayHalfTimeScore : undefined,
+          homeCorners: typeof payload?.homeCorners === 'number' ? payload.homeCorners : undefined,
+          awayCorners: typeof payload?.awayCorners === 'number' ? payload.awayCorners : undefined,
+          homeYellowCards: typeof payload?.homeYellowCards === 'number' ? payload.homeYellowCards : undefined,
+          awayYellowCards: typeof payload?.awayYellowCards === 'number' ? payload.awayYellowCards : undefined,
+          homeRedCards: typeof payload?.homeRedCards === 'number' ? payload.homeRedCards : undefined,
+          awayRedCards: typeof payload?.awayRedCards === 'number' ? payload.awayRedCards : undefined,
+          goalEvents: Array.isArray(payload?.goalEvents) ? payload.goalEvents : undefined,
+          dataFreshness: String(r.kickoff_time),
+        };
+
+        const pred: MarketPrediction = {
+          id: `cal_${String(r.fixture_id)}`,
+          fixtureId: String(r.fixture_id),
+          marketCode: String(r.market_code),
+          optionType: 'over_under_goals',
+          marketCategory: 'total_goals',
+          marketName: String(r.market_code),
+          selection: String(r.selection || r.market_code),
+          line: r.line !== null && r.line !== undefined ? Number(r.line) : undefined,
+          period: String(r.market_code).startsWith('FH_') ? 'FIRST_HALF' : 'REGULAR_TIME',
+          settlementRule: '',
+          modelProbability: prob,
+          modelConfidence: 'MODERATE',
+          qualificationStatus: 'PROBABILITY_ANALYSIS_ONLY',
+          rankingScore: prob,
+          isTopPick: true,
+          settlementStatus: 'PENDING',
+          evidenceTier: 'MEDIUM',
+          dataQualityScore: 1,
+          isProbabilityBasedAnalysis: true,
+          stateTags: [],
+          lineupStatus: 'pre-lineup',
+          topFactorContributions: [],
+          confidenceTier: 'MEDIUM',
+          confidenceReason: '',
+        };
+
+        const settled = settleMarketPrediction(pred, extractMatchStats(stubFix));
+        if (settled.settlementStatus !== 'WON' && settled.settlementStatus !== 'LOST') continue;
+
+        seenGameDateKey.add(key);
+        const kickoffMs = Date.parse(String(r.kickoff_time));
+        out.push({
+          pickId: `fbp_${r.fixture_id}`,
+          gameId: String(r.fixture_id),
+          dateIso,
+          kickoffMs: Number.isFinite(kickoffMs) ? kickoffMs : Date.parse(`${dateIso}T12:00:00.000Z`),
+          sport: 'football',
+          league: String(r.competition_code || 'FB'),
+          marketCode: String(r.market_code),
+          calibratedProbability: prob,
+          won: settled.settlementStatus === 'WON',
+        });
+      }
     }
   } catch {
     // Non-fatal

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Competition, Fixture } from '../types';
 import { getLocalDatabase } from '../lib/supabase/client';
 import { matchesStore, StoredMatch } from '../lib/data/matchesStore';
-import { getFixtureStatistics } from '../lib/data/seedData';
+import { getFixtureStatistics } from '../lib/data/fixtureStatistics';
 import {
   buildSeasonCatchupManifest,
   fixtureToStoredMatch,

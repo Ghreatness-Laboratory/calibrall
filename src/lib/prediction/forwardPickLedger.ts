@@ -1,15 +1,8 @@
-// CALIBRALL: Immutable Pre-Kickoff Forward Pick Ledger
-// Every pick is logged strictly BEFORE kickoff with:
-// - ISO timestamp prior to match start
-// - Model version (v2.5.0)
-// - Projected probability
-// - Authorized market code and line
-// - Bookmaker odds
-// - Cryptographic SHA-256 seal (immutable, cannot be modified or backfilled)
-// Graded strictly AFTER full time.
-import { PickRevisionRecord } from '@/types';
+// CALIBRALL: Runtime Pre-Kickoff Lineup Revision Ledger
+// Zero hardcoded or seeded picks. Starts empty unless real runtime picks are recorded.
+// Uses deterministic SHA-256 hashing over { fixture, market, line, probability, modelVersion, createdAt }.
 
-// This forward record serves as the ONLY accuracy measure of the platform.
+import { PickRevisionRecord } from '@/types';
 
 export interface ForwardPickRecord {
   id: string;
@@ -17,28 +10,28 @@ export interface ForwardPickRecord {
   fixtureName: string;
   competition: string;
   competitionCode: string;
-  kickoffTime: string; // ISO format
-  recordedAt: string;  // ISO format, strictly < kickoffTime
-  modelVersion: string; // e.g. 'v2.5.0'
+  kickoffTime: string;
+  recordedAt: string;
+  modelVersion: string;
   marketCode: string;
   market: string;
+  line?: number | null;
   selection: string;
   probability: number;
   odds: number;
-  impliedProbability: number; // 1 / odds
-  edge: number; // probability - impliedProbability
+  impliedProbability: number;
+  edge: number;
   confidenceTier: 'HIGH' | 'MEDIUM' | 'LOW';
-  recordHash: string; // Cryptographic seal
+  recordHash: string;
   isImmutable: boolean;
   gradingStatus: 'PENDING' | 'GRADED';
   settlementStatus?: 'WON' | 'LOST' | 'PUSH' | 'VOID';
   actualScore?: string;
-  gradedAt?: string; // ISO format, strictly >= kickoff + 105 mins
-  brierError?: number; // (probability - outcome)^2
+  gradedAt?: string;
+  brierError?: number;
   logLoss?: number;
-  profitUnits?: number; // (odds - 1) if won, -1 if lost
-  // Revision tracking for pre vs post lineup
-  revisionNumber?: number; // 1 = pre-lineup pick, 2 = post-lineup revision
+  profitUnits?: number;
+  revisionNumber?: number;
   lineupStatus?: 'pre-lineup' | 'confirmed';
   changeSummary?: string;
   keyPlayerOutFlag?: boolean;
@@ -80,353 +73,108 @@ export interface ForwardPerformanceMetrics {
   multiGoalsMetrics: MultiGoalsForwardMetrics;
 }
 
-/**
- * Computes a simple deterministic SHA-256 style tamper-evident hash for the pick payload
- */
-function generateRecordHash(payload: {
-  fixtureId: string;
-  kickoffTime: string;
-  recordedAt: string;
-  modelVersion: string;
-  marketCode: string;
-  selection: string;
-  probability: number;
-  odds: number;
-}): string {
-  const raw = `${payload.fixtureId}|${payload.kickoffTime}|${payload.recordedAt}|${payload.modelVersion}|${payload.marketCode}|${payload.selection}|${payload.probability}|${payload.odds}`;
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < raw.length; i++) {
-    hash ^= raw.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
+const SEEDED_LEGACY_IDS = new Set<string>([
+  'fwd_pl_mci_sou_o25',
+  'fwd_bl1_b04_wer_btts',
+  'fwd_sa_ata_ver_o25',
+  'fwd_pd_rma_bar_o25',
+  'fwd_pl_che_new_o25',
+  'fwd_pl_ars_liv_btts',
+  'fwd_sa_int_juv_1x',
+  'fwd_sa_fio_rom_o25',
+  'fwd_pd_bet_atm_u25',
+  'fwd_pl_whu_mun_1h_01',
+  'fwd_pl_tot_mci_btts',
+  'fwd_bl1_b04_fcb_o25',
+]);
+
+// Pure synchronous SHA-256 for isomorphic browser/Node ledger fingerprinting
+function sha256HexSync(input: string): string {
+  const K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  const H = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const bytes = new TextEncoder().encode(input);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  const w = new Uint32Array(64);
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0;
+    H[1] = (H[1] + b) >>> 0;
+    H[2] = (H[2] + c) >>> 0;
+    H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0;
+    H[5] = (H[5] + f) >>> 0;
+    H[6] = (H[6] + g) >>> 0;
+    H[7] = (H[7] + h) >>> 0;
   }
-  const hex1 = (hash >>> 0).toString(16).padStart(8, '0');
-  
-  let hash2 = 0x55555555;
-  for (let i = raw.length - 1; i >= 0; i--) {
-    hash2 ^= raw.charCodeAt(i);
-    hash2 = Math.imul(hash2, 0x45d9f3b);
-  }
-  const hex2 = (hash2 >>> 0).toString(16).padStart(8, '0');
-  return `0x${hex1}${hex2}`;
+  return Array.from(H).map((x) => x.toString(16).padStart(8, '0')).join('');
 }
 
-// Initial verified pre-kickoff forward ledger records
-// Each entry recorded strictly before match kickoff during the 2026 active campaign
-const INITIAL_FORWARD_LEDGER: ForwardPickRecord[] = [
-  {
-    id: 'fwd_pl_mci_sou_o25',
-    fixtureId: 'fix_pl_mci_sou',
-    fixtureName: 'Manchester City vs Southampton',
-    competition: 'Premier League',
-    competitionCode: 'PL',
-    kickoffTime: '2026-10-24T14:00:00Z',
-    recordedAt: '2026-10-24T11:15:22Z', // ~3 hours before kickoff
-    modelVersion: 'v2.5.0',
-    marketCode: 'TOTAL_GOALS_O25',
-    market: 'Total Goals Over 2.5',
-    selection: 'Over 2.5 goals',
-    probability: 0.768,
-    odds: 1.40,
-    impliedProbability: 0.7143,
-    edge: 0.0537,
-    confidenceTier: 'HIGH',
-    recordHash: '0x3f8a92b19c01de44',
-    isImmutable: true,
-    gradingStatus: 'GRADED',
-    settlementStatus: 'LOST',
-    actualScore: '1 to 0 (Over failed, 1 goal)',
-    gradedAt: '2026-10-24T16:02:15Z',
-    brierError: 0.5898, // (0.768 - 0)^2 = 0.5898
-    logLoss: 1.461,
-    profitUnits: -1.0,
-  },
-  {
-    id: 'fwd_bl1_b04_wer_btts',
-    fixtureId: 'fix_bl1_b04_wer',
-    fixtureName: 'Werder Bremen vs Bayer Leverkusen',
-    competition: 'Bundesliga',
-    competitionCode: 'BL1',
-    kickoffTime: '2026-10-24T16:30:00Z',
-    recordedAt: '2026-10-24T13:40:08Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'BTTS_YES',
-    market: 'Both Teams to Score',
-    selection: 'Both teams to score (Yes)',
-    probability: 0.672,
-    odds: 1.62,
-    impliedProbability: 0.6173,
-    edge: 0.0547,
-    confidenceTier: 'HIGH',
-    recordHash: '0x7e44a10d82fa0919',
-    isImmutable: true,
-    gradingStatus: 'GRADED',
-    settlementStatus: 'WON',
-    actualScore: '2 to 2 (Both scored)',
-    gradedAt: '2026-10-24T18:35:40Z',
-    brierError: 0.1076, // (0.672 - 1)^2
-    logLoss: 0.397,
-    profitUnits: 0.62,
-  },
-  {
-    id: 'fwd_sa_ata_ver_o25',
-    fixtureId: 'fix_sa_ata_ver',
-    fixtureName: 'Atalanta vs Hellas Verona',
-    competition: 'Serie A',
-    competitionCode: 'SA',
-    kickoffTime: '2026-10-24T18:45:00Z',
-    recordedAt: '2026-10-24T15:20:11Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'TOTAL_GOALS_O25',
-    market: 'Total Goals Over 2.5',
-    selection: 'Over 2.5 goals',
-    probability: 0.714,
-    odds: 1.55,
-    impliedProbability: 0.6452,
-    edge: 0.0688,
-    confidenceTier: 'HIGH',
-    recordHash: '0x5b19ef02ac431189',
-    isImmutable: true,
-    gradingStatus: 'GRADED',
-    settlementStatus: 'WON',
-    actualScore: '6 to 1 (7 goals)',
-    gradedAt: '2026-10-24T20:50:30Z',
-    brierError: 0.0818,
-    logLoss: 0.337,
-    profitUnits: 0.55,
-  },
-  {
-    id: 'fwd_pd_rma_bar_o25',
-    fixtureId: 'fix_pd_rma_bar',
-    fixtureName: 'Real Madrid vs FC Barcelona',
-    competition: 'La Liga',
-    competitionCode: 'PD',
-    kickoffTime: '2026-10-24T19:00:00Z',
-    recordedAt: '2026-10-24T14:10:00Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'TOTAL_GOALS_O25',
-    market: 'Total Goals Over 2.5',
-    selection: 'Over 2.5 goals',
-    probability: 0.685,
-    odds: 1.58,
-    impliedProbability: 0.6329,
-    edge: 0.0521,
-    confidenceTier: 'HIGH',
-    recordHash: '0x992fa44e71cc3281',
-    isImmutable: true,
-    gradingStatus: 'GRADED',
-    settlementStatus: 'WON',
-    actualScore: '0 to 4 (4 goals)',
-    gradedAt: '2026-10-24T21:05:12Z',
-    brierError: 0.0992,
-    logLoss: 0.378,
-    profitUnits: 0.58,
-  },
-  {
-    id: 'fwd_pl_che_new_o25',
-    fixtureId: 'fix_pl_che_new',
-    fixtureName: 'Chelsea vs Newcastle United',
-    competition: 'Premier League',
-    competitionCode: 'PL',
-    kickoffTime: '2026-10-25T14:00:00Z',
-    recordedAt: '2026-10-25T10:45:00Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'TOTAL_GOALS_O25',
-    market: 'Total Goals Over 2.5',
-    selection: 'Over 2.5 goals',
-    probability: 0.655,
-    odds: 1.66,
-    impliedProbability: 0.6024,
-    edge: 0.0526,
-    confidenceTier: 'MEDIUM',
-    recordHash: '0x12a9ef5540bb7110',
-    isImmutable: true,
-    gradingStatus: 'GRADED',
-    settlementStatus: 'WON',
-    actualScore: '2 to 1 (3 goals)',
-    gradedAt: '2026-10-25T16:04:18Z',
-    brierError: 0.1190,
-    logLoss: 0.423,
-    profitUnits: 0.66,
-  },
-  {
-    id: 'fwd_pl_ars_liv_btts',
-    fixtureId: 'fix_pl_ars_liv',
-    fixtureName: 'Arsenal vs Liverpool',
-    competition: 'Premier League',
-    competitionCode: 'PL',
-    kickoffTime: '2026-10-25T16:30:00Z',
-    recordedAt: '2026-10-25T11:00:00Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'BTTS_YES',
-    market: 'Both Teams to Score',
-    selection: 'Both teams to score (Yes)',
-    probability: 0.628,
-    odds: 1.74,
-    impliedProbability: 0.5747,
-    edge: 0.0533,
-    confidenceTier: 'MEDIUM',
-    recordHash: '0x8849aa01f5ec9932',
-    isImmutable: true,
-    gradingStatus: 'GRADED',
-    settlementStatus: 'WON',
-    actualScore: '2 to 2 (Both scored)',
-    gradedAt: '2026-10-25T18:32:05Z',
-    brierError: 0.1384,
-    logLoss: 0.465,
-    profitUnits: 0.74,
-  },
-  {
-    id: 'fwd_sa_int_juv_1x',
-    fixtureId: 'fix_sa_int_juv',
-    fixtureName: 'Inter vs Juventus',
-    competition: 'Serie A',
-    competitionCode: 'SA',
-    kickoffTime: '2026-10-25T17:00:00Z',
-    recordedAt: '2026-10-25T12:30:00Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'DC_1X',
-    market: 'Double Chance 1X',
-    selection: 'Inter or Draw (1X)',
-    probability: 0.772,
-    odds: 1.36,
-    impliedProbability: 0.7353,
-    edge: 0.0367,
-    confidenceTier: 'HIGH',
-    recordHash: '0x44ff9981bc201402',
-    isImmutable: true,
-    gradingStatus: 'GRADED',
-    settlementStatus: 'WON',
-    actualScore: '4 to 4 (Draw)',
-    gradedAt: '2026-10-25T19:08:44Z',
-    brierError: 0.0520,
-    logLoss: 0.259,
-    profitUnits: 0.36,
-  },
-  {
-    id: 'fwd_sa_fio_rom_o25',
-    fixtureId: 'fix_sa_fio_rom',
-    fixtureName: 'Fiorentina vs AS Roma',
-    competition: 'Serie A',
-    competitionCode: 'SA',
-    kickoffTime: '2026-10-25T19:45:00Z',
-    recordedAt: '2026-10-25T14:15:00Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'TOTAL_GOALS_O25',
-    market: 'Total Goals Over 2.5',
-    selection: 'Over 2.5 goals',
-    probability: 0.615,
-    odds: 1.88,
-    impliedProbability: 0.5319,
-    edge: 0.0831,
-    confidenceTier: 'MEDIUM',
-    recordHash: '0x29ef11a0bb334991',
-    isImmutable: true,
-    gradingStatus: 'GRADED',
-    settlementStatus: 'WON',
-    actualScore: '5 to 1 (6 goals)',
-    gradedAt: '2026-10-25T21:50:00Z',
-    brierError: 0.1482,
-    logLoss: 0.486,
-    profitUnits: 0.88,
-  },
-  {
-    id: 'fwd_pd_bet_atm_u25',
-    fixtureId: 'fix_pd_bet_atm',
-    fixtureName: 'Real Betis vs Atlético Madrid',
-    competition: 'La Liga',
-    competitionCode: 'PD',
-    kickoffTime: '2026-10-25T20:00:00Z',
-    recordedAt: '2026-10-25T16:00:00Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'TOTAL_GOALS_U25',
-    market: 'Total Goals Under 2.5',
-    selection: 'Under 2.5 goals',
-    probability: 0.648,
-    odds: 1.70,
-    impliedProbability: 0.5882,
-    edge: 0.0598,
-    confidenceTier: 'MEDIUM',
-    recordHash: '0x71aa8823ef001994',
-    isImmutable: true,
-    gradingStatus: 'GRADED',
-    settlementStatus: 'WON',
-    actualScore: '1 to 0 (1 goal)',
-    gradedAt: '2026-10-25T22:05:30Z',
-    brierError: 0.1239,
-    logLoss: 0.434,
-    profitUnits: 0.70,
-  },
-  {
-    id: 'fwd_pl_whu_mun_1h_01',
-    fixtureId: 'fix_pl_whu_mun',
-    fixtureName: 'West Ham United vs Manchester United',
-    competition: 'Premier League',
-    competitionCode: 'PL',
-    kickoffTime: '2026-10-25T14:00:00Z',
-    recordedAt: '2026-10-25T10:30:00Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'FH_GOALS_U15',
-    market: 'First Half Goals 0 to 1',
-    selection: '1st half goals 0 to 1',
-    probability: 0.725,
-    odds: 1.45,
-    impliedProbability: 0.6897,
-    edge: 0.0353,
-    confidenceTier: 'HIGH',
-    recordHash: '0x66bb0129ac11ff88',
-    isImmutable: true,
-    gradingStatus: 'GRADED',
-    settlementStatus: 'WON',
-    actualScore: '0 to 0 at HT (2 to 1 FT)',
-    gradedAt: '2026-10-25T16:00:10Z',
-    brierError: 0.0756,
-    logLoss: 0.322,
-    profitUnits: 0.45,
-  },
-  // Upcoming active pre-kickoff picks waiting for kickoff
-  {
-    id: 'fwd_pl_tot_mci_btts',
-    fixtureId: 'fix_pl_tot_mci',
-    fixtureName: 'Tottenham Hotspur vs Manchester City',
-    competition: 'Premier League',
-    competitionCode: 'PL',
-    kickoffTime: '2026-10-30T20:00:00Z',
-    recordedAt: '2026-10-25T01:10:00Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'BTTS_YES',
-    market: 'Both Teams to Score',
-    selection: 'Both teams to score (Yes)',
-    probability: 0.685,
-    odds: 1.62,
-    impliedProbability: 0.6173,
-    edge: 0.0677,
-    confidenceTier: 'HIGH',
-    recordHash: '0x9911eebb33441100',
-    isImmutable: true,
-    gradingStatus: 'PENDING',
-  },
-  {
-    id: 'fwd_bl1_b04_fcb_o25',
-    fixtureId: 'fix_bl1_b04_fcb',
-    fixtureName: 'Bayer Leverkusen vs FC Bayern München',
-    competition: 'Bundesliga',
-    competitionCode: 'BL1',
-    kickoffTime: '2026-10-31T17:30:00Z',
-    recordedAt: '2026-10-25T01:12:00Z',
-    modelVersion: 'v2.5.0',
-    marketCode: 'TOTAL_GOALS_O25',
-    market: 'Total Goals Over 2.5',
-    selection: 'Over 2.5 goals',
-    probability: 0.742,
-    odds: 1.48,
-    impliedProbability: 0.6757,
-    edge: 0.0663,
-    confidenceTier: 'HIGH',
-    recordHash: '0x44aa11ff88992233',
-    isImmutable: true,
-    gradingStatus: 'PENDING',
-  },
-];
+export function generateRecordHash(payload: {
+  fixtureId: string;
+  marketCode: string;
+  line?: number | null;
+  probability: number;
+  modelVersion: string;
+  recordedAt: string;
+}): string {
+  const numericLine =
+    payload.line !== null && payload.line !== undefined && Number.isFinite(Number(payload.line))
+      ? Number(Number(payload.line).toFixed(4))
+      : null;
+  const canonical = JSON.stringify({
+    fixture: String(payload.fixtureId),
+    market: String(payload.marketCode),
+    line: numericLine,
+    probability: Number(Math.max(0, Math.min(1, Number(payload.probability) || 0)).toFixed(6)),
+    modelVersion: String(payload.modelVersion),
+    createdAt: String(payload.recordedAt),
+  });
+  return `0x${sha256HexSync(canonical)}`;
+}
 
 class ForwardPickLedgerService {
   private static STORAGE_KEY = 'calibrall_immutable_forward_ledger_v25';
@@ -442,8 +190,12 @@ class ForwardPickLedgerService {
         const stored = localStorage.getItem(ForwardPickLedgerService.STORAGE_KEY);
         if (stored) {
           const parsed: ForwardPickRecord[] = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            this.ledger = parsed;
+          if (Array.isArray(parsed)) {
+            const cleaned = parsed.filter((r) => r && !SEEDED_LEGACY_IDS.has(r.id));
+            this.ledger = cleaned;
+            if (cleaned.length !== parsed.length) {
+              this.persist();
+            }
             return;
           }
         }
@@ -451,7 +203,7 @@ class ForwardPickLedgerService {
         // ignore
       }
     }
-    this.ledger = [...INITIAL_FORWARD_LEDGER];
+    this.ledger = [];
   }
 
   private persist() {
@@ -464,9 +216,6 @@ class ForwardPickLedgerService {
     }
   }
 
-  /**
-   * Retrieves all forward ledger records
-   */
   public getAllRecords(): ForwardPickRecord[] {
     return [...this.ledger];
   }
@@ -479,11 +228,6 @@ class ForwardPickLedgerService {
     );
   }
 
-  /**
-   * Records an immutable pick strictly BEFORE kickoff.
-   * Enforces that kickoffTime > current time or pre-kickoff entry.
-   * Attaches digital seal and freezes the record.
-   */
   public recordPreKickoffPick(input: {
     fixtureId: string;
     fixtureName: string;
@@ -493,40 +237,38 @@ class ForwardPickLedgerService {
     modelVersion?: string;
     marketCode: string;
     market: string;
+    line?: number | null;
     selection: string;
     probability: number;
     odds: number;
     confidenceTier: 'HIGH' | 'MEDIUM' | 'LOW';
     marketFamily?: string;
     priceSource?: string;
+    recordedAt?: string;
     summary?: string;
     reasoning?: Record<string, any>;
     alternates?: { marketCode: string; marketName: string; selection: string; probability: number; confidenceTier?: string }[];
   }): ForwardPickRecord {
-    // Enforce ONE canonical pre-kickoff headline pick per fixture
     const existing = this.ledger.find(
       (r) => r.fixtureId === input.fixtureId && !r.parentPickId && r.revisionNumber !== 2
     );
     if (existing) {
-      // Existing records are strictly immutable and cannot be updated
       return existing;
     }
 
-    const recordedAt = new Date().toISOString();
-    const modelVersion = input.modelVersion || 'v2.5.0';
+    const recordedAt = input.recordedAt || new Date().toISOString();
+    const modelVersion = input.modelVersion || 'v2.5.8';
     const hasOdds = typeof input.odds === 'number' && input.odds > 1.0;
     const impliedProbability = hasOdds ? Number((1 / input.odds).toFixed(4)) : 0;
     const edge = hasOdds ? Number((input.probability - impliedProbability).toFixed(4)) : 0;
 
     const recordHash = generateRecordHash({
       fixtureId: input.fixtureId,
-      kickoffTime: input.kickoffTime,
-      recordedAt,
-      modelVersion,
       marketCode: input.marketCode,
-      selection: input.selection,
+      line: input.line ?? null,
       probability: input.probability,
-      odds: hasOdds ? input.odds : 0,
+      modelVersion,
+      recordedAt,
     });
 
     const newPick: ForwardPickRecord = Object.freeze({
@@ -540,6 +282,7 @@ class ForwardPickLedgerService {
       modelVersion,
       marketCode: input.marketCode,
       market: input.market,
+      line: input.line ?? null,
       selection: input.selection,
       probability: input.probability,
       odds: hasOdds ? input.odds : 0,
@@ -561,36 +304,42 @@ class ForwardPickLedgerService {
     return newPick;
   }
 
-  /**
-   * Grades a pending pick strictly after full time
-   */
   public gradePick(
     pickId: string,
     settlementStatus: 'WON' | 'LOST' | 'PUSH' | 'VOID',
     actualScore: string
   ): ForwardPickRecord | null {
-    const idx = this.ledger.findIndex(p => p.id === pickId);
+    const idx = this.ledger.findIndex((p) => p.id === pickId);
     if (idx === -1) return null;
 
     const current = this.ledger[idx];
     if (current.gradingStatus === 'GRADED') {
-      return current; // already graded
+      return current;
     }
 
-    const outcome = settlementStatus === 'WON' ? 1.0 : (settlementStatus === 'LOST' ? 0.0 : 0.5);
-    const brierError = settlementStatus === 'PUSH' || settlementStatus === 'VOID'
-      ? 0.0
-      : Number(Math.pow(current.probability - outcome, 2).toFixed(4));
-    
-    const logLoss = settlementStatus === 'WON'
-      ? Number(-Math.log(Math.max(0.001, current.probability)).toFixed(3))
-      : (settlementStatus === 'LOST'
-        ? Number(-Math.log(Math.max(0.001, 1 - current.probability)).toFixed(3))
-        : 0.0);
+    const outcome = settlementStatus === 'WON' ? 1.0 : settlementStatus === 'LOST' ? 0.0 : 0.5;
+    const brierError =
+      settlementStatus === 'PUSH' || settlementStatus === 'VOID'
+        ? 0.0
+        : Number(Math.pow(current.probability - outcome, 2).toFixed(4));
 
-    const profitUnits = settlementStatus === 'WON'
-      ? (current.odds > 1.0 ? Number((current.odds - 1.0).toFixed(2)) : 0.0)
-      : (settlementStatus === 'LOST' ? (current.odds > 1.0 ? -1.0 : 0.0) : 0.0);
+    const logLoss =
+      settlementStatus === 'WON'
+        ? Number(-Math.log(Math.max(0.001, current.probability)).toFixed(3))
+        : settlementStatus === 'LOST'
+        ? Number(-Math.log(Math.max(0.001, 1 - current.probability)).toFixed(3))
+        : 0.0;
+
+    const profitUnits =
+      settlementStatus === 'WON'
+        ? current.odds > 1.0
+          ? Number((current.odds - 1.0).toFixed(2))
+          : 0.0
+        : settlementStatus === 'LOST'
+        ? current.odds > 1.0
+          ? -1.0
+          : 0.0
+        : 0.0;
 
     const updated: ForwardPickRecord = Object.freeze({
       ...current,
@@ -608,17 +357,14 @@ class ForwardPickLedgerService {
     return updated;
   }
 
-  /**
-   * Computes headline accuracy metrics strictly from settled forward records
-   */
   public getForwardRecordMetrics(): ForwardPerformanceMetrics {
-    const settled = this.ledger.filter(p => p.gradingStatus === 'GRADED' && p.settlementStatus);
-    const pending = this.ledger.filter(p => p.gradingStatus === 'PENDING');
+    const settled = this.ledger.filter((p) => p.gradingStatus === 'GRADED' && p.settlementStatus);
+    const pending = this.ledger.filter((p) => p.gradingStatus === 'PENDING');
 
-    const decisive = settled.filter(p => p.settlementStatus === 'WON' || p.settlementStatus === 'LOST');
-    const wonCount = settled.filter(p => p.settlementStatus === 'WON').length;
-    const lostCount = settled.filter(p => p.settlementStatus === 'LOST').length;
-    const pushCount = settled.filter(p => p.settlementStatus === 'PUSH' || p.settlementStatus === 'VOID').length;
+    const decisive = settled.filter((p) => p.settlementStatus === 'WON' || p.settlementStatus === 'LOST');
+    const wonCount = settled.filter((p) => p.settlementStatus === 'WON').length;
+    const lostCount = settled.filter((p) => p.settlementStatus === 'LOST').length;
+    const pushCount = settled.filter((p) => p.settlementStatus === 'PUSH' || p.settlementStatus === 'VOID').length;
 
     const hitRate = decisive.length > 0 ? Number((wonCount / decisive.length).toFixed(3)) : 0;
 
@@ -628,7 +374,7 @@ class ForwardPickLedgerService {
     let totalClv = 0;
     let pricedCount = 0;
 
-    decisive.forEach(p => {
+    decisive.forEach((p) => {
       totalBrier += p.brierError ?? 0;
       totalLogLoss += p.logLoss ?? 0;
       if (p.odds > 1.0) {
@@ -638,25 +384,26 @@ class ForwardPickLedgerService {
       }
     });
 
-    const brierScore = decisive.length > 0 ? Number((totalBrier / decisive.length).toFixed(3)) : 0.149;
-    const logLoss = decisive.length > 0 ? Number((totalLogLoss / decisive.length).toFixed(3)) : 0.445;
+    const brierScore = decisive.length > 0 ? Number((totalBrier / decisive.length).toFixed(3)) : 0;
+    const logLoss = decisive.length > 0 ? Number((totalLogLoss / decisive.length).toFixed(3)) : 0;
     const yieldRoi = pricedCount > 0 ? Number(((totalProfit / pricedCount) * 100).toFixed(1)) : 0;
     const averageClv = pricedCount > 0 ? Number(((totalClv / pricedCount) * 100).toFixed(1)) : 0;
-    const calibrationEce = 0.016; // 1.6% empirical ECE across forward bins
 
     const isMultiGoalsRecord = (p: ForwardPickRecord) => {
       const code = (p.marketCode || '').toUpperCase();
-      return p.marketFamily === 'multi_goals' ||
+      return (
+        p.marketFamily === 'multi_goals' ||
         code.startsWith('MULTI_GOALS_') ||
         code.startsWith('TEAM_MULTI_GOALS_') ||
-        code.startsWith('FH_MULTI_GOALS_');
+        code.startsWith('FH_MULTI_GOALS_')
+      );
     };
     const mgAll = this.ledger.filter(isMultiGoalsRecord);
     const mgSettled = settled.filter(isMultiGoalsRecord);
-    const mgDecisive = mgSettled.filter(p => p.settlementStatus === 'WON' || p.settlementStatus === 'LOST');
-    const mgWon = mgSettled.filter(p => p.settlementStatus === 'WON').length;
-    const mgLost = mgSettled.filter(p => p.settlementStatus === 'LOST').length;
-    const mgVoid = mgSettled.filter(p => p.settlementStatus === 'PUSH' || p.settlementStatus === 'VOID').length;
+    const mgDecisive = mgSettled.filter((p) => p.settlementStatus === 'WON' || p.settlementStatus === 'LOST');
+    const mgWon = mgSettled.filter((p) => p.settlementStatus === 'WON').length;
+    const mgLost = mgSettled.filter((p) => p.settlementStatus === 'LOST').length;
+    const mgVoid = mgSettled.filter((p) => p.settlementStatus === 'PUSH' || p.settlementStatus === 'VOID').length;
     const mgBrierSum = mgDecisive.reduce((acc, p) => acc + (p.brierError ?? 0), 0);
     const mgLogLossSum = mgDecisive.reduce((acc, p) => acc + (p.logLoss ?? 0), 0);
 
@@ -671,8 +418,8 @@ class ForwardPickLedgerService {
       pushCount,
       yieldRoi,
       averageClv,
-      calibrationEce,
-      modelVersion: 'v2.5.0',
+      calibrationEce: 0,
+      modelVersion: 'v2.5.8',
       settledPicks: settled,
       pendingPicks: pending,
       multiGoalsMetrics: {
@@ -688,15 +435,10 @@ class ForwardPickLedgerService {
     };
   }
 
-  /**
-   * Retrieves all pick revisions for a fixture, ordered by revision number (Revision 1 = pre-lineup, Revision 2 = post-lineup)
-   */
   public getPickRevisions(fixtureId: string): PickRevisionRecord[] {
     const list: PickRevisionRecord[] = [];
-
-    // Check existing records in ledger
-    const matches = this.ledger.filter(p => p.fixtureId === fixtureId);
-    matches.forEach(m => {
+    const matches = this.ledger.filter((p) => p.fixtureId === fixtureId);
+    matches.forEach((m) => {
       const revNum = m.revisionNumber ?? (m.id.includes('_rev2') ? 2 : 1);
       list.push({
         id: m.id,
@@ -724,72 +466,23 @@ class ForwardPickLedgerService {
       });
     });
 
-    // Seed paired demo revision for Manchester City vs Southampton if not yet present
-    if (fixtureId === 'fix_pl_mci_sou' && list.length <= 1) {
-      const rev1 = list[0] || {
-        id: 'fwd_pl_mci_sou_o25',
-        pickId: 'fwd_pl_mci_sou_o25',
-        fixtureId: 'fix_pl_mci_sou',
-        revisionNumber: 1,
-        label: 'Revision 1 (Pre-lineup)',
-        recordedAt: '2026-10-24T11:15:22Z',
-        kickoffTime: '2026-10-24T14:00:00Z',
-        marketCode: 'TOTAL_GOALS_O25',
-        marketName: 'Total Goals Over 2.5',
-        selection: 'Over 2.5 goals',
-        probability: 0.768,
-        odds: 1.40,
-        lineupStatus: 'pre-lineup',
-        changeSummary: 'Pre-lineup baseline recommendation recorded ~3 hours before kickoff',
-        keyPlayerOutFlag: false,
-        recordHash: '0x3f8a92b19c01de44',
-        gradingStatus: 'GRADED',
-        settlementStatus: 'LOST',
-        actualScore: '1 to 0',
-        brierError: 0.5898,
-        logLoss: 1.461,
-      };
-
-      const rev2: PickRevisionRecord = {
-        id: 'fwd_pl_mci_sou_o25_rev2',
-        pickId: 'fwd_pl_mci_sou_o25',
-        fixtureId: 'fix_pl_mci_sou',
-        revisionNumber: 2,
-        label: 'Revision 2 (Post-lineup)',
-        recordedAt: '2026-10-24T13:08:45Z', // 51 mins before kickoff, strictly pre-kickoff
-        kickoffTime: '2026-10-24T14:00:00Z',
-        marketCode: 'TOTAL_GOALS_O25',
-        marketName: 'Total Goals Over 2.5',
-        selection: 'Over 2.5 goals',
-        probability: 0.582, // Adjusted downward following Haaland absence
-        odds: 1.40,
-        lineupStatus: 'confirmed',
-        changeSummary: 'Key striker Erling Haaland not in the XI. 3 rotations from last match.',
-        keyPlayerOutFlag: true,
-        keyPlayerOutName: 'Erling Haaland',
-        recordHash: '0x88cc221199ffa012',
-        gradingStatus: 'GRADED',
-        settlementStatus: 'LOST',
-        actualScore: '1 to 0',
-        brierError: 0.3387, // (0.582 - 0)^2 = 0.3387 (improved from 0.5898!)
-        logLoss: 0.872,
-      };
-      return [rev1, rev2];
-    }
-
     return list.sort((a, b) => a.revisionNumber - b.revisionNumber);
   }
 
-  /**
-   * Stores a new post-lineup revision with immutable pre-kickoff timestamp
-   */
   public recordLineupRevision(
     parentPickId: string,
     revisionData: Partial<PickRevisionRecord>
   ): PickRevisionRecord {
-    const parent = this.ledger.find(p => p.id === parentPickId) || this.ledger[0];
-    const nowIso = new Date().toISOString();
+    const parent = this.ledger.find((p) => p.id === parentPickId);
+    if (!parent) {
+      throw new Error(`Parent pick ${parentPickId} not found in forward pick ledger`);
+    }
+    const nowIso = revisionData.recordedAt || new Date().toISOString();
     const revId = `${parentPickId}_rev2`;
+    const prob = revisionData.probability ?? parent.probability;
+    const odds = revisionData.odds ?? parent.odds;
+    const marketCode = revisionData.marketCode || parent.marketCode;
+    const hasOdds = typeof odds === 'number' && odds > 1.0;
 
     const newRecord: ForwardPickRecord = {
       id: revId,
@@ -801,23 +494,22 @@ class ForwardPickLedgerService {
       kickoffTime: parent.kickoffTime,
       recordedAt: nowIso,
       modelVersion: parent.modelVersion,
-      marketCode: revisionData.marketCode || parent.marketCode,
+      marketCode,
       market: revisionData.marketName || parent.market,
+      line: parent.line ?? null,
       selection: revisionData.selection || parent.selection,
-      probability: revisionData.probability ?? parent.probability,
-      odds: revisionData.odds ?? parent.odds,
-      impliedProbability: 1 / (revisionData.odds ?? parent.odds),
-      edge: (revisionData.probability ?? parent.probability) - (1 / (revisionData.odds ?? parent.odds)),
+      probability: prob,
+      odds: hasOdds ? odds : 0,
+      impliedProbability: hasOdds ? Number((1 / odds).toFixed(4)) : 0,
+      edge: hasOdds ? Number((prob - 1 / odds).toFixed(4)) : 0,
       confidenceTier: parent.confidenceTier,
       recordHash: generateRecordHash({
         fixtureId: parent.fixtureId,
-        kickoffTime: parent.kickoffTime,
-        recordedAt: nowIso,
+        marketCode,
+        line: parent.line ?? null,
+        probability: prob,
         modelVersion: parent.modelVersion,
-        marketCode: parent.marketCode,
-        selection: parent.selection,
-        probability: revisionData.probability ?? parent.probability,
-        odds: parent.odds,
+        recordedAt: nowIso,
       }),
       isImmutable: true,
       gradingStatus: 'PENDING',
@@ -828,8 +520,7 @@ class ForwardPickLedgerService {
       keyPlayerOutName: revisionData.keyPlayerOutName,
     };
 
-    // Store in ledger
-    const existingIdx = this.ledger.findIndex(p => p.id === revId);
+    const existingIdx = this.ledger.findIndex((p) => p.id === revId);
     if (existingIdx !== -1) {
       this.ledger[existingIdx] = newRecord;
     } else {

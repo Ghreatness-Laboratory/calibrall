@@ -1007,7 +1007,18 @@ export class DixonColesV25Evaluator {
         evidence,
         multiGoalsMeta: multiGoalsMetaWithHits,
         goalRunsMeta: goalRunsMetaUpdated,
-        priceSource: cand.priceSource,
+        bookmakerName:
+          cand.marketOdds && cand.marketOdds > 1.0 && verifiedOdds.bookmakerName
+            ? verifiedOdds.bookmakerName
+            : undefined,
+        oddsTimestamp:
+          cand.marketOdds && cand.marketOdds > 1.0 && verifiedOdds.observedAt
+            ? verifiedOdds.observedAt
+            : undefined,
+        priceSource:
+          cand.marketOdds && cand.marketOdds > 1.0
+            ? (cand.priceSource || verifiedOdds.bookmakerName || 'Verified odds')
+            : (cand.priceSource || 'Probability only, no market price'),
         baselineProbabilityWithoutH2H: baselineProbWithoutH2H,
         h2hAdjustedProbability: h2hAdj ? h2hAdj.adjustedProb : baselineProbWithoutH2H,
         h2hDelta: h2hAdj ? h2hAdj.delta : 0,

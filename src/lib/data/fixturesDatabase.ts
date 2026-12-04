@@ -33,7 +33,7 @@ import {
   NBA_TEAMS_CATALOG,
   computeNBASeason,
   createNBATeam,
-} from './nbaSeedData';
+} from '../basketball/teamCatalog';
 import { calculateNBAScoreProjection } from '@/lib/prediction/nbaMath';
 import {
   getTeamLogoResolutionMap,

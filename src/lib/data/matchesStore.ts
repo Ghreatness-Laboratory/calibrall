@@ -14,7 +14,7 @@ import {
 } from '@/lib/supabase/client';
 import { fetchAllRows, chunkArray } from '@/lib/supabase/pagination';
 import { TEAM_STRENGTH_DATABASE, lookupTeamStrength, normalizeTeamLookupKey } from './teamDatabase';
-import { COMPETITIONS } from './seedData';
+import { COMPETITIONS } from './fixtureStatistics';
 import { displayName } from '@/lib/utils/formatText';
 import {
   lookupCanonicalTeam,

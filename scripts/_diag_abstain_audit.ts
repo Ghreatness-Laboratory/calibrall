@@ -1,7 +1,7 @@
 import { matchesStore, StoredMatch } from '../src/lib/data/matchesStore';
 import { lookupCanonicalTeam } from '../src/lib/data/canonicalTeams';
 import { getCanonicalCompetition } from '../src/lib/data/canonicalCompetitions';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '../src/lib/data/seedData';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '../src/lib/data/fixtureStatistics';
 import { evaluateFixtureMarkets, selectDiversifiedSlatePicks } from '../src/lib/prediction/marketSelection';
 import { evaluateCanonicalFootballSlate } from '../src/lib/prediction/canonicalHeadlinePick';
 import { generateFootballExplanation } from '../src/lib/prediction/explanationGenerator';

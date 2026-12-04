@@ -13,7 +13,7 @@ import { supabase, isSupabaseConfigured } from '../src/lib/supabase/client';
 import { matchesStore, StoredMatch } from '../src/lib/data/matchesStore';
 import { validateLeagueMembershipPerSeason } from '../src/lib/data/fixtureIntegrity';
 import { liveFootballDataProvider } from '../src/lib/data/provider';
-import { getFixtureStatistics } from '../src/lib/data/seedData';
+import { getFixtureStatistics } from '../src/lib/data/fixtureStatistics';
 import { evaluateFixtureMarkets } from '../src/lib/prediction/marketSelection';
 import { Fixture } from '../src/types';
 

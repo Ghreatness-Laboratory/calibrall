@@ -9,7 +9,7 @@
 // - Demo data is strictly gated behind process.env.USE_DEMO_DATA === 'true' (defaults to false).
 
 import { Competition, Fixture, FixtureContext, Team, VerifiedMatchOdds, MatchStatus, WrittenMatchExplanation } from '@/types';
-import { getFixtureStatistics, buildFixtureContextFromStats } from './seedData';
+import { getFixtureStatistics, buildFixtureContextFromStats } from './fixtureStatistics';
 import { evaluateFixtureMarkets } from '../prediction/marketSelection';
 import {
   applyCanonicalTopPick,

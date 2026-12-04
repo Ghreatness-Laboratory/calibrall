@@ -171,7 +171,40 @@ console.log('✓ PASS: Pick review required flag enabled for missing key star.')
 // TEST 7: Record Integrity: Revision 1 vs Revision 2 Pre-Kickoff Ledger
 // -----------------------------------------------------------------------------
 console.log('[TEST 7] Record Integrity: Immutable Revisions & Dual Grading...');
-const revisions = forwardPickLedger.getPickRevisions('fix_pl_mci_sou');
+const testFixId = 'fix_test_rev_mci_sou';
+const kickoffFutureIso = new Date(Date.now() + 2 * 3600_000).toISOString();
+const rev1RecordedIso = new Date(Date.now() + 10_000).toISOString();
+const rev2RecordedIso = new Date(Date.now() + 60_000).toISOString();
+
+const parentPick = forwardPickLedger.recordPreKickoffPick({
+  fixtureId: testFixId,
+  fixtureName: 'Manchester City vs Southampton',
+  competition: 'Premier League',
+  competitionCode: 'PL',
+  kickoffTime: kickoffFutureIso,
+  marketCode: 'TOTAL_GOALS_O25',
+  market: 'Over / Under 2.5 Goals',
+  line: 2.5,
+  selection: 'Over 2.5 Goals',
+  probability: 0.768,
+  odds: 1.4,
+  confidenceTier: 'HIGH',
+  recordedAt: rev1RecordedIso,
+});
+
+forwardPickLedger.recordLineupRevision(parentPick.id, {
+  fixtureId: testFixId,
+  recordedAt: rev2RecordedIso,
+  probability: 0.582,
+  changeSummary: 'Confirmed XI update',
+  keyPlayerOutFlag: true,
+  keyPlayerOutName: 'Erling Haaland',
+});
+
+forwardPickLedger.gradePick(parentPick.id, 'LOST', '1 to 0');
+forwardPickLedger.gradePick(`${parentPick.id}_rev2`, 'LOST', '1 to 0');
+
+const revisions = forwardPickLedger.getPickRevisions(testFixId);
 
 assert(revisions.length >= 2, 'Must have both Revision 1 (pre-lineup) and Revision 2 (post-lineup)');
 const rev1 = revisions.find(r => r.revisionNumber === 1);
@@ -200,7 +233,7 @@ assert.strictEqual(rev1.settlementStatus, 'LOST', 'Over 2.5 lost in 1-0 match');
 assert.strictEqual(rev2.settlementStatus, 'LOST', 'Revision 2 also evaluated against 1-0 match');
 
 // Check Brier error comparison
-assert(rev2.brierError! < rev1.brierError!, 'Revision 2 Brier error (0.3387) must be lower/better than Revision 1 (0.5898)');
+assert(rev2.brierError! < rev1.brierError!, 'Revision 2 Brier error must be lower/better than Revision 1');
 console.log(`Revision 1 (Pre-lineup) Brier Error: ${rev1.brierError?.toFixed(4)} (Recorded: ${rev1.recordedAt})`);
 console.log(`Revision 2 (Post-lineup) Brier Error: ${rev2.brierError?.toFixed(4)} (Recorded: ${rev2.recordedAt})`);
 console.log('✓ PASS: Dual revisions preserved with immutable timestamps and separate post-match grading.');

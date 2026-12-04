@@ -4,7 +4,7 @@ import { matchesStore, StoredMatch } from '../src/lib/data/matchesStore';
 import { lookupCanonicalTeam, resolveFixtureTeamCanonical } from '../src/lib/data/canonicalTeams';
 import { parseLondonCsvDateTime, parseBrazilCsvDate } from '../src/lib/data/backfillCatalog';
 import { getCanonicalCompetition } from '../src/lib/data/canonicalCompetitions';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '../src/lib/data/seedData';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '../src/lib/data/fixtureStatistics';
 import { evaluateFixtureMarkets, selectDiversifiedSlatePicks, getMarketFamily } from '../src/lib/prediction/marketSelection';
 import { checkMarketGating } from '../src/lib/prediction/marketGating';
 import { DixonColesV25Evaluator, getConfidenceThresholdForOption } from '../src/lib/prediction/v25/v25Evaluator';

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getNBADataProvider } from '@/lib/data/nbaProvider';
-import { NBASeason } from '@/lib/data/nbaSeedData';
+import { NBASeason } from '@/lib/basketball/teamCatalog';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 
 export const dynamic = 'force-dynamic';

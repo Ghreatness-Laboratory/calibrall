@@ -2,7 +2,7 @@
 // Fails if the newest basketball fixture is older than 48 hours during the active NBA season.
 
 import { getNBADataProvider } from '../lib/data/nbaProvider';
-import { computeNBASeason } from '../lib/data/nbaSeedData';
+import { computeNBASeason } from '../lib/basketball/teamCatalog';
 import { BASKETBALL_SYNC_ENABLED } from '../lib/data/providerBudget';
 
 async function runStalenessTest() {
@@ -93,8 +93,10 @@ async function runStalenessTest() {
     throw new Error(`FAIL: No games found for active matchday ${todayYmd}.`);
   }
 
-  // Verify projection calculations exist
-  const firstWithStats = fixtures.find(f => f.basketballStats);
+  // Verify projection calculations exist on fixtures with sufficient team history
+  const firstWithStats = fixtures.find(
+    f => f.basketballStats && f.basketballStats.projectedTotal !== null && f.basketballStats.projectedTotal !== undefined
+  );
   if (!firstWithStats || !firstWithStats.basketballStats?.projectedTotal) {
     throw new Error('FAIL: Efficiency calculations (basketballStats) missing from fixtures.');
   }

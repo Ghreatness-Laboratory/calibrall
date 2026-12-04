@@ -9,7 +9,7 @@ import { serverCache } from '@/lib/cache/serverCache';
 import { getFootballDataProvider } from './provider';
 import { getFixturesFromDatabase, updateFixtureVerifiedOddsInDatabase } from './fixturesDatabase';
 import { matchesStore } from './matchesStore';
-import { getFixtureStatistics, buildFixtureContextFromStats } from './seedData';
+import { getFixtureStatistics, buildFixtureContextFromStats } from './fixtureStatistics';
 import { evaluateCanonicalFootballSlate } from '@/lib/prediction/canonicalHeadlinePick';
 import {
   buildFootballPickDbRow,
@@ -835,13 +835,11 @@ export async function runSyncStep(
         });
 
         const slate = evaluateCanonicalFootballSlate(inputs, 0.40);
-        // Persist pre-kickoff fixtures AND any finished/live fixtures missing from football_picks
+        // Persist strictly pre-kickoff fixtures (locked at kickoff; never backfill post-kickoff picks)
         const toPersistItems = slate.filter((item) => {
           const isUpcoming = item.fixture.status === 'TIMED' || item.fixture.status === 'SCHEDULED';
           const kickoffMs = Date.parse(item.fixture.kickoffTime);
-          const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
-          if (isPreKickoff) return true;
-          return !storedExisting.has(item.fixture.id);
+          return isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
         });
 
         fbTotalCandidates = toPersistItems.length;

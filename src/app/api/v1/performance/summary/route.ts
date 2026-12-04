@@ -1,11 +1,7 @@
 import { NextResponse } from 'next/server';
-import { VERIFIED_PERFORMANCE_REPORT } from '@/lib/data/seedData';
-import { VERIFIED_NBA_PERFORMANCE_REPORT } from '@/lib/data/nbaSeedData';
 import { CALIBRATED_BASKETBALL_PARAMS } from '@/lib/basketball/calibratedParams';
-import {
-  getBasketballForwardSummary,
-  getBasketballForwardRecords,
-} from '@/lib/basketball/settlementService';
+import { queryBasketballForwardRecords } from '@/lib/basketball/settlementService';
+import { queryFootballForwardRecord } from '@/lib/prediction/footballForwardRecord';
 import { resolveTierFromSession, FREE_DAILY_SUMMARY_LIMIT } from '@/lib/auth/tierAccess';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import { cleanDisplayText } from '@/lib/utils/formatText';
@@ -20,24 +16,45 @@ function firstSentenceSummary(text?: string): string | undefined {
   return match ? match[1].trim() : cleaned;
 }
 
+function parsePositiveInt(raw: string | null, fallback: number, max: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(max, Math.floor(n));
+}
+
 export async function GET(request: Request) {
   const auth = await requireApiUser(request);
   if (!auth.authorized) {
     return auth.errorResponse;
   }
-  const tier = resolveTierFromSession(auth.session);
+  const userTier = resolveTierFromSession(auth.session);
   const { searchParams } = new URL(request.url);
   const sport = searchParams.get('sport')?.toLowerCase() || 'football';
 
+  const page = parsePositiveInt(searchParams.get('page'), 1, 10000);
+  const pageSize = parsePositiveInt(searchParams.get('pageSize'), 20, 50);
+  const league = searchParams.get('league') || 'ALL';
+  const market = searchParams.get('market') || 'ALL';
+  const tierFilter = searchParams.get('tier') || 'ALL';
+  const result = searchParams.get('result') || 'ALL';
+  const dateFrom = searchParams.get('dateFrom') || '';
+  const dateTo = searchParams.get('dateTo') || '';
+
   if (sport === 'basketball') {
-    const [forwardSummary, rawForwardPicks] = await Promise.all([
-      getBasketballForwardSummary(),
-      getBasketballForwardRecords(60),
-    ]);
+    const res = await queryBasketballForwardRecords({
+      league,
+      market,
+      tier: tierFilter,
+      result,
+      dateFrom,
+      dateTo,
+      page,
+      pageSize,
+    });
 
     let summaryIdx = 0;
-    const forwardPicks = rawForwardPicks.map((row) => {
-      if (tier === 'pro' || tier === 'premium') return row;
+    const forwardPicks = res.items.map((row) => {
+      if (userTier === 'pro' || userTier === 'premium') return row;
       const hasSummary = Boolean(row.summary);
       const allowed = hasSummary && summaryIdx < FREE_DAILY_SUMMARY_LIMIT;
       if (hasSummary) summaryIdx++;
@@ -56,11 +73,17 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         sport: 'basketball',
-        tier,
+        tier: userTier,
         walkForward: CALIBRATED_BASKETBALL_PARAMS,
-        forwardSummary,
+        forwardSummary: res.summary,
         forwardPicks,
-        report: VERIFIED_NBA_PERFORMANCE_REPORT,
+        pagination: {
+          page: res.page,
+          pageSize: res.pageSize,
+          totalFiltered: res.totalFiltered,
+          totalPages: res.totalPages,
+        },
+        filterOptions: res.filterOptions,
         timestamp: new Date().toISOString(),
         auditStatus: 'SEPARATE_BASKETBALL_LEDGER',
       },
@@ -72,12 +95,32 @@ export async function GET(request: Request) {
     );
   }
 
+  const res = await queryFootballForwardRecord({
+    league,
+    market,
+    tier: tierFilter,
+    result,
+    dateFrom,
+    dateTo,
+    page,
+    pageSize,
+  });
+
   return NextResponse.json(
     {
-      tier,
-      report: VERIFIED_PERFORMANCE_REPORT,
+      sport: 'football',
+      tier: userTier,
+      summary: res.summary,
+      forwardPicks: res.items,
+      pagination: {
+        page: res.page,
+        pageSize: res.pageSize,
+        totalFiltered: res.totalFiltered,
+        totalPages: res.totalPages,
+      },
+      filterOptions: res.filterOptions,
       timestamp: new Date().toISOString(),
-      auditStatus: 'VERIFIED_IMMUTABLE',
+      auditStatus: 'LIVE_PRE_KICKOFF_RECORD',
     },
     {
       headers: {

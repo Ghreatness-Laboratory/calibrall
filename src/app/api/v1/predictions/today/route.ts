@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getFootballDataProvider } from '@/lib/data/provider';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/seedData';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import {

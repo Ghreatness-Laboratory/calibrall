@@ -1,116 +1,253 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { VERIFIED_PERFORMANCE_REPORT } from '@/lib/data/seedData';
-import { VERIFIED_NBA_PERFORMANCE_REPORT } from '@/lib/data/nbaSeedData';
+import React, { useState, useEffect, useCallback } from 'react';
 import type { CalibratedBasketballParamsFile } from '@/lib/basketball/calibration';
 import type { BasketballLeague, BasketballMarketCategory } from '@/lib/basketball/markets';
 import type {
   BasketballForwardSummary,
   BasketballForwardPickRow,
 } from '@/lib/basketball/settlementService';
+import type {
+  FootballForwardSummary,
+  FootballForwardPickItem,
+  FootballForwardBreakdownRow,
+} from '@/lib/prediction/footballForwardRecord';
 import PerformanceChart from '@/components/PerformanceChart';
 import SlipRecordSection from '@/components/slips/SlipRecordSection';
+import DataStatusDiagnostics from '@/components/DataStatusDiagnostics';
 import { useSport } from '@/lib/context/SportContext';
-import { ValidationAndBenchmarksEngine } from '@/lib/prediction/validationAndBenchmarks';
-import { PROVIDER_COVERAGE_AUDIT } from '@/lib/data/historicalDataset';
-import { ModelRegistryService } from '@/lib/prediction/modelRegistry';
+import { cleanDisplayText } from '@/lib/utils/formatText';
 import {
   ShieldCheck,
   CheckCircle2,
   AlertTriangle,
-  Database,
-  Layers,
-  GitCompare,
-  History,
-  ArrowUpRight,
-  ArrowDownRight,
-  Info,
-  Activity,
+  ChevronLeft,
+  ChevronRight,
+  Fingerprint,
+  RotateCcw,
 } from 'lucide-react';
-import { cleanDisplayText, formatSignedValue } from '@/lib/utils/formatText';
-import {
-  OCTOBER_18_CASE_STUDY,
-  OCTOBER_18_RETROSPECTIVE_DISCLAIMER,
-} from '@/lib/data/october18CaseStudy';
-import { forwardPickLedger } from '@/lib/prediction/forwardPickLedger';
-import DataStatusDiagnostics from '@/components/DataStatusDiagnostics';
 
-type MainSectionTab =
-  | 'forward_record'
-  | 'case_study'
-  | 'report_card'
-  | 'providers'
-  | 'ablation'
-  | 'champion'
-  | 'errors'
-  | 'breakdowns';
+type MainSectionTab = 'forward_record' | 'breakdowns' | 'providers';
+type ResultFilter = 'ALL' | 'PENDING' | 'WON' | 'HALF_WON' | 'LOST' | 'PUSH' | 'VOID';
+
+interface PaginationMeta {
+  page: number;
+  pageSize: number;
+  totalFiltered: number;
+  totalPages: number;
+}
+
+interface FootballResponsePayload {
+  sport: 'football';
+  summary: FootballForwardSummary;
+  forwardPicks: FootballForwardPickItem[];
+  pagination: PaginationMeta;
+  filterOptions: {
+    leagues: Array<{ code: string; name: string }>;
+    markets: Array<{ code: string; name: string }>;
+    tiers: string[];
+  };
+}
+
+interface BasketballResponsePayload {
+  sport: 'basketball';
+  walkForward?: CalibratedBasketballParamsFile;
+  forwardSummary: BasketballForwardSummary;
+  forwardPicks: BasketballForwardPickRow[];
+  pagination: PaginationMeta;
+  filterOptions: {
+    leagues: string[];
+    markets: string[];
+    tiers: string[];
+  };
+}
 
 const SETTLEMENT_LABELS: Record<string, string> = {
   WON: 'Won',
+  HALF_WON: 'Half won',
   LOST: 'Lost',
   PUSH: 'Push',
   VOID: 'Void',
   PENDING: 'Pending',
 };
 
+const RESULT_OPTIONS: Array<{ value: ResultFilter; label: string }> = [
+  { value: 'ALL', label: 'All results' },
+  { value: 'PENDING', label: 'Pending' },
+  { value: 'WON', label: 'Won' },
+  { value: 'HALF_WON', label: 'Half won' },
+  { value: 'LOST', label: 'Lost' },
+  { value: 'PUSH', label: 'Push' },
+  { value: 'VOID', label: 'Void' },
+];
+
+function formatTierLabel(tier: string): string {
+  const up = String(tier || 'MEDIUM').toUpperCase();
+  if (up === 'HIGH') return 'Tier High';
+  if (up === 'LOW') return 'Tier Low';
+  if (up === 'SPECULATIVE') return 'Tier Speculative';
+  return 'Tier Medium';
+}
+
+function formatSignedRoi(roi: number): string {
+  if (roi >= 0) return `+${roi.toFixed(1)}% ROI`;
+  return `−${Math.abs(roi).toFixed(1)}% ROI`;
+}
+
+function shortenHash(hash: string): string {
+  if (!hash) return '';
+  if (hash.length <= 18) return hash;
+  return `${hash.slice(0, 10)}…${hash.slice(-6)}`;
+}
+
+function formatShortTimestamp(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+function ResultBadge({ status }: { status: string }) {
+  if (status === 'WON') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)]">
+        <CheckCircle2 className="w-3 h-3" />
+        <span>Won</span>
+      </span>
+    );
+  }
+  if (status === 'HALF_WON') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)]">
+        <span>Half won</span>
+      </span>
+    );
+  }
+  if (status === 'LOST') {
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--danger-soft)] border border-[var(--danger)]/40 text-[var(--danger)]">
+        Lost
+      </span>
+    );
+  }
+  if (status === 'PUSH') {
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)]">
+        Push
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
+      {SETTLEMENT_LABELS[status] || 'Pending'}
+    </span>
+  );
+}
+
+const BB_CATEGORY_LABEL: Record<BasketballMarketCategory, string> = {
+  game_total: 'Game total',
+  home_total: 'Home team total',
+  away_total: 'Away team total',
+  h1_game_total: '1st half game total',
+  h1_team_total: '1st half team total',
+};
+
 export default function PerformancePage() {
   const { sport, isSwitching } = useSport();
-  const [sectionTab, setSectionTab] = useState<MainSectionTab>('forward_record');
-  const [breakdownSubTab, setBreakdownSubTab] = useState<'markets' | 'state_tags' | 'competitions'>('markets');
-  const [caseStudyFilter, setCaseStudyFilter] = useState<'ALL' | 'AGREED' | 'DISAGREED' | 'FALLBACK'>('ALL');
-  const [forwardFilter, setForwardFilter] = useState<'ALL' | 'GRADED' | 'PENDING'>('ALL');
-
-  const report = sport === 'basketball' ? VERIFIED_NBA_PERFORMANCE_REPORT : VERIFIED_PERFORMANCE_REPORT;
   const isBasketball = sport === 'basketball';
 
-  const [bbData, setBbData] = useState<{
-    walkForward?: CalibratedBasketballParamsFile;
-    forwardSummary?: BasketballForwardSummary;
-    forwardPicks?: BasketballForwardPickRow[];
-  } | null>(null);
-  const [bbLoading, setBbLoading] = useState(false);
-  const [bbError, setBbError] = useState<string | null>(null);
-  const [bbLeague, setBbLeague] = useState<BasketballLeague>('NBA');
-  const [bbSelectedCategory, setBbSelectedCategory] = useState<BasketballMarketCategory>('game_total');
-  const [bbForwardFilter, setBbForwardFilter] = useState<'ALL' | 'GRADED' | 'PENDING'>('ALL');
+  const [sectionTab, setSectionTab] = useState<MainSectionTab>('forward_record');
+  const [breakdownSubTab, setBreakdownSubTab] = useState<'leagues' | 'markets'>('leagues');
+
+  // Shared query filters & pagination (reset when switching sport)
+  const [leagueFilter, setLeagueFilter] = useState<string>('ALL');
+  const [marketFilter, setMarketFilter] = useState<string>('ALL');
+  const [tierFilter, setTierFilter] = useState<string>('ALL');
+  const [resultFilter, setResultFilter] = useState<ResultFilter>('ALL');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
+  const [page, setPage] = useState<number>(1);
+  const pageSize = 20;
+
+  const [fbData, setFbData] = useState<FootballResponsePayload | null>(null);
+  const [bbData, setBbData] = useState<BasketballResponsePayload | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [bbWalkLeague, setBbWalkLeague] = useState<BasketballLeague>('NBA');
+  const [bbWalkCategory, setBbWalkCategory] = useState<BasketballMarketCategory>('game_total');
+
+  const resetFilters = useCallback(() => {
+    setLeagueFilter('ALL');
+    setMarketFilter('ALL');
+    setTierFilter('ALL');
+    setResultFilter('ALL');
+    setDateFrom('');
+    setDateTo('');
+    setPage(1);
+  }, []);
 
   useEffect(() => {
-    if (!isBasketball || isSwitching) return;
+    resetFilters();
+  }, [sport, resetFilters]);
+
+  useEffect(() => {
+    if (isSwitching) return;
     let active = true;
-    setBbLoading(true);
-    setBbError(null);
-    fetch('/api/v1/performance/summary?sport=basketball', {
-      cache: 'no-store',
-    })
+    setLoading(true);
+    setError(null);
+
+    const params = new URLSearchParams({
+      sport: isBasketball ? 'basketball' : 'football',
+      page: String(page),
+      pageSize: String(pageSize),
+      league: leagueFilter,
+      market: marketFilter,
+      tier: tierFilter,
+      result: resultFilter,
+    });
+    if (dateFrom) params.set('dateFrom', dateFrom);
+    if (dateTo) params.set('dateTo', dateTo);
+
+    fetch(`/api/v1/performance/summary?${params.toString()}`, { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
       })
       .then((json) => {
         if (!active) return;
-        setBbData({
-          walkForward: json.walkForward,
-          forwardSummary: json.forwardSummary,
-          forwardPicks: Array.isArray(json.forwardPicks) ? json.forwardPicks : [],
-        });
+        if (isBasketball) {
+          setBbData(json as BasketballResponsePayload);
+        } else {
+          setFbData(json as FootballResponsePayload);
+        }
       })
       .catch((err) => {
         if (!active) return;
-        setBbError(err instanceof Error ? err.message : 'Failed to load basketball performance summary');
+        setError(err instanceof Error ? err.message : 'Failed to load forward record');
       })
       .finally(() => {
-        if (active) setBbLoading(false);
+        if (active) setLoading(false);
       });
+
     return () => {
       active = false;
     };
-  }, [isBasketball, isSwitching]);
+  }, [isBasketball, isSwitching, page, leagueFilter, marketFilter, tierFilter, resultFilter, dateFrom, dateTo]);
 
-  const forwardMetrics = forwardPickLedger.getForwardRecordMetrics();
-  const researchAudit = ValidationAndBenchmarksEngine.runFullResearchAudit();
-  const errorClusters = ModelRegistryService.getWeeklyMissAnalysis();
-  const experimentHistory = ModelRegistryService.getExperimentRegistry();
+  const hasActiveFilter =
+    leagueFilter !== 'ALL' ||
+    marketFilter !== 'ALL' ||
+    tierFilter !== 'ALL' ||
+    resultFilter !== 'ALL' ||
+    Boolean(dateFrom) ||
+    Boolean(dateTo);
 
   if (isSwitching) {
     return (
@@ -126,28 +263,25 @@ export default function PerformancePage() {
     );
   }
 
+  // =========================================================================
+  // BASKETBALL FORWARD RECORD VIEW
+  // =========================================================================
   if (isBasketball) {
-    const bbCategoryLabel: Record<BasketballMarketCategory, string> = {
-      game_total: 'Game total',
-      home_total: 'Home team total',
-      away_total: 'Away team total',
-      h1_game_total: '1st half game total',
-      h1_team_total: '1st half team totals',
-    };
-
     const fwd = bbData?.forwardSummary;
     const fwdPicks = bbData?.forwardPicks || [];
-    const filteredBbPicks = fwdPicks.filter((p) => {
-      if (bbForwardFilter === 'PENDING') return p.settlementStatus === 'PENDING';
-      if (bbForwardFilter === 'GRADED') return p.settlementStatus !== 'PENDING';
-      return true;
-    });
+    const pagination = bbData?.pagination || { page: 1, pageSize, totalFiltered: 0, totalPages: 1 };
+    const filterOpts = bbData?.filterOptions || { leagues: [], markets: [], tiers: [] };
+    const settledCount = fwd?.settledCount ?? 0;
 
-    const walkForwardLeague = bbData?.walkForward?.leagues?.[bbLeague] || null;
+    const walkForwardLeague = bbData?.walkForward?.leagues?.[bbWalkLeague] || null;
     const activeFamily =
-      walkForwardLeague?.families.find((f) => f.marketCategory === bbSelectedCategory) ||
+      walkForwardLeague?.families.find((f) => f.marketCategory === bbWalkCategory) ||
       walkForwardLeague?.families[0] ||
       null;
+
+    const roiSubtext = fwd
+      ? `ROI on ${fwd.pricedSettledCount} of ${fwd.totalPicks} picks with real prices`
+      : 'Real bookmaker prices only';
 
     return (
       <div className="space-y-4 py-2">
@@ -156,77 +290,34 @@ export default function PerformancePage() {
             Basketball forward record
           </h1>
           <p className="text-[12.5px] sm:text-[13px] leading-[1.5] text-[var(--text-2)]">
-            Totals and 1st half engine across NBA, NCAAB, and EuroLeague. Basketball picks, Brier scores, log loss, and ROI stay strictly separate from football.
+            Every pre tipoff headline projection stored before start and settled from official scores. Strictly separate from football.
           </p>
         </header>
 
         <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-1.5">
           <div className="flex items-center gap-2 text-[var(--accent)] font-[600] text-[13px]">
             <ShieldCheck className="w-4 h-4 shrink-0" strokeWidth={2} />
-            <span>Separate basketball forward ledger</span>
+            <span>Pre tipoff immutable ledger</span>
           </div>
-          <p className="text-[12.5px] leading-[1.5] text-[var(--text-2)]">
-            Pre-tipoff picks are hashed before scheduled start, settled strictly from official final and half scores, push on exact integer line hits, and calculate EV only from real bookmaker prices.
+          <p className="text-[12px] leading-[1.5] text-[var(--text-2)] flex items-center gap-1.5">
+            <Fingerprint className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+            <span>Pick fingerprint: proves this pick wasn&apos;t changed after kickoff.</span>
           </p>
         </div>
 
-        {bbError && (
+        {error && (
           <div className="bg-[var(--danger-soft)] border border-[var(--danger)]/30 rounded-[12px] p-3 text-[12.5px] text-[var(--danger)]">
-            Failed to load live basketball ledger: {bbError}
+            Failed to load live basketball ledger: {cleanDisplayText(error)}
           </div>
         )}
 
         {/* 2x2 KPI Grid */}
         <div className="grid grid-cols-2 gap-2">
-          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[86px]">
-            <div className="text-[11px] text-[var(--text-2)]">Forward Brier</div>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <div className="font-display text-[20px] font-[700] text-[var(--accent)] tabular-nums leading-none">
-                {bbLoading ? '—' : fwd && fwd.brierScore !== null ? fwd.brierScore.toFixed(4) : '—'}
-              </div>
-              <div className="text-[10.5px] text-[var(--text-3)] font-medium">Totals v1</div>
-            </div>
-            <div className="text-[10.5px] text-[var(--text-3)] mt-1">Graded pre-tipoff picks</div>
-          </div>
-
-          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[86px]">
-            <div className="text-[11px] text-[var(--text-2)]">Log loss</div>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <div className="font-display text-[20px] font-[700] text-[var(--text)] tabular-nums leading-none">
-                {bbLoading ? '—' : fwd && fwd.logLoss !== null ? fwd.logLoss.toFixed(4) : '—'}
-              </div>
-            </div>
-            <div className="text-[10.5px] text-[var(--text-3)] mt-1">Separate ledger</div>
-          </div>
-
-          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[86px]">
-            <div className="text-[11px] text-[var(--text-2)]">Hit rate</div>
-            <div className="flex items-baseline gap-1.5 flex-wrap mt-1">
-              <div className="font-display text-[20px] font-[700] text-[var(--accent)] tabular-nums leading-none">
-                {bbLoading
-                  ? '—'
-                  : fwd && fwd.wonCount + fwd.lostCount > 0
-                  ? `${((fwd.wonCount / (fwd.wonCount + fwd.lostCount)) * 100).toFixed(1)}%`
-                  : '—'}
-              </div>
-              <div className="text-[10.5px] text-[var(--text-2)] tabular-nums font-medium">
-                {bbLoading
-                  ? ''
-                  : fwd && fwd.pricedSettledCount > 0 && fwd.yieldRoi !== null
-                  ? `${fwd.yieldRoi >= 0 ? '+' : ''}${fwd.yieldRoi.toFixed(1)}% ROI`
-                  : 'Awaiting lines'}
-              </div>
-            </div>
-            <div className="text-[10.5px] text-[var(--text-3)] mt-1">
-              {fwd ? `${fwd.pricedSettledCount} priced settled` : 'Real market odds only'}
-            </div>
-          </div>
-
-          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[86px]">
+          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[88px]">
             <div className="text-[11px] text-[var(--text-2)]">Settled</div>
             <div className="flex items-baseline gap-1.5 mt-1">
               <div className="font-display text-[20px] font-[700] text-[var(--text)] tabular-nums leading-none">
-                {bbLoading ? '—' : fwd ? fwd.settledCount : 0}
+                {loading && !fwd ? '—' : settledCount}
               </div>
               {fwd && (
                 <div className="text-[10.5px] text-[var(--text-2)] tabular-nums">
@@ -235,277 +326,371 @@ export default function PerformancePage() {
               )}
             </div>
             <div className="text-[10.5px] text-[var(--text-3)] mt-1">
-              {fwd ? `${fwd.pendingCount} pending · ${fwd.voidCount} void` : '0 pending'}
+              {fwd ? `${fwd.pendingCount} pending · ${fwd.voidCount} void` : 'Live picks'}
             </div>
+          </div>
+
+          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[88px]">
+            <div className="text-[11px] text-[var(--text-2)]">Hit rate &amp; ROI</div>
+            <div className="flex items-baseline gap-1.5 flex-wrap mt-1">
+              <div className="font-display text-[20px] font-[700] text-[var(--accent)] tabular-nums leading-none">
+                {loading && !fwd
+                  ? '—'
+                  : fwd && fwd.hitRate !== null
+                  ? `${(fwd.hitRate * 100).toFixed(1)}%`
+                  : '—'}
+              </div>
+              <div className="text-[10.5px] text-[var(--text-2)] tabular-nums font-semibold">
+                {fwd && fwd.pricedSettledCount > 0 && fwd.yieldRoi !== null
+                  ? formatSignedRoi(fwd.yieldRoi)
+                  : 'No real prices saved'}
+              </div>
+            </div>
+            <div className="text-[10.5px] text-[var(--text-3)] mt-1">{roiSubtext}</div>
+          </div>
+
+          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[88px]">
+            <div className="text-[11px] text-[var(--text-2)]">Brier score</div>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <div className="font-display text-[20px] font-[700] text-[var(--accent)] tabular-nums leading-none">
+                {loading && !fwd ? '—' : fwd && fwd.brierScore !== null ? fwd.brierScore.toFixed(4) : '—'}
+              </div>
+            </div>
+            <div className="text-[10.5px] text-[var(--text-3)] mt-1">Live settled picks</div>
+          </div>
+
+          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[88px]">
+            <div className="text-[11px] text-[var(--text-2)]">Log loss</div>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <div className="font-display text-[20px] font-[700] text-[var(--text)] tabular-nums leading-none">
+                {loading && !fwd ? '—' : fwd && fwd.logLoss !== null ? fwd.logLoss.toFixed(4) : '—'}
+              </div>
+            </div>
+            <div className="text-[10.5px] text-[var(--text-3)] mt-1">Separate ledger</div>
           </div>
         </div>
 
-        {(!fwd || fwd.settledCount < 100) && (
+        {(!fwd || settledCount < 100) && (
           <div className="rounded-[18px] p-3.5 border border-[var(--medium)]/35 bg-[var(--medium-soft)] flex items-start gap-2.5 text-[12px] text-[var(--text)]">
             <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
             <div className="leading-[1.5]">
               <span className="font-semibold text-[var(--medium)]">Sample size note (&lt; 100 settled picks): </span>
               <span className="text-[var(--text-2)]">
-                Only {fwd?.settledCount ?? 0} settled basketball picks recorded so far. Inspect the out-of-sample walk-forward calibration curve below.
+                Only {settledCount} settled basketball picks recorded in the live forward ledger so far.
               </span>
             </div>
           </div>
         )}
 
-        {/* Walk-Forward Out-of-Sample Calibration */}
+        {/* Live Forward Calibration Curve */}
+        {fwd && fwd.calibrationBuckets.length > 0 ? (
+          <PerformanceChart
+            buckets={fwd.calibrationBuckets}
+            brierScore={fwd.brierScore ?? undefined}
+            logLoss={fwd.logLoss ?? undefined}
+            hitRate={fwd.hitRate ?? undefined}
+            title="Live forward calibration curve"
+            subtitle="Predicted probability vs realized frequency from settled pre tipoff basketball picks."
+            badgeText={fwd.brierScore !== null ? `Brier ${fwd.brierScore.toFixed(4)}` : `${settledCount} settled`}
+          />
+        ) : (
+          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 text-center space-y-1">
+            <div className="text-[13px] font-semibold text-[var(--text)]">
+              Live forward calibration curve
+            </div>
+            <p className="text-[12px] text-[var(--text-2)]">
+              Calibration curve appears after settled pre tipoff basketball picks are recorded.
+            </p>
+          </div>
+        )}
+
+        {/* Filters + Paginated Basketball Picks */}
         <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-[14px] font-[600] text-[var(--text)]">
-                Walk-forward out-of-sample calibration
+                Forward record
               </h2>
               <p className="text-[11.5px] text-[var(--text-2)]">
-                Chronological evaluation vs naive league average totals baseline
+                Newest first · {pagination.totalFiltered} matching picks
               </p>
             </div>
-
-            <div className="flex items-center gap-1.5">
-              {(['NBA', 'NCAAB', 'EUROLEAGUE'] as BasketballLeague[]).map((lg) => (
-                <button
-                  key={lg}
-                  type="button"
-                  onClick={() => setBbLeague(lg)}
-                  className={`min-h-[44px] px-3.5 rounded-full text-[11.5px] font-medium transition-colors touch-press border ${
-                    bbLeague === lg
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
-                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  {lg === 'EUROLEAGUE' ? 'EuroLeague' : lg}
-                </button>
-              ))}
-            </div>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--accent)] px-2.5 py-1.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)]"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset</span>
+              </button>
+            )}
           </div>
 
-          {bbLoading ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[12px]">
+            <select
+              aria-label="Filter by league"
+              value={leagueFilter}
+              onChange={(e) => {
+                setLeagueFilter(e.target.value);
+                setPage(1);
+              }}
+              className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+            >
+              <option value="ALL">All leagues</option>
+              {filterOpts.leagues.map((lg) => (
+                <option key={lg} value={lg}>
+                  {lg === 'EUROLEAGUE' ? 'EuroLeague' : lg}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by market"
+              value={marketFilter}
+              onChange={(e) => {
+                setMarketFilter(e.target.value);
+                setPage(1);
+              }}
+              className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+            >
+              <option value="ALL">All markets</option>
+              {filterOpts.markets.map((mk) => (
+                <option key={mk} value={mk}>
+                  {BB_CATEGORY_LABEL[mk as BasketballMarketCategory] || cleanDisplayText(mk)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by tier"
+              value={tierFilter}
+              onChange={(e) => {
+                setTierFilter(e.target.value);
+                setPage(1);
+              }}
+              className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+            >
+              <option value="ALL">All tiers</option>
+              {(filterOpts.tiers.length > 0 ? filterOpts.tiers : ['HIGH', 'MEDIUM']).map((t) => (
+                <option key={t} value={t}>
+                  {formatTierLabel(t)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by result"
+              value={resultFilter}
+              onChange={(e) => {
+                setResultFilter(e.target.value as ResultFilter);
+                setPage(1);
+              }}
+              className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+            >
+              {RESULT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="date"
+              aria-label="Date from"
+              value={dateFrom}
+              onChange={(e) => {
+                setDateFrom(e.target.value);
+                setPage(1);
+              }}
+              className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+            />
+
+            <input
+              type="date"
+              aria-label="Date to"
+              value={dateTo}
+              onChange={(e) => {
+                setDateTo(e.target.value);
+                setPage(1);
+              }}
+              className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+            />
+          </div>
+
+          {loading ? (
             <div className="space-y-2 animate-pulse">
-              <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
+              <div className="h-24 bg-[var(--surface-2)] rounded-[12px]" />
               <div className="h-24 bg-[var(--surface-2)] rounded-[12px]" />
             </div>
-          ) : walkForwardLeague ? (
-            <>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px] bg-[var(--surface-2)] rounded-[12px] p-3 border border-[var(--line)]">
-                <div>
-                  <span className="text-[var(--text-3)] block text-[10.5px]">Evaluated games</span>
-                  <span className="text-[var(--text)] font-semibold tabular-nums">
-                    {walkForwardLeague.evaluatedGames.toLocaleString()}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[var(--text-3)] block text-[10.5px]">Needs history</span>
-                  <span className="text-[var(--medium)] font-semibold tabular-nums">
-                    {walkForwardLeague.abstainedNeedsHistoryGames.toLocaleString()}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[var(--text-3)] block text-[10.5px]">1st half sample</span>
-                  <span className="text-[var(--text)] font-semibold tabular-nums">
-                    {walkForwardLeague.h1EvaluatedGames.toLocaleString()}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[var(--text-3)] block text-[10.5px]">Team mean · H1 share</span>
-                  <span className="text-[var(--accent)] font-semibold tabular-nums">
-                    {walkForwardLeague.empiricalLeagueStats.regTeamMean.toFixed(1)} pts · {(walkForwardLeague.empiricalLeagueStats.h1Share * 100).toFixed(1)}%
-                  </span>
-                </div>
-              </div>
-
-              <div className="border border-[var(--line)] rounded-[12px] overflow-hidden divide-y divide-[var(--line)]">
-                {walkForwardLeague.families.map((fam) => {
-                  const selected = activeFamily?.marketCategory === fam.marketCategory;
-                  return (
-                    <button
-                      key={fam.marketCategory}
-                      type="button"
-                      onClick={() => setBbSelectedCategory(fam.marketCategory)}
-                      className={`w-full min-h-[44px] text-left p-3.5 transition-colors space-y-2 touch-press ${
-                        selected ? 'bg-[var(--surface-2)]' : 'bg-[var(--surface)] hover:bg-[var(--surface-2)]/60'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-[13px] font-semibold text-[var(--text)] truncate">
-                            {bbCategoryLabel[fam.marketCategory]}
-                          </span>
-                          <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                            {fam.calibratorType}
-                          </span>
-                        </div>
-
-                        <span
-                          className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 ${
-                            fam.passedBaseline
-                              ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
-                              : 'bg-[var(--medium-soft)] border-[var(--medium)]/40 text-[var(--medium)]'
-                          }`}
-                        >
-                          {fam.passedBaseline ? 'Pass baseline' : 'Review only'}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px] tabular-nums">
-                        <div>
-                          <span className="text-[var(--text-3)] block text-[10.5px]">Cal Brier vs naive</span>
-                          <span className="text-[var(--text)] font-semibold">
-                            {fam.calibratedBrier.toFixed(4)}
-                          </span>{' '}
-                          <span className="text-[var(--text-3)]">vs {fam.baselineBrier.toFixed(4)}</span>
-                        </div>
-                        <div>
-                          <span className="text-[var(--text-3)] block text-[10.5px]">Cal log loss</span>
-                          <span className="text-[var(--text)] font-semibold">
-                            {fam.calibratedLogLoss.toFixed(4)}
-                          </span>{' '}
-                          <span className="text-[var(--text-3)]">vs {fam.baselineLogLoss.toFixed(4)}</span>
-                        </div>
-                        <div>
-                          <span className="text-[var(--text-3)] block text-[10.5px]">ECE · Sample</span>
-                          <span className="text-[var(--text)]">
-                            {(fam.ece * 100).toFixed(2)}%
-                          </span>{' '}
-                          <span className="text-[var(--text-3)]">({fam.sampleSize.toLocaleString()})</span>
-                        </div>
-                        <div>
-                          <span className="text-[var(--text-3)] block text-[10.5px]">Hit rate at 60%+</span>
-                          <span className="text-[var(--accent)] font-semibold">
-                            {fam.hitRateAt60 !== null ? `${(fam.hitRateAt60 * 100).toFixed(1)}%` : '—'}
-                          </span>{' '}
-                          <span className="text-[var(--text-3)]">({fam.sampleAt60.toLocaleString()})</span>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {activeFamily && activeFamily.calibrationTable.length > 0 && (
-                <div className="pt-1">
-                  <PerformanceChart
-                    buckets={activeFamily.calibrationTable.map((bin) => ({
-                      binRange: cleanDisplayText(bin.binRange),
-                      binCenter: bin.predictedProbMean,
-                      predictedProbMean: bin.predictedProbMean,
-                      observedFrequency: bin.observedFrequency,
-                      sampleCount: bin.sampleCount,
-                    }))}
-                    brierScore={activeFamily.calibratedBrier}
-                    logLoss={activeFamily.calibratedLogLoss}
-                    hitRate={activeFamily.hitRateAt60 ?? 0}
-                    roi={0}
-                    title={`Calibration curve · ${bbLeague === 'EUROLEAGUE' ? 'EuroLeague' : bbLeague} ${bbCategoryLabel[activeFamily.marketCategory]}`}
-                    subtitle={`Walk-forward reliability across N=${activeFamily.sampleSize.toLocaleString()} evaluated observations.`}
-                    badgeText={`ECE: ${(activeFamily.ece * 100).toFixed(2)}%`}
-                  />
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="text-[12.5px] text-[var(--text-2)] py-4 text-center">
-              No calibration parameters available yet.
-            </div>
-          )}
-        </div>
-
-        {/* Basketball Pre-Tipoff Forward Picks */}
-        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display text-[14px] font-[600] text-[var(--text)]">
-                Pre-tipoff forward picks
-              </h2>
-              <p className="text-[11.5px] text-[var(--text-2)]">
-                Recorded before tipoff and settled from final scores
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {(['ALL', 'GRADED', 'PENDING'] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setBbForwardFilter(f)}
-                  className={`min-h-[44px] px-3.5 rounded-full text-[11.5px] font-medium transition-colors touch-press border ${
-                    bbForwardFilter === f
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
-                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)]'
-                  }`}
-                >
-                  {f === 'ALL' ? 'All' : f === 'GRADED' ? 'Graded' : 'Pending'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {filteredBbPicks.length === 0 ? (
+          ) : fwdPicks.length === 0 ? (
             <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-4 text-center space-y-1">
               <div className="text-[13px] font-semibold text-[var(--text)]">
-                No pre-tipoff basketball picks recorded yet
+                No pre tipoff basketball picks match these filters
               </div>
               <p className="text-[12px] text-[var(--text-2)]">
-                Live sync automatically logs high and medium confidence picks before tipoff and grades them after completion.
+                Only picks recorded before tipoff appear here.
               </p>
             </div>
           ) : (
             <div className="border border-[var(--line)] rounded-[12px] divide-y divide-[var(--line)] overflow-hidden">
-              {filteredBbPicks.map((row) => {
-                const statusColors: Record<string, string> = {
-                  WON: 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40',
-                  LOST: 'bg-[var(--danger-soft)] text-[var(--danger)] border-[var(--danger)]/40',
-                  PUSH: 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/40',
-                  VOID: 'bg-[var(--surface-2)] text-[var(--text-2)] border-[var(--line)]',
-                  PENDING: 'bg-[var(--surface-2)] text-[var(--text-2)] border-[var(--line)]',
-                };
-                return (
-                  <div key={row.id} className="p-3.5 bg-[var(--surface)] space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-semibold text-[var(--text)] truncate">
-                          {cleanDisplayText(row.matchLabel)}
-                        </div>
-                        <div className="text-[11.5px] text-[var(--text-2)]">
-                          {row.league === 'EUROLEAGUE' ? 'EuroLeague' : row.league} · {cleanDisplayText(row.season)} · {cleanDisplayText(row.selection)}
-                        </div>
+              {fwdPicks.map((row) => (
+                <div key={row.id} className="p-3.5 bg-[var(--surface)] space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-[13.5px] font-semibold text-[var(--text)] truncate">
+                        {cleanDisplayText(row.matchLabel)}
                       </div>
-                      <span
-                        className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 ${
-                          statusColors[row.settlementStatus] || statusColors.PENDING
-                        }`}
-                      >
-                        {SETTLEMENT_LABELS[row.settlementStatus] || 'Pending'}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--text-2)]">
+                        <span>{row.league === 'EUROLEAGUE' ? 'EuroLeague' : row.league}</span>
+                        <span>·</span>
+                        <span>{formatShortTimestamp(row.kickoffUtc || row.recordedAt)}</span>
+                        <span>·</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)] font-medium">
+                          {cleanDisplayText(row.modelVersion)}
+                        </span>
+                      </div>
                     </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] tabular-nums text-[var(--text-2)]">
-                      <span>
-                        Model: <strong className="text-[var(--accent)]">{(row.modelProbability * 100).toFixed(1)}%</strong>
-                        {!row.isModelLine && row.marketOdds !== null ? (
-                          <> · @{row.marketOdds.toFixed(2)} ({row.priceSource}) {row.expectedValue !== null ? `· EV ${(row.expectedValue * 100 >= 0 ? '+' : '')}${(row.expectedValue * 100).toFixed(1)}%` : ''}</>
-                        ) : (
-                          <> · Model line</>
-                        )}
-                      </span>
-                      <span>
-                        {row.actualScore ? `Score: ${row.actualScore}` : 'Pending final'}
-                        {row.brierError !== null ? ` · Brier ${row.brierError.toFixed(4)}` : ''}
-                      </span>
-                    </div>
-
-                    {row.summary && (
-                      <p className="text-[11.5px] leading-[1.45] text-[var(--text-2)] pt-1 border-t border-[var(--line)]">
-                        {cleanDisplayText(row.summary)}
-                      </p>
-                    )}
+                    <ResultBadge status={row.settlementStatus} />
                   </div>
-                );
-              })}
+
+                  <div className="text-[12.5px] text-[var(--text)]">
+                    <span className="text-[var(--text-2)]">{cleanDisplayText(row.marketLabel)}: </span>
+                    <strong className="font-semibold text-[var(--accent)]">
+                      {cleanDisplayText(row.selection)}
+                    </strong>{' '}
+                    <span className="text-[11.5px] text-[var(--text-2)] tabular-nums">
+                      (Line {row.line})
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 bg-[var(--surface-2)] rounded-[10px] p-2.5 text-center text-[11px] border border-[var(--line)]">
+                    <div>
+                      <span className="text-[var(--text-3)] block text-[10px]">Tier &amp; probability</span>
+                      <span className="text-[var(--accent)] font-semibold tabular-nums">
+                        {formatTierLabel(row.confidenceTier)} · {(row.modelProbability * 100).toFixed(1)}%
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[var(--text-3)] block text-[10px]">Bookmaker price</span>
+                      {row.hasRealPrice && row.marketOdds !== null ? (
+                        <span className="text-[var(--text)] font-semibold tabular-nums">
+                          @{row.marketOdds.toFixed(2)} · {cleanDisplayText(row.bookmakerName || '')}
+                        </span>
+                      ) : (
+                        <span className="text-[var(--text-3)]">No real price saved</span>
+                      )}
+                    </div>
+                    <div>
+                      <span className="text-[var(--text-3)] block text-[10px]">Model</span>
+                      <span className="text-[var(--text)] font-medium">
+                        {cleanDisplayText(row.modelVersion)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-2)] tabular-nums">
+                    <span className="text-[var(--text)] font-medium">
+                      {cleanDisplayText(row.settledReason)}
+                      {row.brierError !== null ? ` · Brier ${row.brierError.toFixed(4)}` : ''}
+                    </span>
+                    <span className="font-mono text-[10.5px] text-[var(--text-3)]" title={row.recordHash}>
+                      {shortenHash(row.recordHash)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {pagination.totalPages > 1 && (
+            <div className="flex items-center justify-between pt-1 text-[12px]">
+              <button
+                type="button"
+                disabled={pagination.page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] disabled:opacity-40"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                <span>Previous</span>
+              </button>
+              <span className="text-[var(--text-2)] tabular-nums">
+                Page {pagination.page} of {pagination.totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={pagination.page >= pagination.totalPages}
+                onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] disabled:opacity-40"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </div>
           )}
         </div>
+
+        {/* Walk-forward parameter summary (model reference only, not forward picks) */}
+        {walkForwardLeague && activeFamily && activeFamily.calibrationTable.length > 0 && (
+          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-[14px] font-[600] text-[var(--text)]">
+                  Walk forward calibration reference
+                </h2>
+                <p className="text-[11.5px] text-[var(--text-2)]">
+                  Historical model calibration parameters ({bbWalkLeague === 'EUROLEAGUE' ? 'EuroLeague' : bbWalkLeague})
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(['NBA', 'NCAAB', 'EUROLEAGUE'] as BasketballLeague[]).map((lg) => (
+                  <button
+                    key={lg}
+                    type="button"
+                    onClick={() => setBbWalkLeague(lg)}
+                    className={`min-h-[38px] px-3 rounded-full text-[11px] font-medium border ${
+                      bbWalkLeague === lg
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                        : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)]'
+                    }`}
+                  >
+                    {lg === 'EUROLEAGUE' ? 'EuroLeague' : lg}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {walkForwardLeague.families.map((fam) => (
+                <button
+                  key={fam.marketCategory}
+                  type="button"
+                  onClick={() => setBbWalkCategory(fam.marketCategory)}
+                  className={`px-3 py-1.5 rounded-full text-[11px] border ${
+                    activeFamily.marketCategory === fam.marketCategory
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)]'
+                  }`}
+                >
+                  {BB_CATEGORY_LABEL[fam.marketCategory]}
+                </button>
+              ))}
+            </div>
+            <PerformanceChart
+              buckets={activeFamily.calibrationTable.map((bin) => ({
+                binRange: cleanDisplayText(bin.binRange),
+                binCenter: bin.predictedProbMean,
+                predictedProbMean: bin.predictedProbMean,
+                observedFrequency: bin.observedFrequency,
+                sampleCount: bin.sampleCount,
+              }))}
+              brierScore={activeFamily.calibratedBrier}
+              logLoss={activeFamily.calibratedLogLoss}
+              title={`Walk forward ${BB_CATEGORY_LABEL[activeFamily.marketCategory]}`}
+              subtitle={`Out of sample fit across N=${activeFamily.sampleSize.toLocaleString()} historical games.`}
+              badgeText={`ECE ${(activeFamily.ece * 100).toFixed(2)}%`}
+            />
+          </div>
+        )}
 
         <SlipRecordSection />
 
@@ -514,129 +699,212 @@ export default function PerformancePage() {
     );
   }
 
-  const sectionTabs = [
-    { id: 'forward_record' as const, label: 'Forward record' },
-    { id: 'case_study' as const, label: 'Illustrative log' },
-    { id: 'report_card' as const, label: 'Benchmarks' },
-    { id: 'providers' as const, label: 'Data & providers' },
-    { id: 'ablation' as const, label: 'Ablation' },
-    { id: 'champion' as const, label: 'Champion vs challenger' },
-    { id: 'errors' as const, label: 'Miss analysis' },
-    { id: 'breakdowns' as const, label: 'Breakdowns' },
+  // =========================================================================
+  // FOOTBALL FORWARD RECORD VIEW
+  // =========================================================================
+  const summary = fbData?.summary;
+  const items = fbData?.forwardPicks || [];
+  const pagination = fbData?.pagination || { page: 1, pageSize, totalFiltered: 0, totalPages: 1 };
+  const filterOpts = fbData?.filterOptions || { leagues: [], markets: [], tiers: [] };
+  const settledCount = summary?.settledCount ?? 0;
+
+  const roiCoverageText = summary
+    ? `ROI on ${summary.pricedSettledCount} of ${summary.totalPicks} picks with real prices`
+    : 'Real bookmaker prices only';
+
+  const sectionTabs: Array<{ id: MainSectionTab; label: string }> = [
+    { id: 'forward_record', label: 'Forward record' },
+    { id: 'breakdowns', label: 'Breakdowns' },
+    { id: 'providers', label: 'Data & providers' },
   ];
+
+  const renderBreakdownList = (rows: FootballForwardBreakdownRow[], emptyLabel: string) => {
+    if (!rows || rows.length === 0) {
+      return (
+        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 text-center text-[12.5px] text-[var(--text-2)]">
+          {emptyLabel}
+        </div>
+      );
+    }
+    return (
+      <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] divide-y divide-[var(--line)] overflow-hidden">
+        {rows.map((row) => (
+          <div key={row.key} className="p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[13px] font-semibold text-[var(--text)]">
+                {cleanDisplayText(row.label)}
+              </div>
+              <span className="text-[11px] text-[var(--text-2)] tabular-nums">
+                {row.settledCount} settled · {row.totalPicks} total
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center bg-[var(--surface-2)] rounded-[10px] p-2 text-[11px] tabular-nums border border-[var(--line)]">
+              <div>
+                <span className="text-[var(--text-3)] block text-[10px]">Record</span>
+                <span className="text-[var(--text)] font-medium">
+                  {row.wonCount}W {row.halfWonCount > 0 ? `· ${row.halfWonCount}HW ` : ''}· {row.lostCount}L
+                  {row.pushCount > 0 ? ` · ${row.pushCount}P` : ''}
+                </span>
+              </div>
+              <div>
+                <span className="text-[var(--text-3)] block text-[10px]">Hit rate</span>
+                <span className="text-[var(--accent)] font-semibold">
+                  {row.hitRate !== null ? `${(row.hitRate * 100).toFixed(1)}%` : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="text-[var(--text-3)] block text-[10px]">Brier / Log loss</span>
+                <span className="text-[var(--text)]">
+                  {row.brierScore !== null ? row.brierScore.toFixed(4) : '—'} /{' '}
+                  {row.logLoss !== null ? row.logLoss.toFixed(4) : '—'}
+                </span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4 py-2">
-      {/* Header */}
       <header className="space-y-1">
         <h1 className="font-display text-[26px] font-[700] leading-[1.18] tracking-[-0.02em] text-[var(--text)]">
           Forward record &amp; calibration
         </h1>
         <p className="text-[12.5px] sm:text-[13px] leading-[1.5] text-[var(--text-2)]">
-          Every model probability projection is stored prior to kickoff with an immutable timestamp and graded strictly after full time.
+          Every headline pick generated before kickoff in the live database, locked at kickoff and graded after full time.
         </p>
       </header>
 
-      {/* Immutable Ledger Notice */}
       <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-1.5">
         <div className="flex items-center gap-2 text-[var(--accent)] font-[600] text-[13px]">
           <ShieldCheck className="w-4 h-4 shrink-0" strokeWidth={2} />
-          <span>Immutable pre-kickoff ledger protocol</span>
+          <span>Pre kickoff forward record protocol</span>
         </div>
-        <p className="text-[12.5px] leading-[1.5] text-[var(--text-2)]">
-          Probabilities, market lines, and bookmaker odds are hashed before kickoff so past predictions cannot be altered or backfilled.
+        <p className="text-[12px] leading-[1.5] text-[var(--text-2)] flex items-center gap-1.5">
+          <Fingerprint className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+          <span>Pick fingerprint: proves this pick wasn&apos;t changed after kickoff.</span>
         </p>
       </div>
 
+      {error && (
+        <div className="bg-[var(--danger-soft)] border border-[var(--danger)]/30 rounded-[12px] p-3 text-[12.5px] text-[var(--danger)]">
+          Failed to load forward record: {cleanDisplayText(error)}
+        </div>
+      )}
+
       {/* 2x2 KPI Summary Grid */}
       <div className="grid grid-cols-2 gap-2">
-        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[84px]">
-          <div className="text-[11px] text-[var(--text-2)]">Forward Brier</div>
-          <div className="flex items-baseline gap-1.5 mt-1">
-            <div className="font-display text-[20px] font-[700] text-[var(--accent)] tabular-nums leading-none">
-              {forwardMetrics.brierScore.toFixed(3)}
+        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[88px]">
+          <div className="text-[11px] text-[var(--text-2)]">Settled</div>
+          <div className="flex items-baseline gap-1.5 mt-1 flex-wrap">
+            <div className="font-display text-[20px] font-[700] text-[var(--text)] tabular-nums leading-none">
+              {loading && !summary ? '—' : settledCount}
             </div>
-            <div className="text-[10.5px] text-[var(--text-2)] tabular-nums font-medium">
-              v2.5
-            </div>
+            {summary && (
+              <div className="text-[10.5px] text-[var(--text-2)] tabular-nums font-medium">
+                {summary.wonCount}W
+                {summary.halfWonCount > 0 ? ` · ${summary.halfWonCount}HW` : ''} · {summary.lostCount}L
+                {summary.pushCount > 0 ? ` · ${summary.pushCount}P` : ''}
+              </div>
+            )}
           </div>
-          <div className="text-[10.5px] text-[var(--text-3)] mt-1">Calibrated &lt; 0.20</div>
+          <div className="text-[10.5px] text-[var(--text-3)] mt-1">
+            {summary
+              ? `${summary.pendingCount} pending · ${summary.voidCount} void · ${summary.settledTodayCount} settled today`
+              : 'Live database'}
+          </div>
         </div>
 
-        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[84px]">
+        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[88px]">
+          <div className="text-[11px] text-[var(--text-2)]">Hit rate &amp; ROI</div>
+          <div className="flex items-baseline gap-1.5 flex-wrap mt-1">
+            <div className="font-display text-[20px] font-[700] text-[var(--accent)] tabular-nums leading-none">
+              {loading && !summary
+                ? '—'
+                : summary && summary.hitRate !== null
+                ? `${(summary.hitRate * 100).toFixed(1)}%`
+                : '—'}
+            </div>
+            <div className="text-[10.5px] text-[var(--text-2)] tabular-nums font-semibold">
+              {summary && summary.pricedSettledCount > 0 && summary.yieldRoi !== null
+                ? formatSignedRoi(summary.yieldRoi)
+                : 'No real prices saved'}
+            </div>
+          </div>
+          <div className="text-[10.5px] text-[var(--text-3)] mt-1">{roiCoverageText}</div>
+        </div>
+
+        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[88px]">
+          <div className="text-[11px] text-[var(--text-2)]">Brier score</div>
+          <div className="flex items-baseline gap-1.5 mt-1">
+            <div className="font-display text-[20px] font-[700] text-[var(--accent)] tabular-nums leading-none">
+              {loading && !summary
+                ? '—'
+                : summary && summary.brierScore !== null
+                ? summary.brierScore.toFixed(4)
+                : '—'}
+            </div>
+          </div>
+          <div className="text-[10.5px] text-[var(--text-3)] mt-1">Live settled picks</div>
+        </div>
+
+        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[88px]">
           <div className="text-[11px] text-[var(--text-2)]">Log loss</div>
           <div className="flex items-baseline gap-1.5 mt-1">
             <div className="font-display text-[20px] font-[700] text-[var(--text)] tabular-nums leading-none">
-              {forwardMetrics.logLoss.toFixed(3)}
-            </div>
-            <div className="text-[10.5px] text-[var(--accent)] tabular-nums font-medium">
-              (−4.1%)
-            </div>
-          </div>
-          <div className="text-[10.5px] text-[var(--text-3)] mt-1">Held-out validation</div>
-        </div>
-
-        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[84px]">
-          <div className="text-[11px] text-[var(--text-2)]">Hit rate</div>
-          <div className="flex items-baseline gap-1.5 flex-wrap mt-1">
-            <div className="font-display text-[20px] font-[700] text-[var(--accent)] tabular-nums leading-none">
-              {(forwardMetrics.hitRate * 100).toFixed(1)}%
-            </div>
-            <div className="text-[10.5px] text-[var(--accent)] tabular-nums font-semibold">
-              +{forwardMetrics.yieldRoi.toFixed(1)}% ROI
+              {loading && !summary
+                ? '—'
+                : summary && summary.logLoss !== null
+                ? summary.logLoss.toFixed(4)
+                : '—'}
             </div>
           </div>
-          <div className="text-[10.5px] text-[var(--text-3)] mt-1">Pre-kickoff picks</div>
-        </div>
-
-        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 flex flex-col justify-between min-h-[84px]">
-          <div className="text-[11px] text-[var(--text-2)]">Settled</div>
-          <div className="flex items-baseline gap-1.5 mt-1">
-            <div className="font-display text-[20px] font-[700] text-[var(--text)] tabular-nums leading-none">
-              {forwardMetrics.totalSettled}
-            </div>
-            <div className="text-[10.5px] text-[var(--text-2)] tabular-nums font-medium">
-              {forwardMetrics.wonCount}W · {forwardMetrics.lostCount}L
-            </div>
-          </div>
-          <div className="text-[10.5px] text-[var(--text-3)] mt-1">Official match stats</div>
+          <div className="text-[10.5px] text-[var(--text-3)] mt-1">Pre kickoff probabilities</div>
         </div>
       </div>
 
       {/* Sample-size caveat under 100 settled picks */}
-      {forwardMetrics.totalSettled < 100 && (
+      {(!summary || settledCount < 100) && (
         <div className="rounded-[18px] p-3.5 border border-[var(--medium)]/35 bg-[var(--medium-soft)] flex items-start gap-2.5 text-[12px] text-[var(--text)]">
           <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
           <div className="leading-[1.5]">
             <span className="font-semibold text-[var(--medium)]">Sample size note (&lt; 100 settled picks): </span>
             <span className="text-[var(--text-2)]">
-              Only {forwardMetrics.totalSettled} settled football forward picks recorded so far. Refer to the held-out calibration curve below for multi-season reliability.
+              Only {settledCount} settled football picks recorded in the live forward ledger so far.
             </span>
           </div>
         </div>
       )}
 
-      {/* Calibration Curve */}
-      <PerformanceChart
-        buckets={report.calibrationBuckets}
-        brierScore={researchAudit.overallBrierAfter}
-        logLoss={researchAudit.overallLogLossAfter}
-        hitRate={report.hitRate}
-        roi={report.averageYieldRoi}
-      />
-
-      {/* Research Programme Modules — Underlined Sub-Nav */}
-      <div className="space-y-3 pt-1">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-[14px] font-[600] text-[var(--text)]">
-            Research modules
-          </h2>
-          <span className="text-[11px] text-[var(--text-3)]">Swipe to explore</span>
+      {/* Calibration Curve computed strictly from real settled picks */}
+      {summary && summary.calibrationBuckets.length > 0 ? (
+        <PerformanceChart
+          buckets={summary.calibrationBuckets}
+          brierScore={summary.brierScore ?? undefined}
+          logLoss={summary.logLoss ?? undefined}
+          hitRate={summary.hitRate ?? undefined}
+          title="Probability calibration curve"
+          subtitle="Comparison between pre kickoff calibrated probability and realized outcomes across live settled picks."
+          badgeText={summary.brierScore !== null ? `Brier ${summary.brierScore.toFixed(4)}` : `${settledCount} settled`}
+        />
+      ) : (
+        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 text-center space-y-1">
+          <div className="text-[13px] font-semibold text-[var(--text)]">
+            Probability calibration curve
+          </div>
+          <p className="text-[12px] text-[var(--text-2)]">
+            Calibration curve appears after settled pre kickoff picks are recorded.
+          </p>
         </div>
+      )}
 
+      {/* Sub-navigation */}
+      <div className="space-y-3 pt-1">
         <div
           role="tablist"
-          aria-label="Performance modules"
+          aria-label="Record sections"
           className="flex items-center gap-1 overflow-x-auto scrollbar-none border-b border-[var(--line)] -mx-4 px-4 sm:mx-0 sm:px-0"
         >
           {sectionTabs.map((tab) => {
@@ -664,859 +932,287 @@ export default function PerformancePage() {
           })}
         </div>
 
-        {/* SECTION: FORWARD RECORD LEDGER */}
+        {/* FORWARD RECORD TAB */}
         {sectionTab === 'forward_record' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5">
-                {[
-                  { id: 'ALL' as const, label: `All (${forwardMetrics.totalSettled + forwardMetrics.totalPending})` },
-                  { id: 'GRADED' as const, label: `Graded (${forwardMetrics.totalSettled})` },
-                  { id: 'PENDING' as const, label: `Pending (${forwardMetrics.totalPending})` },
-                ].map((chip) => (
+            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-[var(--text)]">
+                  Filter picks ({pagination.totalFiltered} matching)
+                </span>
+                {hasActiveFilter && (
                   <button
-                    key={chip.id}
-                    onClick={() => setForwardFilter(chip.id)}
                     type="button"
-                    className={`min-h-[44px] px-3.5 rounded-full text-[11.5px] font-medium transition-colors touch-press border whitespace-nowrap ${
-                      forwardFilter === chip.id
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
-                        : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                    }`}
+                    onClick={resetFilters}
+                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--accent)] px-2.5 py-1 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)]"
                   >
-                    {chip.label}
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset</span>
                   </button>
-                ))}
+                )}
               </div>
-              <span className="text-[10.5px] text-[var(--text-3)] shrink-0 font-medium hidden sm:inline">
-                Immutable ledger
-              </span>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[12px]">
+                <select
+                  aria-label="Filter by league"
+                  value={leagueFilter}
+                  onChange={(e) => {
+                    setLeagueFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+                >
+                  <option value="ALL">All leagues</option>
+                  {filterOpts.leagues.map((lg) => (
+                    <option key={lg.code} value={lg.code}>
+                      {cleanDisplayText(lg.name)}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filter by market"
+                  value={marketFilter}
+                  onChange={(e) => {
+                    setMarketFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+                >
+                  <option value="ALL">All markets</option>
+                  {filterOpts.markets.map((mk) => (
+                    <option key={mk.code} value={mk.code}>
+                      {cleanDisplayText(mk.name)}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filter by tier"
+                  value={tierFilter}
+                  onChange={(e) => {
+                    setTierFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+                >
+                  <option value="ALL">All tiers</option>
+                  {(filterOpts.tiers.length > 0 ? filterOpts.tiers : ['HIGH', 'MEDIUM', 'LOW']).map((t) => (
+                    <option key={t} value={t}>
+                      {formatTierLabel(t)}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filter by result"
+                  value={resultFilter}
+                  onChange={(e) => {
+                    setResultFilter(e.target.value as ResultFilter);
+                    setPage(1);
+                  }}
+                  className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+                >
+                  {RESULT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <input
+                  type="date"
+                  aria-label="Date from"
+                  value={dateFrom}
+                  onChange={(e) => {
+                    setDateFrom(e.target.value);
+                    setPage(1);
+                  }}
+                  className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+                />
+
+                <input
+                  type="date"
+                  aria-label="Date to"
+                  value={dateTo}
+                  onChange={(e) => {
+                    setDateTo(e.target.value);
+                    setPage(1);
+                  }}
+                  className="min-h-[40px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)]"
+                />
+              </div>
             </div>
 
-            <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
-              {forwardPickLedger
-                .getAllRecords()
-                .filter((pick) => {
-                  if (forwardFilter === 'GRADED') return pick.gradingStatus === 'GRADED';
-                  if (forwardFilter === 'PENDING') return pick.gradingStatus === 'PENDING';
-                  return true;
-                })
-                .map((pick, idx) => {
-                  const isPending = pick.gradingStatus === 'PENDING';
-                  const isWon = pick.settlementStatus === 'WON';
-                  const isLost = pick.settlementStatus === 'LOST';
-                  const isVoid = pick.settlementStatus === 'VOID';
-                  const shortenedSeal = pick.recordHash
-                    ? `${pick.recordHash.slice(0, 10)}…${pick.recordHash.slice(-5)}`
-                    : '0x12a9ef55…b7110';
-
-                  const timeStr = new Date(pick.recordedAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false,
-                  });
-
+            {loading ? (
+              <div className="space-y-2 animate-pulse">
+                <div className="h-28 bg-[var(--surface)] border border-[var(--line)] rounded-[18px]" />
+                <div className="h-28 bg-[var(--surface)] border border-[var(--line)] rounded-[18px]" />
+              </div>
+            ) : items.length === 0 ? (
+              <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-5 text-center space-y-1">
+                <div className="text-[13.5px] font-semibold text-[var(--text)]">
+                  No pre kickoff football picks recorded yet
+                </div>
+                <p className="text-[12px] text-[var(--text-2)]">
+                  Every headline pick generated before kickoff is logged here automatically and graded after full time.
+                </p>
+              </div>
+            ) : (
+              <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
+                {items.map((pick, idx) => {
+                  const rowIndex = (pagination.page - 1) * pagination.pageSize + idx + 1;
                   return (
-                    <div key={pick.id} className="p-4 space-y-2.5 hover:bg-[var(--surface-2)]/50 transition-colors">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-[var(--text-2)]">
-                          Pick #{idx + 1}
+                    <div
+                      key={pick.id}
+                      className="p-4 space-y-2.5 hover:bg-[var(--surface-2)]/50 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-[var(--text-2)] tabular-nums">
+                          Pick #{rowIndex} · {formatShortTimestamp(pick.kickoffTime)}
                         </span>
-
-                        <div>
-                          {isPending ? (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                              Pending
-                            </span>
-                          ) : isWon ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)]">
-                              <CheckCircle2 className="w-3 h-3" />
-                              <span>Won</span>
-                            </span>
-                          ) : isLost ? (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--danger-soft)] border border-[var(--danger)]/40 text-[var(--danger)]">
-                              Lost
-                            </span>
-                          ) : isVoid ? (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                              Void
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)]">
-                              Push
-                            </span>
-                          )}
-                        </div>
+                        <ResultBadge status={pick.settlementStatus} />
                       </div>
 
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="font-display text-[14px] font-[600] text-[var(--text)]">
-                            {cleanDisplayText(pick.fixtureName)}
+                            {cleanDisplayText(pick.matchLabel)}
                           </h3>
                           <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                            {cleanDisplayText(pick.competition)}
+                            {cleanDisplayText(pick.competitionName)}
                           </span>
-                          <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                            {pick.modelVersion}
+                          <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)] font-medium">
+                            {cleanDisplayText(pick.modelVersion)}
                           </span>
                         </div>
 
                         <div className="text-[12.5px] text-[var(--text)]">
-                          Selection <strong className="font-semibold text-[var(--accent)]">{cleanDisplayText(pick.selection)}</strong>{' '}
-                          {pick.odds > 0 ? (
-                            <>
-                              @ <span className="tabular-nums font-semibold">{pick.odds.toFixed(2)}</span>
-                            </>
+                          <span className="text-[var(--text-2)]">{cleanDisplayText(pick.marketName)}: </span>
+                          <strong className="font-semibold text-[var(--accent)]">
+                            {cleanDisplayText(pick.selection)}
+                          </strong>
+                          {pick.line !== null && (
+                            <span className="text-[11.5px] text-[var(--text-2)] tabular-nums">
+                              {' '}· Line {pick.line}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 bg-[var(--surface-2)] rounded-[12px] p-2.5 text-center text-[11px] border border-[var(--line)]">
+                        <div>
+                          <span className="text-[var(--text-3)] block text-[10px]">Tier &amp; probability</span>
+                          <span className="text-[var(--accent)] font-semibold tabular-nums">
+                            {formatTierLabel(pick.confidenceTier)} · {(pick.calibratedProbability * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[var(--text-3)] block text-[10px]">Bookmaker price</span>
+                          {pick.hasRealPrice && pick.bookmakerOdds !== null ? (
+                            <span className="text-[var(--text)] font-semibold tabular-nums">
+                              @{pick.bookmakerOdds.toFixed(2)} · {cleanDisplayText(pick.bookmakerName || '')}
+                              {pick.impliedProbability !== null
+                                ? ` (${(pick.impliedProbability * 100).toFixed(1)}%)`
+                                : ''}
+                            </span>
                           ) : (
-                            <span className="text-[11.5px] text-[var(--text-2)]">· Model line, no market price</span>
+                            <span className="text-[var(--text-3)]">No real price saved</span>
                           )}
                         </div>
-                      </div>
-
-                      {pick.summary && (
-                        <p className="text-[11.5px] leading-[1.45] text-[var(--text-2)] bg-[var(--surface-2)] border border-[var(--line)] rounded-[10px] p-2.5">
-                          {cleanDisplayText(pick.summary)}
-                        </p>
-                      )}
-
-                      <div className="grid grid-cols-3 gap-2 bg-[var(--surface-2)] rounded-[12px] p-2.5 text-center text-[11.5px] border border-[var(--line)]">
                         <div>
-                          <span className="text-[var(--text-3)] block text-[10.5px]">Model</span>
-                          <span className="text-[var(--text)] font-semibold tabular-nums">
-                            {(pick.probability * 100).toFixed(1)}%
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[var(--text-3)] block text-[10.5px]">Bookmaker</span>
-                          <span className="text-[var(--text)] tabular-nums">
-                            {pick.odds > 0 ? `${(pick.impliedProbability * 100).toFixed(1)}%` : 'No price'}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[var(--text-3)] block text-[10.5px]">Status</span>
-                          <span className="text-[var(--accent)] font-semibold">
-                            Calibrated
+                          <span className="text-[var(--text-3)] block text-[10px]">Model version</span>
+                          <span className="text-[var(--text)] font-medium">
+                            {cleanDisplayText(pick.modelVersion)}
                           </span>
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between text-[11px] text-[var(--text-2)] pt-0.5">
-                        <div className="flex items-center gap-1.5 tabular-nums">
-                          <span>{timeStr}</span>
-                          {pick.actualScore && (
-                            <span className="text-[var(--text)]">· FT {cleanDisplayText(pick.actualScore)}</span>
-                          )}
-                        </div>
-                        <span className="font-mono text-[10.5px] text-[var(--text-3)]">
-                          {shortenedSeal}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-2)] pt-0.5 tabular-nums">
+                        <span className="text-[var(--text)] font-medium">
+                          {cleanDisplayText(pick.settledReason)}
+                          {pick.brierError !== null ? ` · Brier ${pick.brierError.toFixed(4)}` : ''}
+                        </span>
+                        <span
+                          className="font-mono text-[10.5px] text-[var(--text-3)]"
+                          title={pick.recordHash}
+                        >
+                          {shortenHash(pick.recordHash)}
                         </span>
                       </div>
                     </div>
                   );
                 })}
-            </div>
-          </div>
-        )}
-
-        {/* SECTION: RETROSPECTIVE ILLUSTRATION */}
-        {sectionTab === 'case_study' && (
-          <div className="space-y-3">
-            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2">
-              <div className="flex items-center gap-2 text-[var(--text)] font-[600] text-[13px]">
-                <Info className="w-4 h-4 shrink-0 text-[var(--accent)]" strokeWidth={2} />
-                <span>Retrospective illustration, not a test</span>
               </div>
-              <p className="text-[12.5px] leading-[1.5] text-[var(--text-2)]">
-                {OCTOBER_18_RETROSPECTIVE_DISCLAIMER}
-              </p>
-            </div>
+            )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3 flex flex-col justify-between min-h-[82px]">
-                <div className="text-[10.5px] text-[var(--text-2)]">Illustrative sample</div>
-                <div className="flex items-baseline gap-1.5">
-                  <div className="font-display text-[18px] font-[700] text-[var(--text)] tabular-nums">17</div>
-                  <div className="text-[10.5px] text-[var(--text-2)]">fixtures</div>
-                </div>
-                <div className="text-[10.5px] text-[var(--text-3)]">18 Oct retrospective</div>
-              </div>
-
-              <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3 flex flex-col justify-between min-h-[82px]">
-                <div className="text-[10.5px] text-[var(--text-2)]">Probability higher</div>
-                <div className="flex items-baseline gap-1.5">
-                  <div className="font-display text-[18px] font-[700] text-[var(--text)] tabular-nums">10</div>
-                  <div className="text-[10.5px] text-[var(--text-2)]">legs</div>
-                </div>
-                <div className="text-[10.5px] text-[var(--text-3)]">Model prob &gt; implied</div>
-              </div>
-
-              <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3 flex flex-col justify-between min-h-[82px]">
-                <div className="text-[10.5px] text-[var(--text-2)]">Probability lower</div>
-                <div className="flex items-baseline gap-1.5">
-                  <div className="font-display text-[18px] font-[700] text-[var(--text)] tabular-nums">7</div>
-                  <div className="text-[10.5px] text-[var(--text-2)]">legs</div>
-                </div>
-                <div className="text-[10.5px] text-[var(--text-3)]">Model prob &lt; implied</div>
-              </div>
-
-              <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3 flex flex-col justify-between min-h-[82px]">
-                <div className="text-[10.5px] text-[var(--text-2)]">Prior fallbacks</div>
-                <div className="flex items-baseline gap-1.5">
-                  <div className="font-display text-[18px] font-[700] text-[var(--medium)] tabular-nums">4</div>
-                  <div className="text-[10.5px] text-[var(--text-2)]">legs</div>
-                </div>
-                <div className="text-[10.5px] text-[var(--text-3)]">Bayesian shrinkage</div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5">
-                {[
-                  { id: 'ALL' as const, label: 'All 17 legs' },
-                  { id: 'AGREED' as const, label: 'Higher prob (10)' },
-                  { id: 'DISAGREED' as const, label: 'Lower prob (7)' },
-                  { id: 'FALLBACK' as const, label: 'Fallbacks (4)' },
-                ].map((chip) => (
-                  <button
-                    key={chip.id}
-                    onClick={() => setCaseStudyFilter(chip.id)}
-                    type="button"
-                    className={`min-h-[44px] px-3.5 rounded-full text-[11.5px] font-medium transition-colors touch-press border whitespace-nowrap ${
-                      caseStudyFilter === chip.id
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
-                        : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
-              <span className="text-[10.5px] text-[var(--text-3)] shrink-0">
-                Excluded from accuracy figures
-              </span>
-            </div>
-
-            <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
-              {OCTOBER_18_CASE_STUDY.filter((leg) => {
-                if (caseStudyFilter === 'AGREED') return leg.agreementStatus === 'AGREED';
-                if (caseStudyFilter === 'DISAGREED') return leg.agreementStatus === 'DISAGREED';
-                if (caseStudyFilter === 'FALLBACK') return leg.inputQuality !== 'VERIFIED';
-                return true;
-              }).map((leg, index) => {
-                const isHigher = leg.agreementStatus === 'AGREED';
-                const isPositiveDelta = leg.edge >= 0;
-
-                return (
-                  <div key={leg.id} className="p-4 space-y-2.5 hover:bg-[var(--surface-2)]/50 transition-colors">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[11px] text-[var(--text-3)] tabular-nums">
-                            #{String(index + 1).padStart(2, '0')}
-                          </span>
-                          <span className="font-display text-[14px] font-[600] text-[var(--text)]">
-                            {cleanDisplayText(leg.fixture)}
-                          </span>
-                          <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                            {cleanDisplayText(leg.competition)}
-                          </span>
-                        </div>
-                        <div className="text-[12.5px] text-[var(--text)] font-medium mt-1">
-                          Selection: <span className="text-[var(--accent)]">{cleanDisplayText(leg.selection)}</span> @{' '}
-                          <span className="tabular-nums text-[var(--text)]">{leg.bookmakerOdds.toFixed(2)}</span>
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <span className="inline-flex items-center text-[10.5px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                          Regular time hit
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2 bg-[var(--surface-2)] rounded-[12px] p-2.5 text-center text-[11.5px] border border-[var(--line)]">
-                      <div>
-                        <span className="text-[var(--text-3)] block text-[10.5px]">Reconstructed</span>
-                        <span className="text-[var(--text)] font-bold tabular-nums">
-                          {(leg.modelReconstructedProbability * 100).toFixed(1)}%
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[var(--text-3)] block text-[10.5px]">Implied</span>
-                        <span className="text-[var(--text)] tabular-nums">
-                          {(leg.impliedProbability * 100).toFixed(1)}%
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[var(--text-3)] block text-[10.5px]">Delta</span>
-                        <span className={`font-bold tabular-nums ${isPositiveDelta ? 'text-[var(--accent)]' : 'text-[var(--text-2)]'}`}>
-                          {formatSignedValue(leg.edge * 100, '%')}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10.5px] px-2.5 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                        {isHigher ? 'Model probability higher than implied' : 'Model probability lower than implied'}
-                      </span>
-
-                      {leg.inputQuality !== 'VERIFIED' && (
-                        <span className="text-[10.5px] px-2.5 py-0.5 rounded-full bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] inline-flex items-center gap-1">
-                          <AlertTriangle className="w-3 h-3" />
-                          <span>Prior fallback</span>
-                        </span>
-                      )}
-                    </div>
-
-                    {leg.inputFlagNote && (
-                      <div className="text-[11.5px] leading-[1.45] text-[var(--medium)] bg-[var(--medium-soft)] border border-[var(--medium)]/25 p-2.5 rounded-[12px]">
-                        <span className="font-semibold text-[var(--text)]">Input note: </span>
-                        {cleanDisplayText(leg.inputFlagNote)}
-                      </div>
-                    )}
-
-                    <div className="text-[12px] leading-[1.5] text-[var(--text-2)] bg-[var(--surface-2)] border border-[var(--line)] p-3 rounded-[12px]">
-                      <span className="text-[var(--text)] font-medium">Reconstruction note: </span>
-                      {cleanDisplayText(leg.agreementRationale)}
-                    </div>
-
-                    <div className="text-[11px] text-[var(--text-3)] flex items-center justify-between">
-                      <span>Regular time result: {cleanDisplayText(leg.actualResult)}</span>
-                      <span>Retrospective illustration</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* SECTION: BENCHMARKS & REPORT CARD */}
-        {sectionTab === 'report_card' && (
-          <div className="space-y-3">
-            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 text-[12.5px] text-[var(--text-2)] leading-[1.5]">
-              <span className="text-[var(--text)] font-semibold">Dual benchmark protocol: </span>
-              Every market family is evaluated out of sample against a naive baseline and devigged sharp closing market odds.
-            </div>
-
-            <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
-              {researchAudit.familyReports.map((fam) => (
-                <div key={fam.familyKey} className="p-4 space-y-2.5 hover:bg-[var(--surface-2)]/40 transition-colors">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[13.5px] font-semibold text-[var(--text)]">
-                          {cleanDisplayText(fam.familyDisplayName)}
-                        </span>
-                        <span className="text-[10.5px] px-2 py-0.5 rounded-full border bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]">
-                          Probability analysis
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[var(--text-2)] mt-1 tabular-nums">
-                        N = {fam.sampleSize} matches · ECE {(fam.expectedCalibrationError * 100).toFixed(1)}% · CLV {formatSignedValue(fam.averageClvPct, '%')}
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      {fam.skillVsMarket !== null &&
-                      fam.skillVsMarket !== undefined &&
-                      !isNaN(fam.skillVsMarket) &&
-                      (fam.marketClosingBrierScore ?? 0) > 0 ? (
-                        <div
-                          className={`text-[14px] font-bold tabular-nums flex items-center justify-end gap-1 ${
-                            fam.skillVsMarket >= 0 ? 'text-[var(--accent)]' : 'text-[var(--medium)]'
-                          }`}
-                        >
-                          {fam.skillVsMarket >= 0 ? (
-                            <ArrowUpRight className="w-4 h-4" />
-                          ) : (
-                            <ArrowDownRight className="w-4 h-4" />
-                          )}
-                          {formatSignedValue(fam.skillVsMarket * 100, '%')}
-                        </div>
-                      ) : (
-                        <div className="text-[14px] font-bold text-[var(--text-2)] flex items-center justify-end">
-                          —
-                        </div>
-                      )}
-                      <div className="text-[10.5px] text-[var(--text-3)]">Skill vs market</div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 bg-[var(--surface-2)] rounded-[12px] p-2.5 text-center text-[11.5px] border border-[var(--line)]">
-                    <div>
-                      <span className="text-[var(--text-3)] block text-[10.5px]">Model Brier</span>
-                      <span className="text-[var(--text)] font-bold tabular-nums">{fam.modelBrierScore.toFixed(3)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[var(--text-3)] block text-[10.5px]">Market Brier</span>
-                      <span className="text-[var(--text)] tabular-nums">{fam.marketClosingBrierScore.toFixed(3)}</span>
-                    </div>
-                    <div>
-                      <span className="text-[var(--text-3)] block text-[10.5px]">Skill vs baseline</span>
-                      <span className="text-[var(--accent)] font-bold tabular-nums">
-                        +{Math.abs(fam.brierSkillScoreVsBaseline * 100).toFixed(1)}%
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="text-[12px] leading-[1.5] text-[var(--text-2)] bg-[var(--surface-2)] border border-[var(--line)] p-3 rounded-[12px]">
-                    <span className="text-[var(--text)] font-medium">Audit finding: </span>
-                    {cleanDisplayText(fam.honestDisclosureNote)}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* SECTION: DATA FOUNDATION & PROVIDER AUDIT */}
-        {sectionTab === 'providers' && (
-          <div className="space-y-3">
-            <DataStatusDiagnostics />
-
-            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 text-[12.5px] text-[var(--text-2)] leading-[1.5]">
-              <span className="text-[var(--text)] font-semibold">Strict data governance: </span>
-              We ingest only real data from licensed APIs and never backfill missing fields with synthetic numbers.
-            </div>
-
-            <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
-              {PROVIDER_COVERAGE_AUDIT.map((prov, idx) => (
-                <div key={idx} className="p-4 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-[13.5px] font-semibold text-[var(--text)] flex items-center gap-1.5">
-                        <Database className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>{prov.providerName}</span>
-                      </div>
-                      <div className="text-[11px] text-[var(--text-2)] mt-0.5">{prov.licensedScope}</div>
-                    </div>
-                    <span className="text-[10.5px] px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] font-medium shrink-0">
-                      {prov.qualityValidationStatus}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1 text-[12px] leading-[1.5]">
-                    <div>
-                      <span className="text-[var(--accent)] font-medium">Supplied fields: </span>
-                      <span className="text-[var(--text)]">{prov.suppliedFields.join(' · ')}</span>
-                    </div>
-                    <div>
-                      <span className="text-[var(--medium)] font-medium">Not supplied: </span>
-                      <span className="text-[var(--text-2)]">{prov.missingFields.join(' · ')}</span>
-                    </div>
-                    <div className="pt-1 text-[var(--text-2)]">
-                      <span className="text-[var(--text)] font-medium">Fallback policy: </span>
-                      {prov.fallbackPolicy}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2">
-              <div className="text-[13.5px] font-semibold text-[var(--text)] flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-[var(--accent)]" />
-                <span>Point-in-time feature store checks</span>
-              </div>
-              <ul className="text-[12px] text-[var(--text-2)] space-y-1.5 list-disc list-inside leading-[1.5]">
-                <li>
-                  <strong className="text-[var(--text)]">Strict as-of timestamps:</strong> Every feature carries a cutoff timestamp &le; (kickoff &minus; 30 min) to eliminate look-ahead bias.
-                </li>
-                <li>
-                  <strong className="text-[var(--text)]">Deduplication:</strong> Zero duplicate matches across multi-season ingestion pipelines.
-                </li>
-                <li>
-                  <strong className="text-[var(--text)]">Timezone normalization:</strong> All kickoffs stored in ISO 8601 UTC.
-                </li>
-                <li>
-                  <strong className="text-[var(--text)]">Missing value treatment:</strong> Empirical Bayesian shrinkage pulls sparse samples toward league priors.
-                </li>
-                <li>
-                  <strong className="text-[var(--text)]">Card normalization:</strong> Yellow=1, red=2, second yellow=3 across European and domestic feeds.
-                </li>
-              </ul>
-            </div>
-          </div>
-        )}
-
-        {/* SECTION: FEATURE ABLATION STUDY */}
-        {sectionTab === 'ablation' && (
-          <div className="space-y-3">
-            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 text-[12.5px] text-[var(--text-2)] leading-[1.5]">
-              <span className="text-[var(--text)] font-semibold">Ablation protocol: </span>
-              Each feature was evaluated in isolation on the held-out validation fold and retained only if it improved out-of-sample log loss with 1,000-sample bootstrap significance.
-            </div>
-
-            <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
-              {researchAudit.ablationStudy.map((item, idx) => (
-                <div key={idx} className="p-4 space-y-2 hover:bg-[var(--surface-2)]/40 transition-colors">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-[13.5px] font-semibold text-[var(--text)]">
-                        {cleanDisplayText(item.featureName)}
-                      </div>
-                      <div className="text-[11.5px] text-[var(--text-2)] mt-0.5">
-                        {cleanDisplayText(item.description)}
-                      </div>
-                    </div>
-                    <span
-                      className={`text-[10.5px] font-medium px-2.5 py-0.5 rounded-full border shrink-0 ${
-                        item.retainedInProduction
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
-                          : 'bg-[var(--danger-soft)] border-[var(--danger)]/40 text-[var(--danger)]'
-                      }`}
-                    >
-                      {item.retainedInProduction ? 'Retained' : 'Rejected'}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11.5px] pt-0.5 tabular-nums">
-                    <span className="text-[var(--text-2)]">
-                      Standalone log loss:{' '}
-                      <span className="text-[var(--text)] font-semibold">{item.standaloneLogLoss.toFixed(3)}</span>
-                    </span>
-                    <span
-                      className={`font-semibold ${
-                        item.deltaLogLoss < 0
-                          ? 'text-[var(--accent)]'
-                          : item.deltaLogLoss === 0
-                          ? 'text-[var(--text-2)]'
-                          : 'text-[var(--danger)]'
-                      }`}
-                    >
-                      Delta: {formatSignedValue(item.deltaLogLoss, '')}
-                    </span>
-                  </div>
-
-                  <div className="text-[11.5px] text-[var(--text-3)]">
-                    <strong className="text-[var(--text-2)]">Rationale: </strong>
-                    {cleanDisplayText(item.statisticalRationale)}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2">
-              <div className="text-[13.5px] font-semibold text-[var(--text)] flex items-center gap-2">
-                <Layers className="w-4 h-4 text-[var(--accent)]" />
-                <span>Post-calibration coherence enforcement</span>
-              </div>
-              <p className="text-[12px] leading-[1.5] text-[var(--text-2)]">
-                Calibrall enforces coherence across derivative lines: <span className="text-[var(--text)]">1X2 probabilities sum to 1.000</span>,{' '}
-                <span className="text-[var(--text)]">Over/Under goal lines decrease monotonically</span>, and{' '}
-                <span className="text-[var(--text)]">Double Chance matches the exact 1X2 sum</span>.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* SECTION: CHAMPION VS CHALLENGER */}
-        {sectionTab === 'champion' && (
-          <div className="space-y-3">
-            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 text-[12.5px] text-[var(--text-2)] leading-[1.5]">
-              <span className="text-[var(--text)] font-semibold">Shadow mode promotion gate: </span>
-              Models run concurrently in shadow mode on unseen fixtures. Challengers promote only with a statistically significant positive Brier skill gain.
-            </div>
-
-            <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--line)]">
-                <div className="text-[13.5px] font-semibold text-[var(--text)] flex items-center gap-1.5">
-                  <GitCompare className="w-4 h-4 text-[var(--accent)]" />
-                  <span>Champion vs challenger</span>
-                </div>
-                <span className="text-[10.5px] px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] font-medium">
-                  {cleanDisplayText(researchAudit.championChallenger.promotionStatus)}
+            {pagination.totalPages > 1 && (
+              <div className="flex items-center justify-between pt-1 text-[12px]">
+                <button
+                  type="button"
+                  disabled={pagination.page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 min-h-[44px] px-3.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Previous</span>
+                </button>
+                <span className="text-[var(--text-2)] tabular-nums">
+                  Page {pagination.page} of {pagination.totalPages}
                 </span>
+                <button
+                  type="button"
+                  disabled={pagination.page >= pagination.totalPages}
+                  onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                  className="inline-flex items-center gap-1 min-h-[44px] px-3.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] disabled:opacity-40"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="bg-[var(--surface-2)] p-3 rounded-[12px] border border-[var(--line)] space-y-1">
-                  <span className="text-[10.5px] text-[var(--text-3)] block">Legacy champion</span>
-                  <div className="text-[13px] font-bold text-[var(--text)]">
-                    {cleanDisplayText(researchAudit.championChallenger.championModelName)}
-                  </div>
-                  <div className="text-[11px] text-[var(--text-2)]">
-                    Version: {cleanDisplayText(researchAudit.championChallenger.championVersion)}
-                  </div>
-                  <div className="text-[12px] text-[var(--text)] pt-1 tabular-nums">
-                    Brier: <span className="font-bold">{researchAudit.championChallenger.championBrierScore.toFixed(3)}</span>
-                  </div>
-                </div>
-
-                <div className="bg-[var(--surface-2)] p-3 rounded-[12px] space-y-1 border border-[var(--accent)]/40">
-                  <span className="text-[10.5px] text-[var(--accent)] font-medium block">Challenger (promoted)</span>
-                  <div className="text-[13px] font-bold text-[var(--text)]">
-                    {cleanDisplayText(researchAudit.championChallenger.challengerModelName)}
-                  </div>
-                  <div className="text-[11px] text-[var(--text-2)]">
-                    Version: {cleanDisplayText(researchAudit.championChallenger.challengerVersion)}
-                  </div>
-                  <div className="text-[12px] text-[var(--accent)] pt-1 tabular-nums">
-                    Brier: <span className="font-bold">{researchAudit.championChallenger.challengerBrierScore.toFixed(3)}</span> (−12.1%)
-                  </div>
-                </div>
-              </div>
-
-              <div className="text-[11.5px] text-[var(--text-2)] bg-[var(--surface-2)] border border-[var(--line)] p-3 rounded-[12px] space-y-1 tabular-nums">
-                <div>
-                  Delta BSS out of sample: <span className="text-[var(--accent)] font-bold">+0.121</span>
-                </div>
-                <div>
-                  Bootstrap 95% CI: <span className="text-[var(--text)]">[+0.085, +0.158] &gt; 0</span> (Gate passed)
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-[13.5px] font-semibold text-[var(--text)] flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-[var(--accent)]" />
-                  <span>Drift monitoring &amp; rollback</span>
-                </div>
-                <span className="text-[10.5px] text-[var(--accent)] bg-[var(--accent-soft)] border border-[var(--accent)]/30 px-2.5 py-0.5 rounded-full font-medium">
-                  Nominal
-                </span>
-              </div>
-              <p className="text-[12px] text-[var(--text-2)] leading-[1.5]">
-                If feature drift exceeds threshold (Z &gt; 2.0) or calibration error degrades (ECE &gt; 0.05), traffic automatically reverts to the validated baseline model.
-              </p>
-              <div className="grid grid-cols-2 gap-2 pt-1 text-[11.5px] tabular-nums">
-                <div className="bg-[var(--surface-2)] border border-[var(--line)] p-2.5 rounded-[12px]">
-                  <span className="text-[var(--text-3)] block text-[10.5px]">Input drift Z-score</span>
-                  <span className="text-[var(--accent)] font-bold">0.42 (Safe &lt; 2.0)</span>
-                </div>
-                <div className="bg-[var(--surface-2)] border border-[var(--line)] p-2.5 rounded-[12px]">
-                  <span className="text-[var(--text-3)] block text-[10.5px]">Rolling calibration ECE</span>
-                  <span className="text-[var(--accent)] font-bold">1.8% (Safe &lt; 5.0%)</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2 pt-1">
-              <div className="text-[13.5px] font-semibold text-[var(--text)] flex items-center gap-1.5">
-                <History className="w-4 h-4 text-[var(--accent)]" />
-                <span>Experiment registry</span>
-              </div>
-              <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
-                {experimentHistory.map((exp) => (
-                  <div key={exp.experimentId} className="p-3.5 text-[11.5px] space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[var(--accent)] font-semibold tabular-nums">
-                        {cleanDisplayText(exp.experimentId)} · {cleanDisplayText(exp.version)}
-                      </span>
-                      <span
-                        className={`text-[10.5px] px-2 py-0.5 rounded-full font-medium ${
-                          exp.outcome === 'PROMOTED_TO_CHAMPION'
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : exp.outcome === 'EVALUATING_CHALLENGER'
-                            ? 'bg-[var(--medium-soft)] text-[var(--medium)]'
-                            : 'bg-[var(--danger-soft)] text-[var(--danger)]'
-                        }`}
-                      >
-                        {cleanDisplayText(exp.outcome)}
-                      </span>
-                    </div>
-                    <div className="text-[var(--text)] font-medium text-[12.5px]">
-                      {cleanDisplayText(exp.modelName)}
-                    </div>
-                    <div className="text-[var(--text-2)] text-[11px] tabular-nums">
-                      Log loss: {exp.metrics.logLoss.toFixed(3)} · Brier: {exp.metrics.brierScore.toFixed(3)} · ECE:{' '}
-                      {(exp.metrics.calibrationErrorECE * 100).toFixed(1)}%
-                    </div>
-                    <div className="text-[var(--text-3)] text-[11px] pt-0.5">{cleanDisplayText(exp.notes)}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            )}
           </div>
         )}
 
-        {/* SECTION: WEEKLY MISS ANALYSIS */}
-        {sectionTab === 'errors' && (
-          <div className="space-y-3">
-            <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 text-[12.5px] text-[var(--text-2)] leading-[1.5]">
-              <span className="text-[var(--text)] font-semibold">Weekly error cluster review: </span>
-              Outliers and misses are categorized by input quality, tactical shifts, variance events, or model defects before any remediation ships.
-            </div>
-
-            <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
-              {errorClusters.map((cluster) => (
-                <div key={cluster.clusterId} className="p-4 space-y-2.5 hover:bg-[var(--surface-2)]/40 transition-colors">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-[13.5px] font-semibold text-[var(--text)] flex items-center gap-1.5">
-                        <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0" />
-                        <span>{cleanDisplayText(cluster.groupName)}</span>
-                      </div>
-                      <div className="text-[11px] text-[var(--text-2)] mt-0.5">
-                        Cluster: {cleanDisplayText(cluster.clusterId)} · {cleanDisplayText(cluster.dimension)}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-[13px] font-bold text-[var(--medium)] tabular-nums">
-                        {(cluster.missRate * 100).toFixed(0)}% miss rate
-                      </div>
-                      <div className="text-[10.5px] text-[var(--text-3)] tabular-nums">
-                        {cluster.missCount}/{cluster.totalEvaluated} matches
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="text-[12px] text-[var(--text-2)] leading-[1.5] bg-[var(--surface-2)] border border-[var(--line)] p-3 rounded-[12px]">
-                    <strong className="text-[var(--text)]">Root cause: </strong>
-                    {cleanDisplayText(cluster.rootCauseAnalysis)}
-                  </div>
-
-                  <div className="text-[12px] text-[var(--accent)] leading-[1.5] bg-[var(--accent-soft)] border border-[var(--accent)]/25 p-3 rounded-[12px]">
-                    <strong className="text-[var(--text)]">Remediation: </strong>
-                    {cleanDisplayText(cluster.proposedRemediation)}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* SECTION: SUB CATEGORY BREAKDOWN */}
+        {/* BREAKDOWNS TAB (STRICTLY FROM REAL DATA) */}
         {sectionTab === 'breakdowns' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-[13.5px] font-semibold text-[var(--text)]">Sub-category performance</span>
-              <span className="text-[11px] text-[var(--text-3)] tabular-nums">
-                {report.settledPredictions} settled calls
-              </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setBreakdownSubTab('leagues')}
+                className={`min-h-[40px] px-3.5 rounded-full text-[12px] font-medium border ${
+                  breakdownSubTab === 'leagues'
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                    : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
+                }`}
+              >
+                By league
+              </button>
+              <button
+                type="button"
+                onClick={() => setBreakdownSubTab('markets')}
+                className={`min-h-[40px] px-3.5 rounded-full text-[12px] font-medium border ${
+                  breakdownSubTab === 'markets'
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                    : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
+                }`}
+              >
+                By market
+              </button>
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5">
-              {[
-                { id: 'markets' as const, label: 'By market' },
-                { id: 'state_tags' as const, label: 'By state tag' },
-                { id: 'competitions' as const, label: 'By competition' },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setBreakdownSubTab(tab.id)}
-                  type="button"
-                  className={`min-h-[44px] px-3.5 rounded-full text-[11.5px] font-medium transition-colors touch-press border whitespace-nowrap ${
-                    breakdownSubTab === tab.id
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
-                      : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] divide-y divide-[var(--line)] overflow-hidden">
-              {breakdownSubTab === 'markets' ? (
-                <>
-                  {report.byMarketCategory.map((cat, idx) => (
-                    <div key={idx} className="p-4 flex items-center justify-between gap-3 hover:bg-[var(--surface-2)]/50 transition-colors">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-[600] text-[var(--text)] truncate">
-                          {cleanDisplayText(cat.name)}
-                        </div>
-                        <div className="text-[11px] text-[var(--text-2)] mt-0.5 tabular-nums">
-                          n = {cat.sampleSize} · Brier {cat.brierScore.toFixed(3)}
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <div className="text-[15px] font-bold text-[var(--accent)] tabular-nums leading-tight">
-                          {(cat.hitRate * 100).toFixed(1)}%
-                        </div>
-                        <div className="text-[11px] text-[var(--text-2)] mt-0.5 tabular-nums">
-                          +{(cat.avgEdge * 100).toFixed(1)}% edge
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                  {forwardMetrics.multiGoalsMetrics.settledCount >= 30 ? (
-                    <div className="p-4 flex items-center justify-between gap-3 hover:bg-[var(--surface-2)]/50 transition-colors">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-[600] text-[var(--text)] truncate">
-                          Multi goals
-                        </div>
-                        <div className="text-[11px] text-[var(--text-2)] mt-0.5 tabular-nums">
-                          n = {forwardMetrics.multiGoalsMetrics.settledCount} · Brier {forwardMetrics.multiGoalsMetrics.brierScore.toFixed(3)} · Log loss {forwardMetrics.multiGoalsMetrics.logLoss.toFixed(3)}
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <div className="text-[15px] font-bold text-[var(--accent)] tabular-nums leading-tight">
-                          {(forwardMetrics.multiGoalsMetrics.hitRate * 100).toFixed(1)}%
-                        </div>
-                        <div className="text-[11px] text-[var(--text-2)] mt-0.5 tabular-nums">
-                          {forwardMetrics.multiGoalsMetrics.wonCount}W / {forwardMetrics.multiGoalsMetrics.lostCount}L
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="p-4 flex items-center justify-between gap-3 text-[12px] text-[var(--text-2)]">
-                      <span>
-                        Multi goals forward tracking activates after 30 settled picks ({forwardMetrics.multiGoalsMetrics.settledCount} of 30 settled).
-                      </span>
-                    </div>
-                  )}
-                </>
-              ) : breakdownSubTab === 'state_tags' ? (
-                report.byStateTag.map((tag, idx) => (
-                  <div key={idx} className="p-4 flex items-center justify-between gap-3 hover:bg-[var(--surface-2)]/50 transition-colors">
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-[600] text-[var(--text)] truncate">
-                        {cleanDisplayText(tag.label)}
-                      </div>
-                      <div className="text-[11px] text-[var(--text-2)] mt-0.5 tabular-nums">
-                        n = {tag.sampleSize} · Brier {tag.brierScore.toFixed(3)}
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <div className="text-[15px] font-bold text-[var(--accent)] tabular-nums leading-tight">
-                        {(tag.hitRate * 100).toFixed(1)}%
-                      </div>
-                      <div className="text-[11px] text-[var(--text-2)] mt-0.5 tabular-nums">
-                        +{(tag.avgEdge * 100).toFixed(1)}% edge
-                      </div>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                report.byCompetition.map((comp, idx) => (
-                  <div key={idx} className="p-4 flex items-center justify-between gap-3 hover:bg-[var(--surface-2)]/50 transition-colors">
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-[600] text-[var(--text)] truncate">
-                        {cleanDisplayText(comp.competitionName)}
-                      </div>
-                      <div className="text-[11px] text-[var(--text-2)] mt-0.5 tabular-nums">
-                        {cleanDisplayText(comp.competitionCode)} · n = {comp.sampleSize} · Brier {comp.brierScore.toFixed(3)}
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <div className="text-[15px] font-bold text-[var(--accent)] tabular-nums leading-tight">
-                        {(comp.hitRate * 100).toFixed(1)}%
-                      </div>
-                      <div className="text-[11px] text-[var(--text-2)] mt-0.5">
-                        settled
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+            {breakdownSubTab === 'leagues'
+              ? renderBreakdownList(summary?.byLeague || [], 'No live league data recorded yet.')
+              : renderBreakdownList(summary?.byMarket || [], 'No live market data recorded yet.')}
           </div>
         )}
+
+        {/* DATA & PROVIDERS TAB */}
+        {sectionTab === 'providers' && <DataStatusDiagnostics />}
       </div>
 
       <SlipRecordSection />
-
-      <p className="text-center pt-2 pb-1 text-[11px] text-[var(--text-3)]">
-        Statistical estimate notice: Past calibration across walk-forward validation windows does not guarantee future outcomes.
-      </p>
     </div>
   );
 }

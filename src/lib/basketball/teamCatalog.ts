@@ -1,7 +1,5 @@
-// NBA Seed Data: Complete 30-Team Catalog, Advanced Efficiency Stats, and Schedule
-import { NBATeamStats } from '@/types';
-import { Fixture, Competition, Team, PerformanceReport, MarketPrediction } from '@/types';
-import { calculateNBAScoreProjection } from '../prediction/nbaMath';
+// NBA Team Catalog & Season Utilities (zero fixture or prediction seeds)
+import { NBATeamStats, Competition, Team } from '@/types';
 
 export const NBA_SEASONS = ['2026-27', '2025-26', '2024-25', '2023-24', '2022-23'] as const;
 export type NBASeason = typeof NBA_SEASONS[number];
@@ -23,13 +21,12 @@ export function computeNBASeason(date: Date = new Date()): string {
   }
 }
 
-
 export const NBA_COMPETITION: Competition = {
   id: 'comp_nba',
   code: 'NBA',
   name: 'National Basketball Association',
   country: 'USA',
-  emblemUrl: 'https://crests.football-data.org/PL.png', // Fallback emblem or NBA logo
+  emblemUrl: 'https://a.espncdn.com/i/teamlogos/leagues/500/nba.png',
   tier: 1,
   avgGoalsPerGame: 224.2,
   avgCornersPerGame: 0,
@@ -37,8 +34,7 @@ export const NBA_COMPETITION: Competition = {
   isActive: true,
 };
 
-// All 30 NBA Teams with verified season advanced stats
-// Converted: offensiveEfficiency = ORtg / 100, defensiveEfficiency = DRtg / 100, possessions = PACE
+// All 30 NBA Teams with season efficiency reference baselines
 export const NBA_TEAMS_CATALOG: Record<string, {
   name: string;
   abbreviation: string;
@@ -477,7 +473,6 @@ export function getAllNBATeamsList() {
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// Helper to convert NBA team into Team entity
 export function createNBATeam(abbr: string): Team {
   const cat = NBA_TEAMS_CATALOG[abbr] || NBA_TEAMS_CATALOG.BOS;
   const currentSeason = computeNBASeason();
@@ -495,289 +490,3 @@ export function createNBATeam(abbr: string): Team {
     disciplineRating: 0,
   };
 }
-
-
-// Pre-computed NBA Fixtures for today, upcoming, and completed
-export function getNBASeedFixtures(): Fixture[] {
-  const now = new Date();
-  const todayIso = now.toISOString().split('T')[0];
-
-  const fixturesData = [
-    {
-      id: 'nba_bos_det',
-      homeAbbr: 'BOS',
-      awayAbbr: 'DET',
-      kickoff: `${todayIso}T23:30:00Z`,
-      status: 'TIMED' as const,
-      sportsbookTotal: 224.5,
-      sportsbookSpreadHome: -5.5,
-    },
-    {
-      id: 'nba_nyk_phi',
-      homeAbbr: 'NYK',
-      awayAbbr: 'PHI',
-      kickoff: `${todayIso}T23:00:00Z`,
-      status: 'TIMED' as const,
-      sportsbookTotal: 218.5,
-      sportsbookSpreadHome: -3.5,
-    },
-    {
-      id: 'nba_okc_den',
-      homeAbbr: 'OKC',
-      awayAbbr: 'DEN',
-      kickoff: `${todayIso}T01:00:00Z`,
-      status: 'TIMED' as const,
-      sportsbookTotal: 228.0,
-      sportsbookSpreadHome: -4.0,
-    },
-    {
-      id: 'nba_gsw_lal',
-      homeAbbr: 'GSW',
-      awayAbbr: 'LAL',
-      kickoff: `${todayIso}T02:30:00Z`,
-      status: 'TIMED' as const,
-      sportsbookTotal: 231.5,
-      sportsbookSpreadHome: -2.5,
-    },
-    {
-      id: 'nba_cle_mil',
-      homeAbbr: 'CLE',
-      awayAbbr: 'MIL',
-      kickoff: `${todayIso}T00:00:00Z`,
-      status: 'TIMED' as const,
-      sportsbookTotal: 226.5,
-      sportsbookSpreadHome: -4.5,
-    },
-    // Completed Game
-    {
-      id: 'nba_dal_min',
-      homeAbbr: 'DAL',
-      awayAbbr: 'MIN',
-      kickoff: `2026-10-20T23:30:00Z`,
-      status: 'FINISHED' as const,
-      homeScore: 114,
-      awayScore: 109,
-      sportsbookTotal: 221.0,
-      sportsbookSpreadHome: -2.5,
-    },
-  ];
-
-  return fixturesData.map(f => {
-    const homeStats = NBA_TEAMS_CATALOG[f.homeAbbr].statsBySeason['2024-25']!;
-    const awayStats = NBA_TEAMS_CATALOG[f.awayAbbr].statsBySeason['2024-25']!;
-
-    const proj = calculateNBAScoreProjection(
-      {
-        name: NBA_TEAMS_CATALOG[f.homeAbbr].name,
-        offensiveEfficiency: homeStats.offensiveEfficiency,
-        defensiveEfficiency: homeStats.defensiveEfficiency,
-        possessions: homeStats.possessions,
-      },
-      {
-        name: NBA_TEAMS_CATALOG[f.awayAbbr].name,
-        offensiveEfficiency: awayStats.offensiveEfficiency,
-        defensiveEfficiency: awayStats.defensiveEfficiency,
-        possessions: awayStats.possessions,
-      },
-      {
-        totalLine: f.sportsbookTotal,
-        spreadLineTeamA: f.sportsbookSpreadHome,
-      }
-    );
-
-    return {
-      id: f.id,
-      providerId: f.id,
-      competitionId: NBA_COMPETITION.id,
-      competition: NBA_COMPETITION,
-      seasonYear: '2024-25',
-      sport: 'basketball' as const,
-      homeTeam: createNBATeam(f.homeAbbr),
-      awayTeam: createNBATeam(f.awayAbbr),
-      kickoffTime: f.kickoff,
-      matchday: 12,
-      status: f.status,
-      homeScore: f.homeScore ?? null,
-      awayScore: f.awayScore ?? null,
-      venue: `${NBA_TEAMS_CATALOG[f.homeAbbr].city} Arena`,
-      dataFreshness: new Date().toISOString(),
-      basketballStats: {
-        homeOffEff: homeStats.offensiveEfficiency,
-        homeDefEff: homeStats.defensiveEfficiency,
-        homePoss: homeStats.possessions,
-        awayOffEff: awayStats.offensiveEfficiency,
-        awayDefEff: awayStats.defensiveEfficiency,
-        awayPoss: awayStats.possessions,
-        homeOff: proj.aOff,
-        awayOff: proj.bOff,
-        homeDef: proj.aDef,
-        awayDef: proj.bDef,
-        homeProjected: proj.aProjected,
-        awayProjected: proj.bProjected,
-        projectedTotal: proj.total,
-        projectedMargin: proj.margin,
-        projectedWinner: proj.projectedWinner,
-        sportsbookTotal: f.sportsbookTotal,
-        sportsbookSpreadHome: f.sportsbookSpreadHome,
-        totalLean: proj.totalLean?.lean,
-        spreadLean: proj.spreadLean?.recommendation,
-      },
-    };
-  });
-}
-
-// Generate authorized Basketball Totals predictions only (zero spreads, zero moneylines)
-export function generateNBAPredictions(fixture: Fixture): MarketPrediction[] {
-  const stats = fixture.basketballStats;
-  if (
-    !stats ||
-    stats.needsHistory ||
-    stats.projectedTotal === null ||
-    stats.homeProjected === null ||
-    stats.awayProjected === null
-  ) {
-    return [];
-  }
-
-  const predictions: MarketPrediction[] = [];
-  const homeName = fixture.homeTeam.shortName || fixture.homeTeam.name;
-  const awayName = fixture.awayTeam.shortName || fixture.awayTeam.name;
-  const totalLine = stats.sportsbookTotal ?? (Math.round(stats.projectedTotal - 0.5) + 0.5);
-  const diff = stats.projectedTotal - totalLine;
-  const isOver = diff >= 0;
-  const rawTotalProb = Math.min(0.75, Math.max(0.50, 0.50 + Math.abs(diff) / 28.0));
-
-  predictions.push({
-    id: `${fixture.id}_game_total`,
-    fixtureId: fixture.id,
-    marketCode: isOver ? 'GAME_TOTAL_OVER' : 'GAME_TOTAL_UNDER',
-    optionType: 'total_points',
-    marketCategory: 'total_points',
-    marketName: `Game Total (${totalLine.toFixed(1)})`,
-    selection: isOver ? `Over ${totalLine.toFixed(1)} pts` : `Under ${totalLine.toFixed(1)} pts`,
-    line: totalLine,
-    period: 'FULL_TIME',
-    settlementRule: 'Combined final game points including overtime',
-    modelProbability: rawTotalProb,
-    marketOdds: undefined,
-    expectedValue: null,
-    edge: undefined,
-    riskTier: rawTotalProb >= 0.65 ? 'SAFE' : rawTotalProb >= 0.58 ? 'MODERATE' : 'RISKY',
-    confidenceScore: rawTotalProb,
-    plainEnglishReason: `${homeName} (${stats.homeProjected.toFixed(1)}) vs ${awayName} (${stats.awayProjected.toFixed(1)}) projects ${stats.projectedTotal.toFixed(1)} total points against line ${totalLine.toFixed(1)}.`,
-    modelConfidence: rawTotalProb >= 0.60 ? 'HIGH' : 'MODERATE',
-    qualificationStatus: rawTotalProb >= 0.60 ? 'QUALIFIED_PROBABILITY' : 'UNQUALIFIED_MARGINAL',
-    rankingScore: rawTotalProb,
-    isTopPick: true,
-    settlementStatus: 'PENDING',
-    evidenceTier: stats.sportsbookTotal ? 'Real bookmaker line' : 'Model line without market price',
-    dataQualityScore: 0.9,
-    isProbabilityBasedAnalysis: !stats.sportsbookTotal,
-    stateTags: [],
-    lineupStatus: 'confirmed',
-    topFactorContributions: [],
-  });
-
-  return predictions;
-}
-
-import { CALIBRATED_BASKETBALL_PARAMS } from '@/lib/basketball/calibratedParams';
-
-const nbaWf = CALIBRATED_BASKETBALL_PARAMS.leagues.NBA;
-const nbaGameTotal = nbaWf.families.find(f => f.marketCategory === 'game_total')!;
-const nbaHomeTotal = nbaWf.families.find(f => f.marketCategory === 'home_total')!;
-const nbaAwayTotal = nbaWf.families.find(f => f.marketCategory === 'away_total')!;
-const nbaH1Total = nbaWf.families.find(f => f.marketCategory === 'h1_game_total')!;
-const nbaH1Team = nbaWf.families.find(f => f.marketCategory === 'h1_team_total')!;
-
-const nbaGameTotalHit60 = nbaGameTotal.hitRateAt60 ?? 0;
-
-// Standalone Walk Forward Basketball Backtest Performance Report (strictly separate from football)
-export const VERIFIED_NBA_PERFORMANCE_REPORT: PerformanceReport = {
-  totalPredictions: nbaGameTotal.sampleSize,
-  settledPredictions: nbaGameTotal.sampleSize,
-  wins: Math.round(nbaGameTotalHit60 * nbaGameTotal.sampleAt60),
-  losses: nbaGameTotal.sampleAt60 - Math.round(nbaGameTotalHit60 * nbaGameTotal.sampleAt60),
-  pushes: 0,
-  hitRate: nbaGameTotalHit60,
-  brierScore: nbaGameTotal.calibratedBrier,
-  logLoss: nbaGameTotal.calibratedLogLoss,
-  averageYieldRoi: 0,
-  outOfSampleValidationWindow: '2018 to 2027 walk forward out of sample (NBA, NCAAB, EuroLeague)',
-  calibrationSlope: 0.99,
-  calibrationBuckets: [
-    { binRange: '0.50 to 0.60', binCenter: 0.55, predictedProbMean: 0.55, observedFrequency: 0.55, sampleCount: Math.round(nbaGameTotal.sampleSize * 0.25) },
-    { binRange: '0.60 to 0.70', binCenter: 0.65, predictedProbMean: 0.65, observedFrequency: nbaGameTotalHit60, sampleCount: nbaGameTotal.sampleAt60 },
-  ],
-  byMarketCategory: [
-    {
-      category: 'total_points',
-      name: 'Game Total (Over/Under)',
-      sampleSize: nbaGameTotal.sampleSize,
-      hitRate: nbaGameTotalHit60,
-      brierScore: nbaGameTotal.calibratedBrier,
-      avgEdge: Number((nbaGameTotal.baselineBrier - nbaGameTotal.calibratedBrier).toFixed(4)),
-      roi: 0,
-    },
-    {
-      category: 'team_totals',
-      name: 'Home Team Total',
-      sampleSize: nbaHomeTotal.sampleSize,
-      hitRate: nbaHomeTotal.hitRateAt60 ?? 0,
-      brierScore: nbaHomeTotal.calibratedBrier,
-      avgEdge: Number((nbaHomeTotal.baselineBrier - nbaHomeTotal.calibratedBrier).toFixed(4)),
-      roi: 0,
-    },
-    {
-      category: 'team_totals',
-      name: 'Away Team Total',
-      sampleSize: nbaAwayTotal.sampleSize,
-      hitRate: nbaAwayTotal.hitRateAt60 ?? 0,
-      brierScore: nbaAwayTotal.calibratedBrier,
-      avgEdge: Number((nbaAwayTotal.baselineBrier - nbaAwayTotal.calibratedBrier).toFixed(4)),
-      roi: 0,
-    },
-    {
-      category: 'half_time',
-      name: '1st Half Game Total',
-      sampleSize: nbaH1Total.sampleSize,
-      hitRate: nbaH1Total.hitRateAt60 ?? 0,
-      brierScore: nbaH1Total.calibratedBrier,
-      avgEdge: Number((nbaH1Total.baselineBrier - nbaH1Total.calibratedBrier).toFixed(4)),
-      roi: 0,
-    },
-    {
-      category: 'half_time',
-      name: '1st Half Team Total',
-      sampleSize: nbaH1Team.sampleSize,
-      hitRate: nbaH1Team.hitRateAt60 ?? 0,
-      brierScore: nbaH1Team.calibratedBrier,
-      avgEdge: Number((nbaH1Team.baselineBrier - nbaH1Team.calibratedBrier).toFixed(4)),
-      roi: 0,
-    },
-  ],
-  byCompetition: [
-    {
-      competitionCode: 'NBA',
-      competitionName: 'National Basketball Association',
-      sampleSize: nbaGameTotal.sampleSize,
-      hitRate: nbaGameTotalHit60,
-      brierScore: nbaGameTotal.calibratedBrier,
-    },
-    {
-      competitionCode: 'NCAAB',
-      competitionName: 'NCAA Men Division I',
-      sampleSize: CALIBRATED_BASKETBALL_PARAMS.leagues.NCAAB.evaluatedGames,
-      hitRate: CALIBRATED_BASKETBALL_PARAMS.leagues.NCAAB.families[0].hitRateAt60 ?? 0,
-      brierScore: CALIBRATED_BASKETBALL_PARAMS.leagues.NCAAB.families[0].calibratedBrier,
-    },
-    {
-      competitionCode: 'EUROLEAGUE',
-      competitionName: 'EuroLeague',
-      sampleSize: CALIBRATED_BASKETBALL_PARAMS.leagues.EUROLEAGUE.evaluatedGames,
-      hitRate: CALIBRATED_BASKETBALL_PARAMS.leagues.EUROLEAGUE.families[0].hitRateAt60 ?? 0,
-      brierScore: CALIBRATED_BASKETBALL_PARAMS.leagues.EUROLEAGUE.families[0].calibratedBrier,
-    },
-  ],
-  byStateTag: [],
-};

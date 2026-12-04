@@ -1,10 +1,9 @@
 // Sport Engine: Polymorphic architecture abstraction for Multi-Sport Intelligence
-import { Sport, Competition, Fixture, PerformanceReport, MarketPrediction } from '@/types';
-import { VERIFIED_PERFORMANCE_REPORT } from '../data/seedData';
+import { Sport, Competition, Fixture, MarketPrediction } from '@/types';
 import { getCompetitionsFromDatabase } from '../data/canonicalCompetitions';
-import { NBA_COMPETITION, VERIFIED_NBA_PERFORMANCE_REPORT, generateNBAPredictions } from '../data/nbaSeedData';
 import { getFootballDataProvider } from '../data/provider';
 import { getNBADataProvider } from '../data/nbaProvider';
+import { BASKETBALL_COMPETITIONS } from '../basketball/readService';
 
 export interface SportEngine {
   sport: Sport;
@@ -17,7 +16,6 @@ export interface SportEngine {
     lastUpdated: string;
     error?: string;
   }>;
-  getPerformanceReport(): PerformanceReport;
   generatePredictions(fixture: Fixture): MarketPrediction[];
 }
 
@@ -42,17 +40,10 @@ export class FootballSportEngine implements SportEngine {
     };
   }
 
-  getPerformanceReport(): PerformanceReport {
-    return VERIFIED_PERFORMANCE_REPORT;
-  }
-
-  generatePredictions(fixture: Fixture): MarketPrediction[] {
-    // Handled by evaluateFixtureMarkets in football pipeline
+  generatePredictions(_fixture: Fixture): MarketPrediction[] {
     return [];
   }
 }
-
-import { BASKETBALL_COMPETITIONS } from '../basketball/readService';
 
 export class BasketballSportEngine implements SportEngine {
   sport: Sport = 'basketball';
@@ -77,12 +68,8 @@ export class BasketballSportEngine implements SportEngine {
     };
   }
 
-  getPerformanceReport(): PerformanceReport {
-    return VERIFIED_NBA_PERFORMANCE_REPORT;
-  }
-
-  generatePredictions(fixture: Fixture): MarketPrediction[] {
-    return generateNBAPredictions(fixture);
+  generatePredictions(_fixture: Fixture): MarketPrediction[] {
+    return [];
   }
 }
 

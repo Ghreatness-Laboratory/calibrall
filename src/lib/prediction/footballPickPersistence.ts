@@ -2,6 +2,7 @@
 // Stores deterministic model summaries & reasoning in `football_picks` strictly pre-kickoff.
 // Never overwrites existing rows after kickoff or final score.
 
+import crypto from 'node:crypto';
 import {
   ExplanationDriverTile,
   Fixture,
@@ -60,6 +61,36 @@ export interface StoredFootballPickBundle {
 }
 
 export const CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION = 'v2.5.8';
+
+export function computeFootballPickHash(payload: {
+  fixtureId: string;
+  marketCode: string;
+  line: number | null | undefined;
+  probability: number;
+  modelVersion: string;
+  createdAt: string;
+}): string {
+  const numericLine =
+    payload.line !== null && payload.line !== undefined && Number.isFinite(Number(payload.line))
+      ? Number(Number(payload.line).toFixed(4))
+      : null;
+  const canonical = JSON.stringify({
+    fixture: String(payload.fixtureId),
+    market: String(payload.marketCode),
+    line: numericLine,
+    probability: Number(Math.max(0, Math.min(1, Number(payload.probability) || 0)).toFixed(6)),
+    modelVersion: String(payload.modelVersion),
+    createdAt: String(payload.createdAt),
+  });
+  return '0x' + crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+function isRealBookmakerLabel(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const s = raw.trim();
+  if (!s) return false;
+  return !/model line|probability only|no market price|no price/i.test(s);
+}
 
 function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
   if (!row || !row.fixture_id) return null;
@@ -432,6 +463,51 @@ export function buildFootballPickDbRow(params: {
   const top = evaluation.topPick;
   const noRec = evaluation.noRecommendationReason || context?.noRecommendationReason || undefined;
 
+  const extractedLine =
+    top && typeof top.line === 'number' && Number.isFinite(top.line)
+      ? Number(top.line)
+      : top && typeof top.handicapLine === 'number' && Number.isFinite(top.handicapLine)
+      ? Number(top.handicapLine)
+      : null;
+
+  const calProb = top
+    ? Number(Math.max(0, Math.min(1, top.calibratedProbability ?? top.modelProbability)).toFixed(6))
+    : null;
+
+  const candidateBookmaker =
+    top?.bookmakerName ||
+    context?.verifiedOdds?.bookmakerName ||
+    (isRealBookmakerLabel(top?.priceSource) ? top?.priceSource : null);
+  const candidateOddsTs =
+    top?.oddsTimestamp || context?.verifiedOdds?.observedAt || generated.generatedAt;
+  const hasRealPrice = Boolean(
+    top &&
+      typeof top.marketOdds === 'number' &&
+      Number.isFinite(top.marketOdds) &&
+      top.marketOdds > 1.0 &&
+      !top.isProbabilityBasedAnalysis &&
+      isRealBookmakerLabel(candidateBookmaker) &&
+      candidateOddsTs
+  );
+
+  const bookmakerOdds = hasRealPrice ? Number(top!.marketOdds!.toFixed(4)) : null;
+  const bookmakerName = hasRealPrice ? cleanDisplayText(String(candidateBookmaker)) : null;
+  const oddsRecordedAt = hasRealPrice ? String(candidateOddsTs) : null;
+
+  const recordedAt = generated.generatedAt;
+  const modelVersion = CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION;
+  const recordHash =
+    top?.marketCode && calProb !== null
+      ? computeFootballPickHash({
+          fixtureId: fixture.id,
+          marketCode: top.marketCode,
+          line: extractedLine,
+          probability: calProb,
+          modelVersion,
+          createdAt: recordedAt,
+        })
+      : null;
+
   return {
     fixture_id: fixture.id,
     competition_code: fixture.competition?.code || null,
@@ -439,13 +515,18 @@ export function buildFootballPickDbRow(params: {
     market_code: top?.marketCode || null,
     market_name: top ? cleanDisplayText(top.marketName) : null,
     selection: generated.activePickSelection || (top ? cleanDisplayText(top.selection) : null),
-    calibrated_probability: top
-      ? Number(Math.max(0, Math.min(1, top.calibratedProbability ?? top.modelProbability)).toFixed(6))
-      : null,
+    line: extractedLine,
+    calibrated_probability: calProb,
     confidence_tier: top?.confidenceTier || null,
-    price_source: top
-      ? cleanDisplayText(top.priceSource || (top.marketOdds ? 'Verified Odds' : 'Model line, no market price'))
+    price_source: hasRealPrice
+      ? bookmakerName
+      : top
+      ? 'Probability only, no market price'
       : null,
+    bookmaker_odds: bookmakerOdds,
+    bookmaker_name: bookmakerName,
+    odds_recorded_at: oddsRecordedAt,
+    record_hash: recordHash,
     summary: generated.fullSummary,
     reasoning_json: JSON.stringify({
       ...(generated.reasoning || {}),
@@ -461,25 +542,56 @@ export function buildFootballPickDbRow(params: {
       },
     }),
     alternates_json: JSON.stringify(generated.alternates || []),
-    model_version: CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION,
-    recorded_at: generated.generatedAt,
+    model_version: modelVersion,
+    recorded_at: recordedAt,
   };
+}
+
+function isStrictlyPreKickoffRow(row: Record<string, any>, nowMs: number): boolean {
+  const kickoffMs = Date.parse(String(row.kickoff_time || ''));
+  const recordedMs = Date.parse(String(row.recorded_at || ''));
+  if (!Number.isFinite(kickoffMs) || !Number.isFinite(recordedMs)) return false;
+  return recordedMs < kickoffMs && kickoffMs > nowMs;
 }
 
 /**
  * Batch-upserts precomputed football picks & serverStats metadata into `football_picks`
  * on Supabase Postgres (production) or local SQLite (dev/test).
+ * Enforces strict pre-kickoff lock: never inserts post-kickoff rows and never modifies rows once kickoff starts.
  */
 export async function upsertFootballPicksBatch(rows: Array<Record<string, any>>): Promise<number> {
   if (typeof window !== 'undefined' || rows.length === 0) return 0;
+
+  const nowMs = Date.now();
+  const validRows = rows.filter((r) => isStrictlyPreKickoffRow(r, nowMs));
+  if (validRows.length === 0) return 0;
 
   const { getSupabaseServiceClient } = await import('@/lib/supabase/serverAuth');
   const serviceClient = getSupabaseServiceClient();
 
   if (serviceClient) {
+    const existingLockedIds = new Set<string>();
+    const ids = Array.from(new Set(validRows.map((r) => String(r.fixture_id))));
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      const { data } = await serviceClient
+        .from('football_picks')
+        .select('fixture_id, kickoff_time')
+        .in('fixture_id', chunk);
+      for (const existing of data || []) {
+        const kMs = Date.parse(String(existing.kickoff_time || ''));
+        if (Number.isFinite(kMs) && kMs <= nowMs) {
+          existingLockedIds.add(String(existing.fixture_id));
+        }
+      }
+    }
+
+    const unlockedRows = validRows.filter((r) => !existingLockedIds.has(String(r.fixture_id)));
+    if (unlockedRows.length === 0) return 0;
+
     let persisted = 0;
-    for (let i = 0; i < rows.length; i += 100) {
-      const batch = rows.slice(i, i + 100).map((r) => ({
+    for (let i = 0; i < unlockedRows.length; i += 100) {
+      const batch = unlockedRows.slice(i, i + 100).map((r) => ({
         ...r,
         reasoning_json: safeParseJson<Record<string, any>>(r.reasoning_json, {}),
         alternates_json: safeParseJson<any[]>(r.alternates_json, []),
@@ -499,23 +611,50 @@ export async function upsertFootballPicksBatch(rows: Array<Record<string, any>>)
   const db = getLocalDatabase();
   if (!db) return 0;
 
+  const existingLockedIds = new Set<string>();
+  const ids = Array.from(new Set(validRows.map((r) => String(r.fixture_id))));
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200);
+    const placeholders = chunk.map(() => '?').join(', ');
+    try {
+      const exRows = db
+        .prepare(`SELECT fixture_id, kickoff_time FROM football_picks WHERE fixture_id IN (${placeholders})`)
+        .all(...chunk) as Array<{ fixture_id: string; kickoff_time: string | null }>;
+      for (const existing of exRows) {
+        const kMs = Date.parse(String(existing.kickoff_time || ''));
+        if (Number.isFinite(kMs) && kMs <= nowMs) {
+          existingLockedIds.add(String(existing.fixture_id));
+        }
+      }
+    } catch (_) {}
+  }
+
+  const unlockedRows = validRows.filter((r) => !existingLockedIds.has(String(r.fixture_id)));
+  if (unlockedRows.length === 0) return 0;
+
   const stmt = db.prepare(
     `INSERT INTO football_picks (
       fixture_id, competition_code, kickoff_time,
-      market_code, market_name, selection,
+      market_code, market_name, selection, line,
       calibrated_probability, confidence_tier, price_source,
+      bookmaker_odds, bookmaker_name, odds_recorded_at, record_hash,
       summary, reasoning_json, alternates_json,
       model_version, recorded_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(fixture_id) DO UPDATE SET
       competition_code = excluded.competition_code,
       kickoff_time = excluded.kickoff_time,
       market_code = excluded.market_code,
       market_name = excluded.market_name,
       selection = excluded.selection,
+      line = excluded.line,
       calibrated_probability = excluded.calibrated_probability,
       confidence_tier = excluded.confidence_tier,
       price_source = excluded.price_source,
+      bookmaker_odds = excluded.bookmaker_odds,
+      bookmaker_name = excluded.bookmaker_name,
+      odds_recorded_at = excluded.odds_recorded_at,
+      record_hash = excluded.record_hash,
       summary = excluded.summary,
       reasoning_json = excluded.reasoning_json,
       alternates_json = excluded.alternates_json,
@@ -526,7 +665,7 @@ export async function upsertFootballPicksBatch(rows: Array<Record<string, any>>)
   let persisted = 0;
   db.exec('BEGIN');
   try {
-    for (const row of rows) {
+    for (const row of unlockedRows) {
       stmt.run(
         row.fixture_id,
         row.competition_code ?? null,
@@ -534,9 +673,14 @@ export async function upsertFootballPicksBatch(rows: Array<Record<string, any>>)
         row.market_code ?? null,
         row.market_name ?? null,
         row.selection ?? null,
+        row.line ?? null,
         row.calibrated_probability ?? null,
         row.confidence_tier ?? null,
         row.price_source ?? null,
+        row.bookmaker_odds ?? null,
+        row.bookmaker_name ?? null,
+        row.odds_recorded_at ?? null,
+        row.record_hash ?? null,
         row.summary,
         typeof row.reasoning_json === 'string'
           ? row.reasoning_json
@@ -600,42 +744,55 @@ export function persistOrLoadImmutableFootballExplanation(
             context,
             explanation: generated,
           });
-          db.prepare(
-            `INSERT INTO football_picks (
-              fixture_id, competition_code, kickoff_time,
-              market_code, market_name, selection,
-              calibrated_probability, confidence_tier, price_source,
-              summary, reasoning_json, alternates_json,
-              model_version, recorded_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(fixture_id) DO UPDATE SET
-              market_code = excluded.market_code,
-              market_name = excluded.market_name,
-              selection = excluded.selection,
-              calibrated_probability = excluded.calibrated_probability,
-              confidence_tier = excluded.confidence_tier,
-              price_source = excluded.price_source,
-              summary = excluded.summary,
-              reasoning_json = excluded.reasoning_json,
-              alternates_json = excluded.alternates_json,
-              model_version = excluded.model_version,
-              recorded_at = excluded.recorded_at`
-          ).run(
-            row.fixture_id,
-            row.competition_code,
-            row.kickoff_time,
-            row.market_code,
-            row.market_name,
-            row.selection,
-            row.calibrated_probability,
-            row.confidence_tier,
-            row.price_source,
-            row.summary,
-            row.reasoning_json,
-            row.alternates_json,
-            row.model_version,
-            row.recorded_at
-          );
+          if (isStrictlyPreKickoffRow(row, Date.now())) {
+            db.prepare(
+              `INSERT INTO football_picks (
+                fixture_id, competition_code, kickoff_time,
+                market_code, market_name, selection, line,
+                calibrated_probability, confidence_tier, price_source,
+                bookmaker_odds, bookmaker_name, odds_recorded_at, record_hash,
+                summary, reasoning_json, alternates_json,
+                model_version, recorded_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(fixture_id) DO UPDATE SET
+                market_code = excluded.market_code,
+                market_name = excluded.market_name,
+                selection = excluded.selection,
+                line = excluded.line,
+                calibrated_probability = excluded.calibrated_probability,
+                confidence_tier = excluded.confidence_tier,
+                price_source = excluded.price_source,
+                bookmaker_odds = excluded.bookmaker_odds,
+                bookmaker_name = excluded.bookmaker_name,
+                odds_recorded_at = excluded.odds_recorded_at,
+                record_hash = excluded.record_hash,
+                summary = excluded.summary,
+                reasoning_json = excluded.reasoning_json,
+                alternates_json = excluded.alternates_json,
+                model_version = excluded.model_version,
+                recorded_at = excluded.recorded_at`
+            ).run(
+              row.fixture_id,
+              row.competition_code,
+              row.kickoff_time,
+              row.market_code,
+              row.market_name,
+              row.selection,
+              row.line,
+              row.calibrated_probability,
+              row.confidence_tier,
+              row.price_source,
+              row.bookmaker_odds,
+              row.bookmaker_name,
+              row.odds_recorded_at,
+              row.record_hash,
+              row.summary,
+              row.reasoning_json,
+              row.alternates_json,
+              row.model_version,
+              row.recorded_at
+            );
+          }
         }
       }
     } catch {

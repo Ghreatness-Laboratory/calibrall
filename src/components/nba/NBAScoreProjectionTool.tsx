@@ -6,7 +6,7 @@ import {
   NBA_TEAMS_CATALOG,
   NBA_SEASONS,
   NBASeason,
-} from '@/lib/data/nbaSeedData';
+} from '@/lib/basketball/teamCatalog';
 import {
   calculateNBAScoreProjection,
   validateTeamInputs,

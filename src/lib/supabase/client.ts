@@ -675,6 +675,8 @@ export function getLocalDatabase(): any {
           projected_mean REAL,
           model_probability REAL NOT NULL,
           market_odds REAL,
+          bookmaker_name TEXT,
+          odds_recorded_at TEXT,
           implied_probability REAL,
           expected_value REAL,
           model_version TEXT NOT NULL,
@@ -719,9 +721,14 @@ export function getLocalDatabase(): any {
           market_code TEXT,
           market_name TEXT,
           selection TEXT,
+          line REAL,
           calibrated_probability REAL,
           confidence_tier TEXT,
           price_source TEXT,
+          bookmaker_odds REAL,
+          bookmaker_name TEXT,
+          odds_recorded_at TEXT,
+          record_hash TEXT,
           summary TEXT NOT NULL,
           reasoning_json TEXT NOT NULL,
           alternates_json TEXT NOT NULL,
@@ -892,12 +899,20 @@ export function getLocalDatabase(): any {
       try { db.exec('ALTER TABLE football_picks ADD COLUMN voided_reason TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE football_picks ADD COLUMN moderated_by TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE football_picks ADD COLUMN moderated_at TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE football_picks ADD COLUMN line REAL;'); } catch (_) {}
+      try { db.exec('ALTER TABLE football_picks ADD COLUMN bookmaker_odds REAL;'); } catch (_) {}
+      try { db.exec('ALTER TABLE football_picks ADD COLUMN bookmaker_name TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE football_picks ADD COLUMN odds_recorded_at TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE football_picks ADD COLUMN record_hash TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;'); } catch (_) {}
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN voided_reason TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN moderated_by TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN moderated_at TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE bb_picks ADD COLUMN bookmaker_name TEXT;'); } catch (_) {}
+      try { db.exec('ALTER TABLE bb_picks ADD COLUMN odds_recorded_at TEXT;'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_admin_audit_log_created_at ON admin_audit_log(created_at DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_paystack_payments_created_at ON paystack_payments(created_at DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_recorded_at ON football_picks(recorded_at DESC);'); } catch (_) {}
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN raw_probability REAL;'); } catch (_) {}
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN projected_std REAL;'); } catch (_) {}
       try { db.exec('ALTER TABLE bb_picks ADD COLUMN confidence_tier TEXT;'); } catch (_) {}
