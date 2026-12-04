@@ -30,6 +30,7 @@ export async function GET(request: Request) {
       role: session.profile.role,
       tier: session.profile.storedTier ?? session.profile.tier,
       tierExpiresAt: session.profile.tierExpiresAt,
+      trialEndsAt: session.profile.trialEndsAt ?? null,
       pendingTier: session.profile.pendingTier ?? null,
       pendingTierEffectiveAt: session.profile.pendingTierEffectiveAt ?? null,
       cancelAtPeriodEnd: Boolean(session.profile.cancelAtPeriodEnd),

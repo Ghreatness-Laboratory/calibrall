@@ -883,7 +883,22 @@ export function getLocalDatabase(): any {
           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_by TEXT
         );
+        CREATE TABLE IF NOT EXISTS trial_claims (
+          email_normalized TEXT PRIMARY KEY,
+          first_user_id TEXT NULL,
+          trial_started_at TEXT NOT NULL,
+          trial_ends_at TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
       `);
+      try {
+        db.exec(`
+          INSERT OR IGNORE INTO trial_claims (email_normalized, first_user_id, trial_started_at, trial_ends_at, created_at)
+          SELECT LOWER(TRIM(email)), id, COALESCE(trial_started_at, created_at, CURRENT_TIMESTAMP), trial_ends_at, COALESCE(created_at, CURRENT_TIMESTAMP)
+          FROM profiles
+          WHERE email IS NOT NULL AND TRIM(email) <> '' AND trial_ends_at IS NOT NULL;
+        `);
+      } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_explanation_issues_detected ON explanation_issues(detected_at DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_explanation_issues_fixture ON explanation_issues(fixture_id);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_daily_slip_sets_date ON daily_slip_sets(slip_date DESC, target_odds ASC);'); } catch (_) {}

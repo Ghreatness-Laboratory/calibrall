@@ -96,6 +96,49 @@ export function formatAdminDate(iso: string | null | undefined): string {
   }) + ' UTC';
 }
 
+export function formatAdminShortDate(iso: string | null | undefined): string {
+  if (!iso) return 'Never';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return 'Unknown';
+  return new Date(ms).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+export type AdminStatusBadgeTone = 'accent' | 'amber' | 'danger' | 'neutral';
+
+export function getAdminUserStatusDisplay(user: Pick<
+  AdminUserItem,
+  'role' | 'tier' | 'tierExpiresAt' | 'trialEndsAt' | 'trialDaysRemaining' | 'accessStatus' | 'suspended'
+>): { label: string; tone: AdminStatusBadgeTone } {
+  if (user.suspended) {
+    return { label: 'Suspended', tone: 'danger' };
+  }
+  if (user.role === 'admin' || user.accessStatus === 'admin') {
+    return { label: 'Admin', tone: 'accent' };
+  }
+  if (user.accessStatus === 'paid') {
+    return {
+      label: user.tierExpiresAt ? `Paid until ${formatAdminShortDate(user.tierExpiresAt)}` : 'Paid',
+      tone: 'accent',
+    };
+  }
+  if (user.accessStatus === 'trial') {
+    const days = Math.max(1, Number(user.trialDaysRemaining) || 1);
+    return {
+      label: `Trial: ${days} ${days === 1 ? 'day' : 'days'} left`,
+      tone: 'amber',
+    };
+  }
+  if (!user.trialEndsAt && !user.tierExpiresAt && user.tier === 'free') {
+    return { label: 'No trial yet', tone: 'neutral' };
+  }
+  return { label: 'EXPIRED', tone: 'danger' };
+}
+
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return 'Unavailable';
   if (bytes < 1024) return `${bytes} B`;

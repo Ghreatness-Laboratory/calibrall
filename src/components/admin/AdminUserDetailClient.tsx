@@ -12,6 +12,8 @@ import {
   KeyRound,
   History,
   CreditCard,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
 import {
@@ -21,7 +23,22 @@ import {
   formatActionLabel,
   formatAdminDate,
   formatCurrencyAmount,
+  getAdminUserStatusDisplay,
+  type AdminStatusBadgeTone,
 } from './adminTypes';
+
+function getDetailStatusBadgeClasses(tone: AdminStatusBadgeTone): string {
+  if (tone === 'accent') {
+    return 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]';
+  }
+  if (tone === 'amber') {
+    return 'border-amber-500/40 bg-amber-500/10 text-amber-500';
+  }
+  if (tone === 'danger') {
+    return 'border-[var(--danger)]/40 bg-[var(--danger-soft)] text-[var(--danger)]';
+  }
+  return 'border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text-2)]';
+}
 
 export default function AdminUserDetailClient({ userId }: { userId: string }) {
   const { user: currentAdmin } = useAuth();
@@ -50,6 +67,20 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
 
   // Suspend reason
   const [suspendReason, setSuspendReason] = useState('');
+  const [copiedId, setCopiedId] = useState(false);
+
+  const handleCopyId = async (id: string) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(id);
+      }
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 1800);
+    } catch {
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 1800);
+    }
+  };
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -184,86 +215,98 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
     );
   }
 
+  const statusBadge = getAdminUserStatusDisplay(targetUser);
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="space-y-4 w-full min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         <Link
           href="/admin?tab=users"
-          className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-2)] hover:text-[var(--text)]"
+          className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-2)] hover:text-[var(--text)] shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Back to user directory</span>
         </Link>
-        <span className="text-[11px] font-mono text-[var(--text-3)]">{targetUser.id}</span>
+        <div className="flex items-center gap-1.5 min-w-0 max-w-full">
+          <span className="text-[11px] font-mono text-[var(--text-3)] truncate max-w-[180px] sm:max-w-[280px]" title={targetUser.id}>
+            {targetUser.id}
+          </span>
+          <button
+            type="button"
+            onClick={() => handleCopyId(targetUser.id)}
+            className="h-6 px-2 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] text-[10.5px] font-medium text-[var(--text-2)] hover:text-[var(--text)] inline-flex items-center gap-1 shrink-0"
+          >
+            {copiedId ? (
+              <>
+                <Check className="w-3 h-3 text-[var(--accent)]" />
+                <span className="text-[var(--accent)]">Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3" />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Profile Header Summary */}
-      <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h1 className="text-[18px] font-bold text-[var(--text)]">
+      <div className="p-3.5 sm:p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3 min-w-0 overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 min-w-0">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-[18px] font-bold text-[var(--text)] break-words">
               {targetUser.displayName || targetUser.email}
             </h1>
-            <p className="text-[13px] text-[var(--text-2)]">{targetUser.email}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="px-2.5 py-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[11.5px] uppercase font-semibold text-[var(--text)]">
-              {targetUser.tier}
-            </span>
-            <span
-              className={`px-2.5 py-1 rounded-[6px] border text-[11.5px] uppercase font-semibold ${
-                targetUser.accessStatus === 'paid' || targetUser.accessStatus === 'admin'
-                  ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : targetUser.accessStatus === 'trial'
-                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-500'
-                  : 'border-[var(--danger)]/40 bg-[var(--danger-soft)] text-[var(--danger)]'
-              }`}
-            >
-              Status: {targetUser.accessStatus}
-            </span>
-            <span
-              className={`px-2.5 py-1 rounded-[6px] text-[11.5px] font-semibold ${
-                targetUser.role === 'admin'
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30'
-                  : 'bg-[var(--surface-2)] text-[var(--text-2)] border border-[var(--border)]'
-              }`}
-            >
-              {targetUser.role === 'admin' ? 'Admin' : 'Standard user'}
-            </span>
-            {targetUser.suspended && (
-              <span className="px-2.5 py-1 rounded-[6px] bg-[var(--danger-soft)] border border-[var(--danger)]/30 text-[var(--danger)] text-[11.5px] font-semibold">
-                Suspended
+            <p className="text-[13px] text-[var(--text-2)] break-all mt-0.5">{targetUser.email}</p>
+            <p className="text-[11.5px] text-[var(--text-3)] mt-1">
+              Plan tier:{' '}
+              <span className="text-[var(--text)] font-medium uppercase">{targetUser.tier}</span>
+              {' · '}
+              Role:{' '}
+              <span className="text-[var(--text)] font-medium">
+                {targetUser.role === 'admin' ? 'Admin' : 'Standard user'}
               </span>
-            )}
+            </p>
+          </div>
+          <div className="shrink-0 self-start">
+            <span
+              data-testid="admin-detail-status-badge"
+              className={`inline-flex px-2.5 py-1 rounded-[6px] border text-[11.5px] font-semibold whitespace-nowrap ${getDetailStatusBadgeClasses(
+                statusBadge.tone
+              )}`}
+            >
+              {statusBadge.label}
+            </span>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[12px] pt-2 border-t border-[var(--border)]">
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 text-[12px] pt-2 border-t border-[var(--border)] min-w-0">
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
             <div className="text-[var(--text-3)]">Trial start</div>
-            <div className="text-[var(--text)] font-medium mt-0.5">
+            <div className="text-[var(--text)] font-medium mt-0.5 break-words">
               {formatAdminDate(targetUser.trialStartedAt)}
             </div>
           </div>
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)]">
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
             <div className="text-[var(--text-3)]">Trial end</div>
-            <div className="text-[var(--text)] font-medium mt-0.5">
+            <div className="text-[var(--text)] font-medium mt-0.5 break-words">
               {formatAdminDate(targetUser.trialEndsAt)}
             </div>
           </div>
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)]">
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
             <div className="text-[var(--text-3)]">Trial days left</div>
             <div className="text-[var(--text)] font-medium mt-0.5 tabular-nums">
               {targetUser.accessStatus === 'trial'
                 ? `${targetUser.trialDaysRemaining} day(s)`
-                : targetUser.accessStatus === 'expired'
-                ? '0 days (expired)'
-                : 'Not on trial'}
+                : targetUser.trialEndsAt
+                ? '0 days (ended)'
+                : 'No trial yet'}
             </div>
           </div>
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)]">
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
             <div className="text-[var(--text-3)]">Subscription expiry</div>
-            <div className="text-[var(--text)] font-medium mt-0.5">
+            <div className="text-[var(--text)] font-medium mt-0.5 break-words">
               {targetUser.role === 'admin'
                 ? 'Never (admin override)'
                 : targetUser.tierExpiresAt
@@ -271,36 +314,36 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
                 : 'No expiry set'}
             </div>
           </div>
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)]">
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
             <div className="text-[var(--text-3)]">Pending tier switch</div>
-            <div className="text-[var(--text)] font-medium mt-0.5">
+            <div className="text-[var(--text)] font-medium mt-0.5 break-words">
               {targetUser.pendingTier
                 ? `${targetUser.pendingTier.toUpperCase()} (${formatAdminDate(targetUser.pendingTierEffectiveAt)})`
                 : 'None'}
             </div>
           </div>
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)]">
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
             <div className="text-[var(--text-3)]">Cancel at period end</div>
             <div className="text-[var(--text)] font-medium mt-0.5">
               {targetUser.cancelAtPeriodEnd ? 'Yes (stops at expiry)' : 'No'}
             </div>
           </div>
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)]">
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
             <div className="text-[var(--text-3)]">Created</div>
-            <div className="text-[var(--text)] font-medium mt-0.5">
+            <div className="text-[var(--text)] font-medium mt-0.5 break-words">
               {formatAdminDate(targetUser.createdAt)}
             </div>
           </div>
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)]">
+          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
             <div className="text-[var(--text-3)]">Last sign in</div>
-            <div className="text-[var(--text)] font-medium mt-0.5">
+            <div className="text-[var(--text)] font-medium mt-0.5 break-words">
               {formatAdminDate(targetUser.lastSignInAt)}
             </div>
           </div>
         </div>
 
         {targetUser.suspended && targetUser.suspendedReason && (
-          <div className="p-2.5 rounded-[8px] bg-[var(--danger-soft)] border border-[var(--danger)]/30 text-[12px] text-[var(--danger)]">
+          <div className="p-2.5 rounded-[8px] bg-[var(--danger-soft)] border border-[var(--danger)]/30 text-[12px] text-[var(--danger)] break-words">
             Suspension reason: {targetUser.suspendedReason}
           </div>
         )}
@@ -308,7 +351,7 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
 
       {notice && (
         <div
-          className={`p-3 rounded-[10px] text-[12.5px] flex items-center gap-2 ${
+          className={`p-3 rounded-[10px] text-[12.5px] flex items-center gap-2 min-w-0 ${
             notice.type === 'ok'
               ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30'
               : 'bg-[var(--danger-soft)] text-[var(--danger)] border border-[var(--danger)]/30'
@@ -319,16 +362,16 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
           ) : (
             <AlertCircle className="w-4 h-4 shrink-0" />
           )}
-          <span>{notice.text}</span>
+          <span className="break-words min-w-0">{notice.text}</span>
         </div>
       )}
 
       {/* Two-column Control Grid on Tablet */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
         {/* Tier & Expiry Management */}
         <form
           onSubmit={handleSaveTier}
-          className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3"
+          className="p-3.5 sm:p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3 min-w-0 overflow-hidden"
         >
           <h2 className="text-[14px] font-semibold text-[var(--text)]">
             Tier and subscription expiry
@@ -455,31 +498,50 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
           <div className="pt-3 border-t border-[var(--border)] space-y-2">
             <div className="text-[12.5px] font-semibold text-[var(--text)]">Trial controls</div>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={submitting || targetUser.role === 'admin'}
+                onClick={() => {
+                  const days = Math.max(1, Math.min(365, Math.floor(Number(trialExtendDays) || 7)));
+                  runMutation(
+                    {
+                      action: 'start_trial',
+                      trialDays: days,
+                      note: noteInput.trim() || `Started ${days}-day Pro trial`,
+                    },
+                    `Started ${days}-day Pro trial.`
+                  );
+                }}
+                className="h-9 px-3 rounded-[8px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-semibold disabled:opacity-40"
+              >
+                Start trial
+              </button>
               <input
                 type="number"
                 min={1}
                 max={365}
                 value={trialExtendDays}
                 onChange={(e) => setTrialExtendDays(e.target.value)}
-                aria-label="Trial extend days"
+                aria-label="Trial days"
                 className="w-20 h-9 px-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] text-[13px] text-[var(--text)] tabular-nums"
               />
               <button
                 type="button"
                 disabled={submitting || targetUser.role === 'admin'}
-                onClick={() =>
+                onClick={() => {
+                  const days = Math.max(1, Math.min(365, Math.floor(Number(trialExtendDays) || 7)));
                   runMutation(
                     {
                       action: 'extend_trial',
-                      trialDays: Math.max(1, Number(trialExtendDays) || 7),
-                      note: noteInput.trim() || undefined,
+                      trialDays: days,
+                      note: noteInput.trim() || `Extended trial by ${days} day(s)`,
                     },
-                    `Trial extended by ${Math.max(1, Number(trialExtendDays) || 7)} day(s).`
-                  )
-                }
+                    `Trial extended by ${days} day(s).`
+                  );
+                }}
                 className="h-9 px-3 rounded-[8px] border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[12px] font-semibold text-[var(--accent)] disabled:opacity-40"
               >
-                Extend trial
+                Extend trial by {Math.max(1, Math.min(365, Math.floor(Number(trialExtendDays) || 7)))} days
               </button>
               <button
                 type="button"
@@ -572,7 +634,7 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
         </form>
 
         {/* Role, Suspension & Security Controls */}
-        <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-4">
+        <div className="p-3.5 sm:p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-4 min-w-0 overflow-hidden">
           {/* Role Control */}
           <div className="space-y-2.5">
             <h2 className="text-[14px] font-semibold text-[var(--text)] flex items-center gap-2">

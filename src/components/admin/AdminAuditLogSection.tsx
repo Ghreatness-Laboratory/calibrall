@@ -87,6 +87,10 @@ export default function AdminAuditLogSection() {
             className="h-9 px-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] text-[13px] text-[var(--text)]"
           >
             <option value="all">All actions</option>
+            <option value="USER_TRIAL_STARTED">Trial started</option>
+            <option value="USER_TRIAL_EXTENDED">Trial extended</option>
+            <option value="USER_TRIAL_ENDED">Trial ended</option>
+            <option value="BULK_TRIAL_BACKFILL">Bulk trial backfill</option>
             <option value="USER_TIER_UPDATED">Tier updated</option>
             <option value="USER_EXPIRY_UPDATED">Expiry updated</option>
             <option value="USER_TIER_REVOKED">Tier revoked</option>

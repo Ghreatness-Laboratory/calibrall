@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { getLocalDatabase } from '@/lib/supabase/client';
-import { TRIAL_DAYS } from '@/lib/tiers';
+import { TRIAL_TIER } from '@/lib/tiers';
+import { buildInitialTrialAssignment } from '@/lib/supabase/authCore';
 import {
   LOCAL_SESSION_TTL_MS,
   type LocalSessionTokenPayload,
@@ -44,6 +45,13 @@ function ensureLocalAuthSchema(db: any) {
       display_name TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
+    CREATE TABLE IF NOT EXISTS trial_claims (
+      email_normalized TEXT PRIMARY KEY,
+      first_user_id TEXT NULL,
+      trial_started_at TEXT NOT NULL,
+      trial_ends_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 }
 
@@ -76,11 +84,94 @@ export function getLocalProfileRow(userId: string): Record<string, any> | null {
       `SELECT id, email, display_name, role, tier, tier_expires_at, pending_tier,
               pending_tier_effective_at, cancel_at_period_end, renewal_reminder_sent_at,
               trial_started_at, trial_ends_at, trial_reminder_5d_sent_at,
-              trial_ended_email_sent_at, suspended, suspended_at, suspended_reason, created_at
+              trial_ended_email_sent_at, suspended, suspended_at, suspended_reason,
+              last_sign_in_at, created_at
        FROM profiles WHERE id = ?`
     )
     .get(userId) as Record<string, any> | undefined;
   return row || null;
+}
+
+/**
+ * Single server-side profile provisioning entrypoint for local auth.
+ * Starts the TRIAL_TIER trial strictly once on first profile creation,
+ * never modifies trial dates on subsequent sign-ins, and prevents repeat trials per email.
+ */
+export function provisionInitialLocalProfile(
+  db: any,
+  input: {
+    userId: string;
+    email: string;
+    displayName?: string | null;
+    nowMs?: number;
+  }
+): Record<string, any> {
+  ensureLocalAuthSchema(db);
+  const nowMs = input.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const cleanName = input.displayName?.trim() || normalizedEmail.split('@')[0] || 'Member';
+
+  const existingById = getLocalProfileRow(input.userId);
+  if (existingById) {
+    db.prepare('UPDATE profiles SET last_sign_in_at = ? WHERE id = ?').run(nowIso, input.userId);
+    return getLocalProfileRow(input.userId) || existingById;
+  }
+
+  // Also check if another profile row already exists for this email (e.g. legacy pre-auth row)
+  const existingByEmail = db
+    .prepare('SELECT id FROM profiles WHERE LOWER(TRIM(email)) = ? LIMIT 1')
+    .get(normalizedEmail) as { id: string } | undefined;
+  if (existingByEmail?.id) {
+    db.prepare('UPDATE profiles SET last_sign_in_at = ? WHERE id = ?').run(nowIso, existingByEmail.id);
+    return getLocalProfileRow(existingByEmail.id)!;
+  }
+
+  // First profile creation: check trial_claims to block duplicate trials on same email
+  const initialTrial = buildInitialTrialAssignment(nowMs);
+  db.prepare(
+    `INSERT OR IGNORE INTO trial_claims (email_normalized, first_user_id, trial_started_at, trial_ends_at, created_at)
+     VALUES (?, ?, ?, ?, ?)`
+  ).run(
+    normalizedEmail,
+    input.userId,
+    initialTrial.trialStartedAt,
+    initialTrial.trialEndsAt,
+    nowIso
+  );
+
+  const canonicalClaim = db
+    .prepare(
+      `SELECT trial_started_at, trial_ends_at FROM trial_claims WHERE email_normalized = ? LIMIT 1`
+    )
+    .get(normalizedEmail) as { trial_started_at: string; trial_ends_at: string } | undefined;
+
+  const assignedStartIso = canonicalClaim?.trial_started_at || initialTrial.trialStartedAt;
+  const assignedEndIso = canonicalClaim?.trial_ends_at || initialTrial.trialEndsAt;
+  const endMs = Date.parse(assignedEndIso);
+  const assignedTier = Number.isFinite(endMs) && endMs > nowMs ? TRIAL_TIER : 'free';
+
+  db.prepare(
+    `INSERT OR IGNORE INTO profiles (
+      id, email, display_name, role, tier, tier_expires_at,
+      trial_started_at, trial_ends_at, last_sign_in_at, created_at
+    ) VALUES (?, ?, ?, 'user', ?, NULL, ?, ?, ?, ?)`
+  ).run(
+    input.userId,
+    normalizedEmail,
+    cleanName,
+    assignedTier,
+    assignedStartIso,
+    assignedEndIso,
+    nowIso,
+    nowIso
+  );
+
+  const created = getLocalProfileRow(input.userId);
+  if (!created) {
+    throw new LocalAuthError('Failed to provision user profile.', 500);
+  }
+  return created;
 }
 
 export function createLocalUserAccount(input: {
@@ -110,13 +201,12 @@ export function createLocalUserAccount(input: {
   }
 
   const existingProfile = db
-    .prepare('SELECT id FROM profiles WHERE LOWER(email) = ?')
+    .prepare('SELECT id FROM profiles WHERE LOWER(TRIM(email)) = ?')
     .get(email) as { id: string } | undefined;
 
   const userId = existingProfile?.id || `local_${crypto.randomUUID()}`;
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const trialEndsIso = new Date(now.getTime() + TRIAL_DAYS * 86_400_000).toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   const cleanName =
     input.displayName?.trim() || email.split('@')[0] || 'Member';
   const passwordHash = hashPassword(input.password);
@@ -128,23 +218,12 @@ export function createLocalUserAccount(input: {
        VALUES (?, ?, ?, ?, ?)`
     ).run(userId, email, passwordHash, cleanName, nowIso);
 
-    if (!existingProfile) {
-      db.prepare(
-        `INSERT INTO profiles (
-          id, email, display_name, role, tier, tier_expires_at,
-          trial_started_at, trial_ends_at, last_sign_in_at, created_at
-        ) VALUES (?, ?, ?, 'user', 'free', NULL, ?, ?, ?, ?)`
-      ).run(userId, email, cleanName, nowIso, trialEndsIso, nowIso, nowIso);
-    } else {
-      db.prepare(
-        `UPDATE profiles
-         SET display_name = COALESCE(display_name, ?),
-             trial_started_at = COALESCE(trial_started_at, ?),
-             trial_ends_at = COALESCE(trial_ends_at, ?),
-             last_sign_in_at = ?
-         WHERE id = ?`
-      ).run(cleanName, nowIso, trialEndsIso, nowIso, userId);
-    }
+    provisionInitialLocalProfile(db, {
+      userId,
+      email,
+      displayName: cleanName,
+      nowMs,
+    });
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch (_) {}
@@ -177,36 +256,19 @@ export function authenticateLocalUserAccount(input: {
     throw new LocalAuthError('Invalid email or password.', 401);
   }
 
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const trialEndsIso = new Date(now.getTime() + TRIAL_DAYS * 86_400_000).toISOString();
-
-  let profile = getLocalProfileRow(authRow.id);
-  if (!profile) {
-    db.prepare(
-      `INSERT INTO profiles (
-        id, email, display_name, role, tier, tier_expires_at,
-        trial_started_at, trial_ends_at, last_sign_in_at, created_at
-      ) VALUES (?, ?, ?, 'user', 'free', NULL, ?, ?, ?, ?)`
-    ).run(
-      authRow.id,
-      email,
-      authRow.display_name || email.split('@')[0] || 'Member',
-      nowIso,
-      trialEndsIso,
-      nowIso,
-      nowIso
-    );
-    profile = getLocalProfileRow(authRow.id);
-  } else {
-    if (profile.suspended === true || profile.suspended === 1) {
-      throw new LocalAuthError('This account has been suspended.', 403);
-    }
-    db.prepare('UPDATE profiles SET last_sign_in_at = ? WHERE id = ?').run(nowIso, authRow.id);
+  const existing = getLocalProfileRow(authRow.id);
+  if (existing && (existing.suspended === true || existing.suspended === 1)) {
+    throw new LocalAuthError('This account has been suspended.', 403);
   }
 
-  if (!profile) {
-    throw new LocalAuthError('Unable to load user profile.', 500);
+  const profile = provisionInitialLocalProfile(db, {
+    userId: authRow.id,
+    email,
+    displayName: authRow.display_name,
+  });
+
+  if (profile.suspended === true || profile.suspended === 1) {
+    throw new LocalAuthError('This account has been suspended.', 403);
   }
   return buildPayloadFromProfileRow(profile);
 }
@@ -218,41 +280,11 @@ export function authenticateLocalTrialAccount(): LocalSessionTokenPayload {
   }
   ensureLocalAuthSchema(db);
 
-  const trialUserId = 'local_trial_member_default';
-  const trialEmail = 'member@calibrall.local';
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const trialEndsIso = new Date(now.getTime() + TRIAL_DAYS * 86_400_000).toISOString();
-
-  let profile = getLocalProfileRow(trialUserId);
-  if (!profile) {
-    db.prepare(
-      `INSERT INTO profiles (
-        id, email, display_name, role, tier, tier_expires_at,
-        trial_started_at, trial_ends_at, last_sign_in_at, created_at
-      ) VALUES (?, ?, ?, 'user', 'free', NULL, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET last_sign_in_at = excluded.last_sign_in_at`
-    ).run(trialUserId, trialEmail, 'Trial Member', nowIso, trialEndsIso, nowIso, nowIso);
-    profile = getLocalProfileRow(trialUserId);
-  } else {
-    // Ensure trial window is active if user is on free tier in local preview
-    const trialExpired =
-      profile.tier === 'free' &&
-      profile.trial_ends_at &&
-      Date.parse(String(profile.trial_ends_at)) <= now.getTime();
-    if (trialExpired) {
-      db.prepare(
-        `UPDATE profiles SET trial_started_at = ?, trial_ends_at = ?, last_sign_in_at = ? WHERE id = ?`
-      ).run(nowIso, trialEndsIso, nowIso, trialUserId);
-      profile = getLocalProfileRow(trialUserId);
-    } else {
-      db.prepare('UPDATE profiles SET last_sign_in_at = ? WHERE id = ?').run(nowIso, trialUserId);
-    }
-  }
-
-  if (!profile) {
-    throw new LocalAuthError('Unable to provision local trial account.', 500);
-  }
+  const profile = provisionInitialLocalProfile(db, {
+    userId: 'local_trial_member_default',
+    email: 'member@calibrall.local',
+    displayName: 'Trial Member',
+  });
   return buildPayloadFromProfileRow(profile);
 }
 

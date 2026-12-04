@@ -52,6 +52,7 @@ import {
 } from '@/lib/data/syncStepService';
 import { getAdminScannedSlipsSummary } from '@/lib/slips/scannedSlipStore';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { TRIAL_DAYS, TRIAL_TIER } from '@/lib/tiers';
 
 export interface GoalRunsCalibrationSummary {
   realGoalOrderSettled: number;
@@ -271,14 +272,13 @@ function mapSupabaseProfileRow(r: any): AdminUserRecord {
       ? String(r.trial_ends_at)
       : null;
   const emailConfirmedAt = r.emailConfirmedAt ? String(r.emailConfirmedAt) : null;
-  const emailConfirmed = r.emailConfirmedAt !== undefined ? Boolean(emailConfirmedAt) : true;
   const ent = getEntitlements({
     role,
     tier,
     tierExpiresAt,
     trialStartedAt,
     trialEndsAt,
-    emailConfirmed,
+    emailConfirmed: true,
   });
 
   return {
@@ -502,6 +502,7 @@ export async function getAdminOverview() {
       nonAdminActiveRes,
       paidUsersRes,
       trialUsersRes,
+      noTrialUsersRes,
       trials3dRes,
       expiringRes,
       dbSizeRes,
@@ -529,13 +530,13 @@ export async function getAdminOverview() {
         .eq('role', 'user')
         .in('tier', ['pro', 'premium'])
         .eq('suspended', false)
-        .or(`tier_expires_at.is.null,tier_expires_at.gt.${nowIso}`),
+        .or(`tier_expires_at.gt.${nowIso},and(tier_expires_at.is.null,trial_ends_at.is.null)`),
       serviceClient
         .from('profiles')
         .select('id', { count: 'exact', head: true })
         .eq('role', 'user')
-        .eq('tier', 'free')
         .eq('suspended', false)
+        .is('tier_expires_at', null)
         .gt('trial_ends_at', nowIso),
       serviceClient
         .from('profiles')
@@ -543,6 +544,14 @@ export async function getAdminOverview() {
         .eq('role', 'user')
         .eq('tier', 'free')
         .eq('suspended', false)
+        .is('tier_expires_at', null)
+        .is('trial_ends_at', null),
+      serviceClient
+        .from('profiles')
+        .select('id', { count: 'exact', head: true })
+        .eq('role', 'user')
+        .eq('suspended', false)
+        .is('tier_expires_at', null)
         .gt('trial_ends_at', nowIso)
         .lte('trial_ends_at', plus3dIso),
       serviceClient
@@ -576,8 +585,9 @@ export async function getAdminOverview() {
 
     const activeSubs = Number(paidUsersRes.count) || 0;
     const usersInTrial = Number(trialUsersRes.count) || 0;
+    const usersNoTrial = Number(noTrialUsersRes.count) || 0;
     const nonAdminActive = Number(nonAdminActiveRes.count) || 0;
-    const usersExpired = Math.max(0, nonAdminActive - activeSubs - usersInTrial);
+    const usersExpired = Math.max(0, nonAdminActive - activeSubs - usersInTrial - usersNoTrial);
 
     userMetrics = {
       totalUsers: Number(totalRes.count) || 0,
@@ -647,12 +657,12 @@ export async function getAdminOverview() {
             WHEN LOWER(role) = 'user'
               AND LOWER(tier) IN ('pro', 'premium')
               AND COALESCE(suspended, 0) = 0
-              AND (tier_expires_at IS NULL OR tier_expires_at > ?)
+              AND ((tier_expires_at IS NOT NULL AND tier_expires_at > ?) OR (tier_expires_at IS NULL AND trial_ends_at IS NULL))
             THEN 1 ELSE 0 END) AS activeSubscriptions,
           SUM(CASE
             WHEN LOWER(role) = 'user'
-              AND LOWER(tier) = 'free'
               AND COALESCE(suspended, 0) = 0
+              AND tier_expires_at IS NULL
               AND trial_ends_at IS NOT NULL
               AND trial_ends_at > ?
             THEN 1 ELSE 0 END) AS usersInTrial,
@@ -660,15 +670,15 @@ export async function getAdminOverview() {
             WHEN LOWER(role) = 'user'
               AND COALESCE(suspended, 0) = 0
               AND (
-                (LOWER(tier) IN ('pro', 'premium') AND tier_expires_at IS NOT NULL AND tier_expires_at <= ?)
+                (tier_expires_at IS NOT NULL AND (LOWER(tier) NOT IN ('pro', 'premium') OR tier_expires_at <= ?))
                 OR
-                (LOWER(tier) = 'free' AND (trial_ends_at IS NULL OR trial_ends_at <= ?))
+                (tier_expires_at IS NULL AND trial_ends_at IS NOT NULL AND trial_ends_at <= ?)
               )
             THEN 1 ELSE 0 END) AS usersExpired,
           SUM(CASE
             WHEN LOWER(role) = 'user'
-              AND LOWER(tier) = 'free'
               AND COALESCE(suspended, 0) = 0
+              AND tier_expires_at IS NULL
               AND trial_ends_at IS NOT NULL
               AND trial_ends_at > ?
               AND trial_ends_at <= ?
@@ -925,30 +935,38 @@ export async function listAdminUsers(options: {
     if (status === 'trial') {
       query = query
         .eq('role', 'user')
+        .eq('suspended', false)
+        .is('tier_expires_at', null)
+        .gt('trial_ends_at', nowIso);
+    }
+    if (status === 'no_trial') {
+      query = query
+        .eq('role', 'user')
         .eq('tier', 'free')
         .eq('suspended', false)
-        .gt('trial_ends_at', nowIso);
+        .is('tier_expires_at', null)
+        .is('trial_ends_at', null);
     }
     if (status === 'paid') {
       query = query
         .eq('role', 'user')
         .in('tier', ['pro', 'premium'])
         .eq('suspended', false)
-        .or(`tier_expires_at.is.null,tier_expires_at.gt.${nowIso}`);
+        .or(`tier_expires_at.gt.${nowIso},and(tier_expires_at.is.null,trial_ends_at.is.null)`);
     }
     if (status === 'expired') {
       query = query
         .eq('role', 'user')
         .eq('suspended', false)
         .or(
-          `and(tier.in.(pro,premium),tier_expires_at.not.is.null,tier_expires_at.lte.${nowIso}),and(tier.eq.free,or(trial_ends_at.is.null,trial_ends_at.lte.${nowIso}))`
+          `and(tier_expires_at.not.is.null,tier_expires_at.lte.${nowIso}),and(tier_expires_at.is.null,trial_ends_at.not.is.null,trial_ends_at.lte.${nowIso})`
         );
     }
     if (status === 'trial_ending_3d') {
       query = query
         .eq('role', 'user')
-        .eq('tier', 'free')
         .eq('suspended', false)
+        .is('tier_expires_at', null)
         .gt('trial_ends_at', nowIso)
         .lte('trial_ends_at', plus3dIso);
     }
@@ -1009,22 +1027,26 @@ export async function listAdminUsers(options: {
     where.push(`COALESCE(suspended, 0) = 0`);
   } else if (status === 'trial') {
     where.push(
-      `LOWER(role) = 'user' AND LOWER(tier) = 'free' AND COALESCE(suspended, 0) = 0 AND trial_ends_at IS NOT NULL AND trial_ends_at > ?`
+      `LOWER(role) = 'user' AND COALESCE(suspended, 0) = 0 AND tier_expires_at IS NULL AND trial_ends_at IS NOT NULL AND trial_ends_at > ?`
     );
     params.push(nowIso);
+  } else if (status === 'no_trial') {
+    where.push(
+      `LOWER(role) = 'user' AND LOWER(tier) = 'free' AND COALESCE(suspended, 0) = 0 AND tier_expires_at IS NULL AND trial_ends_at IS NULL`
+    );
   } else if (status === 'paid') {
     where.push(
-      `LOWER(role) = 'user' AND LOWER(tier) IN ('pro', 'premium') AND COALESCE(suspended, 0) = 0 AND (tier_expires_at IS NULL OR tier_expires_at > ?)`
+      `LOWER(role) = 'user' AND LOWER(tier) IN ('pro', 'premium') AND COALESCE(suspended, 0) = 0 AND ((tier_expires_at IS NOT NULL AND tier_expires_at > ?) OR (tier_expires_at IS NULL AND trial_ends_at IS NULL))`
     );
     params.push(nowIso);
   } else if (status === 'expired') {
     where.push(
-      `LOWER(role) = 'user' AND COALESCE(suspended, 0) = 0 AND ((LOWER(tier) IN ('pro', 'premium') AND tier_expires_at IS NOT NULL AND tier_expires_at <= ?) OR (LOWER(tier) = 'free' AND (trial_ends_at IS NULL OR trial_ends_at <= ?)))`
+      `LOWER(role) = 'user' AND COALESCE(suspended, 0) = 0 AND ((tier_expires_at IS NOT NULL AND (LOWER(tier) NOT IN ('pro', 'premium') OR tier_expires_at <= ?)) OR (tier_expires_at IS NULL AND trial_ends_at IS NOT NULL AND trial_ends_at <= ?))`
     );
     params.push(nowIso, nowIso);
   } else if (status === 'trial_ending_3d') {
     where.push(
-      `LOWER(role) = 'user' AND LOWER(tier) = 'free' AND COALESCE(suspended, 0) = 0 AND trial_ends_at IS NOT NULL AND trial_ends_at > ? AND trial_ends_at <= ?`
+      `LOWER(role) = 'user' AND COALESCE(suspended, 0) = 0 AND tier_expires_at IS NULL AND trial_ends_at IS NOT NULL AND trial_ends_at > ? AND trial_ends_at <= ?`
     );
     params.push(nowIso, plus3dIso);
   } else if (status === 'expiring') {
@@ -1224,7 +1246,7 @@ function computeTargetExpiryIso(options: {
   extendFrom?: string | null;
   clearExpiry?: boolean;
 }): string | null {
-  if (options.clearExpiry) return null;
+  if (options.clearExpiry) return '2099-12-31T23:59:59.000Z';
   if (options.customDate) {
     const parsed = Date.parse(options.customDate);
     if (!Number.isFinite(parsed)) {
@@ -1255,6 +1277,7 @@ export async function updateAdminUser(
       | 'set_expiry'
       | 'set_subscription_flags'
       | 'revoke_free'
+      | 'start_trial'
       | 'extend_trial'
       | 'end_trial'
       | 'set_role'
@@ -1362,8 +1385,30 @@ export async function updateAdminUser(
     updateFields.pending_tier_effective_at = null;
     updateFields.cancel_at_period_end = false;
     auditAction = 'USER_TIER_REVOKED';
+  } else if (payload.action === 'start_trial') {
+    if (current.role === 'admin') {
+      throw new AdminServiceError('Admin accounts do not use trial windows.', 400);
+    }
+    const rawDays = payload.trialDays ?? payload.expiryDays ?? TRIAL_DAYS;
+    const days = Math.floor(Number(rawDays));
+    if (!Number.isFinite(days) || days <= 0 || days > 365) {
+      throw new AdminServiceError('trialDays must be between 1 and 365.', 400);
+    }
+    const nextEndIso = new Date(Date.now() + days * 86_400_000).toISOString();
+    updateFields.tier = TRIAL_TIER;
+    updateFields.tier_expires_at = null;
+    updateFields.pending_tier = null;
+    updateFields.pending_tier_effective_at = null;
+    updateFields.cancel_at_period_end = false;
+    updateFields.trial_started_at = nowIso;
+    updateFields.trial_ends_at = nextEndIso;
+    note = note || `Started ${days}-day ${TRIAL_TIER} trial`;
+    auditAction = 'USER_TRIAL_STARTED';
   } else if (payload.action === 'extend_trial') {
-    const days = Number(payload.trialDays ?? payload.expiryDays);
+    if (current.role === 'admin') {
+      throw new AdminServiceError('Admin accounts do not use trial windows.', 400);
+    }
+    const days = Math.floor(Number(payload.trialDays ?? payload.expiryDays));
     if (!Number.isFinite(days) || days <= 0 || days > 365) {
       throw new AdminServiceError('trialDays must be between 1 and 365.', 400);
     }
@@ -1372,7 +1417,7 @@ export async function updateAdminUser(
         ? Math.max(Date.now(), Date.parse(current.trialEndsAt))
         : Date.now();
     const nextEndIso = new Date(baseMs + days * 86_400_000).toISOString();
-    updateFields.tier = 'free';
+    updateFields.tier = TRIAL_TIER;
     updateFields.tier_expires_at = null;
     updateFields.pending_tier = null;
     updateFields.pending_tier_effective_at = null;

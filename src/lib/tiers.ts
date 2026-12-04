@@ -4,6 +4,7 @@
 export type AccountTierId = 'free' | 'pro' | 'premium';
 
 export const TRIAL_DAYS = 7;
+export const TRIAL_TIER: AccountTierId = 'pro';
 export const PLAN_PERIOD_DAYS = 30;
 export const MS_PER_DAY = 86_400_000;
 export const FREE_DAILY_SUMMARY_LIMIT = 3;

@@ -2,41 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import type { EmailOtpType } from '@supabase/supabase-js';
 import {
+  fetchOrProvisionProfile,
   getServerSupabaseConfig,
-  getSupabaseServiceClient,
   isSafeRedirectPath,
-  normalizeRole,
-  normalizeTier,
+  isSupabaseUserConfirmed,
 } from '@/lib/supabase/serverAuth';
-import { TRIAL_DAYS } from '@/lib/tiers';
 
 export const dynamic = 'force-dynamic';
-
-async function ensureTrialStartedForUser(userId: string) {
-  const serviceClient = getSupabaseServiceClient();
-  if (!serviceClient) return;
-  const { data } = await serviceClient
-    .from('profiles')
-    .select('id, role, tier, trial_started_at, trial_ends_at')
-    .eq('id', userId)
-    .maybeSingle();
-  if (
-    data &&
-    normalizeRole(data.role) === 'user' &&
-    normalizeTier(data.tier) === 'free' &&
-    !data.trial_started_at &&
-    !data.trial_ends_at
-  ) {
-    const startIso = new Date().toISOString();
-    const endIso = new Date(Date.now() + TRIAL_DAYS * 86_400_000).toISOString();
-    await serviceClient
-      .from('profiles')
-      .update({ trial_started_at: startIso, trial_ends_at: endIso })
-      .eq('id', userId)
-      .is('trial_started_at', null)
-      .is('trial_ends_at', null);
-  }
-}
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;
@@ -68,8 +40,18 @@ export async function GET(request: NextRequest) {
   if (code) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      if (data?.user?.id && (data.user.email_confirmed_at || data.user.confirmed_at)) {
-        await ensureTrialStartedForUser(data.user.id).catch(() => {});
+      if (data?.user?.id) {
+        const displayName =
+          (data.user.user_metadata?.display_name as string | undefined) ||
+          (data.user.user_metadata?.full_name as string | undefined) ||
+          (data.user.user_metadata?.name as string | undefined) ||
+          null;
+        await fetchOrProvisionProfile(
+          data.user.id,
+          data.user.email || '',
+          displayName,
+          isSupabaseUserConfirmed(data.user)
+        ).catch(() => {});
       }
       return redirectResponse;
     }
@@ -81,8 +63,18 @@ export async function GET(request: NextRequest) {
       type,
     });
     if (!error) {
-      if (data?.user?.id && (data.user.email_confirmed_at || data.user.confirmed_at)) {
-        await ensureTrialStartedForUser(data.user.id).catch(() => {});
+      if (data?.user?.id) {
+        const displayName =
+          (data.user.user_metadata?.display_name as string | undefined) ||
+          (data.user.user_metadata?.full_name as string | undefined) ||
+          (data.user.user_metadata?.name as string | undefined) ||
+          null;
+        await fetchOrProvisionProfile(
+          data.user.id,
+          data.user.email || '',
+          displayName,
+          isSupabaseUserConfirmed(data.user)
+        ).catch(() => {});
       }
       return redirectResponse;
     }

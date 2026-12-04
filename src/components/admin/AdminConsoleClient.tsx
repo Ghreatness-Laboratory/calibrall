@@ -59,15 +59,15 @@ export default function AdminConsoleClient() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 w-full min-w-0">
       {/* Header */}
-      <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-[var(--accent)]" />
-            <h1 className="text-[18px] font-bold text-[var(--text)]">System admin</h1>
+      <div className="p-3.5 sm:p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] flex flex-col md:flex-row md:items-center justify-between gap-3 min-w-0">
+        <div className="space-y-0.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Shield className="w-4 h-4 text-[var(--accent)] shrink-0" />
+            <h1 className="text-[18px] font-bold text-[var(--text)] truncate">System admin</h1>
           </div>
-          <p className="text-[12.5px] text-[var(--text-2)]">
+          <p className="text-[12.5px] text-[var(--text-2)] break-words">
             Operations, user entitlements, payments, pick moderation, tier configuration, and health.
           </p>
         </div>
@@ -90,31 +90,38 @@ export default function AdminConsoleClient() {
         </div>
       </div>
 
-      {/* Responsive Tab Navigation */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-        {TABS.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => handleTabSelect(tab.key)}
-              className={`h-9 px-3 rounded-[8px] border text-[12.5px] font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                isActive
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)]'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      {/* Responsive Tab Navigation (scrolls inside its own container) */}
+      <div
+        className="w-full min-w-0 max-w-full overflow-x-auto scrollbar-none pb-1"
+        data-testid="admin-tabs-scroll"
+      >
+        <div role="tablist" aria-label="Admin sections" className="inline-flex items-center gap-1.5 min-w-max">
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => handleTabSelect(tab.key)}
+                className={`h-9 px-3 rounded-[8px] border text-[12.5px] font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  isActive
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Section Viewport */}
-      <div>
+      <div className="w-full min-w-0">
         {activeTab === 'overview' && <AdminOverviewSection />}
         {activeTab === 'users' && <AdminUsersSection />}
         {activeTab === 'payments' && <AdminPaymentsSection />}

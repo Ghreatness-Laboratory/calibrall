@@ -361,7 +361,7 @@ function PricingContent() {
             <div className="flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
-                {user?.tier === 'free'
+                {!tierExpiresAt
                   ? 'Your 7-day free trial has ended. Choose a plan to continue.'
                   : 'Your paid period has ended. Choose a plan to continue.'}
               </span>

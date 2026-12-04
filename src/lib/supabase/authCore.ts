@@ -1,7 +1,7 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { NextResponse, type NextRequest } from 'next/server';
-import { TRIAL_DAYS, TIER_RULES, type TierRuleConfig } from '@/lib/tiers';
+import { TRIAL_DAYS, TRIAL_TIER, TIER_RULES, type TierRuleConfig } from '@/lib/tiers';
 import {
   LOCAL_SESSION_COOKIE_NAME,
   isLocalAuthAllowed,
@@ -153,6 +153,20 @@ export function evaluateDuePendingTierTransition(
   return { due: false, nextTier: null };
 }
 
+export function buildInitialTrialAssignment(nowMs: number = Date.now()): {
+  tier: AccountTier;
+  tierExpiresAt: null;
+  trialStartedAt: string;
+  trialEndsAt: string;
+} {
+  return {
+    tier: TRIAL_TIER,
+    tierExpiresAt: null,
+    trialStartedAt: new Date(nowMs).toISOString(),
+    trialEndsAt: new Date(nowMs + TRIAL_DAYS * 86_400_000).toISOString(),
+  };
+}
+
 export function getEntitlements(
   profile: {
     role: AccountRole;
@@ -186,26 +200,43 @@ export function getEntitlements(
     };
   }
 
-  if (profile.tier === 'pro' || profile.tier === 'premium') {
-    if (tierExpiresAt) {
-      const expMs = Date.parse(tierExpiresAt);
-      if (!Number.isFinite(expMs) || expMs <= nowMs) {
-        return {
-          status: 'expired',
-          effectiveTier: 'free',
-          isExpired: true,
-          isAdmin: false,
-          isTrial: false,
-          hasModelAccess: false,
-          trialDaysRemaining: 0,
-          trialStartedAt,
-          trialEndsAt,
-          tierExpiresAt,
-          emailConfirmed,
-          tierRule: null,
-        };
-      }
+  // Explicit subscription expiry date takes precedence over trial window
+  if (tierExpiresAt) {
+    const expMs = Date.parse(tierExpiresAt);
+    if ((profile.tier === 'pro' || profile.tier === 'premium') && Number.isFinite(expMs) && expMs > nowMs) {
+      return {
+        status: 'paid',
+        effectiveTier: profile.tier,
+        isExpired: false,
+        isAdmin: false,
+        isTrial: false,
+        hasModelAccess: true,
+        trialDaysRemaining: 0,
+        trialStartedAt,
+        trialEndsAt,
+        tierExpiresAt,
+        emailConfirmed,
+        tierRule: TIER_RULES[profile.tier],
+      };
     }
+    return {
+      status: 'expired',
+      effectiveTier: 'free',
+      isExpired: true,
+      isAdmin: false,
+      isTrial: false,
+      hasModelAccess: false,
+      trialDaysRemaining: 0,
+      trialStartedAt,
+      trialEndsAt,
+      tierExpiresAt,
+      emailConfirmed,
+      tierRule: null,
+    };
+  }
+
+  // Permanent paid tier grant (no expiry and not a trial row)
+  if ((profile.tier === 'pro' || profile.tier === 'premium') && !trialEndsAt) {
     return {
       status: 'paid',
       effectiveTier: profile.tier,
@@ -216,19 +247,20 @@ export function getEntitlements(
       trialDaysRemaining: 0,
       trialStartedAt,
       trialEndsAt,
-      tierExpiresAt,
+      tierExpiresAt: null,
       emailConfirmed,
       tierRule: TIER_RULES[profile.tier],
     };
   }
 
-  if (emailConfirmed && trialEndsAt) {
+  // Trial window (supports canonical TRIAL_TIER = 'pro' and legacy 'free' trial profiles)
+  if (trialEndsAt) {
     const endMs = Date.parse(trialEndsAt);
     if (Number.isFinite(endMs) && endMs > nowMs) {
       const daysRemaining = Math.max(1, Math.ceil((endMs - nowMs) / 86_400_000));
       return {
         status: 'trial',
-        effectiveTier: 'free',
+        effectiveTier: profile.tier,
         isExpired: false,
         isAdmin: false,
         isTrial: true,
@@ -237,8 +269,8 @@ export function getEntitlements(
         trialStartedAt,
         trialEndsAt,
         tierExpiresAt: null,
-        emailConfirmed: true,
-        tierRule: TIER_RULES.free,
+        emailConfirmed,
+        tierRule: TIER_RULES[profile.tier],
       };
     }
   }
@@ -334,24 +366,24 @@ export async function fetchOrProvisionProfile(
   fallbackDisplayName?: string | null,
   emailConfirmed: boolean = true
 ): Promise<ServerProfileRecord> {
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const defaultTrialEndsIso = new Date(now.getTime() + TRIAL_DAYS * 86_400_000).toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const initialTrial = buildInitialTrialAssignment(nowMs);
 
   const fallbackProfile: ServerProfileRecord = {
     id: userId,
     email,
     displayName: fallbackDisplayName || email.split('@')[0] || 'Member',
     role: 'user',
-    tier: 'free',
-    storedTier: 'free',
+    tier: initialTrial.tier,
+    storedTier: initialTrial.tier,
     tierExpiresAt: null,
     pendingTier: null,
     pendingTierEffectiveAt: null,
     cancelAtPeriodEnd: false,
     renewalReminderSentAt: null,
-    trialStartedAt: emailConfirmed ? nowIso : null,
-    trialEndsAt: emailConfirmed ? defaultTrialEndsIso : null,
+    trialStartedAt: initialTrial.trialStartedAt,
+    trialEndsAt: initialTrial.trialEndsAt,
     trialReminder5dSentAt: null,
     trialEndedEmailSentAt: null,
     emailConfirmed,
@@ -366,11 +398,12 @@ export async function fetchOrProvisionProfile(
     return fallbackProfile;
   }
 
+  const profileCols =
+    'id, email, display_name, role, tier, tier_expires_at, pending_tier, pending_tier_effective_at, cancel_at_period_end, renewal_reminder_sent_at, trial_started_at, trial_ends_at, trial_reminder_5d_sent_at, trial_ended_email_sent_at, suspended, suspended_at, suspended_reason, created_at';
+
   let { data, error } = await serviceClient
     .from('profiles')
-    .select(
-      'id, email, display_name, role, tier, tier_expires_at, pending_tier, pending_tier_effective_at, cancel_at_period_end, renewal_reminder_sent_at, trial_started_at, trial_ends_at, trial_reminder_5d_sent_at, trial_ended_email_sent_at, suspended, suspended_at, suspended_reason, created_at'
-    )
+    .select(profileCols)
     .eq('id', userId)
     .maybeSingle();
 
@@ -404,6 +437,7 @@ export async function fetchOrProvisionProfile(
     error = legacy.error;
   }
 
+  // Idempotent existing profile path: never restarts or extends trial on repeat sign-in
   if (!error && data) {
     const transition = evaluateDuePendingTierTransition({
       role: data.role,
@@ -426,36 +460,6 @@ export async function fetchOrProvisionProfile(
       data.pending_tier_effective_at = null;
     }
 
-    if (
-      emailConfirmed &&
-      normalizeRole(data.role) === 'user' &&
-      normalizeTier(data.tier) === 'free' &&
-      !data.trial_started_at &&
-      !data.trial_ends_at
-    ) {
-      const startIso = new Date().toISOString();
-      const endIso = new Date(Date.now() + TRIAL_DAYS * 86_400_000).toISOString();
-      const { data: updatedRow } = await serviceClient
-        .from('profiles')
-        .update({
-          trial_started_at: startIso,
-          trial_ends_at: endIso,
-        })
-        .eq('id', userId)
-        .is('trial_started_at', null)
-        .is('trial_ends_at', null)
-        .select(
-          'id, email, display_name, role, tier, tier_expires_at, pending_tier, pending_tier_effective_at, cancel_at_period_end, renewal_reminder_sent_at, trial_started_at, trial_ends_at, trial_reminder_5d_sent_at, trial_ended_email_sent_at, suspended, suspended_at, suspended_reason, created_at'
-        )
-        .maybeSingle();
-      if (updatedRow) {
-        data = updatedRow;
-      } else {
-        data.trial_started_at = startIso;
-        data.trial_ends_at = endIso;
-      }
-    }
-
     return mapRowToProfile(
       data,
       email,
@@ -465,7 +469,52 @@ export async function fetchOrProvisionProfile(
     );
   }
 
-  const { data: inserted } = await serviceClient
+  // First profile creation only: enforce one trial per normalized email via trial_claims
+  const normalizedEmail = email.trim().toLowerCase();
+  let assignedTier: AccountTier = initialTrial.tier;
+  let assignedTrialStartedAt: string = initialTrial.trialStartedAt;
+  let assignedTrialEndsAt: string = initialTrial.trialEndsAt;
+
+  if (normalizedEmail) {
+    const { data: existingClaim } = await serviceClient
+      .from('trial_claims')
+      .select('trial_started_at, trial_ends_at')
+      .eq('email_normalized', normalizedEmail)
+      .maybeSingle();
+
+    if (existingClaim?.trial_ends_at) {
+      assignedTrialStartedAt = String(existingClaim.trial_started_at || initialTrial.trialStartedAt);
+      assignedTrialEndsAt = String(existingClaim.trial_ends_at);
+      const claimEndMs = Date.parse(assignedTrialEndsAt);
+      assignedTier = Number.isFinite(claimEndMs) && claimEndMs > nowMs ? TRIAL_TIER : 'free';
+    } else {
+      await serviceClient
+        .from('trial_claims')
+        .upsert(
+          {
+            email_normalized: normalizedEmail,
+            first_user_id: userId,
+            trial_started_at: assignedTrialStartedAt,
+            trial_ends_at: assignedTrialEndsAt,
+            created_at: nowIso,
+          },
+          { onConflict: 'email_normalized', ignoreDuplicates: true }
+        );
+      const { data: canonicalClaim } = await serviceClient
+        .from('trial_claims')
+        .select('trial_started_at, trial_ends_at')
+        .eq('email_normalized', normalizedEmail)
+        .maybeSingle();
+      if (canonicalClaim?.trial_ends_at) {
+        assignedTrialStartedAt = String(canonicalClaim.trial_started_at || assignedTrialStartedAt);
+        assignedTrialEndsAt = String(canonicalClaim.trial_ends_at);
+        const claimEndMs = Date.parse(assignedTrialEndsAt);
+        assignedTier = Number.isFinite(claimEndMs) && claimEndMs > nowMs ? TRIAL_TIER : 'free';
+      }
+    }
+  }
+
+  await serviceClient
     .from('profiles')
     .upsert(
       {
@@ -473,16 +522,18 @@ export async function fetchOrProvisionProfile(
         email,
         display_name: fallbackProfile.displayName,
         role: 'user',
-        tier: 'free',
+        tier: assignedTier,
         tier_expires_at: null,
-        trial_started_at: emailConfirmed ? nowIso : null,
-        trial_ends_at: emailConfirmed ? defaultTrialEndsIso : null,
+        trial_started_at: assignedTrialStartedAt,
+        trial_ends_at: assignedTrialEndsAt,
       },
-      { onConflict: 'id' }
-    )
-    .select(
-      'id, email, display_name, role, tier, tier_expires_at, pending_tier, pending_tier_effective_at, cancel_at_period_end, renewal_reminder_sent_at, trial_started_at, trial_ends_at, trial_reminder_5d_sent_at, trial_ended_email_sent_at, created_at'
-    )
+      { onConflict: 'id', ignoreDuplicates: true }
+    );
+
+  const { data: inserted } = await serviceClient
+    .from('profiles')
+    .select(profileCols)
+    .eq('id', userId)
     .maybeSingle();
 
   if (inserted) {
@@ -495,7 +546,13 @@ export async function fetchOrProvisionProfile(
     );
   }
 
-  return fallbackProfile;
+  return {
+    ...fallbackProfile,
+    tier: assignedTier,
+    storedTier: assignedTier,
+    trialStartedAt: assignedTrialStartedAt,
+    trialEndsAt: assignedTrialEndsAt,
+  };
 }
 
 export function buildServerAuthSessionFromUserAndProfile(

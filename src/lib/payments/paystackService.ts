@@ -155,6 +155,7 @@ export function computeCheckoutQuoteForProfile(
     tier?: AccountTier | string | null;
     storedTier?: AccountTier | string | null;
     tierExpiresAt?: string | null;
+    trialEndsAt?: string | null;
     pendingTier?: string | null;
     pendingTierEffectiveAt?: string | null;
   },
@@ -198,7 +199,9 @@ export function computeCheckoutQuoteForProfile(
   }
 
   const expMs = currentExpiresAt ? Date.parse(currentExpiresAt) : NaN;
+  const isTrialOnly = !currentExpiresAt && Boolean(profile.trialEndsAt);
   const hasFutureExpiry =
+    !isTrialOnly &&
     (currentTier === 'pro' || currentTier === 'premium') &&
     (!currentExpiresAt || (Number.isFinite(expMs) && expMs > nowMs));
   const isActivePaid = Boolean(hasFutureExpiry);
@@ -309,6 +312,7 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
   role: AccountRole;
   tier: AccountTier;
   tierExpiresAt: string | null;
+  trialEndsAt: string | null;
   pendingTier: 'pro' | 'premium' | null;
   pendingTierEffectiveAt: string | null;
   cancelAtPeriodEnd: boolean;
@@ -320,7 +324,7 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
     const { data, error } = await storage.serviceClient
       .from('profiles')
       .select(
-        'id, email, role, tier, tier_expires_at, pending_tier, pending_tier_effective_at, cancel_at_period_end'
+        'id, email, role, tier, tier_expires_at, trial_ends_at, pending_tier, pending_tier_effective_at, cancel_at_period_end'
       )
       .eq('id', userId)
       .maybeSingle();
@@ -358,6 +362,7 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
       role: normalizeRole(data.role),
       tier: normalizeTier(data.tier),
       tierExpiresAt: data.tier_expires_at ? String(data.tier_expires_at) : null,
+      trialEndsAt: data.trial_ends_at ? String(data.trial_ends_at) : null,
       pendingTier: normalizePendingTier(data.pending_tier),
       pendingTierEffectiveAt: data.pending_tier_effective_at
         ? String(data.pending_tier_effective_at)
@@ -368,7 +373,7 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
 
   const row = storage.db
     .prepare(
-      `SELECT id, email, role, tier, tier_expires_at, pending_tier, pending_tier_effective_at, cancel_at_period_end FROM profiles WHERE id = ? LIMIT 1`
+      `SELECT id, email, role, tier, tier_expires_at, trial_ends_at, pending_tier, pending_tier_effective_at, cancel_at_period_end FROM profiles WHERE id = ? LIMIT 1`
     )
     .get(userId) as Record<string, any> | undefined;
   if (!row) return null;
@@ -401,6 +406,7 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
     role: normalizeRole(row.role),
     tier: normalizeTier(row.tier),
     tierExpiresAt: row.tier_expires_at ? String(row.tier_expires_at) : null,
+    trialEndsAt: row.trial_ends_at ? String(row.trial_ends_at) : null,
     pendingTier: normalizePendingTier(row.pending_tier),
     pendingTierEffectiveAt: row.pending_tier_effective_at
       ? String(row.pending_tier_effective_at)
@@ -855,7 +861,9 @@ export async function setCancelAtPeriodEndForUser(
   }
 
   const expMs = profile.tierExpiresAt ? Date.parse(profile.tierExpiresAt) : NaN;
+  const isTrialOnly = !profile.tierExpiresAt && Boolean(profile.trialEndsAt);
   const hasActivePaid =
+    !isTrialOnly &&
     (profile.tier === 'pro' || profile.tier === 'premium') &&
     (!profile.tierExpiresAt || (Number.isFinite(expMs) && expMs > nowMs));
 
