@@ -296,34 +296,10 @@ function oddsTeamMatchesFixture(
   return wordsA.some((w) => wordsB.has(w));
 }
 
-async function countOddsSyncRunsToday(): Promise<number> {
-  const todayPrefix = new Date().toISOString().slice(0, 10);
-  const recent = await getRecentProviderCalls(100);
-  const oddsSyncTimestamps = recent
-    .filter(
-      (l) =>
-        l.provider === 'the-odds-api' &&
-        l.timestamp.startsWith(todayPrefix) &&
-        l.syncMode !== 'health_probe' &&
-        !String(l.leagueCode || '').startsWith('BB_')
-    )
-    .map((l) => new Date(l.timestamp).getTime())
-    .filter((ms) => !isNaN(ms))
-    .sort((a, b) => a - b);
-
-  if (oddsSyncTimestamps.length === 0) return 0;
-  let runs = 1;
-  for (let i = 1; i < oddsSyncTimestamps.length; i++) {
-    if (oddsSyncTimestamps[i] - oddsSyncTimestamps[i - 1] > 180_000) {
-      runs++;
-    }
-  }
-  return runs;
-}
-
 /**
- * Credit-capped Football Odds API refresh using upcoming DB fixtures + precomputed football_picks
- * (zero per-request model runs). Runs in <= 8s inside `fixtures` step when budget remains.
+ * Credit-capped Football Odds API refresh using upcoming DB fixtures + stored odds freshness
+ * (zero per-request model runs). Refreshes leagues with active fixtures in the next 36h
+ * (prioritizing today) whenever odds are missing or >=135m old, keeping <180m SLA inside 500 credits/mo.
  */
 export async function syncFootballOddsCapped(
   mode: SyncMode = 'full',
@@ -335,7 +311,7 @@ export async function syncFootballOddsCapped(
   }
 
   const attemptIso = new Date().toISOString();
-  const runsCompletedToday = await countOddsSyncRunsToday();
+  const STALE_REFRESH_THRESHOLD_MINUTES = 135;
   const recentLogsToday = (await getRecentProviderCalls(200)).filter(
     (l) =>
       l.provider === 'the-odds-api' &&
@@ -352,41 +328,95 @@ export async function syncFootballOddsCapped(
 
   const dailyCap = PROVIDER_BUDGETS['the-odds-api'].dailyQuotaLimit ?? 16;
   const existingOddsState = await getProviderSyncState('provider:the-odds-api');
+  const existingRemNum = existingOddsState?.quotaRemaining
+    ? Number(existingOddsState.quotaRemaining)
+    : NaN;
 
-  // Identify upcoming football fixtures from DB and prefer leagues with stored picks
+  // Identify upcoming football fixtures in next 36h (today + tomorrow active window)
   const upcomingFixtures = await getFixturesFromDatabase({ sport: 'football', status: 'TIMED' });
   const nowMs = Date.now();
-  const futureUpcoming = upcomingFixtures.filter((f) => {
+  const todayYmd = attemptIso.slice(0, 10);
+  const windowEndMs = nowMs + 36 * 3600_000;
+  const activeFixtures = upcomingFixtures.filter((f) => {
     const kMs = Date.parse(f.kickoffTime);
-    return Number.isFinite(kMs) && kMs > nowMs;
+    return Number.isFinite(kMs) && kMs > nowMs && kMs <= windowEndMs;
   });
 
-  const pickBundles = await loadStoredFootballPicksBatch(futureUpcoming.map((f) => f.id));
-  const pickFixturesByLeague = new Map<string, typeof futureUpcoming>();
-  const upcomingByLeague = new Map<string, typeof futureUpcoming>();
-
-  for (const f of futureUpcoming) {
-    const code = f.competition.code.toUpperCase();
-    const listAll = upcomingByLeague.get(code) || [];
-    listAll.push(f);
-    upcomingByLeague.set(code, listAll);
-
-    const bundle = pickBundles.get(f.id);
-    if (bundle?.writtenExplanation?.activePickMarketCode) {
-      const listPicks = pickFixturesByLeague.get(code) || [];
-      listPicks.push(f);
-      pickFixturesByLeague.set(code, listPicks);
-    }
+  if (activeFixtures.length === 0) {
+    return {
+      provider: 'the-odds-api.com',
+      status: 'NO_ACTIVE_FIXTURES',
+      callsMade: 0,
+      creditsSpentThisRun: 0,
+      creditsToday: creditsUsedTodayBeforeRun,
+      dailyCap,
+    };
   }
 
-  // Fallback to raw upcoming fixtures if picks haven't been populated yet
-  const targetMap = pickFixturesByLeague.size > 0 ? pickFixturesByLeague : upcomingByLeague;
-  const orderedOddsLeagues = [...ODDS_API_LEAGUES].sort((a, b) => {
-    const countA = targetMap.get(a.code)?.length || 0;
-    const countB = targetMap.get(b.code)?.length || 0;
-    if (countB !== countA) return countB - countA;
-    return getLeaguePriorityTier(a.code) - getLeaguePriorityTier(b.code);
-  });
+  const [pickBundles, quotesByMatch] = await Promise.all([
+    loadStoredFootballPicksBatch(activeFixtures.map((f) => f.id)),
+    matchesStore.getBookmakerQuotesForMatches(activeFixtures.map((f) => f.id)),
+  ]);
+
+  const leagueInfo = new Map<
+    string,
+    {
+      allFixtures: typeof activeFixtures;
+      todayCount: number;
+      pickCount: number;
+      newestObservedMs: number | null;
+    }
+  >();
+
+  for (const f of activeFixtures) {
+    const code = f.competition.code.toUpperCase();
+    const cur = leagueInfo.get(code) || {
+      allFixtures: [],
+      todayCount: 0,
+      pickCount: 0,
+      newestObservedMs: null,
+    };
+    cur.allFixtures.push(f);
+    if (f.kickoffTime.slice(0, 10) === todayYmd) cur.todayCount++;
+    if (pickBundles.get(f.id)?.writtenExplanation?.activePickMarketCode) cur.pickCount++;
+
+    const vObs = f.verifiedOdds?.observedAt ? Date.parse(f.verifiedOdds.observedAt) : NaN;
+    if (Number.isFinite(vObs) && (cur.newestObservedMs === null || vObs > cur.newestObservedMs)) {
+      cur.newestObservedMs = vObs;
+    }
+    for (const q of quotesByMatch[f.id] || []) {
+      const qObs = q.observed_at ? Date.parse(q.observed_at) : NaN;
+      if (Number.isFinite(qObs) && (cur.newestObservedMs === null || qObs > cur.newestObservedMs)) {
+        cur.newestObservedMs = qObs;
+      }
+    }
+    leagueInfo.set(code, cur);
+  }
+
+  const getAgeMinutes = (code: string): number => {
+    const obs = leagueInfo.get(code)?.newestObservedMs;
+    if (!obs) return Infinity;
+    return Math.max(0, (nowMs - obs) / 60_000);
+  };
+
+  // Order leagues by: today fixtures first, then stale (>=135m) leagues, then pick count & tier
+  const orderedOddsLeagues = [...ODDS_API_LEAGUES]
+    .filter((item) => (leagueInfo.get(item.code)?.allFixtures.length || 0) > 0)
+    .sort((a, b) => {
+      const infoA = leagueInfo.get(a.code)!;
+      const infoB = leagueInfo.get(b.code)!;
+      if ((infoB.todayCount > 0 ? 1 : 0) !== (infoA.todayCount > 0 ? 1 : 0)) {
+        return infoB.todayCount - infoA.todayCount;
+      }
+      const staleA = getAgeMinutes(a.code) >= STALE_REFRESH_THRESHOLD_MINUTES ? 1 : 0;
+      const staleB = getAgeMinutes(b.code) >= STALE_REFRESH_THRESHOLD_MINUTES ? 1 : 0;
+      if (staleB !== staleA) return staleB - staleA;
+      if (infoB.pickCount !== infoA.pickCount) return infoB.pickCount - infoA.pickCount;
+      if (infoB.allFixtures.length !== infoA.allFixtures.length) {
+        return infoB.allFixtures.length - infoA.allFixtures.length;
+      }
+      return getLeaguePriorityTier(a.code) - getLeaguePriorityTier(b.code);
+    });
 
   const oddsSkipped: SkippedLeagueRecord[] = [];
   const appendExcludedTiers = () => {
@@ -402,29 +432,29 @@ export async function syncFootballOddsCapped(
     }
   };
 
-  if (runsCompletedToday >= 2) {
+  if (Number.isFinite(existingRemNum) && existingRemNum <= 10) {
     for (const item of orderedOddsLeagues) {
       oddsSkipped.push({
         leagueCode: item.code,
         leagueName: item.name,
         tier: getLeaguePriorityTier(item.code),
         provider: 'the-odds-api',
-        reason: 'Skipped: twice-daily Odds API run cap reached (2/2 today)',
+        reason: `Skipped: monthly Odds API quota low (${existingRemNum} remaining)`,
       });
     }
     appendExcludedTiers();
     return {
       provider: 'the-odds-api.com',
-      status: 'SKIPPED_TWICE_DAILY_CAP',
-      runsCompletedToday,
+      status: 'SKIPPED_MONTHLY_SAFETY_FLOOR',
       creditsToday: creditsUsedTodayBeforeRun,
       dailyCap,
+      quotaRemaining: existingRemNum,
     };
   }
 
   const CREDITS_PER_LEAGUE = 2;
   const perRunRemainingDaily = Math.max(0, dailyCap - creditsUsedTodayBeforeRun);
-  const runCreditCap = Math.min(8, perRunRemainingDaily);
+  const runCreditCap = Math.min(6, perRunRemainingDaily);
   const leaguesWithOddsUpdated: Array<{ leagueCode: string; matchesUpdated: number; creditsSpent: number }> = [];
   let oddsCalls = 0;
   let creditsSpentThisRun = 0;
@@ -439,8 +469,22 @@ export async function syncFootballOddsCapped(
   let abortedEarlyReason: string | null = null;
 
   for (const item of orderedOddsLeagues) {
-    const leagueFixtures = targetMap.get(item.code) || [];
+    const info = leagueInfo.get(item.code);
+    const leagueFixtures = info?.allFixtures || [];
     if (leagueFixtures.length === 0) continue;
+
+    const ageMinutes = getAgeMinutes(item.code);
+    if (ageMinutes < STALE_REFRESH_THRESHOLD_MINUTES) {
+      oddsSkipped.push({
+        leagueCode: item.code,
+        leagueName: item.name,
+        tier: getLeaguePriorityTier(item.code),
+        provider: 'the-odds-api',
+        reason: `Fresh (${Math.round(ageMinutes)}m old < ${STALE_REFRESH_THRESHOLD_MINUTES}m threshold)`,
+      });
+      continue;
+    }
+
     if (abortedEarlyReason || Date.now() + 2500 > deadlineMs) break;
     if (creditsSpentThisRun + CREDITS_PER_LEAGUE > runCreditCap) {
       oddsSkipped.push({
@@ -448,7 +492,7 @@ export async function syncFootballOddsCapped(
         leagueName: item.name,
         tier: getLeaguePriorityTier(item.code),
         provider: 'the-odds-api',
-        reason: `Daily Odds API credit cap reached (${creditsUsedTodayBeforeRun + creditsSpentThisRun}/${dailyCap})`,
+        reason: `Run/daily Odds API credit cap reached (${creditsUsedTodayBeforeRun + creditsSpentThisRun}/${dailyCap})`,
       });
       continue;
     }
@@ -612,19 +656,21 @@ export async function syncFootballOddsCapped(
     lastStatus = 200;
   }
 
-  await upsertProviderSyncState('provider:the-odds-api', {
-    sport: 'odds',
-    providerName: 'The Odds API v4',
-    status: lastOk ? 'ONLINE' : 'ERROR',
-    lastAttemptAt: attemptIso,
-    ...(lastOk
-      ? { lastSuccessAt: attemptIso, lastError: null, lastHttpStatus: lastStatus ?? 200, lastResponseBody: null }
-      : { lastError: lastErr, lastHttpStatus: lastStatus, lastResponseBody: lastBody }),
-    quotaRemaining: lastQuotaRemaining,
-    quotaHeaders: lastQuotaHeaders,
-    skippedLeagues: oddsSkipped,
-    callsUsedLastRun: creditsSpentThisRun,
-  });
+  if (oddsCalls > 0 || !lastOk) {
+    await upsertProviderSyncState('provider:the-odds-api', {
+      sport: 'odds',
+      providerName: 'The Odds API v4',
+      status: lastOk ? 'ONLINE' : 'ERROR',
+      lastAttemptAt: attemptIso,
+      ...(lastOk
+        ? { lastSuccessAt: attemptIso, lastError: null, lastHttpStatus: lastStatus ?? 200, lastResponseBody: null }
+        : { lastError: lastErr, lastHttpStatus: lastStatus, lastResponseBody: lastBody }),
+      quotaRemaining: lastQuotaRemaining,
+      quotaHeaders: lastQuotaHeaders,
+      skippedLeagues: oddsSkipped,
+      callsUsedLastRun: creditsSpentThisRun,
+    });
+  }
 
   if (matchesUpdated > 0) {
     await serverCache.bust('live_fixtures:');

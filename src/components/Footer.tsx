@@ -9,7 +9,7 @@ export default function Footer() {
   const currentYear = new Date().getFullYear();
 
   return (
-    <footer className="mt-8 pb-[calc(78px+env(safe-area-inset-bottom,0px))] md:pb-8 border-t border-[var(--line)] pt-5 text-[12px] text-[var(--text-2)]">
+    <footer className="mt-8 pb-[calc(94px+env(safe-area-inset-bottom,0px))] md:pb-8 border-t border-[var(--line)] pt-5 text-[12px] text-[var(--text-2)]">
       <div className="max-w-[430px] md:max-w-4xl lg:max-w-7xl mx-auto px-4 space-y-3">
         <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[12px] text-[var(--text-2)]">
           <Link href="/about" className="hover:text-[var(--text)] transition-colors">

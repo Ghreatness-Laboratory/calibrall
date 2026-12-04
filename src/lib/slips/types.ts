@@ -205,12 +205,27 @@ export interface SlipBuildDiagnostics {
   maxReachableMessage?: string | null;
   emptyReasonCode?: SlipEmptyReasonCode | null;
   canSuggestModelFair?: boolean;
+  latestOddsObservedAt?: string | null;
+  timedOut?: boolean;
+  partialResults?: boolean;
 }
+
+export type SlipApiErrorCode =
+  | 'TIMEOUT'
+  | 'NO_FRESH_PRICES'
+  | 'NO_VALID_COMBINATION'
+  | 'SERVER_ERROR'
+  | 'TIER_DAILY_LIMIT_REACHED'
+  | 'TIER_TARGET_RESTRICTED'
+  | 'TIER_STYLE_RESTRICTED'
+  | 'TIER_RESTRICTED';
 
 export interface SlipBuildResponse {
   slips: BuiltSlip[];
   boldCandidates?: SlipCandidateLeg[];
   emptyMessage: string | null;
+  noticeMessage?: string | null;
+  errorCode?: SlipApiErrorCode | null;
   request: SlipBuildRequest;
   diagnostics: SlipBuildDiagnostics;
   calibrationTableSummary?: {

@@ -1,14 +1,22 @@
 import {
+  ConfidenceTier,
   Fixture,
   FixtureContext,
+  MarketBoardEntry,
+  MarketCategory,
   MarketPrediction,
+  SupportedOptionType,
 } from '@/types';
-import { getFootballDataProvider } from '@/lib/data/provider';
+import { mapDbRowToFixture } from '@/lib/data/fixturesDatabase';
 import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
 import { matchesStore, StoredOddsSnapshot } from '@/lib/data/matchesStore';
-import { evaluateFixtureMarkets, EvaluatedFixtureResult } from '@/lib/prediction/marketSelection';
+import { evaluateFixtureMarkets, EvaluatedFixtureResult, getMarketFamily } from '@/lib/prediction/marketSelection';
+import type { ContextEvaluationResult } from '@/lib/prediction/contextFactors';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
-import { loadFootballPickModerationMap } from '@/lib/prediction/footballPickPersistence';
+import {
+  loadStoredFootballPicksBatch,
+  type StoredFootballPickBundle,
+} from '@/lib/prediction/footballPickPersistence';
 import {
   generateFootballExplanation,
   generateBasketballExplanation,
@@ -60,6 +68,7 @@ export interface CandidateBuilderInput {
   bestPriceComparison: boolean;
   maxPriceAgeMinutes?: number;
   nowMs?: number;
+  candidateDeadlineMs?: number;
 }
 
 export interface EvaluatedFootballSlateEntry {
@@ -470,6 +479,14 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
   const candidates: SlipCandidateLeg[] = [];
   const realPricedMatchIds = new Set<string>();
   const modelFairMatchIds = new Set<string>();
+  let latestObservedMs = -Infinity;
+  const trackObservedIso = (iso: string | null | undefined) => {
+    if (!iso) return;
+    const ms = Date.parse(iso);
+    if (Number.isFinite(ms) && ms <= nowMs + 120_000 && ms > latestObservedMs) {
+      latestObservedMs = ms;
+    }
+  };
   const diagnostics: SlipBuildDiagnostics = {
     fixturesScanned: 0,
     upcomingFixtures: 0,
@@ -484,12 +501,19 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
     searchDurationMs: 0,
     realPricedMatches: 0,
     modelFairAvailableMatches: 0,
+    latestOddsObservedAt: null,
   };
 
   // 1. Evaluate Football entries
   if (input.sport === 'football' || input.sport === 'all') {
     for (const entry of footballEntries) {
       const { fixture, context, snapshots, isModeratedOut } = entry;
+      if (fixture.verifiedOdds?.observedAt) {
+        trackObservedIso(fixture.verifiedOdds.observedAt);
+      }
+      for (const s of snapshots) {
+        trackObservedIso(s.observed_at);
+      }
       const evalResult = applyCanonicalTopPick(
         entry.evalResult,
         fixture.writtenExplanation,
@@ -764,6 +788,9 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
   if (input.sport === 'basketball' || input.sport === 'all') {
     for (const entry of basketballEntries) {
       const { fixture, evaluation, quotes } = entry;
+      for (const q of quotes) {
+        trackObservedIso(q.observed_at);
+      }
       const compId = getFixtureCanonicalCompetitionId(fixture).toLowerCase();
       if (compSet && !compSet.has(compId)) continue;
       if (!skipDayFilter && !matchesDayFilter(fixture.kickoffTime, input.day)) continue;
@@ -1097,62 +1124,340 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
   diagnostics.candidateLegs = candidates.length;
   diagnostics.realPricedMatches = realPricedMatchIds.size;
   diagnostics.modelFairAvailableMatches = modelFairMatchIds.size;
+  diagnostics.latestOddsObservedAt = Number.isFinite(latestObservedMs)
+    ? new Date(latestObservedMs).toISOString()
+    : null;
   return { candidates, diagnostics };
 }
 
+function getDayUtcBounds(day: SlipDayFilter, nowMs: number): { startIso: string; endIso: string } {
+  const baseDate = new Date(nowMs);
+  const dayOffset = day === 'tomorrow' ? 1 : 0;
+  const startMs =
+    Date.UTC(baseDate.getUTCFullYear(), baseDate.getUTCMonth(), baseDate.getUTCDate()) +
+    dayOffset * 86_400_000;
+  return {
+    startIso: new Date(startMs).toISOString(),
+    endIso: new Date(startMs + 86_400_000).toISOString(),
+  };
+}
+
+function inferTierFromStoredBoardEntry(
+  entry: MarketBoardEntry,
+  bundle: StoredFootballPickBundle,
+  context: FixtureContext
+): ConfidenceTier {
+  if (entry.confidenceTier === 'HIGH' || entry.confidenceTier === 'MEDIUM' || entry.confidenceTier === 'LOW') {
+    return entry.confidenceTier;
+  }
+
+  const expl = bundle.writtenExplanation;
+  const storedTop = expl?.reasoning?.topPick;
+  if (storedTop?.marketCode === entry.marketCode && storedTop.confidenceTier) {
+    return storedTop.confidenceTier as ConfidenceTier;
+  }
+
+  const matchedAlt = expl?.alternates?.find((a) => a.marketCode === entry.marketCode);
+  if (matchedAlt?.confidenceTier) {
+    return matchedAlt.confidenceTier;
+  }
+
+  const calProb = Number(entry.calibratedProbability ?? 0);
+  const topReasonLower = String(storedTop?.confidenceReason || '').toLowerCase();
+  const topStructuralLow =
+    (storedTop?.confidenceTier === 'LOW' || expl?.confidenceTier === 'LOW') &&
+    (topReasonLower.includes('limited history') ||
+      topReasonLower.includes('data coverage') ||
+      topReasonLower.includes('uncertainty cap') ||
+      topReasonLower.includes('active match risk flags') ||
+      topReasonLower.includes('active risk flags'));
+
+  const isMultiGoals =
+    entry.optionType === 'multi_goals' ||
+    entry.optionType === 'team_multi_goals' ||
+    entry.optionType === 'first_half_multi_goals';
+  const uncertainty =
+    typeof context.uncertaintyScore === 'number' ? context.uncertaintyScore : 0.05;
+  const coverage =
+    typeof context.dataCoverageScore === 'number' ? context.dataCoverageScore : 0.8;
+
+  if (topStructuralLow || uncertainty > 0.085 || coverage < 0.65) {
+    return 'LOW';
+  }
+  if (isMultiGoals) {
+    return calProb >= 0.48 ? 'MEDIUM' : 'LOW';
+  }
+  return calProb >= 0.55 ? 'MEDIUM' : 'LOW';
+}
+
+function reconstructFootballEvalFromStoredBundle(
+  fixture: Fixture,
+  context: FixtureContext,
+  bundle: StoredFootballPickBundle
+): EvaluatedFixtureResult | null {
+  const baseContextEval: ContextEvaluationResult = {
+    stateTags: context.stateTags || [],
+    lineupStatus: context.lineupConfirmed ? 'confirmed' : 'pre-lineup',
+    activeFactors: [],
+    missingFactors: [],
+    compositeUncertaintyMultiplier:
+      typeof context.uncertaintyScore === 'number' && context.uncertaintyScore >= 0.085
+        ? 1.25
+        : 1.0,
+    dataQualityScore:
+      typeof context.dataCoverageScore === 'number' ? context.dataCoverageScore : 0.8,
+    factorContributionsByMarket: {},
+    correlationWarnings: [],
+  };
+
+  const expl = bundle.writtenExplanation;
+  if (!expl) {
+    if (bundle.noRecommendationReason) {
+      return {
+        predictions: [],
+        topPick: null,
+        noRecommendationReason: bundle.noRecommendationReason,
+        rankedOptions: [],
+        contextEvaluation: baseContextEval,
+      };
+    }
+    return null;
+  }
+
+  const status = expl.reasoning?.status;
+  if (status === 'abstain' || status === 'thin_history' || !expl.activePickMarketCode) {
+    return {
+      predictions: [],
+      topPick: null,
+      noRecommendationReason:
+        bundle.noRecommendationReason ||
+        expl.reasoning?.reason ||
+        'No qualified pick',
+      rankedOptions: [],
+      contextEvaluation: baseContextEval,
+    };
+  }
+
+  const board = expl.marketBoard;
+  if (!Array.isArray(board) || board.length === 0) {
+    return null;
+  }
+
+  const homeClean = cleanDisplayText(displayName(fixture.homeTeam));
+  const awayClean = cleanDisplayText(displayName(fixture.awayTeam));
+  const storedTop = expl.reasoning?.topPick;
+
+  const predictions: MarketPrediction[] = [];
+  for (const entry of board) {
+    if (!entry || !entry.marketCode) continue;
+    if (!entry.recommended && !entry.isExperimental) continue;
+    const calProb = Number(entry.calibratedProbability);
+    if (!Number.isFinite(calProb) || calProb <= 0) continue;
+
+    const optionType = (entry.optionType || 'over_under_goals') as SupportedOptionType;
+    const marketCategory = (entry.marketCategory || 'total_goals') as MarketCategory;
+    const isTop = Boolean(entry.isTopPick || expl.activePickMarketCode === entry.marketCode);
+    const tier = inferTierFromStoredBoardEntry(entry, bundle, context);
+    const isGoalRuns = optionType === 'goal_runs' || marketCategory === 'goal_runs';
+    const isValidated =
+      typeof entry.isValidated === 'boolean'
+        ? entry.isValidated
+        : !isGoalRuns || Boolean(entry.recommended);
+
+    predictions.push({
+      id: `${fixture.id}_${entry.marketCode}`,
+      fixtureId: fixture.id,
+      marketCode: entry.marketCode,
+      optionType,
+      marketCategory,
+      marketFamily: getMarketFamily(optionType, entry.marketCode, marketCategory),
+      marketScope: entry.marketScope ? cleanDisplayText(entry.marketScope) : undefined,
+      marketName: cleanDisplayText(entry.marketName || entry.marketCode),
+      selection: cleanDisplayText(entry.selection || ''),
+      line:
+        typeof entry.line === 'number'
+          ? entry.line
+          : isTop && typeof storedTop?.line === 'number'
+          ? storedTop.line
+          : undefined,
+      period:
+        isTop && storedTop?.period
+          ? storedTop.period
+          : entry.marketCode.startsWith('FH_')
+          ? 'FIRST_HALF'
+          : 'REGULAR_TIME',
+      settlementRule: cleanDisplayText(entry.selection || ''),
+      modelProbability: Number(calProb.toFixed(4)),
+      rawModelProbability:
+        isTop && typeof storedTop?.rawProbability === 'number'
+          ? Number(storedTop.rawProbability.toFixed(4))
+          : Number(calProb.toFixed(4)),
+      calibratedProbability: Number(calProb.toFixed(4)),
+      baselineProbability: Number(calProb.toFixed(4)),
+      edgeOverBaseline: 0,
+      isValidated,
+      validationStatus: isValidated ? 'validated' : 'unvalidated',
+      riskTier: tier === 'HIGH' ? 'SAFE' : tier === 'MEDIUM' ? 'MODERATE' : 'RISKY',
+      confidenceTier: tier,
+      confidenceScore: Math.round(calProb * 100),
+      confidenceReason: isTop ? storedTop?.confidenceReason : undefined,
+      plainEnglishReason: cleanDisplayText(
+        isTop
+          ? expl.oneLineSummary
+          : `${homeClean} vs ${awayClean}: ${entry.selection}`
+      ),
+      isTopPick: isTop,
+      isSpeculative: isGoalRuns && !entry.recommended,
+      experimentalLabel: entry.experimentalLabel,
+      headlineSelectionReason: isTop ? expl.headlineSelectionReason : undefined,
+      modelConfidence: tier === 'HIGH' ? 'HIGH' : tier === 'MEDIUM' ? 'MODERATE' : 'LOW',
+      qualificationStatus: 'QUALIFIED_PROBABILITY',
+      rankingScore: Number((calProb * 100).toFixed(2)),
+      settlementStatus: 'PENDING',
+      evidenceTier:
+        tier === 'HIGH' ? 'Tier 2: High Probability' : 'Tier 3: Qualified Probability',
+      dataQualityScore: 0.85,
+      isProbabilityBasedAnalysis: true,
+      stateTags: context.stateTags || [],
+      lineupStatus: context.lineupConfirmed ? 'confirmed' : 'pre-lineup',
+      topFactorContributions: [],
+      writtenExplanation: isTop ? expl : undefined,
+    });
+  }
+
+  const topPick =
+    predictions.find((p) => p.marketCode === expl.activePickMarketCode) ||
+    predictions.find((p) => p.isTopPick) ||
+    null;
+
+  return {
+    predictions,
+    topPick,
+    rankedOptions: predictions,
+    contextEvaluation: baseContextEval,
+  };
+}
+
 /**
- * Loads upcoming evaluated slates and stored odds snapshots ONLY from local/Supabase DB.
- * Zero live Odds API calls are ever triggered from this function.
+ * Loads upcoming evaluated slates and stored odds snapshots ONLY from local/Supabase DB
+ * for the requested day in a single bounded query. Zero live Odds API calls are triggered.
  */
 export async function loadAndBuildSlipCandidates(
   input: CandidateBuilderInput
 ): Promise<CandidateBuildOutput> {
   const nowMs = input.nowMs ?? Date.now();
-  const flaggedFixtureIds = await getFlaggedExplanationFixtureIds();
+  const nowIso = new Date(nowMs).toISOString();
+  const dayBounds = getDayUtcBounds(input.day, nowMs);
+  const compSet = normalizeCompetitionFilterSet(input.competitionIds || []);
+  const candidateDeadlineMs = input.candidateDeadlineMs ?? Infinity;
 
   const footballEntries: EvaluatedFootballSlateEntry[] = [];
   const basketballEntries: EvaluatedBasketballSlateEntry[] = [];
 
-  if (input.sport === 'football' || input.sport === 'all') {
-    const provider = getFootballDataProvider();
-    const liveResult = await provider.getLiveFixtures();
-    const upcomingFootball = liveResult.fixtures.filter((f) => {
-      if (f.sport === 'basketball') return false;
-      if (NON_UPCOMING_STATUSES.has(String(f.status || '').toUpperCase())) return false;
-      const ms = Date.parse(f.kickoffTime);
-      if (!Number.isFinite(ms) || ms <= nowMs) return false;
-      return matchesDayFilter(f.kickoffTime, input.day);
+  const footballNeeded = input.sport === 'football' || input.sport === 'all';
+  const basketballNeeded = input.sport === 'basketball' || input.sport === 'all';
+
+  // Fetch day-scoped football rows in one bounded DB query + flagged IDs in parallel
+  const fetchUpcomingDayFootball = async (): Promise<Fixture[]> => {
+    if (!footballNeeded || !isSupabaseConfigured || !supabase) return [];
+    let query = supabase
+      .from('fixtures')
+      .select('*')
+      .neq('competition_id', 'comp_nba')
+      .gte('kickoff_time', dayBounds.startIso)
+      .lt('kickoff_time', dayBounds.endIso)
+      .gt('kickoff_time', nowIso)
+      .in('status', ['TIMED', 'SCHEDULED']);
+
+    if (compSet && compSet.size > 0) {
+      query = query.in('competition_id', Array.from(compSet));
+    }
+
+    const { data, error } = await query
+      .order('kickoff_time', { ascending: true })
+      .limit(250);
+
+    if (error) {
+      throw new Error(`Database error loading upcoming fixtures: ${error.message}`);
+    }
+
+    const fixtures: Fixture[] = [];
+    for (const row of data || []) {
+      const mapped = mapDbRowToFixture(row);
+      if (!mapped || mapped.sport === 'basketball') continue;
+      if (NON_UPCOMING_STATUSES.has(String(mapped.status || '').toUpperCase())) continue;
+      const kMs = Date.parse(mapped.kickoffTime);
+      if (!Number.isFinite(kMs) || kMs <= nowMs) continue;
+      if (!matchesDayFilter(mapped.kickoffTime, input.day)) continue;
+      fixtures.push(mapped);
+    }
+    return fixtures;
+  };
+
+  const [flaggedFixtureIds, upcomingFootball] = await Promise.all([
+    getFlaggedExplanationFixtureIds(),
+    fetchUpcomingDayFootball(),
+  ]);
+
+  let partialResults = false;
+
+  if (upcomingFootball.length > 0) {
+    const fixtureIds = upcomingFootball.map((f) => f.id);
+    const [pickBundles, quotesByMatch] = await Promise.all([
+      loadStoredFootballPicksBatch(fixtureIds),
+      matchesStore.getBookmakerQuotesForMatches(fixtureIds),
+      matchesStore.preloadForFixtures(upcomingFootball),
+    ]);
+
+    // Prioritize fixtures with stored picks or real stored odds before falling back to live compute
+    const orderedFootball = [...upcomingFootball].sort((a, b) => {
+      const hasPickA = pickBundles.has(a.id) ? 1 : 0;
+      const hasPickB = pickBundles.has(b.id) ? 1 : 0;
+      if (hasPickB !== hasPickA) return hasPickB - hasPickA;
+      const hasPriceA =
+        (quotesByMatch[a.id]?.length || 0) > 0 || Boolean(a.verifiedOdds?.observedAt) ? 1 : 0;
+      const hasPriceB =
+        (quotesByMatch[b.id]?.length || 0) > 0 || Boolean(b.verifiedOdds?.observedAt) ? 1 : 0;
+      if (hasPriceB !== hasPriceA) return hasPriceB - hasPriceA;
+      return Date.parse(a.kickoffTime) - Date.parse(b.kickoffTime);
     });
 
-    if (upcomingFootball.length > 0) {
-      const fixtureIds = upcomingFootball.map((f) => f.id);
-      const [moderationMap, quotesByMatch] = await Promise.all([
-        loadFootballPickModerationMap(fixtureIds),
-        matchesStore.getBookmakerQuotesForMatches(fixtureIds),
-      ]);
+    for (const fixture of orderedFootball) {
+      const bundle = pickBundles.get(fixture.id);
+      const isModeratedOut = Boolean(bundle?.isHidden || bundle?.voidedReason);
+      const snapshots = quotesByMatch[fixture.id] || [];
+      const stats = getFixtureStatistics(fixture);
+      const context = buildFixtureContextFromStats(fixture, stats);
 
-      for (const fixture of upcomingFootball) {
-        const mod = moderationMap.get(fixture.id);
-        const isModeratedOut = Boolean(mod?.isHidden || mod?.voidedReason);
-        const stats = getFixtureStatistics(fixture);
-        const context = buildFixtureContextFromStats(fixture, stats);
-        const evalResult = applyCanonicalTopPick(
-          evaluateFixtureMarkets(context),
-          fixture.writtenExplanation,
-          fixture
-        );
-        footballEntries.push({
-          fixture,
-          context,
-          evalResult,
-          snapshots: quotesByMatch[fixture.id] || [],
-          isModeratedOut,
-        });
+      let evalResult: EvaluatedFixtureResult | null = bundle
+        ? reconstructFootballEvalFromStoredBundle(fixture, context, bundle)
+        : null;
+
+      if (!evalResult) {
+        if (Date.now() >= candidateDeadlineMs) {
+          partialResults = true;
+          continue;
+        }
+        evalResult = evaluateFixtureMarkets(context);
       }
+
+      if (bundle?.writtenExplanation) {
+        evalResult = applyCanonicalTopPick(evalResult, bundle.writtenExplanation, fixture);
+      } else if (fixture.writtenExplanation) {
+        evalResult = applyCanonicalTopPick(evalResult, fixture.writtenExplanation, fixture);
+      }
+
+      footballEntries.push({
+        fixture,
+        context,
+        evalResult,
+        snapshots,
+        isModeratedOut,
+      });
     }
   }
 
-  if (input.sport === 'basketball' || input.sport === 'all') {
+  if (basketballNeeded && Date.now() < candidateDeadlineMs) {
     const bb = await getBasketballFixturesAndEvaluations({
       status: 'SCHEDULED',
       day: input.day,
@@ -1163,10 +1468,13 @@ export async function loadAndBuildSlipCandidates(
 
     if (bbGameIds.length > 0 && isSupabaseConfigured && supabase) {
       for (const idChunk of chunkArray(bbGameIds, 200)) {
-        const { data: oddsRows } = await supabase
+        const { data: oddsRows, error: bbOddsErr } = await supabase
           .from('bb_odds_snapshots')
           .select('*')
           .in('game_id', idChunk);
+        if (bbOddsErr) {
+          throw new Error(`Database error loading basketball odds: ${bbOddsErr.message}`);
+        }
         for (const r of oddsRows || []) {
           const gid = String(r.game_id || '');
           if (!gid) continue;
@@ -1202,10 +1510,14 @@ export async function loadAndBuildSlipCandidates(
     }
   }
 
-  return buildSlipCandidatesFromEvaluatedSlates({
+  const output = buildSlipCandidatesFromEvaluatedSlates({
     input: { ...input, nowMs },
     footballEntries,
     basketballEntries,
     flaggedFixtureIds,
   });
+  if (partialResults) {
+    output.diagnostics.partialResults = true;
+  }
+  return output;
 }

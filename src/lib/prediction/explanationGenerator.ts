@@ -269,6 +269,9 @@ export function buildFootballMarketBoard(params: {
       probabilityWithH2H: probWithH2H,
       h2hDelta: deltaH2H,
       h2hPromoted: Boolean(p.h2hPromotedForMarket),
+      confidenceTier: p.confidenceTier,
+      line: p.line,
+      isValidated: p.isValidated,
     });
   }
 

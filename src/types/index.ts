@@ -310,6 +310,9 @@ export interface MarketBoardEntry {
   probabilityWithH2H?: number | null;
   h2hDelta?: number | null;
   h2hPromoted?: boolean;
+  confidenceTier?: ConfidenceTier;
+  line?: number;
+  isValidated?: boolean;
 }
 
 export interface H2HPanelData {

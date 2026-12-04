@@ -199,6 +199,8 @@ export default function SlipBuilderView() {
     });
   };
 
+  const [errorIsTierRestriction, setErrorIsTierRestriction] = useState(false);
+
   const handleBuild = async (overrides?: { oddsBasis?: SlipOddsBasis }) => {
     const activeOddsBasis = overrides?.oddsBasis ?? oddsBasis;
     if (overrides?.oddsBasis && overrides.oddsBasis !== oddsBasis) {
@@ -206,6 +208,7 @@ export default function SlipBuilderView() {
     }
 
     setErrorMessage(null);
+    setErrorIsTierRestriction(false);
     const parsedTarget = isCustomTarget
       ? parseTargetInput(customTargetInput)
       : Number(targetOdds);
@@ -228,8 +231,9 @@ export default function SlipBuilderView() {
     setIsBuilding(true);
     scrollResultsIntoView();
 
+    let res: Response;
     try {
-      const res = await fetch('/api/v1/slips/build', {
+      res = await fetch('/api/v1/slips/build', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -245,10 +249,53 @@ export default function SlipBuilderView() {
           oddsBasis: activeOddsBasis,
         }),
       });
-      const json = await res.json();
+    } catch {
+      setIsBuilding(false);
+      setErrorMessage('Network error while building slips. Please try again.');
+      return;
+    }
+
+    try {
+      const rawText = await res.text();
+      let json: any = null;
+      if (rawText) {
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          json = null;
+        }
+      }
+
       if (!res.ok) {
         setResult(null);
-        setErrorMessage(cleanDisplayText(json?.error || 'Unable to build slip right now.'));
+        const serverCode = typeof json?.code === 'string' ? json.code : '';
+        const isTier403 =
+          res.status === 403 &&
+          !quota.isAdmin &&
+          Boolean(json?.tierRestricted || serverCode.startsWith('TIER_'));
+        setErrorIsTierRestriction(isTier403);
+
+        if (res.status === 408 || res.status === 504 || serverCode === 'TIMEOUT') {
+          setErrorMessage(
+            json?.error || 'Taking too long, try a smaller target or fewer legs'
+          );
+        } else if (!json) {
+          setErrorMessage('Something went wrong on our side, try again');
+        } else if (res.status >= 500) {
+          setErrorMessage(
+            cleanDisplayText(json?.error || 'Something went wrong on our side, try again')
+          );
+        } else {
+          setErrorMessage(
+            cleanDisplayText(json?.error || 'Something went wrong on our side, try again')
+          );
+        }
+        return;
+      }
+
+      if (!json || typeof json !== 'object') {
+        setResult(null);
+        setErrorMessage('Something went wrong on our side, try again');
         return;
       }
 
@@ -257,7 +304,8 @@ export default function SlipBuilderView() {
       if (data.quota) setQuota(data.quota);
       scrollResultsIntoView();
     } catch {
-      setErrorMessage('Network error while building slips. Please try again.');
+      setResult(null);
+      setErrorMessage('Something went wrong on our side, try again');
     } finally {
       setIsBuilding(false);
     }
@@ -320,7 +368,7 @@ export default function SlipBuilderView() {
     selectedCompetitionIds.length + selectedMarkets.length + (minTier === 'HIGH' ? 1 : 0);
   const hasModifiedOptions =
     maxLegsOverride !== null || oddsBasis !== 'real' || minTier !== 'MEDIUM';
-  const targetLockedByTier = targetOdds > quota.maxTargetOdds + 1e-6;
+  const targetLockedByTier = !quota.isAdmin && targetOdds > quota.maxTargetOdds + 1e-6;
 
   const dayLabel = day === 'tomorrow' ? 'Tomorrow' : 'Today';
   const sportLabel =
@@ -477,7 +525,7 @@ export default function SlipBuilderView() {
 
             <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
               {TARGET_CHIPS.map((val) => {
-                const locked = val > quota.maxTargetOdds + 1e-6;
+                const locked = !quota.isAdmin && val > quota.maxTargetOdds + 1e-6;
                 const active = !isCustomTarget && Math.abs(targetOdds - val) < 0.01;
                 return (
                   <button
@@ -579,7 +627,7 @@ export default function SlipBuilderView() {
               className="grid grid-cols-3 gap-0.5 bg-[var(--surface-2)] p-0.5 rounded-[10px] border border-[var(--line)]"
             >
               {(['safe', 'balanced', 'bold'] as SlipRiskLevel[]).map((rl) => {
-                const allowed = quota.allowedStyles.includes(rl);
+                const allowed = quota.isAdmin || quota.allowedStyles.includes(rl);
                 const rule = SLIP_RISK_RULES[rl];
                 return (
                   <button
@@ -794,12 +842,14 @@ export default function SlipBuilderView() {
             <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
             <span className="leading-[1.45]">{cleanDisplayText(errorMessage)}</span>
           </div>
-          <Link
-            href="/pricing"
-            className="min-h-[38px] px-3 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] text-[12px] font-bold text-[var(--accent)] flex items-center shrink-0 whitespace-nowrap"
-          >
-            View plans
-          </Link>
+          {errorIsTierRestriction && !quota.isAdmin && (
+            <Link
+              href="/pricing"
+              className="min-h-[38px] px-3 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] text-[12px] font-bold text-[var(--accent)] flex items-center shrink-0 whitespace-nowrap"
+            >
+              View plans
+            </Link>
+          )}
         </div>
       )}
 
@@ -859,6 +909,13 @@ export default function SlipBuilderView() {
                 )}
               </div>
 
+              {(result.noticeMessage || result.emptyMessage) && (
+                <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
+                  <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+                  <span>{cleanDisplayText(result.noticeMessage || result.emptyMessage || '')}</span>
+                </div>
+              )}
+
               {result.diagnostics.maxReachableMessage && (
                 <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
                   <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
@@ -892,10 +949,11 @@ export default function SlipBuilderView() {
                 No combination
               </h2>
               <p className="text-[12.5px] leading-[1.55] text-[var(--text-2)] max-w-md mx-auto">
-                {result.emptyMessage ||
-                  `Eligible legs: ${
-                    result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs
-                  }, ${pricedMetricLabel}: ${pricedMetricCount}.`}
+                {result.emptyMessage
+                  ? cleanDisplayText(result.emptyMessage)
+                  : `Eligible legs: ${
+                      result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs
+                    }, ${pricedMetricLabel}: ${pricedMetricCount}.`}
               </p>
 
               {(result.diagnostics.canSuggestModelFair ||

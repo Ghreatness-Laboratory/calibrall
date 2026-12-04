@@ -50,6 +50,7 @@ export interface SlipSearchOptions {
     'day' | 'sport' | 'competitionIds' | 'markets' | 'oddsBasis' | 'minTier' | 'riskLevel' | 'maxPriceAgeMinutes'
   >;
   skipDayFilterInValidation?: boolean;
+  timeBudgetMs?: number;
 }
 
 export interface SlipSearchResultWithStats {
@@ -63,6 +64,7 @@ export interface SlipSearchResultWithStats {
   maxReachableLegs: number;
   maxReachableMessage: string | null;
   boldCandidates: SlipCandidateLeg[];
+  timedOut?: boolean;
 }
 
 interface SearchState {
@@ -286,7 +288,8 @@ function buildGreedyTargetMatchedSlips(params: {
   maxSameLeagueLegs: number;
   maxUnder60Allowed: number;
   risk: SlipRiskLevel;
-}): SearchState[] {
+  deadlineMs?: number;
+}): { results: SearchState[]; timedOut: boolean } {
   const {
     byMatch,
     targetOdds,
@@ -296,17 +299,23 @@ function buildGreedyTargetMatchedSlips(params: {
     maxSameLeagueLegs,
     maxUnder60Allowed,
     risk,
+    deadlineMs = Infinity,
   } = params;
 
   const logTarget = Math.log(targetOdds);
   const allMatchLists = Array.from(byMatch.values());
-  if (allMatchLists.length < 2) return [];
+  if (allMatchLists.length < 2) return { results: [], timedOut: false };
 
   // Run multiple seed preferences (balanced/prob/odds) so greedy explores diverse combos
   const strategies = ['high_odds', 'high_prob', 'best_edge'] as const;
   const results: SearchState[] = [];
+  let timedOut = false;
 
   for (const strat of strategies) {
+    if (Date.now() >= deadlineMs) {
+      timedOut = true;
+      break;
+    }
     const chosen: SlipCandidateLeg[] = [];
     let currentOdds = 1.0;
     let currentProb = 1.0;
@@ -316,6 +325,10 @@ function buildGreedyTargetMatchedSlips(params: {
     let fairCount = 0;
 
     for (let step = 0; step < effectiveMaxLegs; step++) {
+      if (Date.now() >= deadlineMs) {
+        timedOut = true;
+        break;
+      }
       let bestLeg: SlipCandidateLeg | null = null;
       let bestScore = -Infinity;
 
@@ -387,7 +400,7 @@ function buildGreedyTargetMatchedSlips(params: {
     }
   }
 
-  return results;
+  return { results, timedOut };
 }
 
 export function searchSlips(
@@ -425,6 +438,13 @@ export function searchSlipsWithStats(
   const nowIso = options.nowIso || new Date().toISOString();
   const nowMs = Date.parse(nowIso) || Date.now();
   const allowClosestFallback = options.allowClosestFallback !== false;
+  const searchDeadlineMs =
+    typeof options.timeBudgetMs === 'number' &&
+    Number.isFinite(options.timeBudgetMs) &&
+    options.timeBudgetMs > 0
+      ? Date.now() + options.timeBudgetMs
+      : Infinity;
+  let timedOut = false;
 
   const boldCandidates = buildBoldCandidatesPool(rawCandidates, minTier);
 
@@ -489,6 +509,7 @@ export function searchSlipsWithStats(
       maxReachableLegs: eligibleMatches,
       maxReachableMessage: null,
       boldCandidates,
+      timedOut: false,
     };
   }
 
@@ -737,17 +758,29 @@ export function searchSlipsWithStats(
   frontier = stratifyFrontier(frontier, 1);
 
   for (let k = 2; k <= effectiveMaxLegs; k++) {
+    if (Date.now() >= searchDeadlineMs) {
+      timedOut = true;
+      break;
+    }
     const nextFrontier: FrontierNode[] = [];
     const remainingMaxLegs = effectiveMaxLegs - k;
     const maxRemLog =
       prefixMaxLogOdds[Math.min(remainingMaxLegs, prefixMaxLogOdds.length - 1)] ?? 0;
 
     for (let fIdx = 0; fIdx < frontier.length; fIdx++) {
+      if ((fIdx & 7) === 0 && Date.now() >= searchDeadlineMs) {
+        timedOut = true;
+        break;
+      }
       const node = frontier[fIdx];
       const prev = node.state;
       let checked = 0;
 
       for (let j = node.lastIdx + 1; j < pool.length; j++) {
+        if ((j & 31) === 0 && Date.now() >= searchDeadlineMs) {
+          timedOut = true;
+          break;
+        }
         if (checked >= maxScanPerNode) break;
         const leg = pool[j];
         const nextOdds = prev.combinedOdds * leg.decimalOdds;
@@ -807,14 +840,14 @@ export function searchSlipsWithStats(
       }
     }
 
-    if (nextFrontier.length === 0) break;
+    if (timedOut || nextFrontier.length === 0) break;
     if (completedInBand.length >= 64) break;
     frontier = stratifyFrontier(nextFrontier, k);
   }
 
-  // Supplement with fast greedy log-odds builder when beam hits are sparse
-  if (completedInBand.length < maxResults * 3) {
-    const greedyStates = buildGreedyTargetMatchedSlips({
+  // Supplement with fast greedy log-odds builder when beam hits are sparse (and budget remains)
+  if (completedInBand.length < maxResults * 3 && Date.now() < searchDeadlineMs) {
+    const greedyRun = buildGreedyTargetMatchedSlips({
       byMatch,
       targetOdds,
       lowerBound,
@@ -823,8 +856,10 @@ export function searchSlipsWithStats(
       maxSameLeagueLegs,
       maxUnder60Allowed: riskCfg.maxUnder60Legs,
       risk,
+      deadlineMs: searchDeadlineMs,
     });
-    for (const gs of greedyStates) {
+    if (greedyRun.timedOut) timedOut = true;
+    for (const gs of greedyRun.results) {
       considerClosest(gs);
       if (gs.combinedOdds >= lowerBound && gs.combinedOdds <= upperBound) {
         completedInBand.push({
@@ -975,6 +1010,7 @@ export function searchSlipsWithStats(
         maxReachableLegs: reachable.maxReachableLegs,
         maxReachableMessage,
         boldCandidates,
+        timedOut,
       };
     }
   }
@@ -998,6 +1034,7 @@ export function searchSlipsWithStats(
         maxReachableLegs: reachable.maxReachableLegs,
         maxReachableMessage,
         boldCandidates,
+        timedOut,
       };
     }
   }
@@ -1013,5 +1050,6 @@ export function searchSlipsWithStats(
     maxReachableLegs: reachable.maxReachableLegs,
     maxReachableMessage,
     boldCandidates,
+    timedOut,
   };
 }
