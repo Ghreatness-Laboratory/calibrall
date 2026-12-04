@@ -37,7 +37,7 @@ export default function TopSportBar() {
   }
 
   return (
-    <div className="pb-2.5 pt-0.5">
+    <div className="pb-2 pt-0">
       <SportSwitcher />
     </div>
   );

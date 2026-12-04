@@ -29,7 +29,7 @@ export default function SportSwitcher() {
   return (
     <div className="w-full">
       <div
-        className="min-h-[44px] bg-[var(--surface)] border border-[var(--line)] p-[3px] rounded-full flex items-center gap-1 w-full"
+        className="h-[40px] min-h-[40px] bg-[var(--surface)] border border-[var(--line)] p-[3px] rounded-full flex items-center gap-1 w-full"
         role="group"
         aria-label="Sport filter"
       >
@@ -41,7 +41,7 @@ export default function SportSwitcher() {
               key={item.id}
               onClick={() => setSport(item.id)}
               type="button"
-              className={`flex-1 min-h-[38px] px-2 rounded-full flex items-center justify-center gap-1.5 text-[12px] transition-all touch-manipulation select-none whitespace-nowrap touch-press ${
+              className={`flex-1 h-[34px] min-h-[34px] px-2 rounded-full flex items-center justify-center gap-1.5 text-[12px] transition-all touch-manipulation select-none whitespace-nowrap touch-press ${
                 isActive
                   ? 'bg-[var(--accent-fill)] text-[#0A0E0D] font-semibold'
                   : 'text-[var(--text-2)] font-medium hover:text-[var(--text)]'

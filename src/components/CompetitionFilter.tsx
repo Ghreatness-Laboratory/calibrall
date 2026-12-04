@@ -19,6 +19,7 @@ interface CompetitionFilterProps {
   groups: CountryCompetitionGroup[];
   totalFixturesCount: number;
   showSportBadge?: boolean;
+  triggerMode?: 'default' | 'chip';
 }
 
 export default function CompetitionFilter({
@@ -29,13 +30,17 @@ export default function CompetitionFilter({
   groups,
   totalFixturesCount,
   showSportBadge = false,
+  triggerMode = 'default',
 }: CompetitionFilterProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showZeroFixtures, setShowZeroFixtures] = useState(false);
+  const [desktopAnchor, setDesktopAnchor] = useState<{ top: number; left: number } | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const desktopPortalRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -96,13 +101,33 @@ export default function CompetitionFilter({
 
   useEffect(() => {
     if (!isOpen || isMobile) return;
+    const syncAnchor = () => {
+      if (!triggerRef.current || typeof window === 'undefined') return;
+      const rect = triggerRef.current.getBoundingClientRect();
+      const maxWidth = 360;
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - maxWidth - 12));
+      setDesktopAnchor({
+        top: rect.bottom + 6,
+        left,
+      });
+    };
+    syncAnchor();
+    window.addEventListener('resize', syncAnchor);
+    window.addEventListener('scroll', syncAnchor, true);
     function handleClickOutside(e: MouseEvent) {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inTrigger = popoverRef.current?.contains(target);
+      const inPortal = desktopPortalRef.current?.contains(target);
+      if (!inTrigger && !inPortal) {
         setIsOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('resize', syncAnchor);
+      window.removeEventListener('scroll', syncAnchor, true);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
   }, [isOpen, isMobile]);
 
   useEffect(() => {
@@ -367,48 +392,129 @@ export default function CompetitionFilter({
     </div>
   );
 
-  return (
-    <div className="relative" ref={popoverRef}>
-      <label className="text-[11px] text-[var(--text-2)] font-medium mb-1 block">
-        Competition
-      </label>
-
-      <button
-        type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
-        data-testid="competition-filter-trigger"
-        className={`w-full min-h-[44px] px-3 rounded-[12px] bg-[var(--surface)] border text-left flex items-center justify-between gap-2 text-[13px] transition-colors touch-press ${
-          isOpen || activeSelectionSet.size > 0
-            ? 'border-[var(--accent)]'
-            : 'border-[var(--line)] hover:border-[var(--border-strong)]'
-        }`}
-        aria-haspopup="dialog"
-        aria-expanded={isOpen}
-      >
-        <span className="truncate flex items-center gap-2 min-w-0">
-          <span
-            className={`truncate ${
-              activeSelectionSet.size > 0 ? 'text-[var(--text)] font-medium' : 'text-[var(--text)]'
-            }`}
-          >
-            {selectedTriggerSummary.label}
-          </span>
-          {selectedTriggerSummary.archiveOnly ? (
-            <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] shrink-0">
-              Archive only
-            </span>
-          ) : (
-            <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)] tabular-nums shrink-0">
-              {selectedTriggerSummary.count}
-            </span>
+  const desktopPopoverContent = (
+    <>
+      <div className="p-2.5 border-b border-[var(--line)] bg-[var(--surface)]">
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-3)] pointer-events-none" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search league, country, or alias"
+            data-testid="competition-search-input"
+            className="w-full min-h-[44px] pl-9 pr-10 bg-[var(--surface-2)] border border-[var(--line)] rounded-[10px] text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] focus:outline-none focus:border-[var(--accent)]"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-0 top-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)]"
+              aria-label="Clear competition search"
+            >
+              <X className="w-4 h-4" />
+            </button>
           )}
-        </span>
-        <ChevronDown
-          className={`w-4 h-4 text-[var(--text-2)] shrink-0 transition-transform ${
-            isOpen ? 'rotate-180 text-[var(--accent)]' : ''
+        </div>
+      </div>
+
+      {renderCompetitionList(false)}
+
+      <div className="p-2.5 border-t border-[var(--line)] bg-[var(--surface)] flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setDraftSelectedIds([])}
+          className="min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[12.5px] font-medium text-[var(--text-2)] hover:text-[var(--text)] touch-press"
+        >
+          Reset
+        </button>
+        <button
+          type="button"
+          onClick={() => commitSelection(draftSelectedIds)}
+          data-testid="competition-apply-button"
+          className="flex-1 min-h-[44px] px-4 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold touch-press"
+        >
+          {draftSelectedIds.length > 0 ? `Apply (${draftSelectedIds.length})` : 'Apply'}
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div className={triggerMode === 'chip' ? 'relative shrink-0' : 'relative'} ref={popoverRef}>
+      {triggerMode === 'chip' ? (
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={() => setIsOpen((prev) => !prev)}
+          data-testid="competition-filter-trigger"
+          className={`h-[36px] min-h-[36px] px-3 rounded-full border flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap shrink-0 transition-colors touch-press ${
+            isOpen || activeSelectionSet.size > 0
+              ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)] font-semibold'
+              : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text)] hover:border-[var(--border-strong)]'
           }`}
-        />
-      </button>
+          aria-haspopup="dialog"
+          aria-expanded={isOpen}
+        >
+          <span className="truncate max-w-[140px]">
+            {activeSelectionSet.size === 0
+              ? 'Competition'
+              : activeSelectionSet.size === 1
+              ? selectedTriggerSummary.label
+              : `Competition (${activeSelectionSet.size})`}
+          </span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+              isOpen ? 'rotate-180 text-[var(--accent)]' : 'text-[var(--text-2)]'
+            }`}
+          />
+        </button>
+      ) : (
+        <>
+          <label className="text-[11px] text-[var(--text-2)] font-medium mb-1 block">
+            Competition
+          </label>
+
+          <button
+            ref={triggerRef}
+            type="button"
+            onClick={() => setIsOpen((prev) => !prev)}
+            data-testid="competition-filter-trigger"
+            className={`w-full min-h-[44px] px-3 rounded-[12px] bg-[var(--surface)] border text-left flex items-center justify-between gap-2 text-[13px] transition-colors touch-press ${
+              isOpen || activeSelectionSet.size > 0
+                ? 'border-[var(--accent)]'
+                : 'border-[var(--line)] hover:border-[var(--border-strong)]'
+            }`}
+            aria-haspopup="dialog"
+            aria-expanded={isOpen}
+          >
+            <span className="truncate flex items-center gap-2 min-w-0">
+              <span
+                className={`truncate ${
+                  activeSelectionSet.size > 0 ? 'text-[var(--text)] font-medium' : 'text-[var(--text)]'
+                }`}
+              >
+                {selectedTriggerSummary.label}
+              </span>
+              {selectedTriggerSummary.archiveOnly ? (
+                <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] shrink-0">
+                  Archive only
+                </span>
+              ) : (
+                <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)] tabular-nums shrink-0">
+                  {selectedTriggerSummary.count}
+                </span>
+              )}
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-[var(--text-2)] shrink-0 transition-transform ${
+                isOpen ? 'rotate-180 text-[var(--accent)]' : ''
+              }`}
+            />
+          </button>
+        </>
+      )}
 
       {mounted &&
         isOpen &&
@@ -504,57 +610,33 @@ export default function CompetitionFilter({
           document.body
         )}
 
-      {isOpen && !isMobile && (
+      {mounted &&
+        isOpen &&
+        !isMobile &&
+        triggerMode === 'chip' &&
+        desktopAnchor &&
+        createPortal(
+          <div
+            ref={desktopPortalRef}
+            style={{ top: desktopAnchor.top, left: desktopAnchor.left, zIndex: 120 }}
+            className="fixed w-[360px] max-w-[calc(100vw-24px)] bg-[var(--surface)] border border-[var(--border-strong)] rounded-[14px] shadow-xl overflow-hidden flex flex-col"
+            role="dialog"
+            aria-label="Select competitions"
+            data-testid="competition-desktop-popover"
+          >
+            {desktopPopoverContent}
+          </div>,
+          document.body
+        )}
+
+      {isOpen && !isMobile && triggerMode !== 'chip' && (
         <div
           className="absolute z-50 mt-1.5 w-full min-w-[320px] max-w-[420px] bg-[var(--surface)] border border-[var(--border-strong)] rounded-[14px] shadow-xl overflow-hidden flex flex-col"
           role="dialog"
           aria-label="Select competitions"
           data-testid="competition-desktop-popover"
         >
-          <div className="p-2.5 border-b border-[var(--line)] bg-[var(--surface)]">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-3)] pointer-events-none" />
-              <input
-                ref={inputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search league, country, or alias"
-                data-testid="competition-search-input"
-                className="w-full min-h-[44px] pl-9 pr-10 bg-[var(--surface-2)] border border-[var(--line)] rounded-[10px] text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] focus:outline-none focus:border-[var(--accent)]"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-0 top-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)]"
-                  aria-label="Clear competition search"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {renderCompetitionList(false)}
-
-          <div className="p-2.5 border-t border-[var(--line)] bg-[var(--surface)] flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setDraftSelectedIds([])}
-              className="min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[12.5px] font-medium text-[var(--text-2)] hover:text-[var(--text)] touch-press"
-            >
-              Reset
-            </button>
-            <button
-              type="button"
-              onClick={() => commitSelection(draftSelectedIds)}
-              data-testid="competition-apply-button"
-              className="flex-1 min-h-[44px] px-4 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold touch-press"
-            >
-              {draftSelectedIds.length > 0 ? `Apply (${draftSelectedIds.length})` : 'Apply'}
-            </button>
-          </div>
+          {desktopPopoverContent}
         </div>
       )}
     </div>

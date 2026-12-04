@@ -15,7 +15,17 @@ import {
   normalizeSelectedCompetitionIds,
 } from '@/lib/data/competitionSearch';
 import { DayFilterType } from '@/lib/utils/dateWindow';
-import { SlidersHorizontal, AlertCircle, Info, ChevronRight, Layers, Camera } from 'lucide-react';
+import {
+  AlertCircle,
+  Info,
+  ChevronRight,
+  Layers,
+  Camera,
+  Lock,
+  Search,
+  X,
+  ChevronDown,
+} from 'lucide-react';
 import {
   formatOdds,
   formatSelectionName,
@@ -24,6 +34,9 @@ import {
 } from '@/lib/prediction/marketCatalog';
 import { checkDerby } from '@/lib/prediction/contextFactors';
 import { useSport } from '@/lib/context/SportContext';
+import { useAuth } from '@/lib/context/AuthContext';
+import { getSlipBuilderTierPolicy, getSlipScannerTierPolicy } from '@/lib/tiers';
+import FilterBottomSheet from '@/components/FilterBottomSheet';
 import type { BasketballMarketCategory } from '@/lib/basketball/markets';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
 import TeamCrest from '@/components/TeamCrest';
@@ -57,10 +70,63 @@ const BB_CATEGORY_LABELS: Record<BasketballMarketCategory, string> = {
   h1_team_total: '1st half team total',
 };
 
+const ODDS_BANNER_DISMISSED_KEY = 'calibrall_predictions_odds_banner_dismissed_v1';
+
+function formatLocalUpdatedLabel(lastUpdated?: string, lastSyncTimestamp?: string | null): string {
+  const formatWithZone = (d: Date) =>
+    d.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZoneName: 'short',
+    });
+
+  if (lastSyncTimestamp) {
+    const d = new Date(lastSyncTimestamp);
+    if (!Number.isNaN(d.getTime())) {
+      return formatWithZone(d);
+    }
+  }
+
+  if (lastUpdated) {
+    const match = lastUpdated.trim().match(/^(\d{1,2}):(\d{2})(?:\s*UTC)?$/i);
+    if (match) {
+      const now = new Date();
+      const d = new Date(
+        Date.UTC(
+          now.getUTCFullYear(),
+          now.getUTCMonth(),
+          now.getUTCDate(),
+          Number(match[1]),
+          Number(match[2]),
+          0
+        )
+      );
+      if (!Number.isNaN(d.getTime())) {
+        return formatWithZone(d);
+      }
+    }
+    const parsed = new Date(lastUpdated);
+    if (!Number.isNaN(parsed.getTime())) {
+      return formatWithZone(parsed);
+    }
+  }
+
+  return lastUpdated || '';
+}
+
 export default function PredictionsPage() {
   const { sport, isSwitching } = useSport();
+  const { user, isAdmin } = useAuth();
   const isBasketball = sport === 'basketball';
   const isMultiSport = sport === 'all';
+
+  const slipScannerPolicy = getSlipScannerTierPolicy(user?.tier, isAdmin);
+  const slipBuilderPolicy = getSlipBuilderTierPolicy(user?.tier, isAdmin);
+  const isBuildLocked =
+    !isAdmin && (user?.entitlementStatus === 'expired' || slipBuilderPolicy.dailyBuildLimit === 0);
+  const isScanLocked =
+    !isAdmin && (!slipScannerPolicy.enabled || user?.entitlementStatus === 'expired');
 
   const [selectedCompIds, setSelectedCompIds] = useState<string[]>([]);
   const [selectedDay, setSelectedDay] = useState<DayFilterType>('ALL');
@@ -68,8 +134,26 @@ export default function PredictionsPage() {
   const [selectedMarketGroup, setSelectedMarketGroup] = useState<MarketGroupFilter>('ALL');
   const [onlyValuePicks, setOnlyValuePicks] = useState<boolean>(false);
   const [minProb, setMinProb] = useState<number>(0.5);
+  const [searchText, setSearchText] = useState<string>('');
+  const [oddsBannerDismissed, setOddsBannerDismissed] = useState<boolean>(false);
+  const [confidenceSheetOpen, setConfidenceSheetOpen] = useState<boolean>(false);
+  const [marketSheetOpen, setMarketSheetOpen] = useState<boolean>(false);
+  const [draftRiskTier, setDraftRiskTier] = useState<string>('ALL');
+  const [draftMinProb, setDraftMinProb] = useState<number>(0.5);
+  const [draftOnlyValuePicks, setDraftOnlyValuePicks] = useState<boolean>(false);
+  const [draftMarketGroup, setDraftMarketGroup] = useState<MarketGroupFilter>('ALL');
+  const [draftDay, setDraftDay] = useState<DayFilterType>('ALL');
+  const [localUpdatedLabel, setLocalUpdatedLabel] = useState<string>('');
   const [apiCompGroups, setApiCompGroups] = useState<CountryCompetitionGroup[] | null>(null);
   const [apiTotalCompFixtures, setApiTotalCompFixtures] = useState<number | null>(null);
+
+  useEffect(() => {
+    try {
+      setOddsBannerDismissed(localStorage.getItem(ODDS_BANNER_DISMISSED_KEY) === 'true');
+    } catch {
+      setOddsBannerDismissed(false);
+    }
+  }, []);
 
   useEffect(() => {
     setSelectedCompIds((prev) => normalizeSelectedCompetitionIds(prev, sport));
@@ -104,6 +188,7 @@ export default function PredictionsPage() {
     fixtures,
     isLoading,
     lastUpdated,
+    lastSyncTimestamp,
     isDelayed,
     hasFreeFixturesSource,
     storedHistoryMode,
@@ -117,6 +202,10 @@ export default function PredictionsPage() {
     sport,
     selectedDay
   );
+
+  useEffect(() => {
+    setLocalUpdatedLabel(formatLocalUpdatedLabel(lastUpdated, lastSyncTimestamp));
+  }, [lastUpdated, lastSyncTimestamp]);
 
   const { compGroups, totalCompFixtures } = useMemo(() => {
     if (
@@ -557,64 +646,199 @@ export default function PredictionsPage() {
     setSelectedCompIds((prev) => prev.filter((id) => id !== idToRemove));
   };
 
+  const normalizedSearch = searchText.trim().toLowerCase();
+
+  const visibleBasketballMatches = useMemo(() => {
+    if (!normalizedSearch) return basketballMatches;
+    return basketballMatches.filter(({ fixture }) => {
+      const home = displayName(fixture.homeTeam).toLowerCase();
+      const away = displayName(fixture.awayTeam).toLowerCase();
+      const league = cleanDisplayText(
+        fixture.basketballStats?.league || fixture.competition?.name || fixture.competition?.code || ''
+      ).toLowerCase();
+      return (
+        home.includes(normalizedSearch) ||
+        away.includes(normalizedSearch) ||
+        league.includes(normalizedSearch)
+      );
+    });
+  }, [basketballMatches, normalizedSearch]);
+
+  const visibleGroupedMatches = useMemo(() => {
+    if (!normalizedSearch) return groupedMatches;
+    return groupedMatches.filter((group) => {
+      const home = displayName(group.homeTeam).toLowerCase();
+      const away = displayName(group.awayTeam).toLowerCase();
+      const homeAbbr = getTeamAbbreviation(group.homeTeam).toLowerCase();
+      const awayAbbr = getTeamAbbreviation(group.awayTeam).toLowerCase();
+      const comp = cleanDisplayText(group.compName).toLowerCase();
+      return (
+        home.includes(normalizedSearch) ||
+        away.includes(normalizedSearch) ||
+        homeAbbr.includes(normalizedSearch) ||
+        awayAbbr.includes(normalizedSearch) ||
+        comp.includes(normalizedSearch)
+      );
+    });
+  }, [groupedMatches, normalizedSearch]);
+
+  const dismissOddsBanner = () => {
+    setOddsBannerDismissed(true);
+    try {
+      localStorage.setItem(ODDS_BANNER_DISMISSED_KEY, 'true');
+    } catch {}
+  };
+
+  const openConfidenceSheet = () => {
+    setDraftRiskTier(selectedRiskTier);
+    setDraftMinProb(minProb);
+    setDraftOnlyValuePicks(onlyValuePicks);
+    setConfidenceSheetOpen(true);
+  };
+
+  const applyConfidenceSheet = () => {
+    setSelectedRiskTier(draftRiskTier);
+    setMinProb(draftMinProb);
+    setOnlyValuePicks(draftOnlyValuePicks);
+    setConfidenceSheetOpen(false);
+  };
+
+  const resetConfidenceDraft = () => {
+    setDraftRiskTier('ALL');
+    setDraftMinProb(0.5);
+    setDraftOnlyValuePicks(false);
+  };
+
+  const openMarketSheet = () => {
+    setDraftMarketGroup(selectedMarketGroup);
+    setDraftDay(selectedDay);
+    setMarketSheetOpen(true);
+  };
+
+  const applyMarketSheet = () => {
+    setSelectedMarketGroup(draftMarketGroup);
+    setSelectedDay(draftDay);
+    setMarketSheetOpen(false);
+  };
+
+  const resetMarketDraft = () => {
+    setDraftMarketGroup('ALL');
+    setDraftDay('ALL');
+  };
+
+  const clearAllFilters = () => {
+    setSelectedCompIds([]);
+    setSelectedRiskTier('ALL');
+    setMinProb(0.5);
+    setOnlyValuePicks(false);
+    setSelectedMarketGroup('ALL');
+    setSelectedDay('ALL');
+    setSearchText('');
+  };
+
   if (isSwitching || isLoading) {
     return (
-      <div className="space-y-3 py-2 animate-pulse">
+      <div className="space-y-2.5 py-1 animate-pulse">
+        <div className="grid grid-cols-2 gap-2">
+          <div className="h-[44px] bg-[var(--surface)] rounded-[12px]" />
+          <div className="h-[44px] bg-[var(--surface)] rounded-[12px]" />
+        </div>
         <div className="h-7 w-44 bg-[var(--surface)] rounded-[8px]" />
         <div className="h-4 w-60 bg-[var(--surface)] rounded-[8px]" />
-        <div className="h-36 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
+        <div className="h-[40px] bg-[var(--surface)] rounded-[12px]" />
+        <div className="h-[36px] w-72 bg-[var(--surface)] rounded-full" />
         <div className="h-48 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
       </div>
     );
   }
 
-  const totalMultiSportFixtures = groupedMatches.length + basketballMatches.length;
-  const totalMultiSportPicks =
-    filtered.length + basketballMatches.reduce((s, m) => s + m.picks.length, 0);
+  const visibleGameCount = isBasketball
+    ? visibleBasketballMatches.length
+    : isMultiSport
+    ? visibleGroupedMatches.length + visibleBasketballMatches.length
+    : visibleGroupedMatches.length;
+
+  const isConfidenceActive =
+    selectedRiskTier !== 'ALL' || Math.round(minProb * 100) !== 50 || onlyValuePicks;
+  const isMarketActive = selectedMarketGroup !== 'ALL' || selectedDay !== 'ALL';
+  const hasAnyActiveFilter =
+    selectedCompIds.length > 0 || isConfidenceActive || isMarketActive || normalizedSearch.length > 0;
+
+  const marketLabelMap = new Map(activeMarketFilters.map((f) => [f.id, f.label]));
+  const riskLabelMap: Record<string, string> = {
+    HIGH: 'High (≥70%)',
+    MEDIUM: 'Medium',
+    LOW: 'Low',
+  };
+  const dayLabelMap: Record<DayFilterType, string> = {
+    ALL: 'All days',
+    today: 'Today',
+    tomorrow: 'Tomorrow',
+    weekend: 'Weekend',
+  };
+
+  const oddsBannerAccent = isBasketball
+    ? basketballMatches.some((m) => m.hasRealOdds)
+    : fixtures.some((f) => Boolean(f.verifiedOdds));
+  const oddsBannerText = isBasketball
+    ? oddsBannerAccent
+      ? 'Bookmaker totals active. Unquoted lines show —'
+      : 'Awaiting lines. Unquoted lines show —'
+    : oddsBannerAccent
+    ? 'Real bookmaker odds active. Unquoted lines show —'
+    : 'Odds not connected. Unquoted lines show —';
 
   return (
-    <div className="space-y-4 py-1">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="space-y-1 min-w-0">
-          <h1 className="font-display text-[26px] font-bold leading-[1.15] text-[var(--text)] tracking-[-0.02em]">
-            Market intelligence
-          </h1>
-          <p className="text-[12.5px] text-[var(--text-2)] leading-[1.5]">
-            {isBasketball
-              ? 'Calibrated NBA, NCAAB Division I & EuroLeague totals · Local tip off times'
-              : isMultiSport
-              ? 'Football and basketball probability models across active competitions'
-              : 'Pre kickoff probability models and statistical evaluations · Local kickoff times'}
-            {lastUpdated ? ` · Updated ${lastUpdated}` : ''}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-          <Link
-            href="/slip-scan"
-            className="min-h-[44px] px-3 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent)] flex items-center gap-1.5 transition-colors touch-press shrink-0 whitespace-nowrap"
-          >
-            <Camera className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={2} />
-            <span>Scan a slip</span>
-          </Link>
-          <Link
-            href="/slips"
-            className="min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]/80 flex items-center gap-1.5 transition-colors touch-press shrink-0 whitespace-nowrap"
-          >
-            <Layers className="w-3.5 h-3.5" strokeWidth={2} />
-            <span>Build a slip</span>
-          </Link>
-        </div>
+    <div className="space-y-2 py-0.5">
+      {/* Actions row below sport switch */}
+      <div className="grid grid-cols-2 gap-2" data-testid="predictions-actions-row">
+        <Link
+          href="/slips"
+          className="h-[44px] min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-semibold flex items-center justify-center gap-1.5 transition-opacity hover:opacity-95 touch-press whitespace-nowrap"
+        >
+          <Layers className="w-4 h-4 shrink-0" strokeWidth={2.1} />
+          <span>Build a slip</span>
+          {isBuildLocked && <Lock className="w-3.5 h-3.5 shrink-0 opacity-85" aria-hidden="true" />}
+        </Link>
+        <Link
+          href="/slip-scan"
+          className="h-[44px] min-h-[44px] px-3 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[var(--text)] hover:border-[var(--accent)] text-[13px] font-semibold flex items-center justify-center gap-1.5 transition-colors touch-press whitespace-nowrap"
+        >
+          <Camera className="w-4 h-4 text-[var(--accent)] shrink-0" strokeWidth={2} />
+          <span>Scan a slip</span>
+          {isScanLocked && (
+            <Lock className="w-3.5 h-3.5 text-[var(--text-2)] shrink-0" aria-hidden="true" />
+          )}
+        </Link>
       </div>
+
+      {/* Header */}
+      <header className="space-y-0.5" data-testid="predictions-header">
+        <h1 className="w-full font-display text-[22px] font-semibold leading-[1.2] text-[var(--text)] tracking-[-0.02em] whitespace-nowrap">
+          Market intelligence
+        </h1>
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <p className="text-[12px] text-[var(--text-2)] leading-[1.35]">
+            Pre-kickoff probabilities for upcoming games
+          </p>
+          {localUpdatedLabel && (
+            <span
+              className="text-[11px] text-[var(--text-3)] leading-[1.3] tabular-nums whitespace-nowrap"
+              suppressHydrationWarning
+            >
+              Updated {localUpdatedLabel}
+            </span>
+          )}
+        </div>
+      </header>
 
       {/* Notices */}
       {(isSavedCopy || error) && (
-        <div className="p-3 rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] text-[12px] flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>
+        <div className="px-3 py-2 rounded-[10px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] text-[11.5px] flex items-center gap-2">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">
             {isSavedCopy
-              ? `Showing saved copy${lastUpdated ? ` from ${lastUpdated}` : ''}${error ? ` (${error})` : ''}.`
+              ? `Showing saved copy${localUpdatedLabel ? ` from ${localUpdatedLabel}` : ''}${error ? ` (${error})` : ''}.`
               : isOffline
               ? 'You appear to be offline and no saved copy is available.'
               : error || 'Unable to load fixtures.'}
@@ -623,8 +847,8 @@ export default function PredictionsPage() {
       )}
 
       {(storedHistoryMode || hasFreeFixturesSource === false) && !isBasketball && (
-        <div className="p-3 rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] text-[12px] flex items-center gap-2">
-          <Info className="w-4 h-4 shrink-0" />
+        <div className="px-3 py-2 rounded-[10px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] text-[11.5px] flex items-center gap-2">
+          <Info className="w-3.5 h-3.5 shrink-0" />
           <span>
             Fixtures not available on free tier for this league. Showing stored match history and picks only.
           </span>
@@ -632,196 +856,218 @@ export default function PredictionsPage() {
       )}
 
       {isDelayed && !storedHistoryMode && (
-        <div className="p-3 rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] text-[12px] flex items-center gap-2">
-          <Info className="w-4 h-4 shrink-0" />
-          <span>Stored fixtures are older than 3 days (last updated {lastUpdated || 'never'}).</span>
+        <div className="px-3 py-2 rounded-[10px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] text-[11.5px] flex items-center gap-2">
+          <Info className="w-3.5 h-3.5 shrink-0" />
+          <span>Stored fixtures are older than 3 days (last updated {localUpdatedLabel || lastUpdated || 'never'}).</span>
         </div>
       )}
 
-      {/* Odds status */}
-      {isBasketball ? (
-        basketballMatches.some((m) => m.hasRealOdds) ? (
-          <div className="p-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/25 text-[var(--accent)] text-[12px] flex items-center gap-2">
-            <Info className="w-4 h-4 shrink-0" />
-            <span>Bookmaker totals connected for priced selections.</span>
+      {/* Compact single-line dismissible odds banner */}
+      {!oddsBannerDismissed && (
+        <div
+          data-testid="predictions-odds-banner"
+          className={`px-3 py-1 min-h-[32px] rounded-[10px] border text-[11px] leading-tight flex items-center justify-between gap-2 ${
+            oddsBannerAccent
+              ? 'bg-[var(--accent-soft)] border-[var(--accent)]/25 text-[var(--accent)]'
+              : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Info className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{oddsBannerText}</span>
           </div>
-        ) : (
-          <div className="p-3 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[var(--text-2)] text-[12px] flex items-center gap-2">
-            <Info className="w-4 h-4 text-[var(--accent)] shrink-0" />
-            <span>Awaiting lines — unpriced selections show model probability without EV.</span>
-          </div>
-        )
-      ) : fixtures.some((f) => Boolean(f.verifiedOdds)) ? (
-        <div className="p-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/25 text-[var(--accent)] text-[12px] flex items-center gap-2">
-          <Info className="w-4 h-4 shrink-0" />
-          <span>Real bookmaker odds active. Unquoted lines show &ldquo;—&rdquo;.</span>
-        </div>
-      ) : (
-        <div className="p-3 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[var(--text-2)] text-[12px] flex items-center gap-2">
-          <Info className="w-4 h-4 text-[var(--accent)] shrink-0" />
-          <span>Odds not connected. Unquoted markets show &ldquo;—&rdquo;. Showing probability analysis.</span>
-        </div>
-      )}
-
-      {/* Filters Card */}
-      <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
-        <div className="flex items-center gap-2">
-          <SlidersHorizontal className="w-4 h-4 text-[var(--accent)]" strokeWidth={2} />
-          <h3 className="font-display text-[14px] font-semibold text-[var(--text)]">Filters</h3>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <CompetitionFilter
-            selectedCompetitionIds={selectedCompIds}
-            onApplyCompetitionIds={setSelectedCompIds}
-            groups={compGroups}
-            totalFixturesCount={totalCompFixtures}
-            showSportBadge={isMultiSport}
-          />
-
-          <div>
-            <label className="block text-[var(--text-2)] mb-1.5 text-[11px]">Confidence</label>
-            <select
-              value={selectedRiskTier}
-              onChange={(e) => setSelectedRiskTier(e.target.value)}
-              className="w-full min-h-[44px] bg-[var(--surface-2)] border border-[var(--line)] px-3 rounded-[12px] text-[13px] text-[var(--text)] focus:outline-none"
-            >
-              <option value="ALL">All</option>
-              <option value="HIGH">High (≥70%)</option>
-              <option value="MEDIUM">Medium</option>
-              <option value="LOW">Low</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Date strip */}
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5">
-          {(['ALL', 'today', 'tomorrow', 'weekend'] as const).map((day) => {
-            const isActive = selectedDay === day;
-            const label =
-              day === 'ALL'
-                ? 'All days'
-                : day === 'today'
-                ? 'Today'
-                : day === 'tomorrow'
-                ? 'Tomorrow'
-                : 'Weekend';
-            return (
-              <button
-                key={day}
-                type="button"
-                onClick={() => setSelectedDay(day)}
-                className={`min-h-[44px] px-4 rounded-full text-[12px] font-medium transition-colors shrink-0 border touch-press ${
-                  isActive
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
-                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Min probability */}
-        <div className="space-y-1.5 pt-1">
-          <div className="flex items-center justify-between text-[11.5px] tabular-nums">
-            <span className="text-[var(--text-2)]">Min probability</span>
-            <span className="text-[var(--accent)] font-bold text-[12px]">
-              {(minProb * 100).toFixed(0)}%
-            </span>
-          </div>
-          <input
-            type="range"
-            min="0.30"
-            max="0.85"
-            step="0.05"
-            value={minProb}
-            onChange={(e) => setMinProb(parseFloat(e.target.value))}
-            className="w-full h-2 accent-[var(--accent-fill)] cursor-pointer bg-[var(--surface-2)] rounded-full"
-          />
-        </div>
-
-        <div>
-          <label className="min-h-[44px] inline-flex items-center gap-2.5 cursor-pointer text-[12.5px] text-[var(--text)] select-none">
-            <input
-              type="checkbox"
-              checked={onlyValuePicks}
-              onChange={(e) => setOnlyValuePicks(e.target.checked)}
-              className="w-4 h-4 rounded bg-[var(--surface-2)] border border-[var(--line)] accent-[var(--accent-fill)] cursor-pointer"
-            />
-            <span>
-              {isBasketball
-                ? 'Only priced value lines (EV > 0)'
-                : 'Only calibrated lines (Data coverage ≥ 80%)'}
-            </span>
-          </label>
-        </div>
-
-        {/* Market family chips */}
-        <div className="pt-2 border-t border-[var(--line)]">
-          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5">
-            {activeMarketFilters.map((filter) => (
-              <button
-                key={filter.id}
-                onClick={() => setSelectedMarketGroup(filter.id)}
-                type="button"
-                className={`min-h-[44px] px-4 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border ${
-                  selectedMarketGroup === filter.id
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
-                    : 'bg-transparent border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                }`}
-              >
-                {filter.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Selected competition chips */}
-      {selectedCompIds.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {selectedCompIds.map((compId) => (
-            <button
-              key={compId}
-              type="button"
-              onClick={() => removeCompId(compId)}
-              className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[12px] font-medium hover:bg-[var(--accent)]/15 transition-colors touch-press"
-            >
-              <span>{compNameById.get(compId) || compId}</span>
-              <span aria-hidden="true">×</span>
-            </button>
-          ))}
           <button
             type="button"
-            onClick={() => setSelectedCompIds([])}
-            className="min-h-[34px] px-2.5 text-[12px] text-[var(--text-2)] hover:text-[var(--text)] underline-offset-2 hover:underline touch-press"
+            onClick={dismissOddsBanner}
+            aria-label="Dismiss odds notice"
+            data-testid="predictions-odds-banner-close"
+            className="w-6 h-6 -mr-1 rounded-[6px] flex items-center justify-center opacity-75 hover:opacity-100 shrink-0"
           >
-            Clear all
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Results header count */}
-      <div className="flex items-center justify-between text-[12px] text-[var(--text-2)] px-1 tabular-nums">
-        <span className="font-medium text-[var(--text)]">
-          {isBasketball
-            ? `${basketballMatches.length} matchups (${basketballMatches.reduce(
-                (s, m) => s + m.picks.length,
-                0
-              )} lines)`
-            : isMultiSport
-            ? `${totalMultiSportFixtures} fixtures (${totalMultiSportPicks} selections)`
-            : `${groupedMatches.length} fixtures (${filtered.length} selections)`}
-        </span>
-        <span className="text-[var(--text-3)]">Ranked by probability</span>
+      {/* Compact Filter Area (< 150px at rest) */}
+      <div className="space-y-2" data-testid="predictions-filter-area">
+        <div className="flex flex-col md:flex-row md:items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-[var(--text-3)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Search team or competition"
+              aria-label="Search games"
+              data-testid="predictions-search-input"
+              className="w-full h-[40px] pl-9 pr-9 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] focus:outline-none focus:border-[var(--accent)]"
+            />
+            {searchText && (
+              <button
+                type="button"
+                onClick={() => setSearchText('')}
+                aria-label="Clear search"
+                className="w-9 h-[40px] absolute right-0 top-0 flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)]"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div
+            className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5 shrink-0"
+            data-testid="predictions-filter-chips"
+          >
+            <CompetitionFilter
+              triggerMode="chip"
+              selectedCompetitionIds={selectedCompIds}
+              onApplyCompetitionIds={setSelectedCompIds}
+              groups={compGroups}
+              totalFixturesCount={totalCompFixtures}
+              showSportBadge={isMultiSport}
+            />
+
+            <button
+              type="button"
+              onClick={openConfidenceSheet}
+              data-testid="confidence-filter-trigger"
+              className={`h-[36px] min-h-[36px] px-3 rounded-full border flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap shrink-0 transition-colors touch-press ${
+                isConfidenceActive
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)] font-semibold'
+                  : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text)] hover:border-[var(--border-strong)]'
+              }`}
+            >
+              <span>
+                {selectedRiskTier !== 'ALL'
+                  ? riskLabelMap[selectedRiskTier] || 'Confidence'
+                  : Math.round(minProb * 100) !== 50
+                  ? `${Math.round(minProb * 100)}%+`
+                  : onlyValuePicks
+                  ? 'Calibrated'
+                  : 'Confidence'}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" />
+            </button>
+
+            <button
+              type="button"
+              onClick={openMarketSheet}
+              data-testid="market-filter-trigger"
+              className={`h-[36px] min-h-[36px] px-3 rounded-full border flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap shrink-0 transition-colors touch-press ${
+                isMarketActive
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)] font-semibold'
+                  : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text)] hover:border-[var(--border-strong)]'
+              }`}
+            >
+              <span>
+                {selectedMarketGroup !== 'ALL'
+                  ? marketLabelMap.get(selectedMarketGroup) || 'Market'
+                  : selectedDay !== 'ALL'
+                  ? dayLabelMap[selectedDay]
+                  : 'Market'}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" />
+            </button>
+          </div>
+        </div>
+
+        {/* Active removable filter chips */}
+        {hasAnyActiveFilter && (
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="active-filter-chips">
+            {normalizedSearch.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSearchText('')}
+                className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[11.5px] font-medium touch-press"
+              >
+                <span>&ldquo;{searchText.trim()}&rdquo;</span>
+                <X className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+            {selectedCompIds.map((compId) => (
+              <button
+                key={compId}
+                type="button"
+                onClick={() => removeCompId(compId)}
+                className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[11.5px] font-medium touch-press"
+              >
+                <span>{compNameById.get(compId) || compId}</span>
+                <X className="w-3 h-3" aria-hidden="true" />
+              </button>
+            ))}
+            {selectedRiskTier !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedRiskTier('ALL')}
+                className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[11.5px] font-medium touch-press"
+              >
+                <span>{riskLabelMap[selectedRiskTier] || selectedRiskTier}</span>
+                <X className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+            {Math.round(minProb * 100) !== 50 && (
+              <button
+                type="button"
+                onClick={() => setMinProb(0.5)}
+                className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[11.5px] font-medium touch-press"
+              >
+                <span>Min {(minProb * 100).toFixed(0)}%</span>
+                <X className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+            {onlyValuePicks && (
+              <button
+                type="button"
+                onClick={() => setOnlyValuePicks(false)}
+                className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[11.5px] font-medium touch-press"
+              >
+                <span>{isBasketball ? 'Priced value' : 'Calibrated'}</span>
+                <X className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+            {selectedMarketGroup !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedMarketGroup('ALL')}
+                className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[11.5px] font-medium touch-press"
+              >
+                <span>{marketLabelMap.get(selectedMarketGroup) || selectedMarketGroup}</span>
+                <X className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+            {selectedDay !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedDay('ALL')}
+                className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[11.5px] font-medium touch-press"
+              >
+                <span>{dayLabelMap[selectedDay]}</span>
+                <X className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="h-[28px] px-2 text-[11.5px] font-medium text-[var(--text-2)] hover:text-[var(--text)] underline-offset-2 hover:underline touch-press"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+
+        {/* Result count */}
+        <div className="flex items-center justify-between text-[12px] text-[var(--text-2)] px-0.5 tabular-nums">
+          <span className="font-medium text-[var(--text)]" data-testid="results-count">
+            {visibleGameCount} {visibleGameCount === 1 ? 'game' : 'games'}
+          </span>
+          <span className="text-[11.5px] text-[var(--text-3)]">Ranked by probability</span>
+        </div>
       </div>
 
       {/* Results Grid */}
-      {(isBasketball || isMultiSport) && basketballMatches.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {basketballMatches.map(({ fixture, needsHistory, abstentionReason, picks }) => {
+      {(isBasketball || isMultiSport) && visibleBasketballMatches.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="basketball-results-grid">
+          {visibleBasketballMatches.map(({ fixture, needsHistory, abstentionReason, picks }) => {
               const homeName = displayName(fixture.homeTeam);
               const awayName = displayName(fixture.awayTeam);
               const leagueCode =
@@ -952,7 +1198,7 @@ export default function PredictionsPage() {
         </div>
       )}
 
-      {isBasketball && basketballMatches.length === 0 && (
+      {isBasketball && visibleBasketballMatches.length === 0 && (
         <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-6 text-center space-y-1.5">
           <p className="font-display text-[14px] font-semibold text-[var(--text)]">
             {selectedDay === 'today' ? 'No games today' : 'No basketball totals match filters'}
@@ -963,9 +1209,9 @@ export default function PredictionsPage() {
         </div>
       )}
 
-      {!isBasketball && groupedMatches.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {groupedMatches.map((group) => {
+      {!isBasketball && visibleGroupedMatches.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="football-results-grid">
+          {visibleGroupedMatches.map((group) => {
             const homeName = displayName(group.homeTeam);
             const awayName = displayName(group.awayTeam);
             const homeAbbr = getTeamAbbreviation(group.homeTeam);
@@ -1107,8 +1353,8 @@ export default function PredictionsPage() {
       )}
 
       {!isBasketball &&
-        groupedMatches.length === 0 &&
-        (!isMultiSport || basketballMatches.length === 0) && (
+        visibleGroupedMatches.length === 0 &&
+        (!isMultiSport || visibleBasketballMatches.length === 0) && (
           <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-6 text-center space-y-1.5">
             <p className="font-display text-[14px] font-semibold text-[var(--text)]">
               No models match current filters
@@ -1118,6 +1364,140 @@ export default function PredictionsPage() {
             </p>
           </div>
         )}
+
+      {/* Confidence Bottom Sheet */}
+      <FilterBottomSheet
+        open={confidenceSheetOpen}
+        title="Confidence & probability"
+        subtitle="Filter picks by model tier and probability floor"
+        onClose={() => setConfidenceSheetOpen(false)}
+        onReset={resetConfidenceDraft}
+        onApply={applyConfidenceSheet}
+        applyLabel="Apply"
+        testId="confidence-bottom-sheet"
+      >
+        <div className="space-y-2">
+          <div className="text-[12px] font-medium text-[var(--text-2)]">Confidence tier</div>
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { id: 'ALL', label: 'All tiers' },
+              { id: 'HIGH', label: 'High (≥70%)' },
+              { id: 'MEDIUM', label: 'Medium' },
+              { id: 'LOW', label: 'Low' },
+            ].map((tier) => {
+              const active = draftRiskTier === tier.id;
+              return (
+                <button
+                  key={tier.id}
+                  type="button"
+                  onClick={() => setDraftRiskTier(tier.id)}
+                  className={`min-h-[44px] px-3 rounded-[12px] border text-[13px] font-medium transition-colors touch-press ${
+                    active
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  {tier.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2 pt-1">
+          <div className="flex items-center justify-between text-[12.5px] tabular-nums">
+            <span className="text-[var(--text-2)] font-medium">Minimum probability</span>
+            <span className="text-[var(--accent)] font-bold">{(draftMinProb * 100).toFixed(0)}%</span>
+          </div>
+          <input
+            type="range"
+            min="0.30"
+            max="0.85"
+            step="0.05"
+            value={draftMinProb}
+            onChange={(e) => setDraftMinProb(parseFloat(e.target.value))}
+            className="w-full h-2 accent-[var(--accent-fill)] cursor-pointer bg-[var(--surface-2)] rounded-full"
+          />
+          <div className="flex justify-between text-[11px] text-[var(--text-3)] tabular-nums">
+            <span>30%</span>
+            <span>50%</span>
+            <span>70%</span>
+            <span>85%</span>
+          </div>
+        </div>
+
+        <label className="min-h-[44px] px-3 py-2 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] flex items-center gap-2.5 cursor-pointer text-[12.5px] text-[var(--text)] select-none">
+          <input
+            type="checkbox"
+            checked={draftOnlyValuePicks}
+            onChange={(e) => setDraftOnlyValuePicks(e.target.checked)}
+            className="w-4 h-4 rounded bg-[var(--surface)] border border-[var(--line)] accent-[var(--accent-fill)] cursor-pointer"
+          />
+          <span>
+            {isBasketball
+              ? 'Only priced value lines (EV > 0)'
+              : 'Only calibrated lines (Data coverage ≥ 80%)'}
+          </span>
+        </label>
+      </FilterBottomSheet>
+
+      {/* Market & Day Bottom Sheet */}
+      <FilterBottomSheet
+        open={marketSheetOpen}
+        title="Market & schedule"
+        subtitle="Select market family and match window"
+        onClose={() => setMarketSheetOpen(false)}
+        onReset={resetMarketDraft}
+        onApply={applyMarketSheet}
+        applyLabel="Apply"
+        testId="market-bottom-sheet"
+      >
+        <div className="space-y-2">
+          <div className="text-[12px] font-medium text-[var(--text-2)]">Schedule</div>
+          <div className="grid grid-cols-2 gap-2">
+            {(['ALL', 'today', 'tomorrow', 'weekend'] as const).map((day) => {
+              const isActive = draftDay === day;
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  onClick={() => setDraftDay(day)}
+                  className={`min-h-[44px] px-3 rounded-[12px] border text-[12.5px] font-medium transition-colors touch-press ${
+                    isActive
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  {dayLabelMap[day]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-[12px] font-medium text-[var(--text-2)]">Market family</div>
+          <div className="flex flex-wrap gap-2">
+            {activeMarketFilters.map((filter) => {
+              const isActive = draftMarketGroup === filter.id;
+              return (
+                <button
+                  key={filter.id}
+                  onClick={() => setDraftMarketGroup(filter.id)}
+                  type="button"
+                  className={`min-h-[40px] px-3.5 rounded-full text-[12.5px] font-medium whitespace-nowrap transition-colors touch-press border ${
+                    isActive
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  {filter.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </FilterBottomSheet>
 
       {/* Responsible use disclaimer */}
       <div className="rounded-[18px] p-3.5 border border-[var(--medium)]/30 bg-[var(--medium-soft)] flex items-start gap-2.5 mt-2">
