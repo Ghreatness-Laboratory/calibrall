@@ -131,6 +131,7 @@ async function runTests() {
     '/terms',
     '/privacy',
     '/about',
+    '/creators',
   ];
 
   for (const route of publicRoutes) {
@@ -155,7 +156,6 @@ async function runTests() {
     '/saved',
     '/settings',
     '/pricing',
-    '/creators',
     '/methodology',
   ];
 

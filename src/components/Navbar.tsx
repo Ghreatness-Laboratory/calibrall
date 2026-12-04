@@ -116,6 +116,7 @@ export default function Navbar() {
     { label: 'Markets', href: '/markets', matchPrefixes: ['/markets'] },
     { label: 'Record', href: '/performance', matchPrefixes: ['/performance', '/record'] },
     { label: 'Watchlist', href: '/saved', matchPrefixes: ['/saved'] },
+    { label: 'Creators', href: '/creators', matchPrefixes: ['/creators'] },
   ];
 
   const userInitial = (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase();
@@ -184,7 +185,7 @@ export default function Navbar() {
                 })}
               </nav>
             ) : (
-              <nav className="hidden sm:flex items-center gap-1 ml-5">
+              <nav aria-label="Public navigation" className="hidden sm:flex items-center gap-1 ml-5">
                 <Link
                   href="/about"
                   className={`min-h-[44px] px-3 flex items-center rounded-[12px] text-[13px] font-medium whitespace-nowrap transition-colors ${
@@ -194,6 +195,16 @@ export default function Navbar() {
                   }`}
                 >
                   About
+                </Link>
+                <Link
+                  href="/creators"
+                  className={`min-h-[44px] px-3 flex items-center rounded-[12px] text-[13px] font-medium whitespace-nowrap transition-colors ${
+                    pathname === '/creators'
+                      ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
+                      : 'text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
+                  }`}
+                >
+                  Creators
                 </Link>
               </nav>
             )}
@@ -291,6 +302,15 @@ export default function Navbar() {
                         About Calibrall
                       </Link>
 
+                      <Link
+                        href="/creators"
+                        onClick={() => setUserDropdownOpen(false)}
+                        className="min-h-[44px] flex items-center px-3.5 text-[var(--text-2)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] text-[12.5px]"
+                      >
+                        <User className="w-4 h-4 mr-2.5 text-[var(--text-2)]" strokeWidth={2} />
+                        Creators
+                      </Link>
+
                       {isAdmin && (
                         <Link
                           href="/admin"
@@ -335,6 +355,44 @@ export default function Navbar() {
             </div>
           )}
         </div>
+
+        {!isAuthenticated && (
+          <nav
+            aria-label="Mobile public navigation"
+            className="sm:hidden flex items-center gap-2 pb-1.5 pt-0.5 border-t border-[var(--line)]/60 overflow-x-auto scrollbar-none"
+          >
+            <Link
+              href="/"
+              className={`min-h-[36px] px-2.5 flex items-center rounded-[9px] text-[12px] font-medium whitespace-nowrap ${
+                pathname === '/'
+                  ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
+                  : 'text-[var(--text-2)]'
+              }`}
+            >
+              Home
+            </Link>
+            <Link
+              href="/about"
+              className={`min-h-[36px] px-2.5 flex items-center rounded-[9px] text-[12px] font-medium whitespace-nowrap ${
+                pathname === '/about'
+                  ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
+                  : 'text-[var(--text-2)]'
+              }`}
+            >
+              About
+            </Link>
+            <Link
+              href="/creators"
+              className={`min-h-[36px] px-2.5 flex items-center rounded-[9px] text-[12px] font-medium whitespace-nowrap ${
+                pathname === '/creators'
+                  ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
+                  : 'text-[var(--text-2)]'
+              }`}
+            >
+              Creators
+            </Link>
+          </nav>
+        )}
       </div>
       <TrialBanner />
     </header>

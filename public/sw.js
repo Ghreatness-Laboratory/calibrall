@@ -1,8 +1,8 @@
 // Calibrall Service Worker
-// Version: 1.0.10
+// Version: 1.0.11
 // Brand: Every call, on record.
 
-const CACHE_VERSION = 'calibrall-v1.0.10';
+const CACHE_VERSION = 'calibrall-v1.0.11';
 const PRECACHE_NAME = `calibrall-precache-${CACHE_VERSION}`;
 const STATIC_CACHE_NAME = `calibrall-static-${CACHE_VERSION}`;
 const DATA_CACHE_NAME = `calibrall-data-${CACHE_VERSION}`;
@@ -294,7 +294,7 @@ self.addEventListener('fetch', (event) => {
   // Navigation requests (HTML pages)
   // Policy: Network-first; only cache public non-personalized routes so signed-in pages never bleed across users.
   if (request.mode === 'navigate') {
-    const publicCacheable = ['/', '/about', '/terms', '/privacy', '/offline'].includes(url.pathname);
+    const publicCacheable = ['/', '/about', '/creators', '/terms', '/privacy', '/offline'].includes(url.pathname);
     event.respondWith(
       (async () => {
         try {

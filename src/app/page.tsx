@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ArrowRight, ShieldCheck, Activity, Layers, Check } from 'lucide-react';
 import { getServerAuthSession } from '@/lib/supabase/serverAuth';
 import LandingInstallHint from '@/components/pwa/LandingInstallHint';
+import HomeCreatorsTeaser from '@/components/creators/HomeCreatorsTeaser';
 import { TIER_RULES, formatMonthlyPrice } from '@/lib/tiers';
 
 export const dynamic = 'force-dynamic';
@@ -167,14 +168,20 @@ export default async function LandingPage() {
         </div>
       </section>
 
+      {/* Meet the creators */}
+      <HomeCreatorsTeaser />
+
       {/* Responsible use & 18+ notice */}
       <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[16px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12px] text-[var(--text-2)]">
         <p className="font-medium text-[var(--text)]">
           18+ only. Predictions are probabilities, not guarantees. Gamble responsibly.
         </p>
-        <div className="flex items-center gap-4 shrink-0 text-[12px]">
+        <div className="flex flex-wrap items-center gap-4 shrink-0 text-[12px]">
           <Link href="/about" className="text-[var(--accent)] hover:underline">
             About
+          </Link>
+          <Link href="/creators" className="text-[var(--accent)] hover:underline">
+            Creators
           </Link>
           <Link href="/terms" className="hover:text-[var(--text)]">
             Terms

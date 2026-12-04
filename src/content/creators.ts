@@ -1,1 +1,1 @@
-export * from '../../content/creators';
+export * from '@/lib/creators';

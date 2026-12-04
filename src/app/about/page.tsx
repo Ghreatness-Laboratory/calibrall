@@ -1,6 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ShieldCheck, Activity, Database, ArrowRight } from 'lucide-react';
+import HomeCreatorsTeaser from '@/components/creators/HomeCreatorsTeaser';
 
 export const metadata = {
   title: 'About | Calibrall',
@@ -55,6 +56,8 @@ export default function AboutPage() {
           Calibrall is an informational and statistical research platform. It does not accept bets, process wagers, or act as a bookmaker. Access begins with a 7-day free trial after email confirmation and requires confirmation that you are 18 or older.
         </p>
       </section>
+
+      <HomeCreatorsTeaser />
 
       <div className="flex flex-wrap items-center gap-3 pt-1">
         <Link

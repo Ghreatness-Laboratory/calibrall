@@ -3,7 +3,6 @@ import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
-  Building2,
   Layers,
   ServerCog,
   Rocket,
@@ -11,26 +10,30 @@ import {
   ChevronRight,
   ChevronLeft,
   Mail,
+  Globe,
 } from 'lucide-react';
-import { creators, getSocialUrl } from '@/content/creators';
+import { creators, getInitials, getSocialUrl } from '@/lib/creators';
 import SocialIcon from '@/components/creators/SocialIcon';
 
 export const metadata: Metadata = {
   title: 'Meet the creators | Ghreatness Labs | Calibrall',
-  description: 'Ghreatness Labs is a technology holding group and IT solutions provider that builds and scales technology-driven brands.',
+  description:
+    'Ghreatness Labs is a technology holding group and IT solutions provider that builds and scales technology-driven brands.',
   alternates: {
     canonical: 'https://calibrall.vercel.app/creators',
   },
   openGraph: {
     title: 'Meet the creators | Ghreatness Labs | Calibrall',
-    description: 'Ghreatness Labs is a technology holding group and IT solutions provider that builds and scales technology-driven brands.',
+    description:
+      'Ghreatness Labs is a technology holding group and IT solutions provider that builds and scales technology-driven brands.',
     url: 'https://calibrall.vercel.app/creators',
     type: 'website',
   },
   twitter: {
     card: 'summary',
     title: 'Meet the creators | Ghreatness Labs | Calibrall',
-    description: 'Ghreatness Labs is a technology holding group and IT solutions provider that builds and scales technology-driven brands.',
+    description:
+      'Ghreatness Labs is a technology holding group and IT solutions provider that builds and scales technology-driven brands.',
   },
 };
 
@@ -61,7 +64,7 @@ export default function CreatorsPage() {
     '@type': 'Organization',
     name: creators.company.name,
     foundingDate: creators.company.founded || undefined,
-    description: creators.company.description,
+    description: creators.company.description || undefined,
     url: 'https://calibrall.vercel.app/creators',
     logo: creators.company.logo || undefined,
     sameAs: activeSocials.map((s) => s.url),
@@ -88,9 +91,11 @@ export default function CreatorsPage() {
   };
 
   const iconTints = ['text-[var(--accent)]', 'text-[var(--info)]', 'text-[var(--medium)]'];
+  const companyInitials = getInitials(creators.company.name);
+  const companyWebsite = creators.company.website || creators.social.website;
 
   return (
-    <div className="max-w-xl mx-auto space-y-4 py-2 min-w-0 pb-10">
+    <div className="max-w-3xl mx-auto space-y-5 py-3 min-w-0 pb-10">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
@@ -106,57 +111,68 @@ export default function CreatorsPage() {
         </Link>
       </div>
 
-      <header className="space-y-1 text-left">
-        <h1 className="font-display text-[26px] font-[700] leading-[1.18] text-[var(--text)] tracking-[-0.02em]">
-          Built by Ghreatness Labs
+      <header className="space-y-1 text-left min-w-0">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent)] block">
+          Meet the creators
+        </span>
+        <h1 className="font-display text-[26px] sm:text-[30px] font-[700] leading-[1.18] text-[var(--text)] tracking-[-0.02em] break-words">
+          Built by {creators.company.name}
         </h1>
-        <p className="text-[12.5px] sm:text-[13px] font-[400] leading-[1.5] text-[var(--text-2)] max-w-xl">
-          Calibrall is a product of Ghreatness Labs, a technology holding group that builds and scales technology-driven brands.
-        </p>
+        {creators.company.descriptor && (
+          <p className="text-[13px] font-[400] leading-[1.5] text-[var(--text-2)] max-w-2xl break-words">
+            {creators.company.descriptor}
+          </p>
+        )}
       </header>
 
-      {/* Company card */}
-      <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3.5">
+      {/* Company Card */}
+      <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 sm:p-5 space-y-3.5 min-w-0">
         <div className="flex items-center gap-3 min-w-0">
           {creators.company.logo ? (
-            <div className="w-[40px] h-[40px] rounded-[12px] overflow-hidden border border-[var(--line)] bg-[var(--surface-2)] flex items-center justify-center shrink-0">
+            <div className="w-12 h-12 aspect-square rounded-[12px] overflow-hidden bg-[var(--surface-2)] flex items-center justify-center shrink-0">
               <Image
                 src={creators.company.logo}
                 alt={creators.company.name}
-                width={40}
-                height={40}
+                width={48}
+                height={48}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-contain"
-                loading="lazy"
               />
             </div>
           ) : (
-            <div className="w-[40px] h-[40px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] flex items-center justify-center text-[var(--accent)] shrink-0">
-              <Building2 className="w-[18px] h-[18px]" strokeWidth={1.7} />
+            <div className="w-12 h-12 aspect-square rounded-[12px] bg-[var(--surface-2)] text-[var(--accent)] font-display text-[15px] font-bold flex items-center justify-center shrink-0">
+              {companyInitials}
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <h2 className="font-display text-[15px] font-[600] text-[var(--text)] leading-tight">
+            <h2 className="font-display text-[16px] font-[600] text-[var(--text)] leading-tight break-words">
               {creators.company.name}
             </h2>
-            <p className="text-[12px] text-[var(--text-2)] leading-tight mt-0.5">
-              Holding group for technology-driven brands
-            </p>
+            {creators.company.location && (
+              <p className="text-[12px] text-[var(--text-2)] leading-tight mt-0.5 break-words">
+                {creators.company.location}
+              </p>
+            )}
           </div>
+          {creators.company.founded && (
+            <span className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] text-[11px] font-medium text-[var(--text-2)] shrink-0 whitespace-nowrap tabular-nums">
+              Est. {creators.company.founded}
+            </span>
+          )}
         </div>
 
         {creators.company.description && (
-          <p className="text-[12.5px] text-[var(--text-2)] leading-[1.55]">
+          <p className="text-[12.5px] sm:text-[13px] text-[var(--text-2)] leading-[1.55] break-words">
             {creators.company.description}
           </p>
         )}
 
         {creators.audiences && creators.audiences.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 min-w-0">
             {creators.audiences.map((audience) => (
               <span
                 key={audience}
-                className="border border-[var(--line)] px-2.5 py-0.5 rounded-full text-[11px] font-[500] text-[var(--text-2)] bg-[var(--surface-2)]"
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-[500] text-[var(--text-2)] bg-[var(--surface-2)]"
               >
                 {audience}
               </span>
@@ -165,50 +181,61 @@ export default function CreatorsPage() {
         )}
 
         <div className="border-t border-[var(--line)] pt-3 grid grid-cols-3 divide-x divide-[var(--line)] text-center">
-          <div className="px-1">
-            <div className="font-display text-[14px] font-[700] text-[var(--text)] tabular-nums">2024</div>
-            <div className="text-[11px] text-[var(--text-2)] mt-0.5">Established</div>
-          </div>
-          <div className="px-1">
-            <div className="font-display text-[14px] font-[700] text-[var(--text)] tabular-nums">9</div>
+          {creators.company.founded && (
+            <div className="px-1 min-w-0">
+              <div className="font-display text-[14px] font-[700] text-[var(--text)] tabular-nums">
+                {creators.company.founded}
+              </div>
+              <div className="text-[11px] text-[var(--text-2)] mt-0.5">Established</div>
+            </div>
+          )}
+          <div className="px-1 min-w-0">
+            <div className="font-display text-[14px] font-[700] text-[var(--text)] tabular-nums">
+              {creators.products.length}
+            </div>
             <div className="text-[11px] text-[var(--text-2)] mt-0.5">Products</div>
           </div>
-          <div className="px-1">
-            <div className="font-display text-[14px] font-[700] text-[var(--text)] tabular-nums">3</div>
+          <div className="px-1 min-w-0">
+            <div className="font-display text-[14px] font-[700] text-[var(--text)] tabular-nums">
+              {creators.whatWeDo.length}
+            </div>
             <div className="text-[11px] text-[var(--text-2)] mt-0.5">Services</div>
           </div>
         </div>
       </section>
 
       {creators.company.tagline && (
-        <p className="font-display text-[14px] font-[600] text-[var(--accent)] leading-relaxed">
+        <p className="font-display text-[14px] font-[600] text-[var(--accent)] leading-relaxed break-words">
           &ldquo;{creators.company.tagline}&rdquo;
         </p>
       )}
 
       {creators.whatWeDo && creators.whatWeDo.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="font-display text-[14px] font-[600] text-[var(--text)]">What we do</h2>
+        <section className="space-y-2.5 min-w-0">
+          <h2 className="font-display text-[15px] font-[600] text-[var(--text)]">What we do</h2>
 
-          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] divide-y divide-[var(--line)] overflow-hidden">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 min-w-0">
             {creators.whatWeDo.map((item, index) => {
               const IconComponent = getWhatWeDoIcon(item.icon);
               const tint = iconTints[index % iconTints.length];
               return (
-                <div key={item.title} className="p-3.5 flex items-start gap-3">
+                <div
+                  key={item.title}
+                  className="p-4 rounded-[16px] bg-[var(--surface)] border border-[var(--line)] space-y-2 min-w-0"
+                >
                   <div
-                    className={`w-[38px] h-[38px] rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] flex items-center justify-center shrink-0 ${tint}`}
+                    className={`w-[38px] h-[38px] aspect-square rounded-[12px] bg-[var(--surface-2)] flex items-center justify-center shrink-0 ${tint}`}
                   >
                     <IconComponent className="w-[18px] h-[18px]" strokeWidth={1.7} />
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-[13.5px] font-[600] text-[var(--text)] leading-tight">
-                      {item.title}
-                    </h3>
-                    <p className="text-[12px] text-[var(--text-2)] leading-[1.5] mt-0.5 line-clamp-2">
+                  <h3 className="text-[13.5px] font-[600] text-[var(--text)] leading-tight break-words">
+                    {item.title}
+                  </h3>
+                  {item.description && (
+                    <p className="text-[12px] text-[var(--text-2)] leading-[1.5] break-words">
                       {item.description}
                     </p>
-                  </div>
+                  )}
                 </div>
               );
             })}
@@ -217,100 +244,124 @@ export default function CreatorsPage() {
       )}
 
       {creators.team && creators.team.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="font-display text-[14px] font-[600] text-[var(--text)]">About the team</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {creators.team.map((member) => (
-              <div
-                key={member.name}
-                className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2"
-              >
-                <div className="flex items-center gap-3">
-                  {member.photo ? (
-                    <div className="w-[48px] h-[48px] rounded-full overflow-hidden shrink-0">
-                      <Image
-                        src={member.photo}
-                        alt={member.name}
-                        width={48}
-                        height={48}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                        loading="lazy"
-                      />
+        <section className="space-y-2.5 min-w-0">
+          <h2 className="font-display text-[15px] font-[600] text-[var(--text)]">About the team</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
+            {creators.team.map((member) => {
+              const memberSocials = member.socials
+                ? Object.entries(member.socials).filter(([, href]) => Boolean(href))
+                : [];
+              return (
+                <div
+                  key={member.name}
+                  className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2.5 min-w-0"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {member.photo ? (
+                      <div className="w-[52px] h-[52px] aspect-square rounded-full overflow-hidden shrink-0">
+                        <Image
+                          src={member.photo}
+                          alt={member.name}
+                          width={52}
+                          height={52}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-[52px] h-[52px] aspect-square rounded-full bg-[var(--surface-2)] text-[var(--accent)] text-[14px] font-[700] flex items-center justify-center shrink-0">
+                        {getInitials(member.name)}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <h3 className="text-[14px] font-[600] text-[var(--text)] break-words">
+                        {member.name}
+                      </h3>
+                      {member.role && (
+                        <p className="text-[12px] text-[var(--text-2)] break-words">{member.role}</p>
+                      )}
                     </div>
-                  ) : (
-                    <div className="w-[48px] h-[48px] rounded-full bg-[var(--surface-2)] border border-[var(--line)] text-[var(--accent)] text-[14px] font-[600] flex items-center justify-center shrink-0">
-                      {member.name.slice(0, 2).toUpperCase()}
+                  </div>
+                  {member.bio && (
+                    <p className="text-[12px] text-[var(--text-2)] leading-[1.5] break-words">
+                      {member.bio}
+                    </p>
+                  )}
+                  {memberSocials.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {memberSocials.map(([label, href]) => (
+                        <a
+                          key={label}
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11.5px] font-medium text-[var(--accent)] hover:underline"
+                        >
+                          {label}
+                        </a>
+                      ))}
                     </div>
                   )}
-                  <div className="min-w-0">
-                    <h3 className="text-[14px] font-[600] text-[var(--text)] truncate">{member.name}</h3>
-                    <p className="text-[12px] text-[var(--text-2)] truncate">{member.role}</p>
-                  </div>
                 </div>
-                {member.bio && (
-                  <p className="text-[12px] text-[var(--text-2)] leading-[1.5]">{member.bio}</p>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
 
       {/* More from us */}
-      <section id="more-from-us" className="space-y-2 scroll-mt-20">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-[14px] font-[600] text-[var(--text)]">More from us</h2>
-          <span className="text-[11px] font-medium text-[var(--text-2)]">
+      <section id="more-from-us" className="space-y-2.5 scroll-mt-20 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-[15px] font-[600] text-[var(--text)]">More from us</h2>
+          <span className="text-[11px] font-medium text-[var(--text-2)] tabular-nums">
             {creators.products.length} products
           </span>
         </div>
         <p className="text-[12px] text-[var(--text-2)]">
-          Brands and platforms built and scaled under Ghreatness Labs.
+          Brands and platforms built and scaled under {creators.company.name}.
         </p>
 
-        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 min-w-0">
           {creators.products.map((product) => {
             const hasUrl = Boolean(product.url);
             const hasDesc = Boolean(product.description);
             const isCurrent = Boolean(product.current);
-            const initial = product.name ? product.name.charAt(0) : '';
+            const initials = getInitials(product.name);
 
             const rowContent = (
               <div
-                className={`min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
+                className={`h-full min-h-[56px] p-3.5 rounded-[14px] border flex items-center justify-between gap-3 transition-colors min-w-0 ${
                   isCurrent
-                    ? 'bg-[var(--accent-soft)]'
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/35'
                     : hasUrl
-                    ? 'hover:bg-[var(--surface-2)] cursor-pointer touch-press'
-                    : ''
+                    ? 'bg-[var(--surface)] border-[var(--line)] hover:bg-[var(--surface-2)] cursor-pointer touch-press'
+                    : 'bg-[var(--surface)] border-[var(--line)]'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   {product.logo ? (
-                    <div className="w-[34px] h-[34px] rounded-[10px] overflow-hidden border border-[var(--line)] bg-[var(--surface-2)] flex items-center justify-center shrink-0">
+                    <div className="w-[36px] h-[36px] aspect-square rounded-[10px] overflow-hidden bg-[var(--surface-2)] flex items-center justify-center shrink-0">
                       <Image
                         src={product.logo}
                         alt={product.name}
-                        width={34}
-                        height={34}
+                        width={36}
+                        height={36}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-contain"
-                        loading="lazy"
                       />
                     </div>
                   ) : (
-                    <div className="w-[34px] h-[34px] rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] flex items-center justify-center text-[13px] font-[600] text-[var(--text)] shrink-0">
-                      {initial}
+                    <div className="w-[36px] h-[36px] aspect-square rounded-[10px] bg-[var(--surface-2)] flex items-center justify-center text-[12px] font-[700] text-[var(--text)] shrink-0">
+                      {initials}
                     </div>
                   )}
 
                   <div className="min-w-0 flex-1">
-                    <span className="text-[13.5px] font-[600] text-[var(--text)] leading-tight truncate block">
+                    <span className="text-[13.5px] font-[600] text-[var(--text)] leading-tight break-words block">
                       {product.name}
                     </span>
                     {hasDesc && (
-                      <p className="text-[12px] text-[var(--text-2)] leading-normal truncate">
+                      <p className="text-[12px] text-[var(--text-2)] leading-normal break-words mt-0.5">
                         {product.description}
                       </p>
                     )}
@@ -319,7 +370,7 @@ export default function CreatorsPage() {
 
                 <div className="shrink-0 flex items-center pl-2">
                   {isCurrent ? (
-                    <span className="text-[11px] font-medium text-[var(--accent)] border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                    <span className="text-[11px] font-medium text-[var(--accent)] bg-[var(--accent-soft)] px-2.5 py-0.5 rounded-full whitespace-nowrap">
                       You are here
                     </span>
                   ) : hasUrl ? (
@@ -339,22 +390,26 @@ export default function CreatorsPage() {
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`Open ${product.name}`}
-                  className="block"
+                  className="block min-w-0"
                 >
                   {rowContent}
                 </a>
               );
             }
 
-            return <div key={product.name}>{rowContent}</div>;
+            return (
+              <div key={product.name} className="min-w-0">
+                {rowContent}
+              </div>
+            );
           })}
         </div>
       </section>
 
-      {activeSocials.length > 0 && (
-        <section className="space-y-2 pt-1">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-[14px] font-[600] text-[var(--text)]">Find us</h2>
+      {(activeSocials.length > 0 || companyWebsite) && (
+        <section className="space-y-2 pt-1 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-[15px] font-[600] text-[var(--text)]">Find us</h2>
             {creators.social.handle && (
               <span className="text-[12px] font-medium text-[var(--accent)]">
                 @{creators.social.handle}
@@ -369,12 +424,23 @@ export default function CreatorsPage() {
                 href={platform.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`Ghreatness Labs on ${platform.name}`}
+                aria-label={`${creators.company.name} on ${platform.name}`}
                 className="w-[44px] h-[44px] rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text)] flex items-center justify-center transition-colors touch-press"
               >
                 <SocialIcon platform={platform.key} size={18} />
               </a>
             ))}
+            {companyWebsite && (
+              <a
+                href={companyWebsite}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${creators.company.name} website`}
+                className="w-[44px] h-[44px] rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text)] flex items-center justify-center transition-colors touch-press"
+              >
+                <Globe className="w-[18px] h-[18px]" strokeWidth={1.8} />
+              </a>
+            )}
           </div>
         </section>
       )}
@@ -393,7 +459,7 @@ export default function CreatorsPage() {
 
       <footer className="pt-3 border-t border-[var(--line)] text-left">
         <p className="text-[11px] text-[var(--text-3)] leading-relaxed">
-          Calibrall is a product of Ghreatness Labs. Statistical analysis, not financial or betting advice. 18+. Gamble responsibly.
+          Calibrall is a product of {creators.company.name}. Statistical analysis, not financial or betting advice. 18+. Gamble responsibly.
         </p>
       </footer>
     </div>
