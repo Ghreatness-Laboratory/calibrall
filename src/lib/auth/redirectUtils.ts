@@ -73,3 +73,46 @@ export function saveNextRedirectCookie(nextPath: string): void {
     safeNext
   )}; Path=/; Max-Age=600; SameSite=Lax${secureFlag}`;
 }
+
+export interface OriginLikeRequest {
+  headers: { get(name: string): string | null };
+  nextUrl: { origin: string };
+}
+
+/**
+ * Resolves the canonical public origin for server-side redirects (callback + middleware),
+ * honoring x-forwarded-host / x-forwarded-proto behind reverse proxies and never
+ * redirecting users to an internal loopback address in production.
+ */
+export function resolveCallbackOrigin(request: OriginLikeRequest): string {
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const forwardedProtoRaw = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const forwardedProto =
+    forwardedProtoRaw === 'http' || forwardedProtoRaw === 'https'
+      ? forwardedProtoRaw
+      : 'https';
+
+  if (forwardedHost && /^[a-z0-9.-]+(:\d+)?$/i.test(forwardedHost)) {
+    return `${forwardedProto}://${forwardedHost}`;
+  }
+
+  const nextOrigin = request.nextUrl.origin;
+  const isLoopback = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(nextOrigin);
+  if (!isLoopback) {
+    return nextOrigin;
+  }
+
+  const envOrigin = (
+    process.env.SITE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    ''
+  ).replace(/\/+$/, '');
+
+  if (process.env.NODE_ENV === 'production' && envOrigin) {
+    return envOrigin;
+  }
+
+  return nextOrigin;
+}
+

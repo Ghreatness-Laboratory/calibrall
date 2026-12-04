@@ -8,7 +8,12 @@ import {
   isSupabaseUserConfirmed,
   type ServerProfileRecord,
 } from '@/lib/supabase/serverAuth';
-import { AUTH_NEXT_COOKIE_NAME } from '@/lib/auth/redirectUtils';
+import {
+  AUTH_NEXT_COOKIE_NAME,
+  resolveCallbackOrigin,
+} from '@/lib/auth/redirectUtils';
+
+export { resolveCallbackOrigin };
 
 export interface AuthCallbackDependencies {
   getConfig?: typeof getServerSupabaseConfig;
@@ -36,38 +41,6 @@ function applyNoStoreHeaders(res: NextResponse): NextResponse {
   return res;
 }
 
-export function resolveCallbackOrigin(request: NextRequest): string {
-  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
-  const forwardedProtoRaw = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
-  const forwardedProto =
-    forwardedProtoRaw === 'http' || forwardedProtoRaw === 'https'
-      ? forwardedProtoRaw
-      : 'https';
-
-  if (forwardedHost && /^[a-z0-9.-]+(:\d+)?$/i.test(forwardedHost)) {
-    return `${forwardedProto}://${forwardedHost}`;
-  }
-
-  const nextOrigin = request.nextUrl.origin;
-  const isLoopback = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(nextOrigin);
-  if (!isLoopback) {
-    return nextOrigin;
-  }
-
-  const envOrigin = (
-    process.env.SITE_URL?.trim() ||
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
-    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-    ''
-  ).replace(/\/+$/, '');
-
-  if (process.env.NODE_ENV === 'production' && envOrigin) {
-    return envOrigin;
-  }
-
-  return nextOrigin;
-}
-
 function extractDisplayName(user: { user_metadata?: Record<string, any> } | null | undefined): string | null {
   if (!user?.user_metadata) return null;
   return (
@@ -78,6 +51,16 @@ function extractDisplayName(user: { user_metadata?: Record<string, any> } | null
   );
 }
 
+function isOAuthOrConfirmedUser(user: {
+  email_confirmed_at?: string | null;
+  confirmed_at?: string | null;
+  app_metadata?: Record<string, any>;
+}): boolean {
+  if (isSupabaseUserConfirmed(user)) return true;
+  const provider = String(user?.app_metadata?.provider || '').toLowerCase();
+  return provider === 'google';
+}
+
 export async function handleAuthCallback(
   request: NextRequest,
   deps?: AuthCallbackDependencies
@@ -85,18 +68,44 @@ export async function handleAuthCallback(
   const { searchParams } = request.nextUrl;
   const origin = resolveCallbackOrigin(request);
   const code = searchParams.get('code');
+  const flowId = searchParams.get('sb_flow_id')?.trim() || null;
   const tokenHash = searchParams.get('token_hash');
   const type = searchParams.get('type') as EmailOtpType | null;
+  const providerError = searchParams.get('error');
   const cookieNext = request.cookies.get(AUTH_NEXT_COOKIE_NAME)?.value;
-  const nextPath = isSafeRedirectPath(searchParams.get('next') ?? cookieNext);
+  let decodedCookieNext: string | undefined = cookieNext;
+  if (cookieNext) {
+    try {
+      decodedCookieNext = decodeURIComponent(cookieNext);
+    } catch {
+      decodedCookieNext = cookieNext;
+    }
+  }
+  const nextPath = isSafeRedirectPath(searchParams.get('next') ?? decodedCookieNext);
   const isHttps = origin.startsWith('https://');
 
   const getConfig = deps?.getConfig ?? getServerSupabaseConfig;
   const { url, anonKey, isAuthConfigured } = getConfig();
   if (!isAuthConfigured) {
     const unconfRes = NextResponse.redirect(`${origin}/login?error=auth_unconfigured`);
-    unconfRes.cookies.set(AUTH_NEXT_COOKIE_NAME, '', { path: '/', maxAge: 0 });
+    unconfRes.cookies.set(AUTH_NEXT_COOKIE_NAME, '', {
+      path: '/',
+      maxAge: 0,
+      sameSite: 'lax',
+      ...(isHttps ? { secure: true } : {}),
+    });
     return applyNoStoreHeaders(unconfRes);
+  }
+
+  if (providerError && !code && !tokenHash) {
+    const providerFailRes = NextResponse.redirect(`${origin}/login?error=auth_callback_failed`);
+    providerFailRes.cookies.set(AUTH_NEXT_COOKIE_NAME, '', {
+      path: '/',
+      maxAge: 0,
+      sameSite: 'lax',
+      ...(isHttps ? { secure: true } : {}),
+    });
+    return applyNoStoreHeaders(providerFailRes);
   }
 
   const redirectResponse = NextResponse.redirect(`${origin}${nextPath}`);
@@ -131,7 +140,14 @@ export async function handleAuthCallback(
   const provisionProfile = deps?.provisionProfile ?? fetchOrProvisionProfile;
 
   if (code) {
-    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    const exchangeFn = supabase.auth.exchangeCodeForSession as (
+      authCode: string,
+      opts?: { flowId?: string }
+    ) => Promise<{ data: any; error: any }>;
+    const { data, error } = await (flowId
+      ? exchangeFn.call(supabase.auth, code, { flowId })
+      : exchangeFn.call(supabase.auth, code));
+
     if (!error) {
       const authUser = data?.user ?? data?.session?.user;
       if (authUser?.id) {
@@ -140,7 +156,7 @@ export async function handleAuthCallback(
             authUser.id,
             authUser.email || '',
             extractDisplayName(authUser),
-            isSupabaseUserConfirmed(authUser)
+            isOAuthOrConfirmedUser(authUser)
           );
         } catch (provErr) {
           console.error('[auth/callback] profile provisioning notice:', provErr);
@@ -148,6 +164,7 @@ export async function handleAuthCallback(
       }
       return redirectResponse;
     }
+    console.error('[auth/callback] exchangeCodeForSession error:', error?.message || error);
   }
 
   if (tokenHash && type) {
@@ -163,7 +180,7 @@ export async function handleAuthCallback(
             authUser.id,
             authUser.email || '',
             extractDisplayName(authUser),
-            isSupabaseUserConfirmed(authUser)
+            isOAuthOrConfirmedUser(authUser)
           );
         } catch (provErr) {
           console.error('[auth/callback] otp profile provisioning notice:', provErr);
@@ -171,9 +188,18 @@ export async function handleAuthCallback(
       }
       return redirectResponse;
     }
+    console.error('[auth/callback] verifyOtp error:', error?.message || error);
   }
 
   const failRes = NextResponse.redirect(`${origin}/login?error=auth_callback_failed`);
-  failRes.cookies.set(AUTH_NEXT_COOKIE_NAME, '', { path: '/', maxAge: 0 });
+  for (const c of redirectResponse.cookies.getAll()) {
+    failRes.cookies.set(c);
+  }
+  failRes.cookies.set(AUTH_NEXT_COOKIE_NAME, '', {
+    path: '/',
+    maxAge: 0,
+    sameSite: 'lax',
+    ...(isHttps ? { secure: true } : {}),
+  });
   return applyNoStoreHeaders(failRes);
 }

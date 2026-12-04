@@ -31,13 +31,13 @@ function LoginForm() {
   const authReady = isSupabaseAuthConfigured || isBrowserSupabaseConfigured();
 
   useEffect(() => {
-    if (isLoading || !isAuthenticated || callbackError) return;
+    if (isLoading || !isAuthenticated) return;
     const dest =
       user && user.hasModelAccess === false && !isExpiredAllowedPagePath(nextTarget.split('?')[0])
         ? '/pricing?reason=trial_ended'
         : nextTarget;
     router.replace(dest);
-  }, [isLoading, isAuthenticated, callbackError, user, nextTarget, router]);
+  }, [isLoading, isAuthenticated, user, nextTarget, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,7 +142,7 @@ function LoginForm() {
     }
   };
 
-  if (isLoading || (isAuthenticated && !callbackError)) {
+  if (isLoading || isAuthenticated) {
     return (
       <div className="max-w-md mx-auto py-12 flex flex-col items-center justify-center gap-3 text-center">
         <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />

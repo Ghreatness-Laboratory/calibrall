@@ -10,6 +10,7 @@ import {
   isExpiredAllowedPagePath,
   isPublicPagePath,
 } from '@/lib/auth/routeAccess';
+import { resolveCallbackOrigin } from '@/lib/auth/redirectUtils';
 
 export interface MiddlewareDependencies {
   getSession?: (
@@ -62,8 +63,12 @@ export async function handleAuthMiddleware(
   if (pathname === '/auth/callback' || pathname.startsWith('/auth/')) {
     const authRes = NextResponse.next();
     authRes.headers.set('Cache-Control', 'private, no-cache, no-store, must-revalidate, max-age=0');
+    authRes.headers.set('Pragma', 'no-cache');
+    authRes.headers.set('Expires', '0');
     return authRes;
   }
+
+  const origin = resolveCallbackOrigin(request);
 
   // If an OAuth provider or Site-URL fallback lands on /?code=... or /?token_hash=...&type=...,
   // immediately route to /auth/callback so the PKCE exchange happens server-side on the redirect response.
@@ -72,8 +77,23 @@ export async function handleAuthMiddleware(
     (request.nextUrl.searchParams.has('code') ||
       (request.nextUrl.searchParams.has('token_hash') && request.nextUrl.searchParams.has('type')))
   ) {
-    const callbackUrl = new URL(`/auth/callback${search || ''}`, request.url);
+    const callbackUrl = new URL(`/auth/callback${search || ''}`, origin);
     const redirectRes = NextResponse.redirect(callbackUrl);
+    redirectRes.headers.set('Cache-Control', 'private, no-cache, no-store, must-revalidate, max-age=0');
+    redirectRes.headers.set('Pragma', 'no-cache');
+    redirectRes.headers.set('Expires', '0');
+    return redirectRes;
+  }
+
+  // If Supabase OAuth fell back to / with an error payload, send user cleanly to /login
+  if (
+    pathname === '/' &&
+    request.nextUrl.searchParams.has('error') &&
+    (request.nextUrl.searchParams.has('error_code') ||
+      request.nextUrl.searchParams.has('error_description'))
+  ) {
+    const errLoginUrl = new URL('/login?error=auth_callback_failed', origin);
+    const redirectRes = NextResponse.redirect(errLoginUrl);
     redirectRes.headers.set('Cache-Control', 'private, no-cache, no-store, must-revalidate, max-age=0');
     return redirectRes;
   }
@@ -101,18 +121,18 @@ export async function handleAuthMiddleware(
   }
 
   // Redirect already signed-in users away from /login and /signup
-  if (session && isAuthEntryPath(pathname) && !request.nextUrl.searchParams.get('error')) {
+  if (session && isAuthEntryPath(pathname)) {
     if (!session.entitlements.hasModelAccess) {
       const requestedNext = request.nextUrl.searchParams.get('next');
       const safeTarget = isSafeRedirectPath(requestedNext);
       const target = isExpiredAllowedPagePath(safeTarget.split('?')[0])
         ? safeTarget
         : '/pricing?reason=trial_ended';
-      return redirectWithRefreshedCookies(new URL(target, request.url), responseHolder.response);
+      return redirectWithRefreshedCookies(new URL(target, origin), responseHolder.response);
     }
     const requestedNext = request.nextUrl.searchParams.get('next');
     const target = isSafeRedirectPath(requestedNext);
-    return redirectWithRefreshedCookies(new URL(target, request.url), responseHolder.response);
+    return redirectWithRefreshedCookies(new URL(target, origin), responseHolder.response);
   }
 
   // Expired authenticated accounts may only visit landing, /pricing, /account, /settings, /terms, /privacy
@@ -120,7 +140,7 @@ export async function handleAuthMiddleware(
     if (isExpiredAllowedPagePath(pathname)) {
       return responseHolder.response;
     }
-    const pricingUrl = new URL('/pricing', request.url);
+    const pricingUrl = new URL('/pricing', origin);
     pricingUrl.searchParams.set('reason', 'trial_ended');
     return redirectWithRefreshedCookies(pricingUrl, responseHolder.response);
   }
@@ -132,7 +152,7 @@ export async function handleAuthMiddleware(
 
   // All other non-public routes require a valid signed-in session
   if (!session) {
-    const loginUrl = new URL('/login', request.url);
+    const loginUrl = new URL('/login', origin);
     const fullTarget = `${pathname}${search || ''}`;
     loginUrl.searchParams.set('next', fullTarget);
     return redirectWithRefreshedCookies(loginUrl, responseHolder.response);

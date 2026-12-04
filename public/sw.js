@@ -1,8 +1,8 @@
 // Calibrall Service Worker
-// Version: 1.0.12
+// Version: 1.0.13
 // Brand: Every call, on record.
 
-const CACHE_VERSION = 'calibrall-v1.0.12';
+const CACHE_VERSION = 'calibrall-v1.0.13';
 const PRECACHE_NAME = `calibrall-precache-${CACHE_VERSION}`;
 const STATIC_CACHE_NAME = `calibrall-static-${CACHE_VERSION}`;
 const DATA_CACHE_NAME = `calibrall-data-${CACHE_VERSION}`;
@@ -142,6 +142,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('/auth') ||
     url.searchParams.has('code') ||
     url.searchParams.has('token_hash') ||
+    url.searchParams.has('sb_flow_id') ||
+    url.searchParams.has('error_code') ||
     url.pathname.includes('/api/auth') ||
     url.pathname.includes('/api/account') ||
     url.pathname.includes('/api/admin') ||
@@ -152,7 +154,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('/reset-password') ||
     url.pathname.includes('/payment') ||
     url.pathname.includes('/stripe') ||
-    url.hostname.includes('supabase.co')
+    url.hostname.includes('supabase.co') ||
+    url.hostname.includes('accounts.google.com')
   ) {
     return; // Pass through to network-only
   }
@@ -299,10 +302,12 @@ self.addEventListener('fetch', (event) => {
   // Policy: Network-first; only cache public non-personalized routes so signed-in pages never bleed across users.
   if (request.mode === 'navigate') {
     if (
+      url.origin !== self.location.origin ||
       url.pathname === '/auth' ||
       url.pathname.startsWith('/auth/') ||
       url.searchParams.has('code') ||
-      url.searchParams.has('token_hash')
+      url.searchParams.has('token_hash') ||
+      url.searchParams.has('sb_flow_id')
     ) {
       return;
     }
@@ -347,21 +352,22 @@ self.addEventListener('fetch', (event) => {
   // Static assets (Next.js chunks, fonts, images, club crests, icons)
   // Policy: Stale-While-Revalidate with caching
   const isStaticAsset =
-    url.pathname.startsWith('/_next/static/') ||
-    url.pathname.startsWith('/icons/') ||
-    url.pathname.startsWith('/assets/') ||
-    url.pathname.startsWith('/crests/') ||
-    url.pathname.includes('/storage/v1/object/public/crests/') ||
-    url.pathname.endsWith('.png') ||
-    url.pathname.endsWith('.webp') ||
-    url.pathname.endsWith('.jpg') ||
-    url.pathname.endsWith('.svg') ||
-    url.pathname.endsWith('.ico') ||
-    url.pathname.endsWith('.woff2') ||
-    url.pathname.endsWith('.css') ||
-    url.pathname.endsWith('.js') ||
-    url.hostname.includes('crests.football-data.org') ||
-    url.hostname.includes('api-sports.io');
+    url.pathname !== '/sw.js' &&
+    (url.pathname.startsWith('/_next/static/') ||
+      url.pathname.startsWith('/icons/') ||
+      url.pathname.startsWith('/assets/') ||
+      url.pathname.startsWith('/crests/') ||
+      url.pathname.includes('/storage/v1/object/public/crests/') ||
+      url.pathname.endsWith('.png') ||
+      url.pathname.endsWith('.webp') ||
+      url.pathname.endsWith('.jpg') ||
+      url.pathname.endsWith('.svg') ||
+      url.pathname.endsWith('.ico') ||
+      url.pathname.endsWith('.woff2') ||
+      url.pathname.endsWith('.css') ||
+      url.pathname.endsWith('.js') ||
+      url.hostname.includes('crests.football-data.org') ||
+      url.hostname.includes('api-sports.io'));
 
   if (isStaticAsset) {
     event.respondWith(

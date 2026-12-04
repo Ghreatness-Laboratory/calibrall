@@ -6,6 +6,7 @@ import React, {
   useState,
   useEffect,
   useCallback,
+  useRef,
 } from 'react';
 import { useRouter } from 'next/navigation';
 import { getSupabaseBrowserClient, isBrowserSupabaseConfigured } from '@/lib/supabase/browser';
@@ -57,55 +58,78 @@ export function AuthProvider({
 }) {
   const router = useRouter();
   const [user, setUser] = useState<AuthUserSummary | null>(initialUser);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isLoading, setIsLoading] = useState<boolean>(() => !initialUser);
+  const prevInitialUserIdRef = useRef<string | null>(initialUser?.id ?? null);
+  const inFlightRefreshRef = useRef<Promise<AuthUserSummary | null> | null>(null);
 
   const refreshProfile = useCallback(async (): Promise<AuthUserSummary | null> => {
-    try {
-      setIsLoading(true);
-      const res = await fetch('/api/account', { cache: 'no-store' });
-      if (!res.ok) {
+    if (inFlightRefreshRef.current) {
+      return inFlightRefreshRef.current;
+    }
+
+    const run = (async () => {
+      try {
+        setIsLoading(true);
+        const res = await fetch('/api/account', { cache: 'no-store' });
+        if (!res.ok) {
+          setUser(null);
+          return null;
+        }
+        const json = await res.json();
+        if (json?.profile) {
+          const nextUser: AuthUserSummary = {
+            id: String(json.profile.id),
+            email: String(json.profile.email || json.user?.email || ''),
+            displayName: json.profile.displayName || null,
+            role: json.profile.role === 'admin' ? 'admin' : 'user',
+            tier: json.profile.tier || 'free',
+            storedTier: json.profile.storedTier || json.profile.tier || 'free',
+            tierExpiresAt: json.profile.tierExpiresAt || null,
+            pendingTier: json.profile.pendingTier || null,
+            pendingTierEffectiveAt: json.profile.pendingTierEffectiveAt || null,
+            cancelAtPeriodEnd: Boolean(json.profile.cancelAtPeriodEnd),
+            isExpired: Boolean(json.profile.isExpired),
+            isAdmin: Boolean(json.profile.isAdmin),
+            entitlementStatus:
+              json.profile.entitlementStatus ||
+              (json.profile.isAdmin ? 'admin' : json.profile.isExpired ? 'expired' : 'trial'),
+            hasModelAccess:
+              json.profile.hasModelAccess !== undefined
+                ? Boolean(json.profile.hasModelAccess)
+                : !json.profile.isExpired,
+            trialStartedAt: json.profile.trialStartedAt || null,
+            trialEndsAt: json.profile.trialEndsAt || null,
+            trialDaysRemaining: Number(json.profile.trialDaysRemaining) || 0,
+            emailConfirmed: json.profile.emailConfirmed !== false,
+            createdAt: String(json.profile.createdAt || ''),
+          };
+          setUser(nextUser);
+          return nextUser;
+        }
         setUser(null);
         return null;
+      } catch {
+        return null;
+      } finally {
+        inFlightRefreshRef.current = null;
+        setIsLoading(false);
       }
-      const json = await res.json();
-      if (json?.profile) {
-        const nextUser: AuthUserSummary = {
-          id: String(json.profile.id),
-          email: String(json.profile.email || json.user?.email || ''),
-          displayName: json.profile.displayName || null,
-          role: json.profile.role === 'admin' ? 'admin' : 'user',
-          tier: json.profile.tier || 'free',
-          storedTier: json.profile.storedTier || json.profile.tier || 'free',
-          tierExpiresAt: json.profile.tierExpiresAt || null,
-          pendingTier: json.profile.pendingTier || null,
-          pendingTierEffectiveAt: json.profile.pendingTierEffectiveAt || null,
-          cancelAtPeriodEnd: Boolean(json.profile.cancelAtPeriodEnd),
-          isExpired: Boolean(json.profile.isExpired),
-          isAdmin: Boolean(json.profile.isAdmin),
-          entitlementStatus: json.profile.entitlementStatus || (json.profile.isAdmin ? 'admin' : json.profile.isExpired ? 'expired' : 'trial'),
-          hasModelAccess: json.profile.hasModelAccess !== undefined ? Boolean(json.profile.hasModelAccess) : !json.profile.isExpired,
-          trialStartedAt: json.profile.trialStartedAt || null,
-          trialEndsAt: json.profile.trialEndsAt || null,
-          trialDaysRemaining: Number(json.profile.trialDaysRemaining) || 0,
-          emailConfirmed: json.profile.emailConfirmed !== false,
-          createdAt: String(json.profile.createdAt || ''),
-        };
-        setUser(nextUser);
-        return nextUser;
-      }
-      setUser(null);
-      return null;
-    } catch {
-      return null;
-    } finally {
-      setIsLoading(false);
-    }
+    })();
+
+    inFlightRefreshRef.current = run;
+    return run;
   }, []);
 
   useEffect(() => {
-    setUser(initialUser);
+    const prevId = prevInitialUserIdRef.current;
+    const nextId = initialUser?.id ?? null;
+    prevInitialUserIdRef.current = nextId;
+
     if (initialUser) {
+      setUser(initialUser);
       setIsLoading(false);
+    } else if (prevId !== null && nextId === null) {
+      setUser(null);
     }
   }, [initialUser]);
 
@@ -114,10 +138,7 @@ export function AuthProvider({
     const browserConfigured = isBrowserSupabaseConfigured();
     const supabase = browserConfigured ? getSupabaseBrowserClient() : null;
 
-    // When SSR had no initialUser, verify whether a browser session already exists
-    // (or is still initializing) before settling isLoading -> false.
     if (!initialUser) {
-      setIsLoading(true);
       (async () => {
         try {
           if (supabase) {
@@ -128,14 +149,15 @@ export function AuthProvider({
               return;
             }
           } else {
-            // Local/cookie fallback check in case client navigated before SSR refresh
             await refreshProfile();
             return;
           }
         } catch {
           // ignore
         } finally {
-          if (active) setIsLoading(false);
+          if (active && !inFlightRefreshRef.current) {
+            setIsLoading(false);
+          }
         }
       })();
     }
@@ -157,7 +179,7 @@ export function AuthProvider({
       } else if (event === 'INITIAL_SESSION') {
         if (session) {
           await refreshProfile();
-        } else {
+        } else if (!inFlightRefreshRef.current) {
           setIsLoading(false);
         }
       } else if (

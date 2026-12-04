@@ -8,7 +8,7 @@ import {
   verifyLocalSessionToken,
   type LocalSessionTokenPayload,
 } from '@/lib/auth/localSession';
-import { sanitizeNextRedirect } from '@/lib/auth/redirectUtils';
+import { resolveCallbackOrigin, sanitizeNextRedirect } from '@/lib/auth/redirectUtils';
 
 export type AccountRole = 'user' | 'admin';
 export type AccountTier = 'free' | 'pro' | 'premium';
@@ -745,6 +745,8 @@ export async function getMiddlewareAuthSession(
     }
   }
 
+  const isHttps = resolveCallbackOrigin(request).startsWith('https://');
+
   try {
     const supabase = createServerClient(url, anonKey, {
       cookies: {
@@ -759,7 +761,12 @@ export async function getMiddlewareAuthSession(
           }
           const targetRes = getRes();
           cookiesToSet.forEach(({ name, value, options }) =>
-            targetRes.cookies.set(name, value, options)
+            targetRes.cookies.set(name, value, {
+              path: '/',
+              sameSite: 'lax',
+              ...options,
+              ...(isHttps ? { secure: true } : {}),
+            })
           );
         },
       },

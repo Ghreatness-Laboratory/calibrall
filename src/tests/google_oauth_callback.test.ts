@@ -415,11 +415,13 @@ async function runTests() {
 
   for (const bypassUrl of [
     'https://calibrall.vercel.app/auth/callback?code=123&next=/fixtures',
+    'https://calibrall.vercel.app/auth/callback?code=123&sb_flow_id=flow_abc',
     'https://calibrall.vercel.app/?code=fallback_123',
     'https://calibrall.vercel.app/?token_hash=abc&type=magiclink',
     'https://calibrall.vercel.app/login?next=/fixtures',
     'https://calibrall.vercel.app/signup',
     'https://aqecimlagmgqecqfktkk.supabase.co/auth/v1/token',
+    'https://accounts.google.com/o/oauth2/v2/auth',
   ]) {
     let respondWithCalled = false;
     listeners.fetch({
@@ -441,7 +443,104 @@ async function runTests() {
   }
   console.log('[PASS] Service worker network-only bypass verified on public/sw.js');
 
-  // 8. Static checks for no-flash loading state & dynamic origin on login/signup
+  // 8. Real @supabase/ssr createServerClient + pkce exchange + sb_flow_id + proxy middleware checks
+  const realClientExchangeFlowIds: Array<string | undefined> = [];
+  const sbFlowRes = await handleAuthCallback(
+    makeRequest('http://127.0.0.1:3000/auth/callback?code=pkce_flow_code&sb_flow_id=flow_99&next=%2Fmarkets', {
+      headers: {
+        'x-forwarded-host': 'calibrall.vercel.app',
+        'x-forwarded-proto': 'https',
+      },
+    }),
+    {
+      getConfig: () => ({
+        url: 'https://aqecimlagmgqecqfktkk.supabase.co',
+        anonKey: 'anon-key',
+        serviceRoleKey: 'service-key',
+        isAuthConfigured: true,
+        isAdminConfigured: true,
+      }),
+      createClient: (_url, _key, cookieAdapter) => ({
+        auth: {
+          exchangeCodeForSession: async (_code: string, opts?: { flowId?: string }) => {
+            realClientExchangeFlowIds.push(opts?.flowId);
+            cookieAdapter.setAll([
+              {
+                name: 'sb-aqecimlagmgqecqfktkk-auth-token.0',
+                value: 'flow_jwt',
+                options: { path: '/', httpOnly: false, sameSite: 'lax', maxAge: 3600 },
+              },
+            ]);
+            return {
+              data: {
+                user: { id: 'google-user-new-001', email: 'newgoogle@gmail.com', app_metadata: { provider: 'google' } },
+                session: { access_token: 'jwt_flow', refresh_token: 'rt_flow' },
+              },
+              error: null,
+            } as any;
+          },
+        } as any,
+      }),
+      provisionProfile: mockProvision,
+    }
+  );
+  assert.strictEqual(sbFlowRes.status, 307);
+  assert.strictEqual(sbFlowRes.headers.get('location'), 'https://calibrall.vercel.app/markets');
+  assert.deepStrictEqual(realClientExchangeFlowIds, ['flow_99']);
+
+  // Middleware must preserve public forwarded origin instead of loopback request.url
+  const proxiedRootCodeRes = await handleAuthMiddleware(
+    makeRequest('http://127.0.0.1:3000/?code=proxy_code_1&next=%2Fpredictions', {
+      headers: {
+        'x-forwarded-host': 'calibrall.vercel.app',
+        'x-forwarded-proto': 'https',
+      },
+    }),
+    { getSession: async () => null }
+  );
+  assert.strictEqual(proxiedRootCodeRes.status, 307);
+  assert.strictEqual(
+    proxiedRootCodeRes.headers.get('location'),
+    'https://calibrall.vercel.app/auth/callback?code=proxy_code_1&next=%2Fpredictions'
+  );
+
+  const proxiedFixturesGuardRes = await handleAuthMiddleware(
+    makeRequest('http://127.0.0.1:3000/fixtures?sport=football', {
+      headers: {
+        'x-forwarded-host': 'calibrall.vercel.app',
+        'x-forwarded-proto': 'https',
+      },
+    }),
+    { getSession: async () => null }
+  );
+  assert.strictEqual(proxiedFixturesGuardRes.status, 307);
+  assert.strictEqual(
+    proxiedFixturesGuardRes.headers.get('location'),
+    'https://calibrall.vercel.app/login?next=%2Ffixtures%3Fsport%3Dfootball'
+  );
+
+  const staleErrorLoginRedirect = await handleAuthMiddleware(
+    makeRequest('https://calibrall.vercel.app/login?error=auth_callback_failed'),
+    { getSession: async () => sessionObj }
+  );
+  assert.strictEqual(staleErrorLoginRedirect.status, 307);
+  assert.strictEqual(
+    staleErrorLoginRedirect.headers.get('location'),
+    'https://calibrall.vercel.app/fixtures'
+  );
+  console.log('[PASS] Reverse-proxy middleware origin, sb_flow_id forwarding & stale error login redirect verified');
+
+  // 9. Static checks for no-flash loading state & dynamic origin on login/signup/AuthContext
+  const authCtxSrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/context/AuthContext.tsx'), 'utf8');
+  assert(
+    authCtxSrc.includes('useState<boolean>(() => !initialUser)'),
+    'AuthContext must initialize isLoading = !initialUser to prevent login flash'
+  );
+  assert(
+    authCtxSrc.includes('inFlightRefreshRef'),
+    'AuthContext must deduplicate concurrent refreshProfile calls'
+  );
+
   for (const pageRel of ['src/app/login/page.tsx', 'src/app/signup/page.tsx']) {
     const src = fs.readFileSync(path.join(process.cwd(), pageRel), 'utf8');
     assert(src.includes('useAuth()'), `${pageRel} must subscribe to useAuth()`);
@@ -454,7 +553,7 @@ async function runTests() {
     assert(src.includes('saveNextRedirectCookie('), `${pageRel} must save next cookie fallback before OAuth`);
     assert(!src.includes('calibrall.vercel.app'), `${pageRel} must not hardcode production host`);
   }
-  console.log('[PASS] Login & Signup pages enforce loading state, immediate redirect & dynamic origin');
+  console.log('[PASS] Login, Signup & AuthContext enforce loading state, immediate redirect & dynamic origin');
 
   console.log('ALL GOOGLE OAUTH CALLBACK, REDIRECT & PWA TESTS PASSED');
 }
