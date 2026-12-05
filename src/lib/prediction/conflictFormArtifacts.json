@@ -1,0 +1,147 @@
+{
+  "generatedAt": "2026-12-05T18:51:53.207Z",
+  "seasons": [
+    "2122",
+    "2223",
+    "2324",
+    "2425",
+    "2526"
+  ],
+  "totalMatches": 11668,
+  "oosSample": 5814,
+  "oppAdjFormVsPlain": {
+    "n": 5814,
+    "brierGain": 0.00043,
+    "ciLo": -0.0004,
+    "ciHi": 0.00126,
+    "beatsPlain": false
+  },
+  "h2hFamilyWeights": {
+    "result": {
+      "weight": 0.3224,
+      "n": 5814,
+      "brierGain": 0.00038,
+      "ciLo": -0.00007,
+      "ciHi": 0.00077,
+      "status": "SHADOW"
+    },
+    "double_chance": {
+      "weight": 0.3224,
+      "n": 5814,
+      "brierGain": 0.00038,
+      "ciLo": -0.00007,
+      "ciHi": 0.00077,
+      "status": "SHADOW"
+    },
+    "handicap": {
+      "weight": 0.0171,
+      "n": 5809,
+      "brierGain": 0,
+      "ciLo": -0.00002,
+      "ciHi": 0.00003,
+      "status": "SHADOW"
+    },
+    "goals": {
+      "weight": 0.1605,
+      "n": 5814,
+      "brierGain": 0.00004,
+      "ciLo": -0.00023,
+      "ciHi": 0.0003,
+      "status": "SHADOW"
+    },
+    "btts": {
+      "weight": 0.1618,
+      "n": 5814,
+      "brierGain": 0,
+      "ciLo": -0.00007,
+      "ciHi": 0.00009,
+      "status": "SHADOW"
+    },
+    "corners": {
+      "weight": 0.0967,
+      "n": 5813,
+      "brierGain": 0.00036,
+      "ciLo": 0.00003,
+      "ciHi": 0.00069,
+      "status": "KEPT"
+    },
+    "cards": {
+      "weight": 0.3177,
+      "n": 5813,
+      "brierGain": 0.00076,
+      "ciLo": -0.00001,
+      "ciHi": 0.00155,
+      "status": "SHADOW"
+    }
+  },
+  "styleMatchupFeatures": [
+    {
+      "name": "shot_tempo",
+      "n": 5814,
+      "weight": 0.4477,
+      "gain": 0.00115,
+      "ciLo": 0.00027,
+      "ciHi": 0.00202,
+      "status": "KEPT"
+    },
+    {
+      "name": "corner_mismatch",
+      "n": 5813,
+      "weight": 0.2736,
+      "gain": 0.0009,
+      "ciLo": 0.00035,
+      "ciHi": 0.0015,
+      "status": "KEPT"
+    },
+    {
+      "name": "card_aggression",
+      "n": 5813,
+      "weight": -0.0431,
+      "gain": -0.00005,
+      "ciLo": -0.0001,
+      "ciHi": -0.00001,
+      "status": "REJECTED"
+    },
+    {
+      "name": "poss_proxy_diff",
+      "n": 5814,
+      "weight": 0.9443,
+      "gain": 0.00182,
+      "ciLo": 0.00102,
+      "ciHi": 0.00273,
+      "status": "KEPT"
+    },
+    {
+      "name": "vs_tier_resid",
+      "n": 5814,
+      "weight": 0.0729,
+      "gain": -0.00001,
+      "ciLo": -0.00015,
+      "ciHi": 0.00013,
+      "status": "REJECTED"
+    }
+  ],
+  "conflictBacktest": {
+    "n": 5814,
+    "moderatePct": 26.4,
+    "strongPct": 8,
+    "headlineChangedCount": 422,
+    "headlineChangedPct": 7.3,
+    "withoutRule": {
+      "hitRate": 0.7449,
+      "brier": 0.1808,
+      "ece": 0.008
+    },
+    "withRouting": {
+      "hitRate": 0.7477,
+      "brier": 0.179,
+      "ece": 0.007
+    },
+    "routedSubset": {
+      "n": 422,
+      "oldHitRate": 0.5735,
+      "newHitRate": 0.6114
+    },
+    "keepRule": true
+  }
+}
