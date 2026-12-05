@@ -2201,12 +2201,25 @@ export function syncSlateExplanations<
 >(items: T[]): T[] {
   return items.map((item) => {
     const existing = item.writtenExplanation ?? item.fixture.writtenExplanation;
+    const isSignalConflict = Boolean(item.topPick?.headlineSelectionReason?.startsWith('Signals disagree:'));
+    const syncedH2HPanel = existing?.h2hPanel
+      ? {
+          ...existing.h2hPanel,
+          ...(isSignalConflict
+            ? {
+                conflictDetected: true,
+                conflictRiskLine: cleanDisplayText(item.topPick!.headlineSelectionReason!),
+              }
+            : {}),
+        }
+      : undefined;
     const regenerated = generateFootballExplanation({
       fixture: item.fixture,
       evaluation: {
         topPick: item.topPick,
         predictions: item.predictions,
         noRecommendationReason: item.noRecommendationReason,
+        ...(syncedH2HPanel ? { h2hPanel: syncedH2HPanel } : {}),
       },
       context: item.context,
       headlineSelectionReason: item.topPick?.headlineSelectionReason,

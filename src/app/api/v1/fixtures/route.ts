@@ -258,10 +258,11 @@ export async function GET(request: Request) {
       const evaluationsById: Record<string, any> = {};
       if (bbResult?.evaluationsById) {
         const pagedIds = new Set(redactedAll.map((f) => f.id));
-        for (const [k, ev] of Object.entries(bbResult.evaluationsById)) {
+        for (const [k, rawEv] of Object.entries(bbResult.evaluationsById)) {
           if (!pagedIds.has(k)) continue;
+          const ev = rawEv as any;
           const matched = redactedAll.find((f) => f.id === k);
-          evaluationsById[k] = ev.writtenExplanation
+          evaluationsById[k] = ev?.writtenExplanation
             ? { ...ev, writtenExplanation: matched?.writtenExplanation ?? redactExplanationForTier(ev.writtenExplanation, tier, 0) }
             : ev;
         }

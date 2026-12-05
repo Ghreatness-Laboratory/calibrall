@@ -1082,7 +1082,7 @@ async function downloadVerifiedExternalImage(rawUrl: string): Promise<Buffer> {
   for (let hop = 0; hop < 4; hop++) {
     const check = await validateSafeExternalImageUrl(currentUrl);
     if (!check.ok) {
-      throw new Error(check.error);
+      throw new Error('error' in check ? check.error : 'Unsafe external image URL.');
     }
 
     const controller = new AbortController();

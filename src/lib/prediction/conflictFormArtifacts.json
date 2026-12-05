@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T18:51:53.207Z",
+  "generatedAt": "2026-12-05T21:20:51.002Z",
   "seasons": [
     "2122",
     "2223",
@@ -9,6 +9,18 @@
   ],
   "totalMatches": 11668,
   "oosSample": 5814,
+  "fhO05PlateauFix": {
+    "oldFlat667Count": 51,
+    "newTeam1H667Count": 62,
+    "oldTop4dp": {
+      "prob": "0.7289",
+      "count": 16
+    },
+    "newTop4dp": {
+      "prob": "0.7106",
+      "count": 16
+    }
+  },
   "oppAdjFormVsPlain": {
     "n": 5814,
     "brierGain": 0.00043,
@@ -123,25 +135,85 @@
   ],
   "conflictBacktest": {
     "n": 5814,
-    "moderatePct": 26.4,
-    "strongPct": 8,
-    "headlineChangedCount": 422,
-    "headlineChangedPct": 7.3,
+    "moderatePct": 27.1,
+    "strongPct": 9,
+    "headlineChangedCount": 351,
+    "headlineChangedPct": 6,
+    "rawMaxRoutedSharePct": 43.3,
+    "routedVarietyCapApplied": true,
     "withoutRule": {
-      "hitRate": 0.7449,
-      "brier": 0.1808,
+      "hitRate": 0.7429,
+      "brier": 0.1813,
       "ece": 0.008
     },
     "withRouting": {
-      "hitRate": 0.7477,
-      "brier": 0.179,
+      "hitRate": 0.7429,
+      "brier": 0.1805,
       "ece": 0.007
     },
     "routedSubset": {
-      "n": 422,
-      "oldHitRate": 0.5735,
-      "newHitRate": 0.6114
+      "n": 351,
+      "oldHitRate": 0.584,
+      "newHitRate": 0.584,
+      "oldBrier": 0.2491,
+      "newBrier": 0.2358
     },
+    "routedByTarget": [
+      {
+        "market": "U25_GOALS",
+        "n": 140,
+        "sharePct": 39.9,
+        "oldHitRate": 0.6429,
+        "newHitRate": 0.5071,
+        "oldBrier": 0.2269,
+        "newBrier": 0.2558
+      },
+      {
+        "market": "O25_GOALS",
+        "n": 78,
+        "sharePct": 22.2,
+        "oldHitRate": 0.5128,
+        "newHitRate": 0.6154,
+        "oldBrier": 0.2899,
+        "newBrier": 0.2334
+      },
+      {
+        "market": "BTTS_YES",
+        "n": 51,
+        "sharePct": 14.5,
+        "oldHitRate": 0.549,
+        "newHitRate": 0.5882,
+        "oldBrier": 0.251,
+        "newBrier": 0.2393
+      },
+      {
+        "market": "CARDS_O35",
+        "n": 45,
+        "sharePct": 12.8,
+        "oldHitRate": 0.5556,
+        "newHitRate": 0.8,
+        "oldBrier": 0.2604,
+        "newBrier": 0.1683
+      },
+      {
+        "market": "CORNERS_O95",
+        "n": 30,
+        "sharePct": 8.5,
+        "oldHitRate": 0.5667,
+        "newHitRate": 0.4667,
+        "oldBrier": 0.2447,
+        "newBrier": 0.269
+      },
+      {
+        "market": "FH_GOALS_O05",
+        "n": 7,
+        "sharePct": 2,
+        "oldHitRate": 0.7143,
+        "newHitRate": 0.8571,
+        "oldBrier": 0.1703,
+        "newBrier": 0.129
+      }
+    ],
     "keepRule": true
   }
 }

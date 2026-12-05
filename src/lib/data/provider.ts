@@ -1992,6 +1992,13 @@ export class LiveFootballDataProvider implements FootballDataProvider {
           if (bundle && (bundle.writtenExplanation || bundle.isHidden || bundle.voidedReason)) {
             return this.attachStoredFootballPickToFixture(dbMatch, bundle);
           }
+          const isUpcomingPreKickoff =
+            (dbMatch.status === 'TIMED' || dbMatch.status === 'SCHEDULED') &&
+            Number.isFinite(Date.parse(dbMatch.kickoffTime)) &&
+            Date.parse(dbMatch.kickoffTime) > Date.now();
+          if (!isUpcomingPreKickoff) {
+            return this.attachStoredFootballPickToFixture(dbMatch, bundle);
+          }
           await matchesStore.preloadForFixtures([dbMatch]);
           return this.enrichFixtureWithDbStats(dbMatch);
         }

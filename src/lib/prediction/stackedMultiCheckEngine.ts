@@ -41,6 +41,8 @@ export interface SignalConflictAssessment {
 export interface StackerFeatureInputs {
   marketCode: string;
   league: string;
+  homeTeamName?: string;
+  awayTeamName?: string;
   pGoals: number;
   pShots?: number;
   pMarket?: number | null;
@@ -94,6 +96,10 @@ export interface MultiCheckEvaluation {
   selection: string;
   stacked: StackedPredictionResult;
   liftOverBase: number;
+  hasFreshPrice: boolean;
+  bookmakerOdds: number | null;
+  evidenceLevel: 'PRICED' | 'BASE_RATE_ONLY';
+  isBaseRateCapped?: boolean;
   checks: ScorecardCheck[];
   checksPassed: number;
   totalChecks: 7;
@@ -101,6 +107,7 @@ export interface MultiCheckEvaluation {
   conflict: SignalConflictAssessment;
   compositeScore: number;
   recommendedTier: ConfidenceTier | 'ABSTAIN';
+  baseTierBeforeConflict: ConfidenceTier | 'ABSTAIN';
   whySummary: string;
 }
 
@@ -117,6 +124,22 @@ type H2hWeightEntry = {
 const LEARNED_WEIGHTS = artifacts.weights as WeightMap;
 const H2H_WEIGHTS = conflictArtifacts.h2hFamilyWeights as Record<H2hMarketFamily, H2hWeightEntry>;
 const CONFLICT_ROUTING_ENABLED = Boolean(conflictArtifacts.conflictBacktest?.keepRule);
+
+function formatTierWord(tier: ConfidenceTier | 'ABSTAIN'): string {
+  if (tier === 'HIGH') return 'High';
+  if (tier === 'MEDIUM') return 'Medium';
+  if (tier === 'LOW') return 'Low';
+  return 'Abstained';
+}
+
+function describeEvidenceText(evalObj: Pick<MultiCheckEvaluation, 'hasFreshPrice' | 'bookmakerOdds' | 'checksPassed' | 'recommendedTier' | 'isBaseRateCapped'>): string {
+  const tierWord = formatTierWord(evalObj.recommendedTier);
+  if (evalObj.hasFreshPrice && evalObj.bookmakerOdds) {
+    return `Evidence level: ${tierWord} (priced at ${evalObj.bookmakerOdds.toFixed(2)} odds, ${evalObj.checksPassed} of 7 checks passed)`;
+  }
+  const capText = evalObj.isBaseRateCapped ? ', capped at Medium' : '';
+  return `Evidence level: ${tierWord} (base rate only${capText}, ${evalObj.checksPassed} of 7 checks passed)`;
+}
 
 export function resolveH2hFamily(marketCode: string): H2hMarketFamily {
   const c = marketCode.toUpperCase();
@@ -145,16 +168,15 @@ export function resolveH2hFamily(marketCode: string): H2hMarketFamily {
 export function isDirectionalMarket(marketCode: string): boolean {
   const c = marketCode.toUpperCase();
   if (c.startsWith('CORNERS_') || c.startsWith('CARDS_') || c.startsWith('BOOKINGS_')) return false;
-  if (c.startsWith('BTTS_') || c.startsWith('TOTAL_GOALS_') || c.startsWith('FH_') || c.startsWith('GIBH_') || c.startsWith('HSH_')) return false;
+  if (c.startsWith('BTTS_') || c.startsWith('TOTAL_GOALS_') || c.startsWith('FH_') || c.startsWith('GIBH_') || c.startsWith('HSH_') || c.startsWith('MULTI_GOALS_') || c.startsWith('TEAM_MULTI_GOALS_') || c.startsWith('FH_MULTI_GOALS_')) return false;
   if (c === 'O25_GOALS' || c === 'O15_GOALS' || c === 'O35_GOALS' || c === 'U25_GOALS') return false;
-  if (c.startsWith('1X2_') || c.startsWith('DC_') || c.startsWith('2H_1X2_') || c.startsWith('2H_DC_') || c.startsWith('AH_')) return true;
+  if (c.startsWith('1X2_') || c.startsWith('DC_') || c.startsWith('2H_1X2_') || c.startsWith('2H_DC_') || c.startsWith('AH_') || c.startsWith('DNB_') || c.startsWith('EH_')) return true;
   return false;
 }
 
 export function isNonDirectionalRoutingMarket(marketCode: string): boolean {
   const c = marketCode.toUpperCase();
   if (!isDirectionalMarket(c)) return true;
-  // Allow handicap with >= 1.0 goal cushion as a secondary routing option
   if (c.startsWith('AH_') && (c.includes('PLUS_1') || c.includes('PLUS1'))) return true;
   return false;
 }
@@ -188,61 +210,73 @@ export function assessSignalConflict(input: StackerFeatureInputs): SignalConflic
     };
   }
 
+  const homeLabel = (input.homeTeamName || 'home side').replace(/[-_]+/g, ' ').trim();
+  const awayLabel = (input.awayTeamName || 'away side').replace(/[-_]+/g, ' ').trim();
   const opposingSignals: string[] = [];
 
   // 1. Model strength (goals vs shots / base)
   if (typeof input.pShots === 'number' && input.pShots < input.pBase - 0.04) {
     opposingSignals.push(
-      `shot strength (${(input.pShots * 100).toFixed(1)}% vs ${(input.pBase * 100).toFixed(1)}% base)`
+      `shot strength lags (${(input.pShots * 100).toFixed(1)}% vs ${(input.pBase * 100).toFixed(1)}% base)`
     );
   }
 
-  // 2. Opponent adjusted form (preferred when supplied) or plain recent form
+  // 2. Opponent adjusted form or recent form
   if (typeof input.oppAdjFormDiff === 'number') {
     if (input.oppAdjFormDiff * dir < -0.45) {
-      const sideWord = input.oppAdjFormDiff > 0 ? 'home' : 'away';
+      const favTeam = input.oppAdjFormDiff > 0 ? homeLabel : awayLabel;
       opposingSignals.push(
-        `opponent adjusted form (favours ${sideWord} by ${Math.abs(input.oppAdjFormDiff).toFixed(2)})`
+        `opponent adjusted form favours ${favTeam} (${Math.abs(input.oppAdjFormDiff).toFixed(2)} residual)`
       );
     }
   } else if (typeof input.formDiff === 'number' && input.formDiff * dir < -0.18) {
-    const sideWord = input.formDiff > 0 ? 'home' : 'away';
+    const favTeam = input.formDiff > 0 ? homeLabel : awayLabel;
     opposingSignals.push(
-      `recent form (favours ${sideWord} by ${Math.abs(input.formDiff * 3).toFixed(2)} PPG)`
+      `recent form favours ${favTeam} (${Math.abs(input.formDiff * 3).toFixed(2)} PPG)`
     );
   }
 
-  // 3. Standings
+  // 3. Standings / table position
   if (typeof input.homeRank === 'number' && typeof input.awayRank === 'number') {
-    const rankGap = input.awayRank - input.homeRank; // positive => home ranked higher
+    const rankGap = input.awayRank - input.homeRank; // positive => home ranked higher (smaller rank number)
     if (rankGap * dir <= -6) {
-      opposingSignals.push(`standings (home rank ${input.homeRank} vs away rank ${input.awayRank})`);
+      const favTeam = rankGap > 0 ? homeLabel : awayLabel;
+      const favRank = rankGap > 0 ? input.homeRank : input.awayRank;
+      const otherRank = rankGap > 0 ? input.awayRank : input.homeRank;
+      opposingSignals.push(`table position favours ${favTeam} (rank ${favRank} vs ${otherRank})`);
     }
   } else if (typeof input.standingsDiff === 'number' && input.standingsDiff * dir < -0.22) {
-    const sideWord = input.standingsDiff > 0 ? 'home' : 'away';
+    const favTeam = input.standingsDiff > 0 ? homeLabel : awayLabel;
     opposingSignals.push(
-      `standings (favours ${sideWord} by ${Math.abs(input.standingsDiff * 3).toFixed(2)} PPG)`
+      `table position favours ${favTeam} (${Math.abs(input.standingsDiff * 3).toFixed(2)} PPG)`
     );
   }
 
   // 4. Venue split
   if (typeof input.venueDiff === 'number' && input.venueDiff * dir < -0.20) {
-    const sideWord = input.venueDiff > 0 ? 'home' : 'away';
+    const favTeam = input.venueDiff > 0 ? homeLabel : awayLabel;
     opposingSignals.push(
-      `venue profile (favours ${sideWord} by ${Math.abs(input.venueDiff * 3).toFixed(2)} PPG)`
+      `venue profile favours ${favTeam} (${Math.abs(input.venueDiff * 3).toFixed(2)} PPG)`
     );
   }
 
-  // 5. Head to head using learned family weight from walk forward history (never hand set)
+  // 5. Head to head using learned family weight from walk forward history
   const h2hN = input.h2hCount ?? 0;
   let strongH2hConflict = false;
-  if (h2hN >= 4 && h2hContribution < -0.08) {
-    const recordText =
-      typeof input.h2hHomeWins === 'number' && typeof input.h2hAwayWins === 'number'
-        ? `${input.h2hHomeWins} home wins and ${input.h2hAwayWins} away wins in last ${h2hN}`
-        : `last ${h2hN} meetings`;
-    opposingSignals.push(`head to head (${recordText})`);
-    if (h2hContribution <= -0.18) {
+  if (h2hN >= 3 && h2hContribution < -0.06) {
+    const h2hFavIsHome = h2hVal >= 0;
+    const h2hFavTeam = h2hFavIsHome ? homeLabel : awayLabel;
+    const hasWins = typeof input.h2hHomeWins === 'number' && typeof input.h2hAwayWins === 'number';
+    const favWins = hasWins ? (h2hFavIsHome ? input.h2hHomeWins! : input.h2hAwayWins!) : 0;
+    const oppWins = hasWins ? (h2hFavIsHome ? input.h2hAwayWins! : input.h2hHomeWins!) : 0;
+    const h2hPhrase =
+      hasWins && favWins > oppWins
+        ? `head to head favours ${h2hFavTeam} (${favWins} to ${oppWins} in last ${h2hN}, small learned weight ${h2hMeta.weight.toFixed(2)})`
+        : hasWins
+        ? `head to head goal diff favours ${h2hFavTeam} (+${Math.abs(h2hVal).toFixed(2)} GD, ${input.h2hHomeWins} to ${input.h2hAwayWins} wins in last ${h2hN}, small learned weight ${h2hMeta.weight.toFixed(2)})`
+        : `head to head goal diff favours ${h2hFavTeam} (+${Math.abs(h2hVal).toFixed(2)} GD in last ${h2hN}, small learned weight ${h2hMeta.weight.toFixed(2)})`;
+    opposingSignals.push(h2hPhrase);
+    if (h2hContribution <= -0.15) {
       strongH2hConflict = true;
     }
   }
@@ -282,7 +316,6 @@ function applyConflictTierAdjustment(
     if (tier === 'MEDIUM') return 'LOW';
     return 'LOW';
   }
-  // STRONG conflict: abstain from disputed directional pick when OOS backtest supports the rule
   if (CONFLICT_ROUTING_ENABLED) return 'ABSTAIN';
   return tier === 'HIGH' ? 'MEDIUM' : 'LOW';
 }
@@ -291,13 +324,87 @@ export interface ConflictRouteResult {
   routed: boolean;
   originalTop: MultiCheckEvaluation | null;
   selected: MultiCheckEvaluation | null;
+  eligibleAlternates: MultiCheckEvaluation[];
   reason: string;
+}
+
+export function buildConflictDowngradeReason(
+  evalItem: MultiCheckEvaluation,
+  conflictNote?: string
+): string {
+  const probPct = (evalItem.stacked.stackerProb * 100).toFixed(1);
+  const oldTier = formatTierWord(evalItem.baseTierBeforeConflict);
+  const newTier = formatTierWord(evalItem.recommendedTier);
+  const prefix = conflictNote || evalItem.conflict.note || 'Signals disagree';
+  return `${prefix}. Pick ${evalItem.selection} (${probPct}%) downgraded from ${oldTier} to ${newTier}. ${describeEvidenceText(evalItem)}.`;
+}
+
+export function buildConflictMovedReason(
+  originalTop: MultiCheckEvaluation,
+  chosen: MultiCheckEvaluation,
+  conflictNote?: string
+): string {
+  const prefix = conflictNote || originalTop.conflict.note || 'Signals disagree';
+  const oldPct = (originalTop.stacked.stackerProb * 100).toFixed(1);
+  const newPct = (chosen.stacked.stackerProb * 100).toFixed(1);
+  return `${prefix}. Pick moved from ${originalTop.selection} (${oldPct}%) to ${chosen.selection} (${newPct}%). ${describeEvidenceText(chosen)}.`;
+}
+
+/**
+ * Checks whether a candidate market passes all Check #2 routing gates:
+ * 1. Full scorecard pass (>= 4 of 7 checks, positive lift, history & bucket health passed, non abstain).
+ * 2. Fresh break even price check wherever a bookmaker price exists.
+ * 3. Must not have lower evidence than the original top pick unless it passes strictly more checks.
+ * 4. Base rate only picks are capped at Medium.
+ */
+export function filterEligibleRoutedAlternates(
+  candidates: MultiCheckEvaluation[],
+  originalTop: MultiCheckEvaluation
+): MultiCheckEvaluation[] {
+  const origEvRank = originalTop.hasFreshPrice ? 2 : 1;
+
+  return candidates
+    .filter((c) => {
+      if (isDisabledRecommendationMarket({ marketCode: c.marketCode, selection: c.selection })) return false;
+      if (!isNonDirectionalRoutingMarket(c.marketCode)) return false;
+      if (c.recommendedTier === 'ABSTAIN') return false;
+      if (c.checksPassed < 4 || c.liftOverBase <= 0) return false;
+
+      const histCheck = c.checks.find((ch) => ch.id === 'history_and_freshness');
+      const bucketCheck = c.checks.find((ch) => ch.id === 'bucket_health');
+      if (!histCheck?.passed || !bucketCheck?.passed) return false;
+
+      // Mandatory break-even price check wherever a bookmaker price exists
+      if (c.hasFreshPrice) {
+        const beCheck = c.checks.find((ch) => ch.id === 'break_even');
+        if (!beCheck?.passed) return false;
+      }
+
+      // Evidence non-downgrade gate unless candidate strictly passes more checks
+      const candEvRank = c.hasFreshPrice ? 2 : 1;
+      if (candEvRank < origEvRank && c.checksPassed <= originalTop.checksPassed) {
+        return false;
+      }
+
+      return true;
+    })
+    .map((c) => {
+      if (!c.hasFreshPrice && c.recommendedTier === 'HIGH') {
+        return {
+          ...c,
+          recommendedTier: 'MEDIUM' as const,
+          isBaseRateCapped: true,
+        };
+      }
+      return c;
+    })
+    .sort((a, b) => b.compositeScore - a.compositeScore);
 }
 
 /**
  * When the top directional candidate has a STRONG signal conflict and OOS backtest
  * validated the conflict rule, routes the headline pick to the highest scoring
- * non directional market (goals, BTTS, corners, cards, half markets, or cushioned handicap).
+ * qualified non directional market that passes the full scorecard & evidence gates.
  */
 export function routeAroundConflict(
   candidates: MultiCheckEvaluation[],
@@ -309,7 +416,7 @@ export function routeAroundConflict(
 
   const originalTop = valid[0] ?? null;
   if (!originalTop) {
-    return { routed: false, originalTop: null, selected: null, reason: 'No eligible markets available' };
+    return { routed: false, originalTop: null, selected: null, eligibleAlternates: [], reason: 'No eligible markets available' };
   }
 
   const activeConflict = overrideConflict ?? originalTop.conflict;
@@ -318,32 +425,45 @@ export function routeAroundConflict(
     activeConflict.isDirectional &&
     activeConflict.level === 'STRONG'
   ) {
-    const nonDirectional = valid.filter(
-      (c) => isNonDirectionalRoutingMarket(c.marketCode) && c.recommendedTier !== 'ABSTAIN'
-    );
+    const nonDirectional = filterEligibleRoutedAlternates(valid, originalTop);
     if (nonDirectional.length > 0) {
       const chosen = nonDirectional[0];
       return {
         routed: true,
         originalTop,
         selected: chosen,
-        reason: `Routed away from disputed side pick (${activeConflict.note}) to ${chosen.selection}`,
+        eligibleAlternates: nonDirectional,
+        reason: buildConflictMovedReason(originalTop, chosen, activeConflict.note),
       };
     }
+    const oldPct = (originalTop.stacked.stackerProb * 100).toFixed(1);
     return {
       routed: false,
       originalTop,
       selected: null,
-      reason: `Abstained from disputed side pick (${activeConflict.note}); no non directional market qualified`,
+      eligibleAlternates: [],
+      reason: `${activeConflict.note || 'Signals disagree'}. Pick ${originalTop.selection} (${oldPct}%) withheld because no non directional alternative cleared the full scorecard and evidence gates.`,
     };
   }
 
   const eligible = valid.filter((c) => c.recommendedTier !== 'ABSTAIN');
+  const selected = eligible[0] ?? null;
+  if (selected && selected.conflict.isDirectional && selected.conflict.level === 'MODERATE') {
+    return {
+      routed: false,
+      originalTop,
+      selected,
+      eligibleAlternates: [],
+      reason: buildConflictDowngradeReason(selected, selected.conflict.note),
+    };
+  }
+
   return {
     routed: false,
     originalTop,
-    selected: eligible[0] ?? null,
-    reason: eligible.length > 0 ? 'Top multi check market selected' : 'No candidate passed minimum checks',
+    selected,
+    eligibleAlternates: [],
+    reason: selected ? 'Top multi check market selected' : 'No candidate passed minimum checks',
   };
 }
 
@@ -392,7 +512,7 @@ export function predictStackedProbability(input: StackerFeatureInputs): StackedP
     input.formDiff ?? 0,
     input.standingsDiff ?? 0,
     input.venueDiff ?? 0,
-    h2hActiveValue, // Only active for families promoted past bootstrap CI (corners); others stay 0 (shadow)
+    h2hActiveValue,
     key === 'CARDS_O35' ? (input.refCardsDiff ?? 0) : 0,
   ];
 
@@ -411,7 +531,6 @@ export function predictStackedProbability(input: StackerFeatureInputs): StackedP
       pOut = sigmoid(z);
     }
   } else {
-    // Complementary or sibling line: shrink gently toward pShots & league base
     pOut = sigmoid(0.75 * logit(pGoals) + 0.25 * logit(pShots));
     if (input.pMarket != null && input.pMarket > 0.01 && input.pMarket < 0.99) {
       pOut = 0.25 * pOut + 0.75 * input.pMarket;
@@ -471,7 +590,7 @@ export function evaluateMultiCheckScorecard(
       id: 'break_even',
       label: 'Above break even price',
       passed: false,
-      reason: 'No fresh stored bookmaker price; shown as probability only',
+      reason: 'No fresh stored bookmaker price; base rate only',
     });
   }
 
@@ -494,25 +613,31 @@ export function evaluateMultiCheckScorecard(
     reason: `90% interval ${(stacked.uncertaintyLow * 100).toFixed(1)}% to ${(stacked.uncertaintyHigh * 100).toFixed(1)}% (plus or minus ${(stacked.halfWidth * 100).toFixed(1)}pp)`,
   });
 
-  // 4. Independent signal agreement (goals, shots, form, venue, h2h)
+  // 4. Independent signal agreement
   const isAwayMarket = /AWAY|_X2$/.test(input.marketCode.toUpperCase());
   const dir = isAwayMarket ? -1 : 1;
   let agreeCount = 0;
   if (input.pGoals > input.pBase + 0.015) agreeCount++;
   if (input.pShots != null && input.pShots > input.pBase + 0.015) agreeCount++;
-  if (typeof input.oppAdjFormDiff === 'number') {
-    if (input.oppAdjFormDiff * dir > 0.25) agreeCount++;
-  } else if (typeof input.formDiff === 'number' && input.formDiff * dir > 0.08) {
-    agreeCount++;
+  if (conflict.isDirectional) {
+    if (typeof input.oppAdjFormDiff === 'number') {
+      if (input.oppAdjFormDiff * dir > 0.25) agreeCount++;
+    } else if (typeof input.formDiff === 'number' && input.formDiff * dir > 0.08) {
+      agreeCount++;
+    }
+    if (typeof input.venueDiff === 'number' && input.venueDiff * dir > 0.08) agreeCount++;
+    if ((input.h2hCount ?? 0) >= 3 && conflict.h2hContribution > 0.06) agreeCount++;
+  } else {
+    if (input.pMarket != null && input.pMarket > input.pBase + 0.015) agreeCount++;
+    if ((input.h2hCount ?? 0) >= 3 && conflict.h2hContribution > 0.04) agreeCount++;
+    if (passLift && passUnc) agreeCount++;
   }
-  if (typeof input.venueDiff === 'number' && input.venueDiff * dir > 0.08) agreeCount++;
-  if ((input.h2hCount ?? 0) >= 4 && conflict.h2hContribution > 0.08) agreeCount++;
   const passAgree = agreeCount >= 2;
   checks.push({
     id: 'signal_agreement',
     label: 'At least 2 independent signals agree',
     passed: passAgree,
-    reason: `${agreeCount} independent signals support this side`,
+    reason: `${agreeCount} independent signals support this selection`,
   });
 
   // 5. No strong signal disagrees (aligned with assessSignalConflict)
@@ -536,7 +661,7 @@ export function evaluateMultiCheckScorecard(
     reason: `${input.homeMatches} home and ${input.awayMatches} away stored matches (${input.isDataFresh ? 'fresh' : 'stale'})`,
   });
 
-  // 7. Backtest bucket health (checks real Phase 1 worstSegments + live downgraded segments)
+  // 7. Backtest bucket health
   const band = getPriceBand(input.pMarket ?? p);
   const segKey = `${input.marketCode.toUpperCase()}|${input.league.toUpperCase()}`;
   const worstMatch = (artifacts.worstSegments as { market: string; league: string; band: string; n: number; predicted: number; actual: number; gap: number }[])
@@ -557,30 +682,32 @@ export function evaluateMultiCheckScorecard(
 
   const checksPassed = checks.filter((c) => c.passed).length;
   const disabled = isDisabledRecommendationMarket({ marketCode: input.marketCode, selection });
-  const compositeScore = disabled
-    ? 0
-    : Number((p * Math.max(0.005, lift) * (checksPassed / 7)).toFixed(6));
+  const compositeScore =
+    disabled || lift <= 0
+      ? 0
+      : Number((p * lift * (checksPassed / 7)).toFixed(6));
 
   let baseTier: ConfidenceTier | 'ABSTAIN' = 'ABSTAIN';
   if (!disabled) {
     if (checksPassed >= 6 && passHist && passNoOppose) {
-      // Capped at MEDIUM unless stacker beats pre match market odds
-      baseTier = 'MEDIUM';
+      baseTier = hasOdds && checks[0].passed ? 'HIGH' : 'MEDIUM';
     } else if (checksPassed >= 4 && passHist) {
       baseTier = 'LOW';
     }
   }
   const recommendedTier = applyConflictTierAdjustment(baseTier, conflict);
+  const cleanSel = selection.replace(/[-_]+/g, ' ').trim();
+  const evidenceLevel: 'PRICED' | 'BASE_RATE_ONLY' = hasOdds ? 'PRICED' : 'BASE_RATE_ONLY';
 
   const summaryParts: string[] = [
     `${checksPassed} of 7 checks passed (${(p * 100).toFixed(1)}% stacked probability, ${(stacked.uncertaintyLow * 100).toFixed(0)}% to ${(stacked.uncertaintyHigh * 100).toFixed(0)}% range, ${Math.abs(lift * 100).toFixed(1)}pp ${liftDir} ${(input.pBase * 100).toFixed(1)}% league base)`,
   ];
   if (conflict.level !== 'NONE') {
-    const tierNote =
+    const actionText =
       conflict.level === 'STRONG' && CONFLICT_ROUTING_ENABLED
-        ? 'disputed side pick withheld'
-        : 'tier lowered by 1';
-    summaryParts.push(`${conflict.note} (${tierNote})`);
+        ? `Pick ${cleanSel} withheld`
+        : `Pick ${cleanSel} downgraded from ${formatTierWord(baseTier)} to ${formatTierWord(recommendedTier)}`;
+    summaryParts.push(`${conflict.note}. ${actionText}`);
   } else if (disagreements.length > 0) {
     summaryParts.push(`Disagreed: ${disagreements.join('; ')}`);
   } else {
@@ -591,9 +718,12 @@ export function evaluateMultiCheckScorecard(
   return {
     marketCode: input.marketCode,
     league: input.league,
-    selection,
+    selection: cleanSel,
     stacked,
     liftOverBase: Number(lift.toFixed(4)),
+    hasFreshPrice: hasOdds,
+    bookmakerOdds: hasOdds ? input.bookmakerOdds! : null,
+    evidenceLevel,
     checks,
     checksPassed,
     totalChecks: 7,
@@ -601,6 +731,7 @@ export function evaluateMultiCheckScorecard(
     conflict,
     compositeScore,
     recommendedTier,
+    baseTierBeforeConflict: baseTier,
     whySummary,
   };
 }
@@ -608,6 +739,7 @@ export function evaluateMultiCheckScorecard(
 /**
  * Selects top pick per fixture under conflict routing and slate variety rules:
  *  - Routes STRONG directional conflicts to non directional markets when OOS backtest supports it
+ *  - <= 40% of conflict-routed picks from any single target market
  *  - <= 30% of slate from one market code
  *  - <= 2 identical market picks per league
  *  - Abstains when no candidate reaches >= 4 of 7 checks
@@ -618,15 +750,24 @@ export function selectSlatePicksWithVariety(
 ): { fixtureId: string; pick: MultiCheckEvaluation | null; routedAroundConflict?: boolean; abstainReason?: string }[] {
   const totalFixtures = Math.max(1, fixtures.length);
   const maxPerMarket = Math.max(2, Math.floor(totalFixtures * 0.30));
+
+  const routeResults = fixtures.map((fx) => ({
+    fx,
+    routeCheck: routeAroundConflict(fx.candidates),
+  }));
+  const routedCount = routeResults.filter((r) => r.routeCheck.routed).length;
+  const maxRoutedPerMarket = routedCount >= 3 ? Math.max(1, Math.floor(routedCount * 0.40)) : routedCount;
+
   const marketCounts = new Map<string, number>();
+  const routedMarketCounts = new Map<string, number>();
   const leagueMarketCounts = new Map<string, number>();
 
-  return fixtures.map((fx) => {
-    const routeCheck = routeAroundConflict(fx.candidates);
-    const eligible = fx.candidates
-      .filter((c) => c.recommendedTier !== 'ABSTAIN' && !isDisabledRecommendationMarket({ marketCode: c.marketCode, selection: c.selection }))
-      .filter((c) => (!routeCheck.routed ? true : isNonDirectionalRoutingMarket(c.marketCode)))
-      .sort((a, b) => b.compositeScore - a.compositeScore);
+  return routeResults.map(({ fx, routeCheck }) => {
+    const eligible = routeCheck.routed
+      ? routeCheck.eligibleAlternates
+      : fx.candidates
+          .filter((c) => c.recommendedTier !== 'ABSTAIN' && !isDisabledRecommendationMarket({ marketCode: c.marketCode, selection: c.selection }))
+          .sort((a, b) => b.compositeScore - a.compositeScore);
 
     for (const cand of eligible) {
       const mCnt = marketCounts.get(cand.marketCode) ?? 0;
@@ -634,6 +775,11 @@ export function selectSlatePicksWithVariety(
       const lmCnt = leagueMarketCounts.get(lmKey) ?? 0;
       if (mCnt >= maxPerMarket) continue;
       if (lmCnt >= 2) continue;
+      if (routeCheck.routed) {
+        const rmCnt = routedMarketCounts.get(cand.marketCode) ?? 0;
+        if (rmCnt >= maxRoutedPerMarket) continue;
+        routedMarketCounts.set(cand.marketCode, rmCnt + 1);
+      }
       marketCounts.set(cand.marketCode, mCnt + 1);
       leagueMarketCounts.set(lmKey, lmCnt + 1);
       return { fixtureId: fx.fixtureId, pick: cand, routedAroundConflict: routeCheck.routed };
@@ -645,7 +791,7 @@ export function selectSlatePicksWithVariety(
       abstainReason:
         eligible.length === 0
           ? routeCheck.reason || 'No candidate passed at least 4 of 7 checks'
-          : 'Skipped by slate variety cap',
+          : 'Skipped by slate or routed market variety cap',
     };
   });
 }

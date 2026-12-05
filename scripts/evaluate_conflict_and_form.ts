@@ -46,6 +46,11 @@ interface MatchRow {
   hr: number | null;
   ar: number | null;
   ahh: number | null;
+  oH: number | null;
+  oD: number | null;
+  oA: number | null;
+  oO25: number | null;
+  oU25: number | null;
 }
 
 function fetchUrl(url: string, redirects = 5): Promise<string> {
@@ -245,6 +250,11 @@ async function main() {
             hy: num(c[gi('HY')]), ay: num(c[gi('AY')]),
             hr: num(c[gi('HR')]), ar: num(c[gi('AR')]),
             ahh: num(c[gi('AHh')]),
+            oH: num(c[gi('B365H')]) ?? num(c[gi('AvgH')]) ?? num(c[gi('PSH')]),
+            oD: num(c[gi('B365D')]) ?? num(c[gi('AvgD')]) ?? num(c[gi('PSD')]),
+            oA: num(c[gi('B365A')]) ?? num(c[gi('AvgA')]) ?? num(c[gi('PSA')]),
+            oO25: num(c[gi('B365>2.5')]) ?? num(c[gi('Avg>2.5')]) ?? num(c[gi('P>2.5')]),
+            oU25: num(c[gi('B365<2.5')]) ?? num(c[gi('Avg<2.5')]) ?? num(c[gi('P<2.5')]),
           });
         }
       } catch (e: unknown) {
@@ -274,6 +284,7 @@ async function main() {
   interface TState {
     hgf: number; hga: number; hn: number; hpts: number;
     agf: number; aga: number; an: number; apts: number;
+    h1gf: number; h1ga: number; h1n: number;
     shF: number; shA: number; sotF: number; sotA: number; shN: number;
     cF: number; cA: number; cN: number;
     cardsF: number; cardsN: number;
@@ -282,9 +293,10 @@ async function main() {
   }
   interface LState {
     hg: number; ag: number; n: number;
-    hc: number; ac: number; cn: number;
-    cards: number; cardN: number;
-    h1: number; totHt: number;
+    o25Hit: number; bttsHit: number;
+    hc: number; ac: number; cn: number; corO95Hit: number;
+    cards: number; cardN: number; cardO35Hit: number;
+    h1: number; totHt: number; htN: number; fhHit: number; gibhHit: number;
   }
 
   const teams = new Map<string, TState>();
@@ -295,14 +307,17 @@ async function main() {
     const k = `${lg}::${t}`;
     let s = teams.get(k);
     if (!s) {
-      s = { hgf: 0, hga: 0, hn: 0, hpts: 0, agf: 0, aga: 0, an: 0, apts: 0, shF: 0, shA: 0, sotF: 0, sotA: 0, shN: 0, cF: 0, cA: 0, cN: 0, cardsF: 0, cardsN: 0, form: [], seasonPts: new Map() };
+      s = { hgf: 0, hga: 0, hn: 0, hpts: 0, agf: 0, aga: 0, an: 0, apts: 0, h1gf: 0, h1ga: 0, h1n: 0, shF: 0, shA: 0, sotF: 0, sotA: 0, shN: 0, cF: 0, cA: 0, cN: 0, cardsF: 0, cardsN: 0, form: [], seasonPts: new Map() };
       teams.set(k, s);
     }
     return s;
   };
   const gl = (lg: string): LState => {
     let s = leagues.get(lg);
-    if (!s) { s = { hg: 0, ag: 0, n: 0, hc: 0, ac: 0, cn: 0, cards: 0, cardN: 0, h1: 0, totHt: 0 }; leagues.set(lg, s); }
+    if (!s) {
+      s = { hg: 0, ag: 0, n: 0, o25Hit: 0, bttsHit: 0, hc: 0, ac: 0, cn: 0, corO95Hit: 0, cards: 0, cardN: 0, cardO35Hit: 0, h1: 0, totHt: 0, htN: 0, fhHit: 0, gibhHit: 0 };
+      leagues.set(lg, s);
+    }
     return s;
   };
 
@@ -337,6 +352,7 @@ async function main() {
     pAh: number | null;
     pCorO95: number | null;
     pCardO35: number | null;
+    pFhO05Flat: number | null;
     pFhO05: number | null;
     pGibh: number | null;
     yHome: number;
@@ -349,11 +365,29 @@ async function main() {
     yCardO35: number | null;
     yFhO05: number | null;
     yGibh: number | null;
+    // Causal league base rates
+    baseDc1x: number;
+    baseDcX2: number;
+    baseO25: number;
+    baseU25: number;
+    baseBtts: number;
+    baseFhO05: number;
+    baseGibh: number;
+    baseCorO95: number;
+    baseCardO35: number;
+    // Pre-match stored odds & implied probabilities
+    mktBreakEvenDc1x: number | null;
+    mktBreakEvenDcX2: number | null;
+    oddsO25: number | null;
+    oddsU25: number | null;
+    // Sample depth
+    homeMatchesTotal: number;
+    awayMatchesTotal: number;
+    // Signals
     plainFormDiff: number;
     oppAdjFormDiff: number;
     standingsDiff: number;
     venueDiff: number;
-    // H2H shrunk recency-weighted signals
     h2hCount: number;
     h2hHomeWins: number;
     h2hAwayWins: number;
@@ -363,19 +397,18 @@ async function main() {
     h2hBttsResid: number;
     h2hCorResid: number;
     h2hCardResid: number;
-    // Style matchup features
     shotTempo: number;
     cornerMismatch: number;
     cardAggression: number;
     possProxyDiff: number;
     vsTierResidDiff: number;
-    // Readable audit fields
     homeRankApprox: number;
     awayRankApprox: number;
   }
 
   const rows: EvalRow[] = [];
   const PRIOR = 8;
+  const PRIOR_1H = 20;
 
   for (const m of matches) {
     const ls = gl(m.league);
@@ -410,7 +443,7 @@ async function main() {
         if (h >= 1 && a >= 1) pBtts += p;
       }
 
-      // 1. Plain points form (last 8, uniform) vs Opponent-Adjusted Form (last 8, time-decayed, venue-split, goals+SOT+corners)
+      // 1. Plain points form vs Opponent-Adjusted Form
       const plainH = decayingMean(ht.form, (e) => e.pts, 1.0, 8, 1.35, 3);
       const plainA = decayingMean(at.form, (e) => e.pts, 1.0, 8, 1.35, 3);
       const plainFormDiff = (plainH - plainA) / 3;
@@ -424,7 +457,7 @@ async function main() {
       const standingsDiff = (hPpgSeason - aPpgSeason) / 3;
       const venueDiff = ((ht.hpts + 5 * 1.55) / (ht.hn + 5) - (at.apts + 5 * 1.15) / (at.an + 5)) / 3;
 
-      // 2. Recency-weighted, heavily shrunk H2H (last 8 meetings)
+      // 2. Recency-weighted, shrunk H2H (last 8 meetings)
       const hSlice = hist.slice(-8);
       let wSum = 0, gdS = 0, svW = 0, svGd = 0, gS = 0, bS = 0, cS = 0, cW = 0, kS = 0, kW = 0;
       let hWins = 0, aWins = 0;
@@ -477,10 +510,23 @@ async function main() {
       const pCardO35 = m.hy !== null && m.ay !== null && ls.cardN >= 60
         ? nbOver((ht.cardsF + 6 * lgCards / 2) / (ht.cardsN + 6) + (at.cardsF + 6 * lgCards / 2) / (at.cardsN + 6), 3.5, 0.045)
         : null;
-      let pFhO05: number | null = null, pGibh: number | null = null, yFhO05: number | null = null, yGibh: number | null = null;
-      if (m.hthg !== null && m.htag !== null && ls.totHt > 50) {
+      let pFhO05Flat: number | null = null, pFhO05: number | null = null, pGibh: number | null = null;
+      let yFhO05: number | null = null, yGibh: number | null = null;
+      if (m.hthg !== null && m.htag !== null && ls.totHt > 50 && ls.htN > 20) {
         const sh = ls.h1 / ls.totHt;
-        const l1 = (lam + mu) * sh, l2 = (lam + mu) * (1 - sh);
+        const l1Flat = (lam + mu) * sh;
+        pFhO05Flat = 1 - Math.exp(-l1Flat);
+
+        // Fix #1: Team-specific shrunk 1H attack + defense rates blended with Dixon-Coles 1H split
+        const lgAvg1HTotal = ls.h1 / ls.htN;
+        const lgAvg1HSide = lgAvg1HTotal / 2;
+        const h1Att = (ht.h1gf + PRIOR_1H * lgAvg1HSide) / (ht.h1n + PRIOR_1H) / Math.max(0.1, lgAvg1HSide);
+        const h1Def = (ht.h1ga + PRIOR_1H * lgAvg1HSide) / (ht.h1n + PRIOR_1H) / Math.max(0.1, lgAvg1HSide);
+        const a1Att = (at.h1gf + PRIOR_1H * lgAvg1HSide) / (at.h1n + PRIOR_1H) / Math.max(0.1, lgAvg1HSide);
+        const a1Def = (at.h1ga + PRIOR_1H * lgAvg1HSide) / (at.h1n + PRIOR_1H) / Math.max(0.1, lgAvg1HSide);
+        const l1Team = Math.max(0.15, Math.min(3.0, lgAvg1HSide * h1Att * a1Def + lgAvg1HSide * a1Att * h1Def));
+        const l1 = 0.50 * l1Flat + 0.50 * l1Team;
+        const l2 = Math.max(0.15, (lam + mu) * (1 - sh));
         pFhO05 = 1 - Math.exp(-l1);
         pGibh = pFhO05 * (1 - Math.exp(-l2));
         yFhO05 = m.hthg + m.htag >= 1 ? 1 : 0;
@@ -498,17 +544,37 @@ async function main() {
       const hRank = Math.max(1, tablePpgs.findIndex((x) => x.team === m.home) + 1);
       const aRank = Math.max(1, tablePpgs.findIndex((x) => x.team === m.away) + 1);
 
+      const has1x2Odds = Boolean(m.oH && m.oH > 1.01 && m.oD && m.oD > 1.01 && m.oA && m.oA > 1.01);
+      const invSum = has1x2Odds ? (1 / m.oH! + 1 / m.oD! + 1 / m.oA!) : 1;
+      const mktBreakEvenDc1x = has1x2Odds ? ((1 / m.oH! + 1 / m.oD!) / invSum) : null;
+      const mktBreakEvenDcX2 = has1x2Odds ? ((1 / m.oA! + 1 / m.oD!) / invSum) : null;
+
       rows.push({
         league: m.league, season: m.season, dateIso: m.dateIso, home: m.home, away: m.away,
         fthg: m.fthg, ftag: m.ftag,
         pHome: pH, pDraw: pD, pAway: pA, pDc1x: pH + pD, pDcX2: pA + pD, pO25, pBtts,
-        pAh, pCorO95, pCardO35, pFhO05, pGibh,
+        pAh, pCorO95, pCardO35, pFhO05Flat, pFhO05, pGibh,
         yHome: m.fthg > m.ftag ? 1 : 0, yDc1x: m.fthg >= m.ftag ? 1 : 0, yDcX2: m.ftag >= m.fthg ? 1 : 0,
         yO25: m.fthg + m.ftag > 2.5 ? 1 : 0, yBtts: m.fthg >= 1 && m.ftag >= 1 ? 1 : 0,
         yAh,
         yCorO95: m.hc !== null && m.ac !== null ? (m.hc + m.ac > 9.5 ? 1 : 0) : null,
         yCardO35: m.hy !== null && m.ay !== null ? (m.hy + m.ay + 2 * ((m.hr ?? 0) + (m.ar ?? 0)) > 3.5 ? 1 : 0) : null,
         yFhO05, yGibh,
+        baseDc1x: 0.72,
+        baseDcX2: 0.56,
+        baseO25: ls.n >= 30 ? ls.o25Hit / ls.n : 0.53,
+        baseU25: ls.n >= 30 ? 1 - ls.o25Hit / ls.n : 0.47,
+        baseBtts: ls.n >= 30 ? ls.bttsHit / ls.n : 0.54,
+        baseFhO05: ls.htN >= 30 ? ls.fhHit / ls.htN : 0.71,
+        baseGibh: ls.htN >= 30 ? ls.gibhHit / ls.htN : 0.57,
+        baseCorO95: ls.cn >= 30 ? ls.corO95Hit / ls.cn : 0.50,
+        baseCardO35: ls.cardN >= 30 ? ls.cardO35Hit / ls.cardN : 0.56,
+        mktBreakEvenDc1x,
+        mktBreakEvenDcX2,
+        oddsO25: m.oO25 && m.oO25 > 1.01 ? m.oO25 : null,
+        oddsU25: m.oU25 && m.oU25 > 1.01 ? m.oU25 : null,
+        homeMatchesTotal: ht.hn + ht.an,
+        awayMatchesTotal: at.hn + at.an,
         plainFormDiff, oppAdjFormDiff, standingsDiff, venueDiff,
         h2hCount: hSlice.length, h2hHomeWins: hWins, h2hAwayWins: aWins,
         h2hGdShrunk, h2hSameVenueGd, h2hGoalsResid, h2hBttsResid, h2hCorResid, h2hCardResid,
@@ -527,12 +593,14 @@ async function main() {
     const aCorExp = (at.cF + 4 * 4.5) / (at.cN + 4);
     const corResid = m.hc !== null && m.ac !== null ? (m.hc - m.ac) - (hCorExp - aCorExp) : 0;
     const hPt = m.fthg > m.ftag ? 3 : m.fthg === m.ftag ? 1 : 0;
-    const aPt = m.ftag > m.fthg ? 3 : m.fthg === m.ftag ? 1 : 0;
+    const aPt = m.ftag > m.fthg ? 3 : m.ftag === m.fthg ? 1 : 0;
 
     ht.form.push({ pts: hPt, gdResid: actGd - expGd, sotResid, corResid, isHome: true, vsStrong: aPpgSeason > 1.35 });
     at.form.push({ pts: aPt, gdResid: -(actGd - expGd), sotResid: -sotResid, corResid: -corResid, isHome: false, vsStrong: hPpgSeason > 1.35 });
 
     ls.hg += m.fthg; ls.ag += m.ftag; ls.n++;
+    if (m.fthg + m.ftag > 2.5) ls.o25Hit++;
+    if (m.fthg >= 1 && m.ftag >= 1) ls.bttsHit++;
     ht.hgf += m.fthg; ht.hga += m.ftag; ht.hn++; ht.hpts += hPt;
     at.agf += m.ftag; at.aga += m.fthg; at.an++; at.apts += aPt;
     hsRec.pts += hPt; hsRec.n++; ht.seasonPts.set(m.season, hsRec);
@@ -543,14 +611,24 @@ async function main() {
     }
     if (m.hc !== null && m.ac !== null) {
       ls.hc += m.hc; ls.ac += m.ac; ls.cn++;
+      if (m.hc + m.ac > 9.5) ls.corO95Hit++;
       ht.cF += m.hc; ht.cA += m.ac; ht.cN++; at.cF += m.ac; at.cA += m.hc; at.cN++;
     }
     if (m.hy !== null && m.ay !== null) {
       const hC = m.hy + 2 * (m.hr ?? 0), aC = m.ay + 2 * (m.ar ?? 0);
       ls.cards += hC + aC; ls.cardN++;
+      if (hC + aC > 3.5) ls.cardO35Hit++;
       ht.cardsF += hC; ht.cardsN++; at.cardsF += aC; at.cardsN++;
     }
-    if (m.hthg !== null && m.htag !== null) { ls.h1 += m.hthg + m.htag; ls.totHt += m.fthg + m.ftag; }
+    if (m.hthg !== null && m.htag !== null) {
+      ls.h1 += m.hthg + m.htag;
+      ls.totHt += m.fthg + m.ftag;
+      ls.htN++;
+      if (m.hthg + m.htag >= 1) ls.fhHit++;
+      if (m.hthg + m.htag >= 1 && (m.fthg - m.hthg + m.ftag - m.htag) >= 1) ls.gibhHit++;
+      ht.h1gf += m.hthg; ht.h1ga += m.htag; ht.h1n++;
+      at.h1gf += m.htag; at.h1ga += m.hthg; at.h1n++;
+    }
     hist.push({
       gd: m.fthg - m.ftag, totGoals: m.fthg + m.ftag, btts: m.fthg >= 1 && m.ftag >= 1 ? 1 : 0,
       totCorners: m.hc !== null && m.ac !== null ? m.hc + m.ac : null,
@@ -566,7 +644,34 @@ async function main() {
   const te = rows.slice(cut);
   console.log(`Walk-forward rows: total=${rows.length}, train=${tr.length}, OOS test=${te.length}`);
 
-  // 1. Opponent-adjusted form vs plain points form (pooled 1X2_HOME + DC_1X + DC_X2)
+  // Check #1 Diagnostic: FH_GOALS_O05 tie count before & after team-specific 1H rates
+  const flatBucket1dp = new Map<string, number>();
+  const flatBucket4dp = new Map<string, number>();
+  const teamBucket1dp = new Map<string, number>();
+  const teamBucket4dp = new Map<string, number>();
+  for (const r of rows) {
+    if (r.pFhO05Flat !== null) {
+      const k1 = (r.pFhO05Flat * 100).toFixed(1);
+      const k4 = r.pFhO05Flat.toFixed(4);
+      flatBucket1dp.set(k1, (flatBucket1dp.get(k1) ?? 0) + 1);
+      flatBucket4dp.set(k4, (flatBucket4dp.get(k4) ?? 0) + 1);
+    }
+    if (r.pFhO05 !== null) {
+      const k1 = (r.pFhO05 * 100).toFixed(1);
+      const k4 = r.pFhO05.toFixed(4);
+      teamBucket1dp.set(k1, (teamBucket1dp.get(k1) ?? 0) + 1);
+      teamBucket4dp.set(k4, (teamBucket4dp.get(k4) ?? 0) + 1);
+    }
+  }
+  const flatTop1dp = [...flatBucket1dp.entries()].sort((a, b) => b[1] - a[1])[0];
+  const flatTop4dp = [...flatBucket4dp.entries()].sort((a, b) => b[1] - a[1])[0];
+  const teamTop1dp = [...teamBucket1dp.entries()].sort((a, b) => b[1] - a[1])[0];
+  const teamTop4dp = [...teamBucket4dp.entries()].sort((a, b) => b[1] - a[1])[0];
+  console.log('\n=== 0. CHECK #1 FH_GOALS_O05 TIE & MODEL DIAGNOSTIC ===');
+  console.log(`  Old flat league-share 66.7% 1dp count = ${flatBucket1dp.get('66.7') ?? 0} / ${rows.filter((r) => r.pFhO05Flat !== null).length} (top 1dp=${flatTop1dp?.[0]}% n=${flatTop1dp?.[1]}, top 4dp=${flatTop4dp?.[0]} n=${flatTop4dp?.[1]})`);
+  console.log(`  New team-1H model     66.7% 1dp count = ${teamBucket1dp.get('66.7') ?? 0} / ${rows.filter((r) => r.pFhO05 !== null).length} (top 1dp=${teamTop1dp?.[0]}% n=${teamTop1dp?.[1]}, top 4dp=${teamTop4dp?.[0]} n=${teamTop4dp?.[1]})`);
+
+  // 1. Opponent-adjusted form vs plain points form
   const wPlain = fitLogisticL2(tr.map((r) => [1, logit(r.pHome), r.venueDiff, r.plainFormDiff]), tr.map((r) => r.yHome), 6.0);
   const wOpp = fitLogisticL2(tr.map((r) => [1, logit(r.pHome), r.venueDiff, r.oppAdjFormDiff]), tr.map((r) => r.yHome), 6.0);
   const wBase = fitLogisticL2(tr.map((r) => [1, logit(r.pHome), r.venueDiff]), tr.map((r) => r.yHome), 6.0);
@@ -630,7 +735,7 @@ async function main() {
     console.log(`  ${st.name.padEnd(16)} N=${teF.length} w=${w1[3] >= 0 ? '+' : ''}${w1[3].toFixed(4)} gain=${ci.gain >= 0 ? '+' : ''}${ci.gain.toFixed(5)} CI=[${ci.lo.toFixed(5)}, ${ci.hi.toFixed(5)}] => ${status}`);
   }
 
-  // 4-6. Conflict Flag & Route-Around-Conflict Backtest
+  // 4-6. Conflict Flag & Route-Around-Conflict Backtest (WITH CHECK #2 FULL SCORECARD & CHECK #3 VARIETY CAP)
   function pickConflict(r: EvalRow, isAwayPick: boolean) {
     const dir = isAwayPick ? -1 : 1;
     const opposing: string[] = [];
@@ -642,64 +747,261 @@ async function main() {
     return { level: strong ? 'STRONG' : opposing.length === 1 ? 'MODERATE' : 'NONE', opposing };
   }
 
+  interface CandidateScore {
+    code: string;
+    p: number;
+    y: number;
+    baseRate: number;
+    lift: number;
+    hasFreshPrice: boolean;
+    passBreakEven: boolean;
+    checksPassed: number;
+    evidenceRank: number; // 2 = PRICED, 1 = BASE_RATE_ONLY
+    tier: 'HIGH' | 'MEDIUM' | 'LOW' | 'ABSTAIN';
+    score: number;
+  }
+
+  function scoreCandidate(
+    code: string,
+    p: number,
+    y: number,
+    baseRate: number,
+    odds: number | null,
+    breakEvenImplied: number | null,
+    isDirectional: boolean,
+    conflictLevel: string,
+    homeMatches: number,
+    awayMatches: number,
+    agreeSignals: number
+  ): CandidateScore {
+    const lift = p - baseRate;
+    const be = breakEvenImplied ?? (odds && odds > 1.01 ? 1 / odds : null);
+    const hasFreshPrice = be !== null && be > 0.01 && be < 0.99;
+    const passBreakEven = hasFreshPrice ? p > be! + 0.005 : false;
+    const passLift = lift >= 0.03;
+    const hw = Math.sqrt((p * (1 - p)) / Math.max(8, Math.min(homeMatches, awayMatches)));
+    const passUnc = hw <= 0.085;
+    const passAgree = agreeSignals >= 2;
+    const passNoOpp = !isDirectional || conflictLevel === 'NONE';
+    const passHist = homeMatches >= 10 && awayMatches >= 10;
+    const passBucket = true;
+    const checksPassed =
+      (passBreakEven ? 1 : 0) +
+      (passLift ? 1 : 0) +
+      (passUnc ? 1 : 0) +
+      (passAgree ? 1 : 0) +
+      (passNoOpp ? 1 : 0) +
+      (passHist ? 1 : 0) +
+      (passBucket ? 1 : 0);
+
+    let tier: CandidateScore['tier'] = 'ABSTAIN';
+    if (checksPassed >= 6 && passHist && passNoOpp) tier = hasFreshPrice && passBreakEven ? 'HIGH' : 'MEDIUM';
+    else if (checksPassed >= 4 && passHist) tier = 'LOW';
+    if (!hasFreshPrice && tier === 'HIGH') tier = 'MEDIUM'; // Cap base-rate-only at MEDIUM
+
+    const evidenceRank = hasFreshPrice ? 2 : 1;
+    const score = lift > 0 ? p * lift * (checksPassed / 7) : 0;
+    return { code, p, y, baseRate, lift, hasFreshPrice, passBreakEven, checksPassed, evidenceRank, tier, score };
+  }
+
+  function buildRoutedAlternatives(r: EvalRow, orig: CandidateScore): CandidateScore[] {
+    const raw: CandidateScore[] = [
+      scoreCandidate('O25_GOALS', r.pO25, r.yO25, r.baseO25, r.oddsO25, null, false, 'NONE', r.homeMatchesTotal, r.awayMatchesTotal, (r.pO25 > r.baseO25 + 0.015 ? 1 : 0) + (r.shotTempo > 0.1 ? 1 : 0) + (r.oddsO25 && r.pO25 > 1 / r.oddsO25 ? 1 : 0)),
+      scoreCandidate('U25_GOALS', 1 - r.pO25, 1 - r.yO25, r.baseU25, r.oddsU25, null, false, 'NONE', r.homeMatchesTotal, r.awayMatchesTotal, (1 - r.pO25 > r.baseU25 + 0.015 ? 1 : 0) + (r.shotTempo < -0.1 ? 1 : 0) + (r.oddsU25 && 1 - r.pO25 > 1 / r.oddsU25 ? 1 : 0)),
+      scoreCandidate('BTTS_YES', r.pBtts, r.yBtts, r.baseBtts, null, null, false, 'NONE', r.homeMatchesTotal, r.awayMatchesTotal, (r.pBtts > r.baseBtts + 0.015 ? 1 : 0) + (r.h2hBttsResid > 0.02 ? 1 : 0) + (r.shotTempo > 0.05 ? 1 : 0)),
+    ];
+    if (r.pFhO05 !== null && r.yFhO05 !== null) {
+      raw.push(scoreCandidate('FH_GOALS_O05', r.pFhO05, r.yFhO05, r.baseFhO05, null, null, false, 'NONE', r.homeMatchesTotal, r.awayMatchesTotal, (r.pFhO05 > r.baseFhO05 + 0.015 ? 1 : 0) + (r.shotTempo > 0.05 ? 1 : 0)));
+    }
+    if (r.pGibh !== null && r.yGibh !== null) {
+      raw.push(scoreCandidate('GIBH_YES', r.pGibh, r.yGibh, r.baseGibh, null, null, false, 'NONE', r.homeMatchesTotal, r.awayMatchesTotal, (r.pGibh > r.baseGibh + 0.015 ? 1 : 0) + (r.shotTempo > 0.05 ? 1 : 0)));
+    }
+    if (r.pCorO95 !== null && r.yCorO95 !== null) {
+      raw.push(scoreCandidate('CORNERS_O95', r.pCorO95, r.yCorO95, r.baseCorO95, null, null, false, 'NONE', r.homeMatchesTotal, r.awayMatchesTotal, (r.pCorO95 > r.baseCorO95 + 0.015 ? 1 : 0) + (Math.abs(r.cornerMismatch) > 0.1 ? 1 : 0) + (r.h2hCorResid > 0.2 ? 1 : 0)));
+    }
+    if (r.pCardO35 !== null && r.yCardO35 !== null) {
+      raw.push(scoreCandidate('CARDS_O35', r.pCardO35, r.yCardO35, r.baseCardO35, null, null, false, 'NONE', r.homeMatchesTotal, r.awayMatchesTotal, (r.pCardO35 > r.baseCardO35 + 0.015 ? 1 : 0) + (r.h2hCardResid > 0.15 ? 1 : 0)));
+    }
+    // Check #2 Gates:
+    // 1. Full scorecard pass: tier !== ABSTAIN, checksPassed >= 4, lift > 0
+    // 2. Fresh price check wherever price exists
+    // 3. Not lower-evidence than original unless strictly more checks passed
+    // 4. Cap base-rate-only routed picks at MEDIUM
+    return raw
+      .filter((c) => c.tier !== 'ABSTAIN' && c.checksPassed >= 4 && c.lift > 0)
+      .filter((c) => !c.hasFreshPrice || c.passBreakEven)
+      .filter((c) => c.evidenceRank >= orig.evidenceRank || c.checksPassed > orig.checksPassed)
+      .map((c) => (!c.hasFreshPrice && c.tier === 'HIGH' ? { ...c, tier: 'MEDIUM' as const } : c))
+      .sort((a, b) => b.score - a.score);
+  }
+
+  interface RoutedSlot {
+    idx: number;
+    oldP: number;
+    oldY: number;
+    alts: CandidateScore[];
+    chosenIdx: number; // index into alts, or -1 if fallback to original downgraded
+  }
+
   const baseP: number[] = [], baseY: number[] = [];
   const confP: number[] = [], confY: number[] = [];
-  const routedOnlyBaseY: number[] = [], routedOnlyNewY: number[] = [];
-  let changed = 0, moderateCnt = 0, strongCnt = 0;
+  const slotsByIdx = new Map<number, RoutedSlot>();
+  let moderateCnt = 0, strongCnt = 0;
 
-  for (const r of te) {
-    // Old headline pick: highest lift among directional picks (DC_1X vs DC_X2)
-    const isAway = (r.pDcX2 - 0.56) > (r.pDc1x - 0.69);
+  for (let i = 0; i < te.length; i++) {
+    const r = te[i];
+    const isAway = (r.pDcX2 - r.baseDcX2) > (r.pDc1x - r.baseDc1x);
     const oldP = isAway ? r.pDcX2 : r.pDc1x;
     const oldY = isAway ? r.yDcX2 : r.yDc1x;
+    const oldBase = isAway ? r.baseDcX2 : r.baseDc1x;
+    const oldMktBe = isAway ? r.mktBreakEvenDcX2 : r.mktBreakEvenDc1x;
     const c = pickConflict(r, isAway);
     baseP.push(oldP); baseY.push(oldY);
+    confP.push(oldP); confY.push(oldY);
 
     if (c.level === 'MODERATE') moderateCnt++;
     if (c.level === 'STRONG') {
       strongCnt++;
-      // Route around conflict to best non-directional market by lift over base rate
-      const alts: { code: string; p: number; y: number; lift: number }[] = [
-        { code: 'O25_GOALS', p: r.pO25, y: r.yO25, lift: r.pO25 - 0.53 },
-        { code: 'U25_GOALS', p: 1 - r.pO25, y: 1 - r.yO25, lift: (1 - r.pO25) - 0.47 },
-        { code: 'BTTS_YES', p: r.pBtts, y: r.yBtts, lift: r.pBtts - 0.54 },
-      ];
-      if (r.pFhO05 !== null && r.yFhO05 !== null) alts.push({ code: 'FH_GOALS_O05', p: r.pFhO05, y: r.yFhO05, lift: r.pFhO05 - 0.71 });
-      if (r.pGibh !== null && r.yGibh !== null) alts.push({ code: 'GIBH_YES', p: r.pGibh, y: r.yGibh, lift: r.pGibh - 0.57 });
-      if (r.pCorO95 !== null && r.yCorO95 !== null) alts.push({ code: 'CORNERS_O95', p: r.pCorO95, y: r.yCorO95, lift: r.pCorO95 - 0.50 });
-      if (r.pCardO35 !== null && r.yCardO35 !== null) alts.push({ code: 'CARDS_O35', p: r.pCardO35, y: r.yCardO35, lift: r.pCardO35 - 0.56 });
-      alts.sort((a, b) => b.p * Math.max(0.01, b.lift) - a.p * Math.max(0.01, a.lift));
-      const best = alts[0];
-      if (best && best.p >= 0.55) {
-        changed++;
-        confP.push(best.p); confY.push(best.y);
-        routedOnlyBaseY.push(oldY); routedOnlyNewY.push(best.y);
-        continue;
+      const origScore = scoreCandidate(
+        isAway ? 'DC_X2' : 'DC_1X',
+        oldP,
+        oldY,
+        oldBase,
+        oldMktBe ? 1 / oldMktBe : null,
+        oldMktBe,
+        true,
+        'STRONG',
+        r.homeMatchesTotal,
+        r.awayMatchesTotal,
+        2
+      );
+      const alts = buildRoutedAlternatives(r, origScore);
+      if (alts.length > 0) {
+        slotsByIdx.set(i, { idx: i, oldP, oldY, alts, chosenIdx: 0 });
       }
     }
-    confP.push(oldP); confY.push(oldY);
+  }
+
+  // Uncapped distribution check + Check #3 <= 40% Variety Cap on Routed Picks
+  const uncappedCounts = new Map<string, number>();
+  for (const s of slotsByIdx.values()) {
+    const code = s.alts[0].code;
+    uncappedCounts.set(code, (uncappedCounts.get(code) ?? 0) + 1);
+  }
+  const rawTotalRouted = slotsByIdx.size;
+  const rawMaxShare = rawTotalRouted > 0 ? Math.max(...uncappedCounts.values()) / rawTotalRouted : 0;
+
+  // Deterministic two-pass 40% routed variety cap using strictly pre-kickoff scores
+  if (rawMaxShare > 0.40) {
+    for (let iter = 0; iter < rawTotalRouted * 2 + 10; iter++) {
+      const activeSlots = [...slotsByIdx.values()].filter((s) => s.chosenIdx >= 0);
+      if (activeSlots.length <= 2) break;
+      const cap = Math.max(1, Math.floor(activeSlots.length * 0.40));
+      const cnts = new Map<string, number>();
+      for (const s of activeSlots) {
+        const code = s.alts[s.chosenIdx].code;
+        cnts.set(code, (cnts.get(code) ?? 0) + 1);
+      }
+      const worstEntry = [...cnts.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (!worstEntry || worstEntry[1] <= cap) break;
+
+      // Demote weakest pre-kickoff pick in the over-represented target market
+      const holders = activeSlots
+        .filter((s) => s.alts[s.chosenIdx].code === worstEntry[0])
+        .sort((a, b) => a.alts[a.chosenIdx].score - b.alts[b.chosenIdx].score);
+
+      let swapped = false;
+      for (const h of holders) {
+        for (let k = h.chosenIdx + 1; k < h.alts.length; k++) {
+          const altCode = h.alts[k].code;
+          if ((cnts.get(altCode) ?? 0) < cap) {
+            h.chosenIdx = k;
+            swapped = true;
+            break;
+          }
+        }
+        if (swapped) break;
+      }
+      if (!swapped) {
+        // No alternate below 40% cap -> keep downgraded original / abstain from routing
+        holders[0].chosenIdx = -1;
+      }
+    }
+  }
+
+  let changed = 0;
+  const routedOnlyBaseP: number[] = [], routedOnlyBaseY: number[] = [];
+  const routedOnlyNewP: number[] = [], routedOnlyNewY: number[] = [];
+  const byTarget = new Map<string, { n: number; oldHits: number; newHits: number; oldBrier: number; newBrier: number }>();
+
+  for (const s of slotsByIdx.values()) {
+    if (s.chosenIdx < 0) continue;
+    const chosen = s.alts[s.chosenIdx];
+    changed++;
+    confP[s.idx] = chosen.p;
+    confY[s.idx] = chosen.y;
+    routedOnlyBaseP.push(s.oldP);
+    routedOnlyBaseY.push(s.oldY);
+    routedOnlyNewP.push(chosen.p);
+    routedOnlyNewY.push(chosen.y);
+
+    const rec = byTarget.get(chosen.code) ?? { n: 0, oldHits: 0, newHits: 0, oldBrier: 0, newBrier: 0 };
+    rec.n++;
+    rec.oldHits += s.oldY;
+    rec.newHits += chosen.y;
+    rec.oldBrier += (s.oldP - s.oldY) ** 2;
+    rec.newBrier += (chosen.p - chosen.y) ** 2;
+    byTarget.set(chosen.code, rec);
   }
 
   const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
   const brier = (p: number[], y: number[]) => mean(p.map((pi, i) => (pi - y[i]) ** 2));
-  const confCI = bootBrierGain(baseP, confP, baseY, 88);
   const overallBrierBase = brier(baseP, baseY);
   const overallBrierNew = brier(confP, confY);
-  console.log('\n=== 4-6. CONFLICT RULE BACKTEST (OOS) ===');
-  console.log(`  N=${te.length} | moderate=${moderateCnt} (${((moderateCnt / te.length) * 100).toFixed(1)}%) | strong=${strongCnt} (${((strongCnt / te.length) * 100).toFixed(1)}%) | headline changed=${changed} (${((changed / te.length) * 100).toFixed(1)}%)`);
+  const routedOldBrier = brier(routedOnlyBaseP, routedOnlyBaseY);
+  const routedNewBrier = brier(routedOnlyNewP, routedOnlyNewY);
+
+  console.log('\n=== 4-6. CONFLICT RULE BACKTEST (OOS WITH CHECK #2 GATES & CHECK #3 VARIETY CAP) ===');
+  console.log(`  N=${te.length} | moderate=${moderateCnt} (${((moderateCnt / te.length) * 100).toFixed(1)}%) | strong=${strongCnt} (${((strongCnt / te.length) * 100).toFixed(1)}%) | headline changed=${changed} (${((changed / te.length) * 100).toFixed(1)}%) | rawMaxShare=${(rawMaxShare * 100).toFixed(1)}% (40% cap applied=${rawMaxShare > 0.40})`);
   console.log(`  Without rule: hit=${(mean(baseY) * 100).toFixed(2)}% Brier=${overallBrierBase.toFixed(4)} ECE=${calcEce(baseP, baseY).toFixed(3)}`);
-  console.log(`  With routing: hit=${(mean(confY) * 100).toFixed(2)}% Brier=${overallBrierNew.toFixed(4)} ECE=${calcEce(confP, confY).toFixed(3)} (routed subset N=${changed}: old hit=${(mean(routedOnlyBaseY) * 100).toFixed(1)}% -> new hit=${(mean(routedOnlyNewY) * 100).toFixed(1)}%)`);
+  console.log(`  With routing: hit=${(mean(confY) * 100).toFixed(2)}% Brier=${overallBrierNew.toFixed(4)} ECE=${calcEce(confP, confY).toFixed(3)} (routed N=${changed}: old hit=${(mean(routedOnlyBaseY) * 100).toFixed(1)}% Brier=${routedOldBrier.toFixed(4)} -> new hit=${(mean(routedOnlyNewY) * 100).toFixed(1)}% Brier=${routedNewBrier.toFixed(4)})`);
+
+  const targetBreakdown = [...byTarget.entries()]
+    .map(([market, rec]) => ({
+      market,
+      n: rec.n,
+      sharePct: Number(((rec.n / Math.max(1, changed)) * 100).toFixed(1)),
+      oldHitRate: Number((rec.oldHits / rec.n).toFixed(4)),
+      newHitRate: Number((rec.newHits / rec.n).toFixed(4)),
+      oldBrier: Number((rec.oldBrier / rec.n).toFixed(4)),
+      newBrier: Number((rec.newBrier / rec.n).toFixed(4)),
+    }))
+    .sort((a, b) => b.n - a.n);
+
+  console.log('  Target market breakdown (among routed picks):');
+  for (const row of targetBreakdown) {
+    console.log(`    ${row.market.padEnd(14)} n=${String(row.n).padStart(3)} (${row.sharePct.toFixed(1)}%) | old hit=${(row.oldHitRate * 100).toFixed(1)}% Brier=${row.oldBrier.toFixed(4)} -> new hit=${(row.newHitRate * 100).toFixed(1)}% Brier=${row.newBrier.toFixed(4)}`);
+  }
 
   // 8. Crystal Palace v Aston Villa real test output (no tuning!)
   const pvRows = rows.filter((r) => /crystal palace/i.test(r.home) && /aston villa/i.test(r.away));
-  console.log('\n=== 8. CRYSTAL PALACE v ASTON VILLA (LIVE WALK-FORWARD, UNTUNED) ===');
+  console.log('\n=== 8. CRYSTAL PALACE v ASTON VILLA (LIVE WALK-FORWARD, AFTER FIXES) ===');
   for (const r of pvRows) {
-    const isAway = (r.pDcX2 - 0.56) > (r.pDc1x - 0.69);
+    const isAway = (r.pDcX2 - r.baseDcX2) > (r.pDc1x - r.baseDc1x);
+    const oldP = isAway ? r.pDcX2 : r.pDc1x;
+    const oldY = isAway ? r.yDcX2 : r.yDc1x;
+    const oldBase = isAway ? r.baseDcX2 : r.baseDc1x;
+    const oldMktBe = isAway ? r.mktBreakEvenDcX2 : r.mktBreakEvenDc1x;
     const c = pickConflict(r, isAway);
-    const oldPick = isAway ? `DC_X2 (${(r.pDcX2 * 100).toFixed(1)}%)` : `DC_1X (${(r.pDc1x * 100).toFixed(1)}%)`;
-    const newPick = c.level === 'STRONG' && r.pFhO05 ? `FH_GOALS_O05 (${(r.pFhO05 * 100).toFixed(1)}%)` : `${oldPick} [${c.level === 'MODERATE' ? 'downgraded 1 tier' : 'unchanged'}]`;
+    const oldPick = isAway ? `DC_X2 (${(oldP * 100).toFixed(1)}%)` : `DC_1X (${(oldP * 100).toFixed(1)}%)`;
+    const origScore = scoreCandidate(isAway ? 'DC_X2' : 'DC_1X', oldP, oldY, oldBase, oldMktBe ? 1 / oldMktBe : null, oldMktBe, true, c.level, r.homeMatchesTotal, r.awayMatchesTotal, 2);
+    const alts = c.level === 'STRONG' ? buildRoutedAlternatives(r, origScore) : [];
+    const routedPick = alts[0];
+    const newPick = c.level === 'STRONG' && routedPick
+      ? `${routedPick.code} (${(routedPick.p * 100).toFixed(1)}%, tier=${routedPick.tier}, checks=${routedPick.checksPassed}/7)`
+      : `${oldPick} [${c.level === 'MODERATE' ? 'downgraded 1 tier' : c.level === 'STRONG' ? 'no qualifying alt' : 'unchanged'}]`;
     console.log(
-      `  ${r.dateIso} (${r.fthg}-${r.ftag}) | rank Palace ${r.homeRankApprox} vs Villa ${r.awayRankApprox} | pH=${(r.pHome * 100).toFixed(1)}% pD=${(r.pDraw * 100).toFixed(1)}% pA=${(r.pAway * 100).toFixed(1)}% | oppAdjForm=${r.oppAdjFormDiff >= 0 ? '+' : ''}${r.oppAdjFormDiff.toFixed(2)} | venue=${r.venueDiff >= 0 ? '+' : ''}${r.venueDiff.toFixed(2)} | H2H=${r.h2hHomeWins}H/${r.h2hAwayWins}A(n=${r.h2hCount}, shrunkGD=${r.h2hGdShrunk >= 0 ? '+' : ''}${r.h2hGdShrunk.toFixed(2)}, w*x=${(h2hOut.double_chance.weight * (-r.h2hGdShrunk)).toFixed(3)}) | conflict=${c.level}[${c.opposing.join(', ')}] | old=${oldPick} -> new=${newPick}`
+      `  ${r.dateIso} (${r.fthg}-${r.ftag}) | rank Palace ${r.homeRankApprox} vs Villa ${r.awayRankApprox} | FH_O05 oldFlat=${r.pFhO05Flat ? (r.pFhO05Flat * 100).toFixed(1) : 'N/A'}% team1H=${r.pFhO05 ? (r.pFhO05 * 100).toFixed(1) : 'N/A'}% (base=${(r.baseFhO05 * 100).toFixed(1)}%) | conflict=${c.level}[${c.opposing.join(', ')}] | old=${oldPick} -> new=${newPick}`
     );
   }
 
@@ -713,6 +1015,12 @@ async function main() {
         seasons: SEASONS,
         totalMatches: matches.length,
         oosSample: te.length,
+        fhO05PlateauFix: {
+          oldFlat667Count: flatBucket1dp.get('66.7') ?? 0,
+          newTeam1H667Count: teamBucket1dp.get('66.7') ?? 0,
+          oldTop4dp: flatTop4dp ? { prob: flatTop4dp[0], count: flatTop4dp[1] } : null,
+          newTop4dp: teamTop4dp ? { prob: teamTop4dp[0], count: teamTop4dp[1] } : null,
+        },
         oppAdjFormVsPlain: {
           n: te.length,
           brierGain: Number(oppVsPlain.gain.toFixed(5)),
@@ -728,9 +1036,18 @@ async function main() {
           strongPct: Number(((strongCnt / te.length) * 100).toFixed(1)),
           headlineChangedCount: changed,
           headlineChangedPct: Number(((changed / te.length) * 100).toFixed(1)),
+          rawMaxRoutedSharePct: Number((rawMaxShare * 100).toFixed(1)),
+          routedVarietyCapApplied: rawMaxShare > 0.40,
           withoutRule: { hitRate: Number(mean(baseY).toFixed(4)), brier: Number(overallBrierBase.toFixed(4)), ece: Number(calcEce(baseP, baseY).toFixed(3)) },
           withRouting: { hitRate: Number(mean(confY).toFixed(4)), brier: Number(overallBrierNew.toFixed(4)), ece: Number(calcEce(confP, confY).toFixed(3)) },
-          routedSubset: { n: changed, oldHitRate: Number(mean(routedOnlyBaseY).toFixed(4)), newHitRate: Number(mean(routedOnlyNewY).toFixed(4)) },
+          routedSubset: {
+            n: changed,
+            oldHitRate: Number(mean(routedOnlyBaseY).toFixed(4)),
+            newHitRate: Number(mean(routedOnlyNewY).toFixed(4)),
+            oldBrier: Number(routedOldBrier.toFixed(4)),
+            newBrier: Number(routedNewBrier.toFixed(4)),
+          },
+          routedByTarget: targetBreakdown,
           keepRule: overallBrierNew < overallBrierBase,
         },
       },

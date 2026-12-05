@@ -142,7 +142,14 @@ export function getMarketFamily(optionType: SupportedOptionType, marketCode: str
 
 import { isDixonColesV25Active } from './v25/featureFlags';
 import { DixonColesV25Evaluator } from './v25/v25Evaluator';
-import { evaluateMultiCheckScorecard } from './stackedMultiCheckEngine';
+import {
+  buildConflictDowngradeReason,
+  buildConflictMovedReason,
+  evaluateMultiCheckScorecard,
+  filterEligibleRoutedAlternates,
+  isNonDirectionalRoutingMarket,
+  type MultiCheckEvaluation,
+} from './stackedMultiCheckEngine';
 import {
   recalibrateUnderdogProbability,
   resolvePromotionFamily,
@@ -206,12 +213,14 @@ export function evaluateFixtureMarkets(
     const fixtureProfile = classifyFixtureProfile(context);
     const attackingDefendingMatchup = buildAttackingDefendingMatchup(context);
 
-    const rankedOptions = [v25Result.topPick, ...v25Result.alternativePicks].filter((p): p is MarketPrediction => p !== null);
+    let rankedOptions = [v25Result.topPick, ...v25Result.alternativePicks].filter((p): p is MarketPrediction => p !== null);
 
     // Immediate guardrails (ship now, no wait): underdog recalibration, checks-passed text, abstain rule,
+    // conflict routing & downgrade with full scorecard + fresh price + evidence gates + 40% routed cap,
     // plus staged per-market-family promotion and shadow logging for rolling-50 rollback checks.
     let effectiveTopPick = v25Result.topPick;
     let effectiveNoRecReason = v25Result.noRecommendationReason;
+    let updatedH2HPanel = v25Result.h2hPanel;
     try {
       // 1. Pooled Platt recalibration (DC_1X, DC_X2, BTTS) + underdog tail recalibration (< 0.40) applied immediately
       for (const pred of v25Result.predictions) {
@@ -230,16 +239,61 @@ export function evaluateFixtureMarkets(
         }
       }
 
+      const shadowStandings = context.standingsContext?.shadowMetrics;
+      const formDiffSignal =
+        shadowStandings &&
+        Number.isFinite(shadowStandings.homeLast5Ppg) &&
+        Number.isFinite(shadowStandings.awayLast5Ppg)
+          ? (shadowStandings.homeLast5Ppg - shadowStandings.awayLast5Ppg) / 3
+          : v25Result.features?.homeForm && v25Result.features?.awayForm
+          ? (v25Result.features.homeForm.momentumScore - v25Result.features.awayForm.momentumScore) * 0.5
+          : undefined;
+      const standingsDiffSignal =
+        shadowStandings &&
+        Number.isFinite(shadowStandings.homePpg) &&
+        Number.isFinite(shadowStandings.awayPpg)
+          ? (shadowStandings.homePpg - shadowStandings.awayPpg) / 3
+          : undefined;
+      const venueDiffSignal =
+        shadowStandings &&
+        Number.isFinite(shadowStandings.homeOnlyPpg) &&
+        Number.isFinite(shadowStandings.awayOnlyPpg)
+          ? (shadowStandings.homeOnlyPpg - shadowStandings.awayOnlyPpg) / 3
+          : undefined;
+
+      const h2hEvalRes = v25Result.features?.h2hContext;
+      const h2hFeature = v25Result.features?.h2h;
+      const h2hCountSignal = h2hEvalRes?.meetingsCount ?? h2hFeature?.meetingsCount ?? 0;
+      const h2hSameVenueGdSignal = h2hFeature?.shrunkGoalDiff;
+      const h2hDiffSignal =
+        typeof h2hEvalRes?.shrunkGoalDifference === 'number'
+          ? h2hEvalRes.shrunkGoalDifference
+          : h2hSameVenueGdSignal;
+      const h2hHomeWinsSignal = h2hEvalRes?.homeWins ?? h2hFeature?.homeWins;
+      const h2hAwayWinsSignal = h2hEvalRes?.awayWins ?? h2hFeature?.awayWins;
+
       const downgraded = shadowLearningLoop.getDowngradedSegments();
       const shadowEvals = v25Result.predictions.map((pred) =>
         evaluateMultiCheckScorecard(
           {
             marketCode: pred.marketCode,
             league: context.competitionCode || '',
+            homeTeamName: context.homeTeamName,
+            awayTeamName: context.awayTeamName,
             pGoals: pred.calibratedProbability ?? pred.modelProbability ?? 0.5,
             pMarket: pred.impliedProbability ?? (pred.marketOdds && pred.marketOdds > 1.01 ? 1 / pred.marketOdds : null),
             bookmakerOdds: pred.marketOdds ?? null,
             pBase: pred.baselineProbability ?? getMarketBaseline(pred.marketCode, context.competitionCode).baseRate,
+            formDiff: formDiffSignal,
+            standingsDiff: standingsDiffSignal,
+            venueDiff: venueDiffSignal,
+            homeRank: context.standingsContext?.homePos,
+            awayRank: context.standingsContext?.awayPos,
+            h2hDiff: h2hDiffSignal,
+            h2hSameVenueGd: h2hSameVenueGdSignal,
+            h2hCount: h2hCountSignal,
+            h2hHomeWins: h2hHomeWinsSignal,
+            h2hAwayWins: h2hAwayWinsSignal,
             homeMatches: context.homeSampleMatches ?? context.sampleSizeMatches ?? 0,
             awayMatches: context.awaySampleMatches ?? context.sampleSizeMatches ?? 0,
             isDataFresh: !context.insufficientData,
@@ -254,24 +308,152 @@ export function evaluateFixtureMarkets(
           .filter((e) => e.recommendedTier !== 'ABSTAIN')
           .sort((a, b) => b.compositeScore - a.compositeScore)[0] ?? null;
 
-      // 2. Attach checks-passed text immediately & apply abstain rule when top pick fails checks
+      // 2. Conflict gating & routing + checks-passed text + abstain rule
       if (effectiveTopPick) {
         const topEval = evalByCode.get(effectiveTopPick.marketCode);
         if (topEval) {
-          const checksNote = `${topEval.checksPassed} of 7 checks passed`;
-          if (!effectiveTopPick.confidenceReason) {
-            effectiveTopPick.confidenceReason = checksNote;
-          } else if (!effectiveTopPick.confidenceReason.includes('of 7 checks passed')) {
-            effectiveTopPick.confidenceReason = `${effectiveTopPick.confidenceReason} (${checksNote})`;
+          if (topEval.conflict.isDirectional && topEval.conflict.level === 'STRONG' && topEval.conflict.routingActive) {
+            const predByCode = new Map(v25Result.predictions.map((p) => [p.marketCode, p]));
+            const candidateEvals = v25Result.predictions
+              .filter(
+                (p) =>
+                  p.isValidated &&
+                  !p.isSpeculative &&
+                  !p.sanityTripwire &&
+                  (p.rankingScore ?? 0) > 0 &&
+                  !isDisabledRecommendationMarket(p)
+              )
+              .map((p) => evalByCode.get(p.marketCode))
+              .filter((ev): ev is MultiCheckEvaluation => Boolean(ev));
+
+            const topDisplayProb =
+              effectiveTopPick.calibratedProbability ?? effectiveTopPick.modelProbability ?? topEval.stacked.stackerProb;
+            const syncedTopEval: MultiCheckEvaluation = {
+              ...topEval,
+              selection: cleanDisplayText(effectiveTopPick.selection),
+              stacked: { ...topEval.stacked, stackerProb: topDisplayProb },
+            };
+
+            const eligibleAlternates = filterEligibleRoutedAlternates(candidateEvals, syncedTopEval);
+            const chosenEval = eligibleAlternates[0] ?? null;
+            const chosenPred = chosenEval ? predByCode.get(chosenEval.marketCode) ?? null : null;
+
+            if (chosenEval && chosenPred) {
+              if (!chosenEval.hasFreshPrice && chosenPred.confidenceTier === 'HIGH') {
+                chosenPred.confidenceTier = 'MEDIUM';
+              }
+              const chosenDisplayProb =
+                chosenPred.calibratedProbability ?? chosenPred.modelProbability ?? chosenEval.stacked.stackerProb;
+              const syncedChosenEval: MultiCheckEvaluation = {
+                ...chosenEval,
+                selection: cleanDisplayText(chosenPred.selection),
+                recommendedTier: chosenPred.confidenceTier,
+                isBaseRateCapped: !chosenEval.hasFreshPrice && chosenEval.recommendedTier === 'MEDIUM',
+                stacked: { ...chosenEval.stacked, stackerProb: chosenDisplayProb },
+              };
+
+              const conflictReason = cleanDisplayText(
+                buildConflictMovedReason(syncedTopEval, syncedChosenEval, topEval.conflict.note)
+              );
+
+              chosenPred.isTopPick = true;
+              chosenPred.headlineSelectionReason = conflictReason;
+              chosenPred.confidenceReason = conflictReason;
+              for (const pred of v25Result.predictions) {
+                pred.isTopPick = pred.marketCode === chosenPred.marketCode;
+              }
+              effectiveTopPick = chosenPred;
+              if (updatedH2HPanel) {
+                updatedH2HPanel = {
+                  ...updatedH2HPanel,
+                  conflictDetected: true,
+                  conflictRiskLine: conflictReason,
+                };
+              }
+            } else {
+              const oldPct = (topDisplayProb * 100).toFixed(1);
+              const abstainMsg = cleanDisplayText(
+                `${topEval.conflict.note || 'Signals disagree'}. Pick ${cleanDisplayText(effectiveTopPick.selection)} (${oldPct}%) withheld because no non directional alternative passed the full scorecard and evidence gates.`
+              );
+              for (const pred of v25Result.predictions) {
+                pred.isTopPick = false;
+              }
+              effectiveTopPick = null;
+              effectiveNoRecReason = abstainMsg;
+              if (updatedH2HPanel) {
+                updatedH2HPanel = {
+                  ...updatedH2HPanel,
+                  conflictDetected: true,
+                  conflictRiskLine: abstainMsg,
+                };
+              }
+            }
+          } else if (topEval.conflict.isDirectional && topEval.conflict.level === 'MODERATE') {
+            const oldTier = effectiveTopPick.confidenceTier;
+            const newTier =
+              oldTier === 'HIGH' ? 'MEDIUM' : oldTier === 'MEDIUM' ? 'LOW' : 'LOW';
+            effectiveTopPick.confidenceTier = newTier;
+            const topDisplayProb =
+              effectiveTopPick.calibratedProbability ?? effectiveTopPick.modelProbability ?? topEval.stacked.stackerProb;
+            const syncedEval: MultiCheckEvaluation = {
+              ...topEval,
+              selection: cleanDisplayText(effectiveTopPick.selection),
+              baseTierBeforeConflict: oldTier,
+              recommendedTier: newTier,
+              stacked: { ...topEval.stacked, stackerProb: topDisplayProb },
+            };
+            const downgradeReason = cleanDisplayText(
+              buildConflictDowngradeReason(syncedEval, topEval.conflict.note)
+            );
+            effectiveTopPick.headlineSelectionReason = downgradeReason;
+            effectiveTopPick.confidenceReason = downgradeReason;
+            if (updatedH2HPanel) {
+              updatedH2HPanel = {
+                ...updatedH2HPanel,
+                conflictDetected: true,
+                conflictRiskLine: downgradeReason,
+              };
+            }
           }
-          if (topEval.recommendedTier === 'ABSTAIN' && topEval.checksPassed < 4) {
-            effectiveTopPick = null;
-            effectiveNoRecReason = `Abstained: top candidate passed only ${topEval.checksPassed} of 7 checks.`;
-          } else if (shadowLearningLoop.isFamilyLive(effectiveTopPick.marketCode)) {
-            // Staged promotion: use stacked probability when this market family is LIVE
-            effectiveTopPick.calibratedProbability = topEval.stacked.stackerProb;
+
+          if (effectiveTopPick) {
+            const activeEval = evalByCode.get(effectiveTopPick.marketCode) ?? topEval;
+            if (activeEval.recommendedTier === 'ABSTAIN' && activeEval.checksPassed < 4) {
+              for (const pred of v25Result.predictions) {
+                pred.isTopPick = false;
+              }
+              effectiveTopPick = null;
+              effectiveNoRecReason = `Abstained: top candidate passed only ${activeEval.checksPassed} of 7 checks.`;
+            } else {
+              const checksNote = `${activeEval.checksPassed} of 7 checks passed`;
+              if (!effectiveTopPick.confidenceReason) {
+                effectiveTopPick.confidenceReason = checksNote;
+              } else if (!effectiveTopPick.confidenceReason.includes('of 7 checks passed')) {
+                effectiveTopPick.confidenceReason = `${effectiveTopPick.confidenceReason} (${checksNote})`;
+              }
+              if (shadowLearningLoop.isFamilyLive(effectiveTopPick.marketCode)) {
+                effectiveTopPick.calibratedProbability = activeEval.stacked.stackerProb;
+              }
+            }
           }
         }
+      }
+
+      if (effectiveTopPick) {
+        const sortedAlts = v25Result.predictions
+          .filter(
+            (p) =>
+              p.marketCode !== effectiveTopPick!.marketCode &&
+              p.isValidated &&
+              !p.isSpeculative &&
+              !p.sanityTripwire &&
+              (p.rankingScore ?? 0) > 0 &&
+              !isDisabledRecommendationMarket(p)
+          )
+          .sort(compareFootballPicksByRank);
+        rankedOptions = [effectiveTopPick, ...sortedAlts].slice(0, Math.max(1, maxRankedOptions));
+      } else {
+        rankedOptions = [];
       }
 
       const logMarket = bestShadow?.marketCode ?? v25Result.topPick?.marketCode ?? '1X2_HOME';
@@ -320,7 +502,7 @@ export function evaluateFixtureMarkets(
       attackingDefendingMatchup,
       situationalPatterns,
       goalMarginDistribution: calculateGoalMarginDistribution(v25Result.scorelineMatrix.matrix, (context.homeAttackRating >= context.awayAttackRating)),
-      h2hPanel: v25Result.h2hPanel,
+      h2hPanel: updatedH2HPanel,
       activeH2HMode: v25Result.activeH2HMode,
       shadowH2HTopPick: v25Result.shadowH2HTopPick,
     };
@@ -2328,6 +2510,9 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
   maxFamilyShare: number = 0.30
 ): T[] {
   const MAX_IDENTICAL_PER_LEAGUE = 2;
+  const MAX_ROUTED_MARKET_SHARE = 0.40;
+  const isConflictRoutedPick = (p: MarketPrediction | null): boolean =>
+    Boolean(p?.headlineSelectionReason && p.headlineSelectionReason.includes('Pick moved from'));
 
   const result = items.map(item => {
     const cleanPreds = item.predictions.filter(p => !isDisabledRecommendationMarket(p));
@@ -2358,23 +2543,31 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
 
   const pickStrength = (p: MarketPrediction): number => computeFootballPickRankScore(p);
 
-  const isEligibleAlternative = (p: MarketPrediction): boolean => {
+  const isEligibleAlternative = (p: MarketPrediction, allowPricedRouted: boolean = false): boolean => {
     if (isDisabledRecommendationMarket(p)) return false;
     if (!p.isValidated || p.isSpeculative || p.sanityTripwire) return false;
     if (p.optionType === 'asian_handicap' && (p.handicapLine ?? 0) >= 1.5) return false;
     if ((p.rankingScore ?? 0) <= 0) return false;
+    if (allowPricedRouted && !isNonDirectionalRoutingMarket(p.marketCode)) return false;
+
     const prob = p.calibratedProbability ?? p.modelProbability;
     const isMultiGoals = p.optionType === 'multi_goals' || p.optionType === 'team_multi_goals' || p.optionType === 'first_half_multi_goals' || p.marketCategory === 'multi_goals';
     const minProb = isMultiGoals ? 0.60 : 0.70;
+    const hasFreshPrice = Boolean(p.marketOdds && p.marketOdds > 1.01);
+    if (hasFreshPrice) {
+      const breakEven = 1 / p.marketOdds!;
+      if (allowPricedRouted) {
+        return prob > breakEven + 0.005 && (p.edgeOverBaseline ?? 0) > 0;
+      }
+      if (prob < minProb) return false;
+      return (p.expectedValue ?? 0) > 0 && (p.skillVsDeviggedMarket ?? 0) > 0;
+    }
     if (prob < minProb) return false;
     if (p.multiGoalsMeta) {
       if (p.multiGoalsMeta.span >= 5) return false;
       if (p.multiGoalsMeta.span === 4 && prob <= 0.80) return false;
     }
-    if (p.marketOdds && p.marketOdds > 1.0) {
-      return (p.expectedValue ?? 0) > 0 && (p.skillVsDeviggedMarket ?? 0) > 0;
-    }
-    return !p.isGenericPick && (p.edgeOverBaseline ?? 0) > 0.010;
+    return !p.isGenericPick && (p.edgeOverBaseline ?? 0) > (allowPricedRouted ? 0.03 : 0.010);
   };
 
   for (let iter = 0; iter < result.length * 6 + 20; iter++) {
@@ -2382,7 +2575,10 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
     if (active.length <= 1) break;
 
     const cap = Math.max(1, Math.floor(active.length * maxFamilyShare));
+    const routedActive = active.filter(r => isConflictRoutedPick(r.topPick));
+    const routedCap = routedActive.length >= 3 ? Math.max(1, Math.floor(routedActive.length * MAX_ROUTED_MARKET_SHARE)) : routedActive.length;
     const marketCounts = new Map<string, number>();
+    const routedMarketCounts = new Map<string, number>();
     const familyCounts = new Map<string, number>();
     const leagueMarketCounts = new Map<string, number>();
 
@@ -2391,6 +2587,9 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
       const fam = getFamily(r.topPick!);
       marketCounts.set(code, (marketCounts.get(code) || 0) + 1);
       familyCounts.set(fam, (familyCounts.get(fam) || 0) + 1);
+      if (isConflictRoutedPick(r.topPick)) {
+        routedMarketCounts.set(code, (routedMarketCounts.get(code) || 0) + 1);
+      }
       if (r.competitionCode) {
         const lk = `${r.competitionCode}::${code}`;
         leagueMarketCounts.set(lk, (leagueMarketCounts.get(lk) || 0) + 1);
@@ -2398,12 +2597,21 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
     }
 
     type Violation =
+      | { kind: 'routedMarket'; key: string; excess: number }
       | { kind: 'market'; key: string; excess: number }
       | { kind: 'leagueMarket'; key: string; excess: number }
       | { kind: 'family'; key: string; excess: number };
 
     let worst: Violation | null = null;
 
+    if (routedActive.length >= 3) {
+      for (const [code, count] of routedMarketCounts.entries()) {
+        const excess = count - routedCap;
+        if (excess > 0 && (!worst || excess > worst.excess)) {
+          worst = { kind: 'routedMarket', key: code, excess };
+        }
+      }
+    }
     for (const [code, count] of marketCounts.entries()) {
       const excess = count - cap;
       if (excess > 0 && (!worst || excess > worst.excess)) {
@@ -2427,6 +2635,7 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
 
     const holders = active
       .filter(r => {
+        if (worst!.kind === 'routedMarket') return isConflictRoutedPick(r.topPick) && r.topPick!.marketCode === worst!.key;
         if (worst!.kind === 'market') return r.topPick!.marketCode === worst!.key;
         if (worst!.kind === 'leagueMarket') {
           return `${r.competitionCode || ''}::${r.topPick!.marketCode}` === worst!.key;
@@ -2442,13 +2651,22 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
     for (const holder of holders) {
       if (holder.locked) continue;
       const currentCode = holder.topPick!.marketCode;
+      const holderWasRouted = isConflictRoutedPick(holder.topPick);
+      const origHadOdds = Boolean(holder.topPick!.marketOdds && holder.topPick!.marketOdds > 1.01);
+
       const alternatives = holder.predictions
         .filter(p => {
           if (p.marketCode === currentCode) return false;
-          if (!isEligibleAlternative(p)) return false;
+          if (!isEligibleAlternative(p, holderWasRouted)) return false;
+          if (holderWasRouted && origHadOdds && !(p.marketOdds && p.marketOdds > 1.01)) {
+            return false;
+          }
           const altFam = getFamily(p);
           if ((marketCounts.get(p.marketCode) || 0) >= cap) return false;
           if ((familyCounts.get(altFam) || 0) >= cap) return false;
+          if (holderWasRouted && routedActive.length >= 3 && (routedMarketCounts.get(p.marketCode) || 0) >= routedCap) {
+            return false;
+          }
           if (holder.competitionCode) {
             const lk = `${holder.competitionCode}::${p.marketCode}`;
             if ((leagueMarketCounts.get(lk) || 0) >= MAX_IDENTICAL_PER_LEAGUE) return false;
@@ -2459,16 +2677,34 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
 
       if (alternatives.length > 0) {
         const chosen = alternatives[0];
-        const diversityReason = `Promoted by the ${Math.round(maxFamilyShare * 100)}% slate diversity cap so recommendations span varied markets.`;
+        const hasFreshAltPrice = Boolean(chosen.marketOdds && chosen.marketOdds > 1.01);
+        const cappedTier =
+          !hasFreshAltPrice && chosen.confidenceTier === 'HIGH' ? 'MEDIUM' : chosen.confidenceTier;
+        const chosenProbPct = ((chosen.calibratedProbability ?? chosen.modelProbability) * 100).toFixed(1);
+        const oldReason = holder.topPick?.headlineSelectionReason || '';
+        const routedMoveMatch = holderWasRouted ? oldReason.match(/^(Signals disagree:.*?Pick moved from\s+[^.]+\))\s+to\s+/i) : null;
+        const diversityReason = routedMoveMatch
+          ? cleanDisplayText(
+              `${routedMoveMatch[1]} to ${cleanDisplayText(chosen.selection)} (${chosenProbPct}%) under the 40% routed variety cap. Evidence level: ${cappedTier === 'HIGH' ? 'High' : cappedTier === 'MEDIUM' ? 'Medium' : 'Low'} (${hasFreshAltPrice ? `priced at ${chosen.marketOdds!.toFixed(2)} odds` : 'base rate only, capped at Medium'}).`
+            )
+          : `Promoted by the ${Math.round(maxFamilyShare * 100)}% slate diversity cap so recommendations span varied markets.`;
         holder.predictions = holder.predictions.map(p => ({
           ...p,
           isTopPick: p.marketCode === chosen.marketCode,
-          ...(p.marketCode === chosen.marketCode ? { headlineSelectionReason: diversityReason } : {}),
+          ...(p.marketCode === chosen.marketCode
+            ? {
+                confidenceTier: cappedTier,
+                headlineSelectionReason: diversityReason,
+                ...(holderWasRouted ? { confidenceReason: diversityReason } : {}),
+              }
+            : {}),
         }));
         holder.topPick = holder.predictions.find(p => p.marketCode === chosen.marketCode) || {
           ...chosen,
+          confidenceTier: cappedTier,
           isTopPick: true,
           headlineSelectionReason: diversityReason,
+          ...(holderWasRouted ? { confidenceReason: diversityReason } : {}),
         };
         swapped = true;
         break;
@@ -2481,7 +2717,9 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
       weakest.predictions = weakest.predictions.map(p => ({ ...p, isTopPick: false }));
       weakest.topPick = null;
       weakest.noRecommendationReason =
-        worst.kind === 'leagueMarket'
+        worst.kind === 'routedMarket'
+          ? 'Withheld by 40% conflict routed market variety cap because no alternate cleared full gates'
+          : worst.kind === 'leagueMarket'
           ? `Withheld by league limit and diversity cap of ${MAX_IDENTICAL_PER_LEAGUE} identical picks per competition`
           : `Withheld by ${Math.round(maxFamilyShare * 100)}% market diversity cap across slate`;
     }
