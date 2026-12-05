@@ -18,6 +18,24 @@ import {
   CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION,
 } from './footballPickPersistence';
 import { extractMatchStats, settleMarketPrediction } from './settlementEngine';
+import { demarginOdds } from './marketPrimaryProbability';
+
+export const FORWARD_MARKET_COMPARE_MIN_SAMPLE = 200;
+
+export interface FootballForwardModelVsMarketRow {
+  familyKey: string;
+  label: string;
+  settledPricedCount: number;
+  minRequired: number;
+  readyForPublish: boolean;
+  hitRate: number | null;
+  avgModelProb: number | null;
+  avgMarketProb: number | null;
+  modelBrier: number | null;
+  marketBrier: number | null;
+  /** Positive means model Brier is lower (better) than market Brier */
+  brierAdvantageVsMarket: number | null;
+}
 
 export type ForwardRecordResultFilter =
   | 'ALL'
@@ -96,6 +114,7 @@ export interface FootballForwardSummary {
   calibrationBuckets: CalibrationBucket[];
   byLeague: FootballForwardBreakdownRow[];
   byMarket: FootballForwardBreakdownRow[];
+  modelVsMarketByFamily?: FootballForwardModelVsMarketRow[];
 }
 
 export interface FootballForwardQueryFilters {
@@ -573,6 +592,18 @@ function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: s
     return created;
   };
 
+  type MvmAgg = {
+    familyKey: string;
+    label: string;
+    n: number;
+    ySum: number;
+    mSum: number;
+    mktSum: number;
+    brierModelSum: number;
+    brierMktSum: number;
+  };
+  const mvmAgg = new Map<string, MvmAgg>();
+
   for (const item of items) {
     if (item.hasRealPrice) pricedTotalCount++;
 
@@ -642,6 +673,34 @@ function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: s
         if (item.settlementStatus === 'WON') pricedProfit += item.bookmakerOdds - 1;
         else if (item.settlementStatus === 'HALF_WON') pricedProfit += (item.bookmakerOdds - 1) * 0.5;
         else pricedProfit -= 1;
+
+        const mktProb =
+          typeof item.impliedProbability === 'number' &&
+          item.impliedProbability > 0.01 &&
+          item.impliedProbability < 0.99
+            ? item.impliedProbability
+            : demarginOdds(item.bookmakerOdds).demargined;
+        const pM = Math.max(0.01, Math.min(0.99, item.calibratedProbability));
+        let mv = mvmAgg.get(fam.code);
+        if (!mv) {
+          mv = {
+            familyKey: fam.code,
+            label: fam.label,
+            n: 0,
+            ySum: 0,
+            mSum: 0,
+            mktSum: 0,
+            brierModelSum: 0,
+            brierMktSum: 0,
+          };
+          mvmAgg.set(fam.code, mv);
+        }
+        mv.n++;
+        mv.ySum += outcome;
+        mv.mSum += pM;
+        mv.mktSum += mktProb;
+        mv.brierModelSum += (pM - outcome) ** 2;
+        mv.brierMktSum += (mktProb - outcome) ** 2;
       }
     }
   }
@@ -694,6 +753,29 @@ function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: s
     calibrationBuckets: computeCalibrationBuckets(calPoints),
     byLeague: finalizeAgg(leagueAgg),
     byMarket: finalizeAgg(marketAgg),
+    modelVsMarketByFamily: Array.from(mvmAgg.values())
+      .map((r): FootballForwardModelVsMarketRow => {
+        const ready = r.n >= FORWARD_MARKET_COMPARE_MIN_SAMPLE;
+        const modelBrier = ready ? Math.round((r.brierModelSum / r.n) * 10000) / 10000 : null;
+        const marketBrier = ready ? Math.round((r.brierMktSum / r.n) * 10000) / 10000 : null;
+        return {
+          familyKey: r.familyKey,
+          label: cleanDisplayText(r.label),
+          settledPricedCount: r.n,
+          minRequired: FORWARD_MARKET_COMPARE_MIN_SAMPLE,
+          readyForPublish: ready,
+          hitRate: ready ? Math.round((r.ySum / r.n) * 10000) / 10000 : null,
+          avgModelProb: ready ? Math.round((r.mSum / r.n) * 10000) / 10000 : null,
+          avgMarketProb: ready ? Math.round((r.mktSum / r.n) * 10000) / 10000 : null,
+          modelBrier,
+          marketBrier,
+          brierAdvantageVsMarket:
+            ready && modelBrier !== null && marketBrier !== null
+              ? Math.round((marketBrier - modelBrier) * 10000) / 10000
+              : null,
+        };
+      })
+      .sort((a, b) => b.settledPricedCount - a.settledPricedCount),
   };
 }
 

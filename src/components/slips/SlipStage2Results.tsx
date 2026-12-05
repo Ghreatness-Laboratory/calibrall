@@ -574,7 +574,11 @@ export default function SlipStage2Results({
                 </div>
 
                 <div className="p-2.5 rounded-[12px] bg-[var(--surface-2)] min-w-0">
-                  <div className="text-[11px] text-[var(--text-2)] break-words">Model hit</div>
+                  <div className="text-[11px] text-[var(--text-2)] break-words">
+                    {typeof liveSummary.marketJointHitChancePct === 'number'
+                      ? 'Market hit'
+                      : 'Model estimate'}
+                  </div>
                   <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap min-w-0">
                     <span
                       data-testid="stage2-model-hit"
@@ -582,18 +586,31 @@ export default function SlipStage2Results({
                         modelHitTone
                       )}`}
                     >
-                      {liveSummary.estimatedHitChancePct !== null
+                      {typeof liveSummary.marketJointHitChancePct === 'number'
+                        ? `${liveSummary.marketJointHitChancePct.toFixed(1)}%`
+                        : liveSummary.estimatedHitChancePct !== null
                         ? `${liveSummary.estimatedHitChancePct.toFixed(1)}%`
                         : 'N/A'}
                     </span>
-                    {showsPlainProduct && rawJointPctVal !== null && (
-                      <span
-                        data-testid="stage2-plain-product"
-                        className="text-[11px] font-mono tabular-nums text-[var(--text-2)] whitespace-nowrap"
-                      >
-                        Plain {rawJointPctVal.toFixed(1)}%
-                      </span>
-                    )}
+                    {typeof liveSummary.marketJointHitChancePct === 'number' &&
+                      liveSummary.estimatedHitChancePct !== null && (
+                        <span
+                          data-testid="stage2-model-second-opinion"
+                          className="text-[11px] font-mono tabular-nums text-[var(--text-2)] whitespace-nowrap"
+                        >
+                          Model {liveSummary.estimatedHitChancePct.toFixed(1)}%
+                        </span>
+                      )}
+                    {typeof liveSummary.marketJointHitChancePct !== 'number' &&
+                      showsPlainProduct &&
+                      rawJointPctVal !== null && (
+                        <span
+                          data-testid="stage2-plain-product"
+                          className="text-[11px] font-mono tabular-nums text-[var(--text-2)] whitespace-nowrap"
+                        >
+                          Plain {rawJointPctVal.toFixed(1)}%
+                        </span>
+                      )}
                     {hasAnyActiveChange && liveSummary.hitChanceDeltaPctPoints !== null && (
                       <span
                         className={`text-[10.5px] font-semibold tabular-nums ${

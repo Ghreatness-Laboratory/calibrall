@@ -148,10 +148,16 @@ export function buildShareResultPayload(
       : 'N/A';
 
   const modelHitPct = summary.estimatedHitChancePct;
-  const modelHitText =
-    typeof modelHitPct === 'number' && Number.isFinite(modelHitPct)
-      ? `${modelHitPct.toFixed(1)}%`
-      : 'N/A';
+  const marketHitPct =
+    typeof summary.marketJointHitChancePct === 'number' && Number.isFinite(summary.marketJointHitChancePct)
+      ? summary.marketJointHitChancePct
+      : null;
+  const hasMarketHit = marketHitPct !== null;
+  const modelHitText = hasMarketHit
+    ? `${marketHitPct!.toFixed(1)}%`
+    : typeof modelHitPct === 'number' && Number.isFinite(modelHitPct)
+    ? `${modelHitPct.toFixed(1)}%`
+    : 'N/A';
 
   const breakEvenPct = summary.breakEvenPct ?? computeBreakEvenPct(combinedOdds);
   const breakEvenText =
@@ -159,7 +165,8 @@ export function buildShareResultPayload(
       ? `${breakEvenPct.toFixed(1)}%`
       : 'N/A';
 
-  const modelHitTone = summary.modelHitTone ?? getModelHitTone(modelHitPct, breakEvenPct);
+  const modelHitTone =
+    summary.modelHitTone ?? getModelHitTone(marketHitPct ?? modelHitPct, breakEvenPct);
   const modelHitColor = getShareModelHitColor(modelHitTone);
 
   const rawJointPct =
@@ -175,7 +182,12 @@ export function buildShareResultPayload(
     Number.isFinite(modelHitPct) &&
     Math.abs(rawJointPct - modelHitPct) >= 0.1;
 
-  const plainProductText = differsFromPlain ? `${rawJointPct!.toFixed(1)}%` : null;
+  const plainProductText =
+    hasMarketHit && typeof modelHitPct === 'number' && Number.isFinite(modelHitPct)
+      ? `Model ${modelHitPct.toFixed(1)}%`
+      : differsFromPlain
+      ? `Plain ${rawJointPct!.toFixed(1)}%`
+      : null;
   const adjustmentNote = differsFromPlain
     ? cleanDisplayText(summary.adjustmentNote || 'Adjusted for correlation and uncertainty')
     : null;
@@ -548,10 +560,10 @@ export function renderShareResultOnCanvas(
   }> = [
     { label: data.combinedOddsLabel, value: data.combinedOddsText, color: '#EEF2F0' },
     {
-      label: 'Model hit',
+      label: data.plainProductText?.startsWith('Model ') ? 'Market hit' : 'Model estimate',
       value: data.modelHitText,
       color: data.modelHitColor,
-      subtext: data.plainProductText ? `Plain ${data.plainProductText}` : null,
+      subtext: data.plainProductText ? data.plainProductText : null,
     },
     { label: 'Break even', value: data.breakEvenText, color: '#EEF2F0' },
   ];

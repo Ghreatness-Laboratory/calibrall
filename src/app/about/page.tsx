@@ -33,7 +33,7 @@ export default function AboutPage() {
           For football, Calibrall uses bivariate Poisson and Dixon Coles score matrices alongside negative binomial corner distributions and referee baseline adjustments. For basketball, pace and scoring distributions drive game, team, and first half total projections.
         </p>
         <p>
-          Every probability is calibrated on historical out of sample data. When sample coverage is thin, the model explicitly abstains instead of forcing a pick.
+          Every probability is calibrated on historical out of sample data. Where a fresh stored bookmaker price exists (within 3 hours), Calibrall displays the margin removed market probability as the headline figure and the model figure as a second opinion, because historical tests showed bookmaker odds had a lower Brier score on main markets. When no fresh price exists, picks are labelled as model estimates.
         </p>
       </section>
 

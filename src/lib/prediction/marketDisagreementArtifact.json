@@ -1,0 +1,259 @@
+{
+  "generatedAt": "2026-12-05T19:08:11.087Z",
+  "seasons": [
+    "2122",
+    "2223",
+    "2324",
+    "2425",
+    "2526"
+  ],
+  "leagues": [
+    "E0",
+    "E1",
+    "SP1",
+    "D1",
+    "I1",
+    "F1"
+  ],
+  "totalMatchesLoaded": 11668,
+  "evaluatedMatches": 10364,
+  "totalMarketObservations": 61538,
+  "thresholdPp": 5,
+  "overall": {
+    "modelAboveMarket5pp": {
+      "n": 18648,
+      "avgModel": 0.609,
+      "avgMarket": 0.4828,
+      "hitRate": 0.4804,
+      "diffVsMarket": -0.0024,
+      "diffCi": [
+        -0.0089,
+        0.0049
+      ],
+      "brierModel": 0.2371,
+      "brierMarket": 0.2159
+    },
+    "modelBelowMarket5pp": {
+      "n": 20119,
+      "avgModel": 0.3924,
+      "avgMarket": 0.5205,
+      "hitRate": 0.5198,
+      "diffVsMarket": -0.0007,
+      "diffCi": [
+        -0.0073,
+        0.0056
+      ],
+      "brierModel": 0.2387,
+      "brierMarket": 0.2171
+    },
+    "alignedWithin5pp": {
+      "n": 22771,
+      "avgModel": 0.5025,
+      "avgMarket": 0.5029,
+      "hitRate": 0.5036,
+      "diffVsMarket": 0.0008,
+      "diffCi": [
+        -0.0044,
+        0.0073
+      ],
+      "brierModel": 0.2011,
+      "brierMarket": 0.2003
+    },
+    "modelAboveMarket10pp": {
+      "n": 10301,
+      "avgModel": 0.6388,
+      "avgMarket": 0.47,
+      "hitRate": 0.464,
+      "diffVsMarket": -0.006,
+      "diffCi": [
+        -0.0161,
+        0.0031
+      ],
+      "brierModel": 0.255,
+      "brierMarket": 0.2207
+    },
+    "modelBelowMarket10pp": {
+      "n": 11410,
+      "avgModel": 0.3617,
+      "avgMarket": 0.5313,
+      "hitRate": 0.5362,
+      "diffVsMarket": 0.005,
+      "diffCi": [
+        -0.004,
+        0.0127
+      ],
+      "brierModel": 0.2568,
+      "brierMarket": 0.2219
+    }
+  },
+  "perFamily": {
+    "1X2": {
+      "all": {
+        "n": 20726,
+        "avgModel": 0.3806,
+        "avgMarket": 0.3737,
+        "hitRate": 0.3742,
+        "diffVsMarket": 0.0005,
+        "diffCi": [
+          -0.0054,
+          0.0062
+        ],
+        "brierModel": 0.2128,
+        "brierMarket": 0.2005
+      },
+      "modelAboveMarket5pp": {
+        "n": 6576,
+        "avgModel": 0.4958,
+        "avgMarket": 0.3691,
+        "hitRate": 0.3698,
+        "diffVsMarket": 0.0008,
+        "diffCi": [
+          -0.0122,
+          0.0123
+        ],
+        "brierModel": 0.2265,
+        "brierMarket": 0.2057
+      },
+      "modelBelowMarket5pp": {
+        "n": 5849,
+        "avgModel": 0.2995,
+        "avgMarket": 0.4165,
+        "hitRate": 0.4208,
+        "diffVsMarket": 0.0043,
+        "diffCi": [
+          -0.0074,
+          0.016
+        ],
+        "brierModel": 0.23,
+        "brierMarket": 0.2111
+      }
+    },
+    "DC": {
+      "all": {
+        "n": 20726,
+        "avgModel": 0.6187,
+        "avgMarket": 0.6263,
+        "hitRate": 0.6258,
+        "diffVsMarket": -0.0005,
+        "diffCi": [
+          -0.0066,
+          0.0067
+        ],
+        "brierModel": 0.2129,
+        "brierMarket": 0.2005
+      },
+      "modelAboveMarket5pp": {
+        "n": 5808,
+        "avgModel": 0.6993,
+        "avgMarket": 0.5823,
+        "hitRate": 0.5783,
+        "diffVsMarket": -0.004,
+        "diffCi": [
+          -0.0152,
+          0.0089
+        ],
+        "brierModel": 0.2305,
+        "brierMarket": 0.2116
+      },
+      "modelBelowMarket5pp": {
+        "n": 6621,
+        "avgModel": 0.5031,
+        "avgMarket": 0.6301,
+        "hitRate": 0.6295,
+        "diffVsMarket": -0.0006,
+        "diffCi": [
+          -0.0117,
+          0.0119
+        ],
+        "brierModel": 0.2263,
+        "brierMarket": 0.2054
+      }
+    },
+    "O25": {
+      "all": {
+        "n": 10363,
+        "avgModel": 0.5,
+        "avgMarket": 0.516,
+        "hitRate": 0.5182,
+        "diffVsMarket": 0.0022,
+        "diffCi": [
+          -0.0079,
+          0.0124
+        ],
+        "brierModel": 0.2559,
+        "brierMarket": 0.241
+      },
+      "modelAboveMarket5pp": {
+        "n": 3035,
+        "avgModel": 0.6473,
+        "avgMarket": 0.5215,
+        "hitRate": 0.5282,
+        "diffVsMarket": 0.0067,
+        "diffCi": [
+          -0.0118,
+          0.026
+        ],
+        "brierModel": 0.2605,
+        "brierMarket": 0.2412
+      },
+      "modelBelowMarket5pp": {
+        "n": 4009,
+        "avgModel": 0.3749,
+        "avgMarket": 0.5104,
+        "hitRate": 0.5079,
+        "diffVsMarket": -0.0026,
+        "diffCi": [
+          -0.016,
+          0.0111
+        ],
+        "brierModel": 0.2663,
+        "brierMarket": 0.2428
+      }
+    },
+    "AH": {
+      "all": {
+        "n": 9723,
+        "avgModel": 0.4936,
+        "avgMarket": 0.4992,
+        "hitRate": 0.4925,
+        "diffVsMarket": -0.0067,
+        "diffCi": [
+          -0.0167,
+          0.0011
+        ],
+        "brierModel": 0.2394,
+        "brierMarket": 0.2204
+      },
+      "modelAboveMarket5pp": {
+        "n": 3229,
+        "avgModel": 0.6409,
+        "avgMarket": 0.4991,
+        "hitRate": 0.4844,
+        "diffVsMarket": -0.0147,
+        "diffCi": [
+          -0.0286,
+          0.0009
+        ],
+        "brierModel": 0.2485,
+        "brierMarket": 0.2204
+      },
+      "modelBelowMarket5pp": {
+        "n": 3640,
+        "avgModel": 0.3595,
+        "avgMarket": 0.4996,
+        "hitRate": 0.4927,
+        "diffVsMarket": -0.0069,
+        "diffCi": [
+          -0.0226,
+          0.0086
+        ],
+        "brierModel": 0.2451,
+        "brierMarket": 0.2197
+      }
+    }
+  },
+  "gapIsPredictive": false,
+  "policy": "info_only_no_tier_change",
+  "provenStackerBeatsMarketFamilies": [],
+  "nonMainOddsHeadersInFootballDataCsv": []
+}

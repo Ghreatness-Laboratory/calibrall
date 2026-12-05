@@ -256,7 +256,7 @@ export function evaluateLowerVarianceSubstitute(params: {
         expectedValue: o15Candidate.expectedValue,
         varianceReductionPct: 35,
         fragilityScore,
-        reasonForSwap: `Primary Over 2.5 line carries elevated fragility (${(fragilityScore * 100).toFixed(0)}%). Dropping down to Over 1.5 reduces goal volume hurdle while preserving positive EV (+35% variance reduction).`,
+        reasonForSwap: `Primary Over 2.5 line carries elevated fragility (${(fragilityScore * 100).toFixed(0)}%). Dropping down to Over 1.5 lowers the goal hurdle and reduces variance by roughly 35%.`,
         isValidated: true,
         marginDetails: marginDist
       };
@@ -296,7 +296,7 @@ export function evaluateLowerVarianceSubstitute(params: {
           expectedValue: Number(((underdogPlus15Prob * 1.35) - 1).toFixed(3)),
           varianceReductionPct: 40,
           fragilityScore,
-          reasonForSwap: `Over 1.5 goals pick is fragile (low-margin match profile; ${favName} wins by 3+ goals in only ${(marginDist.favWinsBy3PlusProb * 100).toFixed(1)}% of joint simulations). Calibrated substitute: ${dogName} +1.5 Handicap covers all scorelines except a multi-goal blowout (+${(edge * 100).toFixed(1)}% edge over baseline).`,
+          reasonForSwap: `Over 1.5 goals pick is fragile (${favName} wins by 3+ goals in only ${(marginDist.favWinsBy3PlusProb * 100).toFixed(1)}% of simulations). Calibrated substitute: ${dogName} +1.5 Handicap covers all scorelines except a blowout (${(edge * 100).toFixed(1)}pp above league baseline).`,
           isValidated: true,
           marginDetails: marginDist
         };

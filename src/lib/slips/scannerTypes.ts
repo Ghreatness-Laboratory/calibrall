@@ -231,6 +231,9 @@ export interface Stage2LegAnalysis {
   isUnsupportedOrUncovered: boolean;
   abstained: boolean;
   calibratedProbability: number | null;
+  marketImpliedProbability?: number | null;
+  marketDemarginedProbability?: number | null;
+  probabilitySourceLabel?: string | null;
   baseRate: number | null;
   lift: number | null;
   tier: 'HIGH' | 'MEDIUM' | 'LOW' | null;
@@ -285,6 +288,8 @@ export interface Stage2SlipSummaryMetrics {
   rawJointPct?: number | null;
   estimatedHitChance: number | null;
   estimatedHitChancePct: number | null;
+  marketJointHitChancePct?: number | null;
+  marketRawHitChancePct?: number | null;
   breakEvenPct?: number | null;
   modelHitTone?: ModelHitTone;
   adjustmentNote?: string | null;

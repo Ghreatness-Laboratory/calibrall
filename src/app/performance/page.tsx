@@ -1205,6 +1205,67 @@ export default function PerformancePage() {
             {breakdownSubTab === 'leagues'
               ? renderBreakdownList(summary?.byLeague || [], 'No live league data recorded yet.')
               : renderBreakdownList(summary?.byMarket || [], 'No live market data recorded yet.')}
+
+            {/* Forward Model vs Market Comparison (published strictly at >= 200 settled priced picks per family) */}
+            <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h3 className="font-display text-[14px] font-semibold text-[var(--text)]">
+                  Forward test: model vs market probability
+                </h3>
+                <span className="text-[11px] text-[var(--text-3)]">
+                  Published at 200 settled priced picks per family
+                </span>
+              </div>
+              {(() => {
+                const rows = summary?.modelVsMarketByFamily || [];
+                const published = rows.filter((r) => r.readyForPublish);
+                if (rows.length === 0) {
+                  return (
+                    <p className="text-[12px] text-[var(--text-2)]">
+                      Collecting live settled picks with stored bookmaker prices. Results appear automatically once a market family reaches 200 settled picks.
+                    </p>
+                  );
+                }
+                return (
+                  <div className="space-y-2">
+                    {published.map((r) => (
+                      <div
+                        key={r.familyKey}
+                        className="p-2.5 rounded-[12px] bg-[var(--surface-2)] flex flex-wrap items-center justify-between gap-2 text-[12px]"
+                      >
+                        <div>
+                          <span className="font-semibold text-[var(--text)]">{cleanDisplayText(r.label)}</span>
+                          <span className="ml-2 text-[11px] text-[var(--text-3)] tabular-nums">
+                            {r.settledPricedCount} settled
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3 font-mono tabular-nums text-[11.5px]">
+                          <span className="text-[var(--text-2)]">
+                            Hit {r.hitRate !== null ? `${(r.hitRate * 100).toFixed(1)}%` : 'N/A'}
+                          </span>
+                          <span className="text-[var(--text)]">
+                            Model Brier {r.modelBrier?.toFixed(4) ?? 'N/A'}
+                          </span>
+                          <span className="text-[var(--accent)]">
+                            Market Brier {r.marketBrier?.toFixed(4) ?? 'N/A'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                    {published.length === 0 && (
+                      <p className="text-[12px] text-[var(--text-2)]">
+                        No market family has reached 200 settled priced picks yet. Current progress:{' '}
+                        {rows
+                          .slice(0, 4)
+                          .map((r) => `${cleanDisplayText(r.label)} ${r.settledPricedCount} of ${r.minRequired}`)
+                          .join(', ')}
+                        .
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+            </section>
           </div>
         )}
 

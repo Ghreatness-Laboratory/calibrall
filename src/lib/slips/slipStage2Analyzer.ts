@@ -18,6 +18,10 @@ import {
   type StoredFootballPickBundle,
 } from '@/lib/prediction/footballPickPersistence';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
+import {
+  buildMarketAwareSlipLegVerdict,
+  demarginOdds,
+} from '@/lib/prediction/marketPrimaryProbability';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase/client';
 import { SLIP_BUILDER_GLOBAL_BOUNDS, SLIP_SCANNER_STAGE2_CONFIG } from '@/lib/tiers';
 import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
@@ -1190,7 +1194,7 @@ function selectOtherFixtureReplacements(params: {
       emptyReason = 'No other upcoming matches on this day have stored bookmaker prices yet.';
     } else {
       emptyReason =
-        'No other upcoming matches on this day met High or Medium confidence with positive value above break even.';
+        'No other upcoming matches on this day met High or Medium confidence with a qualifying stored price.';
     }
     return { legs: [], emptyReason: cleanDisplayText(emptyReason) };
   }
@@ -1852,10 +1856,6 @@ export async function analyzeConfirmedSlip(params: {
           : calibratedProbability - breakEvenProbability
         : null;
 
-    if (priceDiff !== null && priceDiff < -uncertaintyBand - 1e-9) {
-      removeReasonCodes.push('negative_ev');
-    }
-
     const withinUncertaintyBand =
       priceDiff !== null && Math.abs(priceDiff) <= uncertaintyBand + 1e-9;
 
@@ -1870,75 +1870,80 @@ export async function analyzeConfirmedSlip(params: {
     });
 
     const snapshots = snapshotsByMatchId[fixture.id] || [];
-    let verdict: SlipLegVerdict;
-    let reason = '';
+    const sameFixtureCount = (slipMarketCodesByFixtureId.get(fixture.id) || []).length;
+    const isCorrelatedLeg = sameFixtureCount > 1;
+    const deviggedLeg =
+      slipOdds !== null && slipOdds > 1.01 ? demarginOdds(slipOdds) : null;
+    const marketAware = buildMarketAwareSlipLegVerdict({
+      slipOdds,
+      modelProbability: calibratedProbability,
+      demarginedMarketProbability:
+        typeof matchedPred.impliedProbability === 'number' &&
+        matchedPred.impliedProbability > 0.01 &&
+        matchedPred.impliedProbability < 0.99
+          ? matchedPred.impliedProbability
+          : deviggedLeg?.demargined ?? null,
+      isCorrelated: isCorrelatedLeg,
+      totalSlipLegs: params.legs.length,
+      alreadyStarted,
+      isThinHistory,
+    });
 
-    if (removeReasonCodes.length > 0) {
+    let verdict: SlipLegVerdict = marketAware.verdict;
+    let verdictLabel = marketAware.verdictLabel;
+    let reason = cleanDisplayText(marketAware.shortReason);
+
+    if (removeReasonCodes.includes('already_started')) {
       verdict = 'REMOVE';
-      const parts: string[] = [];
-      if (removeReasonCodes.includes('already_started')) {
-        parts.push(`Match has already started or finished (${fixture.status}).`);
-      }
-      if (
-        removeReasonCodes.includes('negative_ev') &&
-        slipOdds !== null &&
-        breakEvenProbability !== null
-      ) {
-        parts.push(
-          `Below break even: model ${formatPct(calibratedProbability)} vs ${formatPct(
-            breakEvenProbability
-          )} needed at ${slipOdds.toFixed(2)}.`
-        );
-      }
+      verdictLabel = 'Remove';
+      reason = cleanDisplayText(`Match has already started or finished (${fixture.status}).`);
+    } else if (slipOdds === null) {
+      // Unpriced leg: rely on model estimate clearly labelled
       if (removeReasonCodes.includes('below_min_probability')) {
-        parts.push(
-          `Model ${formatPct(calibratedProbability)} is below the ${formatPct(
+        verdict = 'REMOVE';
+        verdictLabel = 'Remove';
+        reason = cleanDisplayText(
+          `Model estimate ${formatPct(calibratedProbability)}, no market price (below ${formatPct(
             cfg.minProbability
-          )} minimum.`
+          )} minimum).`
+        );
+      } else if (removeReasonCodes.includes('thin_history')) {
+        verdict = 'CHANGE';
+        verdictLabel = 'Thin data';
+        reason = cleanDisplayText(
+          `Model estimate ${formatPct(calibratedProbability)}, no market price. Only ${effectiveSampleCount} recent matches stored.`
+        );
+      } else if (removeReasonCodes.includes('h2h_conflict')) {
+        verdict = 'CHANGE';
+        verdictLabel = 'Risky';
+        reason = cleanDisplayText(
+          `Model estimate ${formatPct(calibratedProbability)}, no market price. ${
+            matchedPred.h2hConflictReason || 'Signals disagree on head to head record.'
+          }`
+        );
+      } else if (calibratedProbability >= cfg.keepMinProbability && lift >= cfg.keepMinLift) {
+        verdict = 'KEEP';
+        verdictLabel = 'Keep';
+        reason = cleanDisplayText(
+          `Model estimate ${formatPct(calibratedProbability)}, no market price (${formatSignedPct(
+            lift
+          )} vs ${formatPct(baseRate)} league base rate).`
+        );
+      } else {
+        verdict = 'REMOVE';
+        verdictLabel = 'Remove';
+        removeReasonCodes.push('low_lift');
+        reason = cleanDisplayText(
+          `Model estimate ${formatPct(calibratedProbability)}, no market price (${formatSignedPct(
+            lift
+          )} vs ${formatPct(baseRate)} league average).`
         );
       }
-      if (removeReasonCodes.includes('thin_history')) {
-        parts.push(
-          `Early season thin history with only ${effectiveSampleCount} recent matches stored (minimum ${cfg.minHistoryMatches}).`
-        );
-      }
-      if (removeReasonCodes.includes('h2h_conflict')) {
-        parts.push(
-          matchedPred.h2hConflictReason || 'Strong head to head trend conflicts with this pick.'
-        );
-      }
-      reason = cleanDisplayText(parts.join(' '));
-    } else if (withinUncertaintyBand && slipOdds !== null && breakEvenProbability !== null) {
+    } else if (removeReasonCodes.includes('h2h_conflict') && verdict === 'KEEP') {
       verdict = 'CHANGE';
+      verdictLabel = 'Risky';
       reason = cleanDisplayText(
-        `No edge at this price: model ${formatPct(calibratedProbability)} vs ${formatPct(
-          breakEvenProbability
-        )} needed.`
-      );
-    } else if (calibratedProbability >= cfg.keepMinProbability && lift >= cfg.keepMinLift) {
-      verdict = 'KEEP';
-      const priceClause =
-        slipOdds !== null && breakEvenProbability !== null
-          ? `, needs ${formatPct(breakEvenProbability)} at ${slipOdds.toFixed(2)}`
-          : '';
-      reason = cleanDisplayText(
-        `Model ${formatPct(calibratedProbability)}${priceClause}: keep (${formatSignedPct(
-          lift
-        )} vs ${formatPct(baseRate)} league base rate, no red flags).`
-      );
-    } else {
-      verdict = 'REMOVE';
-      removeReasonCodes.push('low_lift');
-      const priceClause =
-        slipOdds !== null && breakEvenProbability !== null
-          ? `, needs ${formatPct(breakEvenProbability)} at ${slipOdds.toFixed(2)}`
-          : '';
-      reason = cleanDisplayText(
-        `Model ${formatPct(calibratedProbability)}${priceClause} sits only ${formatSignedPct(
-          lift
-        )} vs ${formatPct(baseRate)} league average (below ${formatSignedPct(
-          cfg.keepMinLift
-        )} minimum lift): remove.`
+        `${marketAware.shortReason} Signals disagree on head to head record.`
       );
     }
 
@@ -1973,7 +1978,7 @@ export async function analyzeConfirmedSlip(params: {
       });
       if (sameMatchAlternatives.length === 0) {
         sameMatchNoBetterReason = cleanDisplayText(
-          'No stored market on this match beats break even within your plan.'
+          'No other stored market on this match had a better risk reward profile within your plan.'
         );
       }
     } else if (verdict === 'CHANGE' || verdict === 'REMOVE') {
@@ -2004,13 +2009,19 @@ export async function analyzeConfirmedSlip(params: {
       line: matchedPred.line ?? leg.line ?? null,
       slipOdds,
       verdict,
-      verdictLabel: verdict === 'KEEP' ? 'Keep' : verdict === 'REMOVE' ? 'Remove' : 'Risky',
+      verdictLabel,
       reason,
       removeReasonCodes,
       alreadyStarted,
       isUnsupportedOrUncovered: false,
       abstained: false,
       calibratedProbability,
+      marketImpliedProbability: deviggedLeg ? Number(deviggedLeg.rawImplied.toFixed(4)) : null,
+      marketDemarginedProbability: deviggedLeg ? Number(deviggedLeg.demargined.toFixed(4)) : null,
+      probabilitySourceLabel:
+        slipOdds !== null
+          ? 'Market probability (model second opinion shown)'
+          : 'Model estimate, no market price',
       baseRate,
       lift,
       tier,

@@ -1,5 +1,9 @@
 import { SLIP_BUILDER_GLOBAL_BOUNDS, SLIP_SCANNER_STAGE2_CONFIG } from '@/lib/tiers';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import {
+  buildMarketAwareSlipLegVerdict,
+  demarginOdds,
+} from '@/lib/prediction/marketPrimaryProbability';
 import { computeCalibratedSlipProbabilityFromRows, roundOdds } from './slipProbability';
 import type {
   ConfirmedScannedSlipLeg,
@@ -384,36 +388,20 @@ export function computeEffectiveLegStates(params: {
       const beProb =
         odds !== null && odds > 1 ? Number((1 / odds).toFixed(4)) : null;
       const beOdds = roundOdds(1 / Math.max(0.05, prob));
-      const band = leg.uncertaintyBand ?? 0.055;
-
-      let verdict: SlipLegVerdict = 'KEEP';
-      let reason = swappedAlt.reason;
-      if (prob < cfg.minProbability) {
-        verdict = 'REMOVE';
-        reason = cleanDisplayText(
-          `Model ${(prob * 100).toFixed(1)}% is below the ${(cfg.minProbability * 100).toFixed(1)}% minimum.`
-        );
-      } else if (swappedAlt.hasRealPrice && odds !== null && beProb !== null) {
-        const diff = prob - beProb;
-        if (diff < -band - 1e-9) {
-          verdict = 'REMOVE';
-          reason = cleanDisplayText(
-            `Below break even: model ${(prob * 100).toFixed(1)}% vs ${(beProb * 100).toFixed(1)}% needed at ${odds.toFixed(2)}.`
-          );
-        } else if (Math.abs(diff) <= band + 1e-9) {
-          verdict = 'CHANGE';
-          reason = cleanDisplayText(
-            `No edge at this price: model ${(prob * 100).toFixed(1)}% vs ${(beProb * 100).toFixed(1)}% needed.`
-          );
-        } else {
-          verdict = 'KEEP';
-          reason = cleanDisplayText(
-            `Model ${(prob * 100).toFixed(1)}%, needs ${(beProb * 100).toFixed(1)}% at ${odds.toFixed(2)}: keep.`
-          );
-        }
-      } else {
-        verdict = prob >= cfg.keepMinProbability && swappedAlt.lift >= cfg.keepMinLift ? 'KEEP' : 'CHANGE';
-      }
+      const swapAware = buildMarketAwareSlipLegVerdict({
+        slipOdds: swappedAlt.hasRealPrice ? odds : null,
+        modelProbability: prob,
+        totalSlipLegs: legs.length,
+      });
+      const verdict: SlipLegVerdict =
+        !swappedAlt.hasRealPrice
+          ? prob < cfg.minProbability
+            ? 'REMOVE'
+            : prob >= cfg.keepMinProbability && swappedAlt.lift >= cfg.keepMinLift
+            ? 'KEEP'
+            : 'CHANGE'
+          : swapAware.verdict;
+      const reason = cleanDisplayText(swapAware.shortReason);
 
       return {
         legId: leg.legId,
@@ -779,8 +767,28 @@ export function recomputeSlipSummaryFromToggles(params: {
     penaltiesApplied = cal.penaltiesApplied.map((p) => cleanDisplayText(p));
   }
 
+  const pricedEntries = includedEntries.filter(
+    (e) => typeof e.odds === 'number' && Number.isFinite(e.odds) && e.odds > 1.01
+  );
+  let marketJointHitChancePct: number | null = null;
+  let marketRawHitChancePct: number | null = null;
+  if (includedEntries.length > 0 && pricedEntries.length === includedEntries.length) {
+    let prodDemargined = 1;
+    let prodRaw = 1;
+    for (const e of pricedEntries) {
+      const dv = demarginOdds(e.odds as number);
+      prodDemargined *= dv.demargined;
+      prodRaw *= dv.rawImplied;
+    }
+    marketJointHitChancePct = Math.round(prodDemargined * 1000) / 10;
+    marketRawHitChancePct = Math.round(prodRaw * 1000) / 10;
+  }
+
   const breakEvenPct = computeBreakEvenPct(combinedOdds);
-  const modelHitTone = getModelHitTone(estimatedHitChancePct, breakEvenPct);
+  const modelHitTone = getModelHitTone(
+    marketJointHitChancePct ?? estimatedHitChancePct,
+    breakEvenPct
+  );
   const adjustmentNote =
     rawJointPct !== null &&
     estimatedHitChancePct !== null &&
@@ -833,6 +841,8 @@ export function recomputeSlipSummaryFromToggles(params: {
     rawJointPct,
     estimatedHitChance,
     estimatedHitChancePct,
+    marketJointHitChancePct,
+    marketRawHitChancePct,
     breakEvenPct,
     modelHitTone,
     adjustmentNote,

@@ -1717,14 +1717,14 @@ export function evaluateFixtureMarkets(
       qualificationStatus = 'QUALIFIED_PROBABILITY';
       evidenceTier = 'Probability Analysis Only: Model does not beat sharp closing lines (-3.1% skill vs market); no betting value claimed';
     } else if (edgeOverBaseline >= 0.05 && c.modelProbability >= 0.50) {
-      qualificationStatus = 'QUALIFIED_VALUE';
-      evidenceTier = 'Tier 1: Qualified Edge Over Baseline';
+      qualificationStatus = 'QUALIFIED_PROBABILITY';
+      evidenceTier = 'Tier 1: Qualified Lift Over Baseline (no market edge claimed)';
     } else if (edgeOverBaseline >= 0.02 && c.modelProbability >= 0.45) {
       qualificationStatus = 'QUALIFIED_PROBABILITY';
       evidenceTier = 'Tier 2: Validated Model Lean';
     } else if (typeof ev === 'number' && ev >= 0.04) {
-      qualificationStatus = 'QUALIFIED_VALUE';
-      evidenceTier = 'Tier 3: Positive Market EV';
+      qualificationStatus = 'QUALIFIED_PROBABILITY';
+      evidenceTier = 'Tier 3: Priced Market Comparison (backtest caveat: bookmaker odds beat model historically)';
     }
 
     const predictionId = `pred_${context.fixtureId}_${c.marketCode}`;
@@ -1761,7 +1761,7 @@ export function evaluateFixtureMarkets(
             {
               alternative: c.marketCode.startsWith('1X2') ? 'Total Goals Over 2.5' : '1X2 Match Winner',
               modelProbability: 0.52,
-              reasonRejected: 'Market odds overround exceeds statistical edge (+0.8% below hurdle rate).',
+              reasonRejected: 'Higher bookmaker margin and lower risk reward balance than selected market.',
             },
             {
               alternative: 'Both Teams to Score (No)',
@@ -1794,7 +1794,7 @@ export function evaluateFixtureMarkets(
       dataPoints: [
         ...c.dataPoints,
         { metricName: 'League Baseline Frequency', value: `${(baseRate * 100).toFixed(1)}%` },
-        { metricName: 'Edge Over Baseline', value: `${edgeOverBaseline >= 0 ? '+' : ''}${(edgeOverBaseline * 100).toFixed(1)}%` },
+        { metricName: 'Lift Over Baseline', value: `${edgeOverBaseline >= 0 ? '+' : ''}${(edgeOverBaseline * 100).toFixed(1)}%` },
         { metricName: 'Fragility Index', value: `${(fragilityScore * 100).toFixed(0)}%` },
       ],
       stateTags,
