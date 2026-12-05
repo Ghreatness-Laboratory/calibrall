@@ -930,4 +930,55 @@ export function calculateGoalRunProbability(
   };
 }
 
+/**
+ * Exact Negative Binomial joint convolution for Corners 1X2 (Home more, Draw, Away more).
+ * Uses independent team Negative Binomial distributions over 0..maxCorners.
+ */
+export function calculateCorners1X2(
+  homeExpCorners: number,
+  awayExpCorners: number,
+  overdispersionAlpha: number = 0.085,
+  maxCorners: number = 22
+): { home: number; draw: number; away: number } {
+  const muH = Math.max(0.1, Number.isFinite(homeExpCorners) ? homeExpCorners : 5.0);
+  const muA = Math.max(0.1, Number.isFinite(awayExpCorners) ? awayExpCorners : 4.5);
+  const teamAlpha = Math.max(0.01, overdispersionAlpha * 1.15);
 
+  const pH: number[] = [];
+  const pA: number[] = [];
+  let sumH = 0;
+  let sumA = 0;
+  for (let k = 0; k <= maxCorners; k++) {
+    const vh = negBinomialProb(muH, k, teamAlpha);
+    const va = negBinomialProb(muA, k, teamAlpha);
+    pH.push(vh);
+    pA.push(va);
+    sumH += vh;
+    sumA += va;
+  }
+
+  let home = 0;
+  let draw = 0;
+  let away = 0;
+  const norm = sumH > 0 && sumA > 0 ? sumH * sumA : 1;
+  for (let h = 0; h <= maxCorners; h++) {
+    for (let a = 0; a <= maxCorners; a++) {
+      const p = (pH[h] * pA[a]) / norm;
+      if (h > a) home += p;
+      else if (h === a) draw += p;
+      else away += p;
+    }
+  }
+
+  const total = home + draw + away;
+  if (total > 0) {
+    home /= total;
+    draw /= total;
+    away /= total;
+  }
+  return {
+    home: Number(home.toFixed(4)),
+    draw: Number(draw.toFixed(4)),
+    away: Number(away.toFixed(4)),
+  };
+}

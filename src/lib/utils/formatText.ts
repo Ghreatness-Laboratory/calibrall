@@ -984,6 +984,8 @@ export function formatSettlementBadgeLabel(status?: string | null): string {
       return 'Won';
     case 'HALF_WON':
       return 'Half won';
+    case 'HALF_LOST':
+      return 'Half lost';
     case 'LOST':
       return 'Lost';
     case 'PUSH':

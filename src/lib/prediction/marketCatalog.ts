@@ -853,7 +853,57 @@ export function resolveFootballMarketLabelAndScope(params: {
     };
   }
 
-  // 3. Corners (corner handicap, team corners, match corners)
+  // 2b. Goal in both halves
+  if (code.startsWith('GIBH_')) {
+    const isYes = code === 'GIBH_YES' || /\byes\b/i.test(rawSel);
+    return {
+      marketScope: 'Both halves goals',
+      marketName: 'Goal in both halves',
+      selection: isYes ? 'Goal in both halves: Yes' : 'Goal in both halves: No',
+    };
+  }
+
+  // 2c. Any team to score 2+ / 3+ goals (exact full time score matrix, distinct from consecutive goal runs)
+  if (code.startsWith('ANY_TEAM_2PLUS_') || code.startsWith('ANY_TEAM_3PLUS_')) {
+    const k = code.startsWith('ANY_TEAM_3PLUS_') ? 3 : 2;
+    const isYes = code.endsWith('_YES') || /\byes\b/i.test(rawSel);
+    return {
+      marketScope: 'Match team goals',
+      marketName: `Any team to score ${k} or more goals`,
+      selection: `Any team ${k}+ goals: ${isYes ? 'Yes' : 'No'}`,
+    };
+  }
+
+  // 2d. 1st half goal bounds
+  if (code.startsWith('FH_GB_')) {
+    const suffix = code.replace('FH_GB_', '');
+    const boundLabel =
+      suffix === '3PLUS'
+        ? '3+ goals'
+        : suffix.includes('_')
+        ? `${suffix.replace('_', ' to ')} goals`
+        : `${suffix} ${suffix === '1' ? 'goal' : 'goals'}`;
+    return {
+      marketScope: '1st half goal bounds',
+      marketName: '1st half goal bounds',
+      selection: cleanDisplayText(`1st half goals: ${boundLabel}`),
+    };
+  }
+
+  // 3. Corners (corners 1X2, corner handicap, team corners, match corners)
+  if (code.startsWith('CORNERS_1X2_')) {
+    const selLabel =
+      code === 'CORNERS_1X2_HOME'
+        ? `${home} most corners`
+        : code === 'CORNERS_1X2_AWAY'
+        ? `${away} most corners`
+        : 'Equal corners (Draw)';
+    return {
+      marketScope: 'Match corners 1X2',
+      marketName: 'Corners 1X2',
+      selection: cleanDisplayText(`Corners 1X2: ${selLabel}`),
+    };
+  }
   if (opt === 'corner_handicap' || code.startsWith('CORNER_HANDICAP_')) {
     return {
       marketScope: 'Match corner handicap',

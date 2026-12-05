@@ -86,7 +86,7 @@ export type QualificationStatus =
   | 'UNQUALIFIED_HIGH_UNCERTAINTY' 
   | 'NO_RECOMMENDATION';
 
-export type SettlementStatus = 'PENDING' | 'WON' | 'HALF_WON' | 'LOST' | 'PUSH' | 'VOID' | 'AWAITING_GOAL_DATA';
+export type SettlementStatus = 'PENDING' | 'WON' | 'HALF_WON' | 'HALF_LOST' | 'LOST' | 'PUSH' | 'VOID' | 'AWAITING_GOAL_DATA';
 
 export interface ProviderGoalEvent {
   minute: number;

@@ -519,13 +519,72 @@ export function getMarketBaseline(
     } else if (marketCode === '2H_DC_X2') {
       compRate = Number(Math.min(0.92, comp.shAwayWinRate + comp.shDrawRate).toFixed(3));
       teamRate = compRate;
+    } else if (marketCode === '2H_DC_12') {
+      compRate = Number(Math.min(0.92, comp.shHomeWinRate + comp.shAwayWinRate).toFixed(3));
+      teamRate = compRate;
     } else {
       compRate = comp.shAwayWinRate;
       teamRate = comp.shAwayWinRate;
     }
   }
 
-  // 8. Corners (Match Total and Team Corners)
+  // 7b. Goal in Both Halves (Yes / No)
+  else if (marketCode === 'GIBH_YES' || marketCode === 'GIBH_NO') {
+    marketFamily = 'first_half_goals';
+    const avgTot = comp.avgHomeGoals + comp.avgAwayGoals;
+    const p1 = 1 - Math.exp(-avgTot * 0.44);
+    const p2 = 1 - Math.exp(-avgTot * 0.56);
+    const yesRate = Number(Math.max(0.25, Math.min(0.80, p1 * p2)).toFixed(3));
+    compRate = marketCode === 'GIBH_YES' ? yesRate : Number((1 - yesRate).toFixed(3));
+    teamRate = compRate;
+  }
+
+  // 7c. Any Team to Score 2+ or 3+ Goals (max(home, away) >= k)
+  else if (marketCode.startsWith('ANY_TEAM_2PLUS_') || marketCode.startsWith('ANY_TEAM_3PLUS_')) {
+    marketFamily = 'goals_over_under';
+    const k = marketCode.startsWith('ANY_TEAM_3PLUS_') ? 3 : 2;
+    const isYes = marketCode.endsWith('_YES');
+    let pHomeLt = 0;
+    let pAwayLt = 0;
+    for (let g = 0; g < k; g++) {
+      pHomeLt += poissonProb(comp.avgHomeGoals, g);
+      pAwayLt += poissonProb(comp.avgAwayGoals, g);
+    }
+    const yesRate = Number(Math.max(0.05, Math.min(0.95, 1 - pHomeLt * pAwayLt)).toFixed(3));
+    compRate = isYes ? yesRate : Number((1 - yesRate).toFixed(3));
+    teamRate = compRate;
+  }
+
+  // 7d. 1st Half Goal Bounds (0, 1, 2, 3+, 1-2, 1-3, 2-3)
+  else if (marketCode.startsWith('FH_GB_')) {
+    marketFamily = 'first_half_goals';
+    const lam1 = (comp.avgHomeGoals + comp.avgAwayGoals) * 0.44;
+    const p0 = poissonProb(lam1, 0);
+    const p1 = poissonProb(lam1, 1);
+    const p2 = poissonProb(lam1, 2);
+    const p3 = poissonProb(lam1, 3);
+    let r = 0.30;
+    if (marketCode === 'FH_GB_0') r = p0;
+    else if (marketCode === 'FH_GB_1') r = p1;
+    else if (marketCode === 'FH_GB_2') r = p2;
+    else if (marketCode === 'FH_GB_3PLUS') r = Math.max(0.02, 1 - p0 - p1 - p2);
+    else if (marketCode === 'FH_GB_1_2') r = p1 + p2;
+    else if (marketCode === 'FH_GB_1_3') r = p1 + p2 + p3;
+    else if (marketCode === 'FH_GB_2_3') r = p2 + p3;
+    compRate = Number(Math.max(0.03, Math.min(0.92, r)).toFixed(3));
+    teamRate = compRate;
+  }
+
+  // 8. Corners (Corners 1X2, Match Total, and Team Corners)
+  else if (marketCode.startsWith('CORNERS_1X2_')) {
+    marketFamily = 'corners';
+    let r = 0.50;
+    if (marketCode === 'CORNERS_1X2_HOME') r = 0.53;
+    else if (marketCode === 'CORNERS_1X2_DRAW') r = 0.11;
+    else if (marketCode === 'CORNERS_1X2_AWAY') r = 0.36;
+    compRate = r;
+    teamRate = r;
+  }
   else if (marketCode.startsWith('TEAM_CORNERS_')) {
     marketFamily = 'corners';
     const isHomeTeam = marketCode.includes('_HOME_');

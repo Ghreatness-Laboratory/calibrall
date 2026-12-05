@@ -26,6 +26,7 @@ import { isMultiGoalsEnabled } from './featureFlags';
 import { getMarketBaseline } from '../baselines';
 import { marketMonitor, getEquivalentCanonicalKey } from '../marketMonitor';
 import { getMarketFamily, getAlternatePickFamily } from '../marketSelection';
+import { calculateCorners1X2, poissonProb } from '../math';
 import { compareFootballPicksByRank, computeFootballPickRankScore } from '../explanationValidator';
 import { calculateFragilityScore } from '../fragilityAndSubstitutes';
 import { getCalibratedParams, getLeagueCalibratedConfig, getLeagueCapabilities } from '../calibratedParams';
@@ -1611,6 +1612,9 @@ export class DixonColesV25Evaluator {
     });
 
     // 2. Double Chance (NO synthetic derived bookmaker odds!)
+    const drawPctStr = (matrix.draw * 100).toFixed(1);
+    const homeWinPctStr = (matrix.homeWin * 100).toFixed(1);
+    const awayWinPctStr = (matrix.awayWin * 100).toFixed(1);
     list.push({
       marketCode: 'DC_1X',
       optionType: 'double_chance',
@@ -1621,6 +1625,7 @@ export class DixonColesV25Evaluator {
       settlementRule: 'Wins if home victory or draw.',
       rawProb: matrix.doubleChance.homeOrDraw,
       marketOdds: undefined,
+      plainEnglishReason: `Chosen over a straight ${home} win (${homeWinPctStr}%) to cover the ${drawPctStr}% draw probability, lifting coverage to ${(matrix.doubleChance.homeOrDraw * 100).toFixed(1)}% (${lambda.toFixed(2)} vs ${mu.toFixed(2)} expected goals).`,
     });
     list.push({
       marketCode: 'DC_X2',
@@ -1632,6 +1637,7 @@ export class DixonColesV25Evaluator {
       settlementRule: 'Wins if away victory or draw.',
       rawProb: matrix.doubleChance.awayOrDraw,
       marketOdds: undefined,
+      plainEnglishReason: `Chosen over a straight ${away} win (${awayWinPctStr}%) to cover the ${drawPctStr}% draw probability, lifting coverage to ${(matrix.doubleChance.awayOrDraw * 100).toFixed(1)}% (${mu.toFixed(2)} vs ${lambda.toFixed(2)} expected goals).`,
     });
     list.push({
       marketCode: 'DC_12',
@@ -1643,6 +1649,7 @@ export class DixonColesV25Evaluator {
       settlementRule: 'Wins if match does not end in a draw.',
       rawProb: matrix.doubleChance.homeOrAway,
       marketOdds: undefined,
+      plainEnglishReason: `Chosen over a single side win (${home} ${homeWinPctStr}%, ${away} ${awayWinPctStr}%) because draw risk is only ${drawPctStr}%, covering ${(matrix.doubleChance.homeOrAway * 100).toFixed(1)}% of outcomes.`,
     });
 
     // 3. Over / Under Goals across ALL lines [0.5, 1.5, 2.5, 3.5, 4.5]
@@ -1753,7 +1760,80 @@ export class DixonColesV25Evaluator {
       }
     });
 
+    // 3c. Any team to score 2+ / 3+ goals (exact full time score matrix, distinct from consecutive goal runs)
+    let pAnyTeam2Plus = 0;
+    let pAnyTeam3Plus = 0;
+    for (let h = 0; h < matrix.matrix.length; h++) {
+      const row = matrix.matrix[h];
+      for (let a = 0; a < row.length; a++) {
+        const p = row[a];
+        const mx = Math.max(h, a);
+        if (mx >= 2) pAnyTeam2Plus += p;
+        if (mx >= 3) pAnyTeam3Plus += p;
+      }
+    }
+    pAnyTeam2Plus = Math.max(0.001, Math.min(0.999, pAnyTeam2Plus));
+    pAnyTeam3Plus = Math.max(0.001, Math.min(0.999, pAnyTeam3Plus));
+    list.push({
+      marketCode: 'ANY_TEAM_2PLUS_YES',
+      optionType: 'over_under_goals',
+      marketCategory: 'total_goals',
+      marketName: 'Any team to score 2 or more goals',
+      selection: 'Any team 2+ goals: Yes',
+      line: 2,
+      period: 'REGULAR_TIME',
+      settlementRule: 'At least one team scores 2 or more regular time goals (max of home and away goals >= 2).',
+      rawProb: pAnyTeam2Plus,
+      marketOdds: undefined,
+      plainEnglishReason: `Scoreline matrix (${home} ${lambda.toFixed(2)} xG, ${away} ${mu.toFixed(2)} xG) puts a ${(pAnyTeam2Plus * 100).toFixed(1)}% probability on either team scoring 2 or more goals.`,
+    });
+    list.push({
+      marketCode: 'ANY_TEAM_2PLUS_NO',
+      optionType: 'over_under_goals',
+      marketCategory: 'total_goals',
+      marketName: 'Any team to score 2 or more goals',
+      selection: 'Any team 2+ goals: No',
+      line: 2,
+      period: 'REGULAR_TIME',
+      settlementRule: 'Neither team scores 2 or more regular time goals (only 0:0, 1:0, 0:1, 1:1).',
+      rawProb: 1 - pAnyTeam2Plus,
+      marketOdds: undefined,
+      plainEnglishReason: `Scoreline matrix (${home} ${lambda.toFixed(2)} xG, ${away} ${mu.toFixed(2)} xG) gives a ${((1 - pAnyTeam2Plus) * 100).toFixed(1)}% chance that neither side reaches 2 goals.`,
+    });
+    list.push({
+      marketCode: 'ANY_TEAM_3PLUS_YES',
+      optionType: 'over_under_goals',
+      marketCategory: 'total_goals',
+      marketName: 'Any team to score 3 or more goals',
+      selection: 'Any team 3+ goals: Yes',
+      line: 3,
+      period: 'REGULAR_TIME',
+      settlementRule: 'At least one team scores 3 or more regular time goals (max of home and away goals >= 3).',
+      rawProb: pAnyTeam3Plus,
+      marketOdds: undefined,
+      plainEnglishReason: `Scoreline matrix (${home} ${lambda.toFixed(2)} xG, ${away} ${mu.toFixed(2)} xG) puts a ${(pAnyTeam3Plus * 100).toFixed(1)}% probability on either team scoring 3 or more goals.`,
+    });
+    list.push({
+      marketCode: 'ANY_TEAM_3PLUS_NO',
+      optionType: 'over_under_goals',
+      marketCategory: 'total_goals',
+      marketName: 'Any team to score 3 or more goals',
+      selection: 'Any team 3+ goals: No',
+      line: 3,
+      period: 'REGULAR_TIME',
+      settlementRule: 'Neither team scores 3 or more regular time goals.',
+      rawProb: 1 - pAnyTeam3Plus,
+      marketOdds: undefined,
+      plainEnglishReason: `Scoreline matrix (${home} ${lambda.toFixed(2)} xG, ${away} ${mu.toFixed(2)} xG) gives a ${((1 - pAnyTeam3Plus) * 100).toFixed(1)}% chance that neither side reaches 3 goals.`,
+    });
+
     // 4. Both Teams to Score (BTTS)
+    const homeGoalProbPct = ((matrix.teamGoalsOverUnder.home[0.5]?.over ?? (1 - Math.exp(-lambda))) * 100).toFixed(1);
+    const awayGoalProbPct = ((matrix.teamGoalsOverUnder.away[0.5]?.over ?? (1 - Math.exp(-mu))) * 100).toFixed(1);
+    const bttsFormNote =
+      typeof context.homeAvgScored === 'number' && typeof context.awayAvgScored === 'number'
+        ? ` Recent scoring rates: ${home} ${context.homeAvgScored.toFixed(1)} at home venue context, ${away} ${context.awayAvgScored.toFixed(1)} away.`
+        : '';
     list.push({
       marketCode: 'BTTS_YES',
       optionType: 'both_teams_to_score',
@@ -1764,6 +1844,7 @@ export class DixonColesV25Evaluator {
       settlementRule: 'Both teams score at least 1 goal.',
       rawProb: matrix.bttsYes,
       marketOdds: odds.bttsYes,
+      plainEnglishReason: `Home advantage and venue adjusted expected goals (${home} ${lambda.toFixed(2)} xG, ${homeGoalProbPct}% to score; ${away} ${mu.toFixed(2)} xG, ${awayGoalProbPct}% to score) give ${(matrix.bttsYes * 100).toFixed(1)}% for both teams to score.${bttsFormNote}`,
     });
     list.push({
       marketCode: 'BTTS_NO',
@@ -1775,6 +1856,7 @@ export class DixonColesV25Evaluator {
       settlementRule: 'At least one team clean sheet.',
       rawProb: matrix.bttsNo,
       marketOdds: odds.bttsNo,
+      plainEnglishReason: `Venue and form adjusted expected goals (${home} ${lambda.toFixed(2)} xG, ${away} ${mu.toFixed(2)} xG) give ${(matrix.bttsNo * 100).toFixed(1)}% chance of at least one clean sheet.${bttsFormNote}`,
     });
 
     // 4b. BTTS & Over/Under 2.5 Goals Combos (exact full-time scoreline matrix)
@@ -1930,6 +2012,49 @@ export class DixonColesV25Evaluator {
             plainEnglishReason: `Negative Binomial corner model projects ${corners.expectedCorners.toFixed(1)} total corners from team corners for and against ratings.`,
           });
         }
+      });
+
+      // 7b. Corners 1X2 (which team wins more corners, exact Negative Binomial convolution)
+      const cWeatherMult = features.weather.cornerMultiplier;
+      const expHomeCorners = Math.max(0.1, context.expectedCornersHome * cWeatherMult);
+      const expAwayCorners = Math.max(0.1, context.expectedCornersAway * cWeatherMult);
+      const cAlpha = getLeagueCalibratedConfig(context.competitionCode)?.corners?.overdispersionAlpha ?? 0.085;
+      const c1x2 = calculateCorners1X2(expHomeCorners, expAwayCorners, cAlpha);
+      list.push({
+        marketCode: 'CORNERS_1X2_HOME',
+        optionType: 'corners',
+        marketCategory: 'total_corners',
+        marketName: 'Corners 1X2',
+        selection: `Corners 1X2: ${home} most corners`,
+        period: 'REGULAR_TIME',
+        settlementRule: `${home} wins more full time corners than ${away}.`,
+        rawProb: c1x2.home,
+        marketOdds: undefined,
+        plainEnglishReason: `Negative Binomial corner rates project ${home} ${expHomeCorners.toFixed(1)} vs ${away} ${expAwayCorners.toFixed(1)} corners (${(c1x2.home * 100).toFixed(1)}% ${home} most corners).`,
+      });
+      list.push({
+        marketCode: 'CORNERS_1X2_DRAW',
+        optionType: 'corners',
+        marketCategory: 'total_corners',
+        marketName: 'Corners 1X2',
+        selection: 'Corners 1X2: Equal corners (Draw)',
+        period: 'REGULAR_TIME',
+        settlementRule: `${home} and ${away} finish with equal full time corners.`,
+        rawProb: c1x2.draw,
+        marketOdds: undefined,
+        plainEnglishReason: `Negative Binomial corner rates project ${home} ${expHomeCorners.toFixed(1)} vs ${away} ${expAwayCorners.toFixed(1)} corners (${(c1x2.draw * 100).toFixed(1)}% equal corner tally).`,
+      });
+      list.push({
+        marketCode: 'CORNERS_1X2_AWAY',
+        optionType: 'corners',
+        marketCategory: 'total_corners',
+        marketName: 'Corners 1X2',
+        selection: `Corners 1X2: ${away} most corners`,
+        period: 'REGULAR_TIME',
+        settlementRule: `${away} wins more full time corners than ${home}.`,
+        rawProb: c1x2.away,
+        marketOdds: undefined,
+        plainEnglishReason: `Negative Binomial corner rates project ${away} ${expAwayCorners.toFixed(1)} vs ${home} ${expHomeCorners.toFixed(1)} corners (${(c1x2.away * 100).toFixed(1)}% ${away} most corners).`,
       });
     }
 
@@ -2144,6 +2269,82 @@ export class DixonColesV25Evaluator {
         marketOdds: undefined,
         plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${(p2hx2 * 100).toFixed(1)}% ${away} win or draw in 2H).`,
       });
+      const p2h12 = matrix.secondHalfResult.homeWin + matrix.secondHalfResult.awayWin;
+      list.push({
+        marketCode: '2H_DC_12',
+        optionType: 'second_half_result',
+        marketCategory: 'half_time',
+        marketName: '2nd Half Double Chance',
+        selection: `2nd half: ${home} or ${away}`,
+        period: 'SECOND_HALF',
+        settlementRule: '2nd half does not end level on 2nd half goals.',
+        rawProb: p2h12,
+        marketOdds: undefined,
+        plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${(p2h12 * 100).toFixed(1)}% non draw 2H result, covering ${(matrix.secondHalfResult.homeWin * 100).toFixed(1)}% home and ${(matrix.secondHalfResult.awayWin * 100).toFixed(1)}% away).`,
+      });
+
+      // 10b. Goal in both halves (Yes / No) from half-split Poisson model
+      const totalLambdaHalf = Math.max(0.05, lambda + mu);
+      const lambdaH1 = totalLambdaHalf * h1Share;
+      const lambdaH2 = totalLambdaHalf * (1 - h1Share);
+      const pH1Goal = 1 - Math.exp(-lambdaH1);
+      const pH2Goal = 1 - Math.exp(-lambdaH2);
+      const pGibhYes = Math.max(0.001, Math.min(0.999, pH1Goal * pH2Goal));
+      list.push({
+        marketCode: 'GIBH_YES',
+        optionType: 'first_half_goals',
+        marketCategory: 'half_time',
+        marketName: 'Goal in both halves',
+        selection: 'Goal in both halves: Yes',
+        period: 'FULL_TIME',
+        settlementRule: 'At least 1 goal scored in the 1st half and at least 1 goal scored in the 2nd half.',
+        rawProb: pGibhYes,
+        marketOdds: undefined,
+        plainEnglishReason: `Half split expects ${lambdaH1.toFixed(2)} goals in 1st half (${(pH1Goal * 100).toFixed(1)}% for 1+) and ${lambdaH2.toFixed(2)} in 2nd half (${(pH2Goal * 100).toFixed(1)}% for 1+), giving ${(pGibhYes * 100).toFixed(1)}% for a goal in both halves.`,
+      });
+      list.push({
+        marketCode: 'GIBH_NO',
+        optionType: 'first_half_goals',
+        marketCategory: 'half_time',
+        marketName: 'Goal in both halves',
+        selection: 'Goal in both halves: No',
+        period: 'FULL_TIME',
+        settlementRule: 'At least one half ends with 0 goals scored.',
+        rawProb: 1 - pGibhYes,
+        marketOdds: undefined,
+        plainEnglishReason: `Half split expects ${lambdaH1.toFixed(2)} goals in 1st half and ${lambdaH2.toFixed(2)} in 2nd half, giving ${((1 - pGibhYes) * 100).toFixed(1)}% chance of at least one goalless half.`,
+      });
+
+      // 10c. 1st half goal bounds (0, 1, 2, 3+, 1 to 2, 1 to 3, 2 to 3 total 1st-half goals)
+      const pFh0 = poissonProb(lambdaH1, 0);
+      const pFh1 = poissonProb(lambdaH1, 1);
+      const pFh2 = poissonProb(lambdaH1, 2);
+      const pFh3 = poissonProb(lambdaH1, 3);
+      const pFh3Plus = Math.max(0.001, 1 - (pFh0 + pFh1 + pFh2));
+      const fhBounds: { code: string; label: string; prob: number; rule: string }[] = [
+        { code: 'FH_GB_0', label: '0 goals', prob: pFh0, rule: 'Exactly 0 goals scored in the 1st half.' },
+        { code: 'FH_GB_1', label: '1 goal', prob: pFh1, rule: 'Exactly 1 goal scored in the 1st half.' },
+        { code: 'FH_GB_2', label: '2 goals', prob: pFh2, rule: 'Exactly 2 goals scored in the 1st half.' },
+        { code: 'FH_GB_3PLUS', label: '3+ goals', prob: pFh3Plus, rule: '3 or more goals scored in the 1st half.' },
+        { code: 'FH_GB_1_2', label: '1 to 2 goals', prob: pFh1 + pFh2, rule: '1 or 2 total goals scored in the 1st half.' },
+        { code: 'FH_GB_1_3', label: '1 to 3 goals', prob: pFh1 + pFh2 + pFh3, rule: '1, 2, or 3 total goals scored in the 1st half.' },
+        { code: 'FH_GB_2_3', label: '2 to 3 goals', prob: pFh2 + pFh3, rule: '2 or 3 total goals scored in the 1st half.' },
+      ];
+      for (const b of fhBounds) {
+        const clamped = Math.max(0.001, Math.min(0.999, b.prob));
+        list.push({
+          marketCode: b.code,
+          optionType: 'first_half_goals',
+          marketCategory: 'half_time',
+          marketName: '1st half goal bounds',
+          selection: `1st half goals: ${b.label}`,
+          period: 'FIRST_HALF',
+          settlementRule: b.rule,
+          rawProb: clamped,
+          marketOdds: undefined,
+          plainEnglishReason: `Half split expects ${lambdaH1.toFixed(2)} goals in the 1st half (${h1SharePct}% league share), giving ${(clamped * 100).toFixed(1)}% for ${b.label}.`,
+        });
+      }
     }
 
     // 11. MULTI GOALS (Full match 12 ranges, Team Home/Away 4 ranges each, optional 1st Half 2 ranges)

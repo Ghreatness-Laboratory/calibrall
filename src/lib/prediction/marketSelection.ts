@@ -130,13 +130,13 @@ export function getMarketFamily(optionType: SupportedOptionType, marketCode: str
   if (optionType === 'double_chance' || marketCode.startsWith('DC_')) return 'double_chance';
   if (optionType === 'both_teams_to_score' || marketCode.startsWith('BTTS_')) return 'both_teams_to_score';
   if (optionType === 'multi_goals' || optionType === 'team_multi_goals' || optionType === 'first_half_multi_goals' || marketCategory === 'multi_goals' || marketCode.startsWith('MULTI_GOALS_') || marketCode.startsWith('TEAM_MULTI_GOALS_') || marketCode.startsWith('FH_MULTI_GOALS_')) return 'multi_goals';
-  if (optionType === 'first_half_goals' || marketCode.startsWith('FH_')) return 'first_half_goals';
+  if (optionType === 'first_half_goals' || marketCode.startsWith('FH_') || marketCode.startsWith('GIBH_')) return 'first_half_goals';
   if (optionType === 'second_half_result' || marketCode.startsWith('2H_')) return 'second_half_result';
   if (optionType === 'highest_scoring_half' || marketCode.startsWith('HSH_')) return 'highest_scoring_half';
   if (optionType === 'corners' || optionType === 'corner_handicap' || marketCode.includes('CORNER')) return 'corners';
   if (optionType === 'bookings' || optionType === 'team_bookings' || optionType === 'booking_points' || marketCode.includes('CARD') || marketCode.includes('BOOKING')) return 'bookings';
   if (optionType === 'goal_runs' || marketCategory === 'goal_runs' || marketCode.startsWith('GOAL_RUN_')) return 'goal_runs';
-  if (optionType === 'over_under_goals' || optionType === 'goal_bounds' || optionType === 'team_goal_bounds' || marketCode.includes('GOAL') || marketCode.includes('GB_') || marketCode.includes('TGB_')) return 'goals_over_under';
+  if (optionType === 'over_under_goals' || optionType === 'goal_bounds' || optionType === 'team_goal_bounds' || marketCode.startsWith('ANY_TEAM_') || marketCode.includes('GOAL') || marketCode.includes('GB_') || marketCode.includes('TGB_')) return 'goals_over_under';
   return 'goals_over_under';
 }
 

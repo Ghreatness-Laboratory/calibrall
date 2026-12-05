@@ -379,7 +379,18 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
   // 2c. 2nd Half Double Chance & Result
   if (isSecondHalf && !/\b(corners?|cards?|bookings?|over|under|goals?)\b/i.test(combined)) {
     const hasOrDraw2H = /\b(or\s+draw|draw\s+or|or\s+tie|1x|x2)\b/i.test(combined);
+    const has12_2H = /\b(12|home\s+or\s+away|no\s+draw|either\s+team)\b/i.test(combined);
     const side2H = detectTeamSideFromText(rawMarket, rawSel, input.homeTeam, input.awayTeam);
+    if (has12_2H && !hasOrDraw2H) {
+      return {
+        status: 'mapped',
+        marketCode: '2H_DC_12',
+        marketFamily: 'second_half_result',
+        canonicalLabel: '2nd half double chance',
+        normalizedSelection: '2nd half: Home or away',
+        line: null,
+      };
+    }
     if (hasOrDraw2H) {
       if (/\b(?:1x|home)\b/i.test(combined) || side2H === 'HOME') {
         return {
@@ -429,6 +440,122 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
         marketFamily: 'second_half_result',
         canonicalLabel: '2nd half result',
         normalizedSelection: '2nd half result: Draw',
+        line: null,
+      };
+    }
+  }
+
+  // 2d. Goal in Both Halves (Yes / No)
+  if (/\b(goal\s+in\s+both\s+halves|score\s+in\s+both\s+halves|both\s+halves\s+(?:over\s+0[.,]5|goal))\b/i.test(combined) && !/\b(team|home|away)\s+to\s+score\b/i.test(combined)) {
+    const isNo = /\b(no|false)\b/i.test(selLower);
+    return {
+      status: 'mapped',
+      marketCode: isNo ? 'GIBH_NO' : 'GIBH_YES',
+      marketFamily: 'first_half_goals',
+      canonicalLabel: 'Goal in both halves',
+      normalizedSelection: isNo ? 'Goal in both halves: No' : 'Goal in both halves: Yes',
+      line: null,
+    };
+  }
+
+  // 2e. Any team to score 2+ / 3+ goals (distinct from consecutive "in a row" goal runs)
+  if (
+    /\b(any|either)\s+team\s+(?:to\s+score\s+)?([23])\s*(?:\+|or\s+more)\s*(?:goals?)?\b/i.test(combined) &&
+    !/\b(in\s+a\s+row|consecutive|unanswered)\b/i.test(combined)
+  ) {
+    const kMatch = combined.match(/\b([23])\s*(?:\+|or\s+more)/i);
+    const k = kMatch && kMatch[1] === '3' ? 3 : 2;
+    const isNo = /\b(no|false)\b/i.test(selLower);
+    return {
+      status: 'mapped',
+      marketCode: `ANY_TEAM_${k}PLUS_${isNo ? 'NO' : 'YES'}`,
+      marketFamily: 'goals_over_under',
+      canonicalLabel: `Any team to score ${k} or more goals`,
+      normalizedSelection: `Any team ${k}+ goals: ${isNo ? 'No' : 'Yes'}`,
+      line: k,
+    };
+  }
+
+  // 2f. 1st half goal bounds (0, 1, 2, 3+, 1 to 2, 1 to 3, 2 to 3)
+  if (
+    isFirstHalf &&
+    /\b(goal\s*bounds?|exact\s*goals?|goals?\s*range|total\s*goals?|goals?)\b/i.test(combined) &&
+    !/\b(over|under|ov|un|multi[\s-]?goals?|corners?|cards?|bookings?)\b/i.test(combined)
+  ) {
+    const rangeM = combined.match(/\b([12])\s*(?:-|to)\s*([23])\b/i);
+    if (rangeM) {
+      const a = Number(rangeM[1]);
+      const b = Number(rangeM[2]);
+      if ((a === 1 && b === 2) || (a === 1 && b === 3) || (a === 2 && b === 3)) {
+        return {
+          status: 'mapped',
+          marketCode: `FH_GB_${a}_${b}`,
+          marketFamily: 'first_half_goals',
+          canonicalLabel: '1st half goal bounds',
+          normalizedSelection: `1st half goals: ${a} to ${b} goals`,
+          line: null,
+        };
+      }
+    }
+    if (/\b3\s*(?:\+|or\s+more)\b/i.test(selLower) || /\b3\s*(?:\+|or\s+more)\s+goals?\b/i.test(combined)) {
+      return {
+        status: 'mapped',
+        marketCode: 'FH_GB_3PLUS',
+        marketFamily: 'first_half_goals',
+        canonicalLabel: '1st half goal bounds',
+        normalizedSelection: '1st half goals: 3+ goals',
+        line: null,
+      };
+    }
+    const exactM = selLower.match(/^(?:exact(?:ly)?\s+)?([012])(?:\s+goals?)?$/i);
+    if (exactM) {
+      const n = exactM[1];
+      return {
+        status: 'mapped',
+        marketCode: `FH_GB_${n}`,
+        marketFamily: 'first_half_goals',
+        canonicalLabel: '1st half goal bounds',
+        normalizedSelection: `1st half goals: ${n} ${n === '1' ? 'goal' : 'goals'}`,
+        line: null,
+      };
+    }
+  }
+
+  // 2g. Corners 1X2 (most corners: Home / Draw / Away)
+  if (
+    /\b(corners?\s*1x2|1x2\s*corners?|most\s+corners?|corner\s+match\s*bet|corner\s+winner)\b/i.test(combined) &&
+    !isFirstHalf &&
+    !isSecondHalf &&
+    !/\b(over|under|handicap)\b/i.test(combined)
+  ) {
+    const sideC = detectTeamSideFromText(rawMarket, rawSel, input.homeTeam, input.awayTeam);
+    if (/\b(x|draw|tie|equal)\b/i.test(selLower)) {
+      return {
+        status: 'mapped',
+        marketCode: 'CORNERS_1X2_DRAW',
+        marketFamily: 'corners',
+        canonicalLabel: 'Corners 1X2',
+        normalizedSelection: 'Corners 1X2: Equal corners (Draw)',
+        line: null,
+      };
+    }
+    if (sideC === 'HOME' || /\b(1|w1|home)\b/i.test(selLower)) {
+      return {
+        status: 'mapped',
+        marketCode: 'CORNERS_1X2_HOME',
+        marketFamily: 'corners',
+        canonicalLabel: 'Corners 1X2',
+        normalizedSelection: input.homeTeam ? `Corners 1X2: ${input.homeTeam} most corners` : 'Corners 1X2: Home most corners',
+        line: null,
+      };
+    }
+    if (sideC === 'AWAY' || /\b(2|w2|away)\b/i.test(selLower)) {
+      return {
+        status: 'mapped',
+        marketCode: 'CORNERS_1X2_AWAY',
+        marketFamily: 'corners',
+        canonicalLabel: 'Corners 1X2',
+        normalizedSelection: input.awayTeam ? `Corners 1X2: ${input.awayTeam} most corners` : 'Corners 1X2: Away most corners',
         line: null,
       };
     }
@@ -937,6 +1064,9 @@ export function formatSlipScopedSelectionLabel(params: {
     const line = params.line ?? parseLineFromSuffix(code.replace(/^TEAM_CORNERS_AWAY_[OU]/, '')) ?? 3.5;
     return cleanDisplayText(`${away} corners: ${isOver ? 'Over' : 'Under'} ${line}`);
   }
+  if (code === 'CORNERS_1X2_HOME') return cleanDisplayText(`Corners 1X2: ${home} most corners`);
+  if (code === 'CORNERS_1X2_DRAW') return 'Corners 1X2: Equal corners (Draw)';
+  if (code === 'CORNERS_1X2_AWAY') return cleanDisplayText(`Corners 1X2: ${away} most corners`);
   if (code.startsWith('CORNERS_') || code.startsWith('TOTAL_CORNERS_')) {
     const isOver = code.includes('_O');
     const line = params.line ?? parseLineFromSuffix(code.replace(/^(?:TOTAL_)?CORNERS_[OU]/, '')) ?? 9.5;
@@ -1013,6 +1143,23 @@ export function formatSlipScopedSelectionLabel(params: {
   if (code === '2H_RESULT_DRAW') return '2nd half result: Draw';
   if (code === '2H_DC_1X') return cleanDisplayText(`2nd half: ${home} or draw`);
   if (code === '2H_DC_X2') return cleanDisplayText(`2nd half: ${away} or draw`);
+  if (code === '2H_DC_12') return cleanDisplayText(`2nd half: ${home} or ${away}`);
+  if (code === 'GIBH_YES') return 'Goal in both halves: Yes';
+  if (code === 'GIBH_NO') return 'Goal in both halves: No';
+  if (code === 'ANY_TEAM_2PLUS_YES') return 'Any team 2+ goals: Yes';
+  if (code === 'ANY_TEAM_2PLUS_NO') return 'Any team 2+ goals: No';
+  if (code === 'ANY_TEAM_3PLUS_YES') return 'Any team 3+ goals: Yes';
+  if (code === 'ANY_TEAM_3PLUS_NO') return 'Any team 3+ goals: No';
+  if (code.startsWith('FH_GB_')) {
+    const suffix = code.replace('FH_GB_', '');
+    const bound =
+      suffix === '3PLUS'
+        ? '3+ goals'
+        : suffix.includes('_')
+        ? `${suffix.replace('_', ' to ')} goals`
+        : `${suffix} ${suffix === '1' ? 'goal' : 'goals'}`;
+    return cleanDisplayText(`1st half goals: ${bound}`);
+  }
 
   const fallbackRaw = params.selection || params.canonicalLabel || params.rawMarketText || 'Market';
   return cleanDisplayText(fallbackRaw);
