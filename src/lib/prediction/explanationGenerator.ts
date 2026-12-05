@@ -591,7 +591,29 @@ export function selectTopFootballAlternates(
     options?.headlineSelectionReason || topPick?.headlineSelectionReason
   );
 
-  const sorted = [...predictions].sort(compareFootballPicksByRank);
+  const isQualifiedAlt = (p: MarketPrediction): boolean =>
+    Boolean(p.isValidated !== false) &&
+    !p.sanityTripwire &&
+    !p.isSpeculative &&
+    p.confidenceTier !== 'LOW' &&
+    (p.qualificationStatus === 'QUALIFIED_VALUE' || p.qualificationStatus === 'QUALIFIED_PROBABILITY') &&
+    (p.rankingScore ?? 0) > 0;
+
+  const isSecondaryValidAlt = (p: MarketPrediction): boolean =>
+    Boolean(p.isValidated !== false) &&
+    !p.sanityTripwire &&
+    !p.isSpeculative &&
+    p.confidenceTier !== 'LOW' &&
+    getEffectiveFootballProb(p) >= 0.55;
+
+  const altTier = (p: MarketPrediction): number =>
+    isQualifiedAlt(p) ? 0 : isSecondaryValidAlt(p) ? 1 : 2;
+
+  const sorted = [...predictions].sort((a, b) => {
+    const tierDiff = altTier(a) - altTier(b);
+    if (tierDiff !== 0) return tierDiff;
+    return compareFootballPicksByRank(a, b);
+  });
 
   const out: WrittenMatchAlternate[] = [];
   for (const p of sorted) {

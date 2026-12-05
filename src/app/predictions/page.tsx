@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
-import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
+import { evaluateFixtureMarkets, compareFootballPicksByRank } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import { MarketPrediction, Team } from '@/types';
 import CompetitionFilter from '@/components/CompetitionFilter';
@@ -549,11 +549,7 @@ export default function PredictionsPage() {
         }
         return true;
       })
-      .sort((a, b) => {
-        const probA = a.prediction.calibratedProbability ?? a.prediction.modelProbability;
-        const probB = b.prediction.calibratedProbability ?? b.prediction.modelProbability;
-        return probB - probA;
-      });
+      .sort((a, b) => compareFootballPicksByRank(a.prediction, b.prediction));
   }, [
     allPredictions,
     isBasketball,
@@ -1060,7 +1056,9 @@ export default function PredictionsPage() {
           <span className="font-medium text-[var(--text)]" data-testid="results-count">
             {visibleGameCount} {visibleGameCount === 1 ? 'game' : 'games'}
           </span>
-          <span className="text-[11.5px] text-[var(--text-3)]">Ranked by probability</span>
+          <span className="text-[11.5px] text-[var(--text-3)]">
+            {!isBasketball ? 'Ranked by lift and value' : 'Ranked by probability'}
+          </span>
         </div>
       </div>
 

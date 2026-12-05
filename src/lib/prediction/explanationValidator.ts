@@ -199,7 +199,7 @@ export function resolveBasketballTargetScope(pick?: {
  * Checks whether a bookmaker price on a pick is verified, positive EV vs devigged market,
  * and fresh (<= 14 days old when timestamped).
  */
-export function hasFreshPositiveBookmakerEdge(p: MarketPrediction): boolean {
+export function hasFreshPositiveBookmakerEdge(p: Partial<MarketPrediction>): boolean {
   if (!p.marketOdds || p.marketOdds <= 1.0) return false;
   if (p.expectedValue === null || p.expectedValue === undefined || p.expectedValue <= 0) return false;
   if (p.skillVsDeviggedMarket !== null && p.skillVsDeviggedMarket !== undefined && p.skillVsDeviggedMarket <= 0) {
@@ -225,7 +225,7 @@ export function hasFreshPositiveBookmakerEdge(p: MarketPrediction): boolean {
  * High-probability markets that nearly always hit (e.g. team goals O0.5, heavy-fav double chance,
  * total goals U4.5) are prevented from winning purely on high raw probability.
  */
-export function computeFootballPickRankScore(p: MarketPrediction): number {
+export function computeFootballPickRankScore(p: Partial<MarketPrediction>): number {
   const calProb = p.calibratedProbability ?? p.modelProbability ?? 0;
   const leagueBase = Math.max(0.08, Math.min(0.95, p.competitionBaseRate ?? p.baselineProbability ?? 0.50));
   const relLift = (calProb - leagueBase) / leagueBase;
