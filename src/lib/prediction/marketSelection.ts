@@ -776,11 +776,49 @@ export function evaluateFixtureMarkets(
         { metricName: 'BTTS No Prob', value: `${(goalDist.bttsNo * 100).toFixed(1)}%` }
       ]
     });
+
+    rawCandidates.push({
+      marketCode: 'COMBO_BTTS_YES_O25',
+      optionType: 'both_teams_to_score',
+      marketCategory: 'combos',
+      marketName: 'Over 2.5 goals and BTTS',
+      selection: 'Over 2.5 goals and BTTS: Yes',
+      line: 2.5,
+      period: 'REGULAR_TIME',
+      settlementRule: 'Both teams score at least 1 goal AND total regular time goals are 3 or more.',
+      modelProbability: goalDist.combos.bttsYesAndOver25,
+      odds: context.verifiedOdds?.over25AndBttsYes,
+      confidence: baseConfidence,
+      plainEnglishReason: `Exact full-time score matrix gives ${(goalDist.combos.bttsYesAndOver25 * 100).toFixed(1)}% probability of both teams scoring with 3+ total goals (${(effectiveHomeXg + effectiveAwayXg).toFixed(2)} combined xG).`,
+      dataPoints: [
+        { metricName: 'O2.5 & BTTS Yes', value: `${(goalDist.combos.bttsYesAndOver25 * 100).toFixed(1)}%` }
+      ]
+    });
+
+    rawCandidates.push({
+      marketCode: 'COMBO_BTTS_NO_U25',
+      optionType: 'both_teams_to_score',
+      marketCategory: 'combos',
+      marketName: 'Under 2.5 goals and BTTS',
+      selection: 'Under 2.5 goals and BTTS: No',
+      line: 2.5,
+      period: 'REGULAR_TIME',
+      settlementRule: 'At least one team fails to score AND total regular time goals are 2 or fewer.',
+      modelProbability: goalDist.combos.bttsNoAndUnder25,
+      odds: context.verifiedOdds?.under25AndBttsNo,
+      confidence: baseConfidence,
+      plainEnglishReason: `Exact full-time score matrix gives ${(goalDist.combos.bttsNoAndUnder25 * 100).toFixed(1)}% probability of a clean sheet with 2 or fewer total goals.`,
+      dataPoints: [
+        { metricName: 'U2.5 & BTTS No', value: `${(goalDist.combos.bttsNoAndUnder25 * 100).toFixed(1)}%` }
+      ]
+    });
   }
 
   // =========================================================================
   // 6. FIRST HALF GOALS
   // =========================================================================
+  const h1SharePct = Math.round((leagueCfg?.halves?.firstHalfGoalShare ?? 0.439) * 100);
+  const h2SharePct = 100 - h1SharePct;
   if (isOptionTypeEnabled('first_half_goals')) {
     const meta = SUPPORTED_OPTIONS_CATALOGUE.first_half_goals;
     if (hasAdequateHalfData) {
@@ -797,8 +835,30 @@ export function evaluateFixtureMarkets(
         modelProbability: halfDist.firstHalf.overUnderGoals[0.5].over,
         confidence: baseConfidence,
         requiresHalfData: true,
-        plainEnglishReason: `High opening tempo with ${combined1HXg.toFixed(2)} 1H xG; ${(halfDist.firstHalf.overUnderGoals[0.5].over * 100).toFixed(0)}% early breakthrough rate.`,
-        dataPoints: [{ metricName: '1H Combined xG', value: combined1HXg.toFixed(2) }]
+        plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half in this league (${combined1HXg.toFixed(2)} 1H xG; ${(halfDist.firstHalf.overUnderGoals[0.5].over * 100).toFixed(1)}% Over 0.5).`,
+        dataPoints: [
+          { metricName: '1H Combined xG', value: combined1HXg.toFixed(2) },
+          { metricName: 'League 1H Goal Share', value: `${h1SharePct}%` },
+        ]
+      });
+
+      rawCandidates.push({
+        marketCode: 'FH_GOALS_O15',
+        optionType: 'first_half_goals',
+        marketCategory: 'half_time',
+        marketName: meta.title,
+        selection: '1st Half Over 1.5 Goals',
+        line: 1.5,
+        period: 'FIRST_HALF',
+        settlementRule: meta.settlementRule,
+        modelProbability: halfDist.firstHalf.overUnderGoals[1.5].over,
+        confidence: baseConfidence,
+        requiresHalfData: true,
+        plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half in this league (${combined1HXg.toFixed(2)} 1H xG; ${(halfDist.firstHalf.overUnderGoals[1.5].over * 100).toFixed(1)}% Over 1.5).`,
+        dataPoints: [
+          { metricName: '1H Combined xG', value: combined1HXg.toFixed(2) },
+          { metricName: '1H Over 1.5 Prob', value: `${(halfDist.firstHalf.overUnderGoals[1.5].over * 100).toFixed(1)}%` },
+        ]
       });
 
       rawCandidates.push({
@@ -813,14 +873,14 @@ export function evaluateFixtureMarkets(
         modelProbability: halfDist.firstHalf.overUnderGoals[1.5].under,
         confidence: baseConfidence,
         requiresHalfData: true,
-        plainEnglishReason: `Tactical feeling-out phase limits opening 45 goals to at most 1 in ${(halfDist.firstHalf.overUnderGoals[1.5].under * 100).toFixed(0)}% of runs.`,
+        plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half in this league, holding opening 45 goals to at most 1 in ${(halfDist.firstHalf.overUnderGoals[1.5].under * 100).toFixed(1)}% of runs.`,
         dataPoints: [{ metricName: '1H Under 1.5 Prob', value: `${(halfDist.firstHalf.overUnderGoals[1.5].under * 100).toFixed(1)}%` }]
       });
     }
   }
 
   // =========================================================================
-  // 7. SECOND HALF RESULT
+  // 7. SECOND HALF RESULT & DOUBLE CHANCE
   // =========================================================================
   if (isOptionTypeEnabled('second_half_result') && hasAdequateHalfData) {
     const meta = SUPPORTED_OPTIONS_CATALOGUE.second_half_result;
@@ -829,13 +889,13 @@ export function evaluateFixtureMarkets(
       optionType: 'second_half_result',
       marketCategory: 'half_time',
       marketName: meta.title,
-      selection: `${context.homeTeamName} to Win 2nd Half`,
+      selection: `${homeDisplay} to win 2nd half`,
       period: 'SECOND_HALF',
       settlementRule: meta.settlementRule,
       modelProbability: halfDist.secondHalf.homeWin,
       confidence: baseConfidence,
       requiresHalfData: true,
-      plainEnglishReason: `${context.homeTeamName} bench depth and second-half home goal pace (${halfDist.secondHalf.homeXg.toFixed(2)} xG) favor 2H lead.`,
+      plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${halfDist.secondHalf.homeXg.toFixed(2)} vs ${halfDist.secondHalf.awayXg.toFixed(2)} 2H xG).`,
       dataPoints: [{ metricName: '2H Home xG', value: halfDist.secondHalf.homeXg.toFixed(2) }]
     });
 
@@ -844,14 +904,59 @@ export function evaluateFixtureMarkets(
       optionType: 'second_half_result',
       marketCategory: 'half_time',
       marketName: meta.title,
-      selection: '2nd Half Draw (Tie in 2H)',
+      selection: '2nd half: Draw',
       period: 'SECOND_HALF',
       settlementRule: meta.settlementRule,
       modelProbability: halfDist.secondHalf.draw,
       confidence: baseConfidence,
       requiresHalfData: true,
-      plainEnglishReason: `Parity preservation in closing stages yields ${(halfDist.secondHalf.draw * 100).toFixed(0)}% 2nd half draw likelihood.`,
+      plainEnglishReason: `2nd half Poisson split (${h2SharePct} percent league share) yields ${(halfDist.secondHalf.draw * 100).toFixed(1)}% draw probability.`,
       dataPoints: [{ metricName: '2H Draw Prob', value: `${(halfDist.secondHalf.draw * 100).toFixed(1)}%` }]
+    });
+
+    rawCandidates.push({
+      marketCode: '2H_RESULT_AWAY',
+      optionType: 'second_half_result',
+      marketCategory: 'half_time',
+      marketName: meta.title,
+      selection: `${awayDisplay} to win 2nd half`,
+      period: 'SECOND_HALF',
+      settlementRule: `${awayDisplay} scores more goals than ${homeDisplay} in the 2nd half only.`,
+      modelProbability: halfDist.secondHalf.awayWin,
+      confidence: baseConfidence,
+      requiresHalfData: true,
+      plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${halfDist.secondHalf.awayXg.toFixed(2)} vs ${halfDist.secondHalf.homeXg.toFixed(2)} 2H xG).`,
+      dataPoints: [{ metricName: '2H Away xG', value: halfDist.secondHalf.awayXg.toFixed(2) }]
+    });
+
+    rawCandidates.push({
+      marketCode: '2H_DC_1X',
+      optionType: 'second_half_result',
+      marketCategory: 'half_time',
+      marketName: '2nd half double chance',
+      selection: `2nd half: ${homeDisplay} or draw`,
+      period: 'SECOND_HALF',
+      settlementRule: `${homeDisplay} scores at least as many goals as ${awayDisplay} in the 2nd half only.`,
+      modelProbability: halfDist.secondHalf.homeOrDraw,
+      confidence: baseConfidence,
+      requiresHalfData: true,
+      plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league; ${homeDisplay} win or tie in 2H is ${(halfDist.secondHalf.homeOrDraw * 100).toFixed(1)}%.`,
+      dataPoints: [{ metricName: '2H 1X Prob', value: `${(halfDist.secondHalf.homeOrDraw * 100).toFixed(1)}%` }]
+    });
+
+    rawCandidates.push({
+      marketCode: '2H_DC_X2',
+      optionType: 'second_half_result',
+      marketCategory: 'half_time',
+      marketName: '2nd half double chance',
+      selection: `2nd half: ${awayDisplay} or draw`,
+      period: 'SECOND_HALF',
+      settlementRule: `${awayDisplay} scores at least as many goals as ${homeDisplay} in the 2nd half only.`,
+      modelProbability: halfDist.secondHalf.awayOrDraw,
+      confidence: baseConfidence,
+      requiresHalfData: true,
+      plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league; ${awayDisplay} win or tie in 2H is ${(halfDist.secondHalf.awayOrDraw * 100).toFixed(1)}%.`,
+      dataPoints: [{ metricName: '2H X2 Prob', value: `${(halfDist.secondHalf.awayOrDraw * 100).toFixed(1)}%` }]
     });
   }
 
@@ -866,16 +971,16 @@ export function evaluateFixtureMarkets(
         optionType: 'highest_scoring_half',
         marketCategory: 'half_time',
         marketName: meta.title,
-        selection: 'Highest Scoring Half: 2nd Half',
+        selection: 'Highest scoring half: 2nd half',
         period: 'FULL_TIME',
         settlementRule: meta.settlementRule,
         modelProbability: halfDist.highestScoringHalf.secondHalf,
         confidence: baseConfidence,
         requiresHalfData: true,
-        plainEnglishReason: `Empirical 55.5% goal weighting toward second halves produces ${(halfDist.highestScoringHalf.secondHalf * 100).toFixed(0)}% highest scoring 2H probability.`,
+        plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league, yielding ${(halfDist.highestScoringHalf.secondHalf * 100).toFixed(1)}% probability of a higher scoring 2nd half.`,
         dataPoints: [
           { metricName: '2nd Half Prob', value: `${(halfDist.highestScoringHalf.secondHalf * 100).toFixed(1)}%` },
-          { metricName: '1st Half Prob', value: `${(halfDist.highestScoringHalf.firstHalf * 100).toFixed(1)}%` }
+          { metricName: 'League 2H Goal Share', value: `${h2SharePct}%` }
         ]
       });
 
@@ -884,14 +989,17 @@ export function evaluateFixtureMarkets(
         optionType: 'highest_scoring_half',
         marketCategory: 'half_time',
         marketName: meta.title,
-        selection: 'Highest Scoring Half: 1st Half',
+        selection: 'Highest scoring half: 1st half',
         period: 'FULL_TIME',
         settlementRule: meta.settlementRule,
         modelProbability: halfDist.highestScoringHalf.firstHalf,
         confidence: baseConfidence,
         requiresHalfData: true,
-        plainEnglishReason: `Early aggressive high-press setup drives first-half goal concentration.`,
-        dataPoints: [{ metricName: '1st Half Prob', value: `${(halfDist.highestScoringHalf.firstHalf * 100).toFixed(1)}%` }]
+        plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half in this league, yielding ${(halfDist.highestScoringHalf.firstHalf * 100).toFixed(1)}% probability of a higher scoring 1st half.`,
+        dataPoints: [
+          { metricName: '1st Half Prob', value: `${(halfDist.highestScoringHalf.firstHalf * 100).toFixed(1)}%` },
+          { metricName: 'League 1H Goal Share', value: `${h1SharePct}%` }
+        ]
       });
 
       rawCandidates.push({
@@ -899,13 +1007,13 @@ export function evaluateFixtureMarkets(
         optionType: 'highest_scoring_half',
         marketCategory: 'half_time',
         marketName: meta.title,
-        selection: 'Highest Scoring Half: Equal',
+        selection: 'Highest scoring half: Equal',
         period: 'FULL_TIME',
         settlementRule: meta.settlementRule,
         modelProbability: halfDist.highestScoringHalf.equal,
         confidence: baseConfidence,
         requiresHalfData: true,
-        plainEnglishReason: `Equal goal tallies across both halves in ${(halfDist.highestScoringHalf.equal * 100).toFixed(0)}% of joint distributions.`,
+        plainEnglishReason: `Equal goal tallies across both halves in ${(halfDist.highestScoringHalf.equal * 100).toFixed(1)}% of joint half distributions (${h1SharePct}/${h2SharePct} league split).`,
         dataPoints: [{ metricName: 'Equal Half Prob', value: `${(halfDist.highestScoringHalf.equal * 100).toFixed(1)}%` }]
       });
     }
@@ -1257,6 +1365,13 @@ export function evaluateFixtureMarkets(
         ? `No referee announced; using league baseline (${(context.refereeLeagueBaseline ?? effectiveCards).toFixed(2)} cards per fixture)`
         : 'Referee unannounced';
 
+    const lineOddsMap: Record<number, number | undefined> = {
+      2.5: context.verifiedOdds?.over25Cards,
+      3.5: context.verifiedOdds?.over35Cards,
+      4.5: context.verifiedOdds?.over45Cards,
+      5.5: context.verifiedOdds?.over55Cards,
+    };
+    const leagueCardsAvg = context.refereeLeagueBaseline ?? leagueCfg?.cards?.avgTotalCards ?? effectiveCards;
     [2.5, 3.5, 4.5, 5.5].forEach(line => {
       if (cardDist.total[line]) {
         rawCandidates.push({
@@ -1267,13 +1382,16 @@ export function evaluateFixtureMarkets(
           selection: `Over ${line} cards`,
           line,
           period: 'REGULAR_TIME',
-          settlementRule: meta.settlementRule,
+          settlementRule: 'Yellow card = 1, Red card = 2. Regular time only.',
           modelProbability: cardDist.total[line].over,
-          odds: line === 4.5 ? context.verifiedOdds?.over45Cards : undefined,
+          odds: lineOddsMap[line],
           confidence: isDerby ? 'HIGH' : baseConfidence,
           requiresDisciplinaryData: true,
-          plainEnglishReason: `Negative Binomial cards model (${effectiveCards.toFixed(2)} exp): ${refBasisText}${isDerby ? ' plus verified derby uplift' : ''}.`,
-          dataPoints: [{ metricName: 'Expected Total Cards', value: effectiveCards.toFixed(2) }]
+          plainEnglishReason: `Expected ${effectiveCards.toFixed(1)} cards; league average ${leagueCardsAvg.toFixed(1)}; ${refBasisText}${isDerby ? ' plus verified derby uplift' : ''}.`,
+          dataPoints: [
+            { metricName: 'Expected Total Cards', value: effectiveCards.toFixed(2) },
+            { metricName: 'League Avg Cards', value: leagueCardsAvg.toFixed(1) },
+          ]
         });
       }
     });
@@ -1433,7 +1551,7 @@ export function evaluateFixtureMarkets(
     const baseline = getMarketBaseline(c.marketCode, context.competitionCode, c.line);
     const baseRate = baseline.baseRate;
     const edgeOverBaseline = Number((c.modelProbability - baseRate).toFixed(4));
-    const gating = checkMarketGating(marketFamily);
+    const gating = checkMarketGating(marketFamily, context.competitionCode);
 
     // Reject trivially safe lines (e.g. baseline base rate >= 0.85) unless model shows clear edge (>= +3.5%)
     const isTriviallySafeRejected = baseline.isTriviallySafe && edgeOverBaseline < 0.035;
@@ -1514,7 +1632,13 @@ export function evaluateFixtureMarkets(
       (Math.max(0, 1 - effectiveUncertainty * 3) * 0.20)
     ).toFixed(2));
 
-    const riskTier: RiskTier = calculateRiskTier(c.modelProbability, confidenceScore, edge);
+    let riskTier: RiskTier = calculateRiskTier(c.modelProbability, confidenceScore, edge);
+    // Cap unvalidated / speculative markets and high-base-rate bookings lines (>= 85% without >= +6pp lift)
+    if (!gating.isAllowed || gating.tierMode === 'SPECULATIVE_ONLY') {
+      riskTier = 'LOW';
+    } else if (marketFamily === 'bookings' && baseRate >= 0.85 && edgeOverBaseline < 0.06) {
+      riskTier = 'LOW';
+    }
 
     // Strict Market Efficiency & Closing Line Benchmark Gate:
     // If the market family does not beat de-vigged sharp closing lines out-of-sample (e.g. 1X2 Match Winner & Draw),

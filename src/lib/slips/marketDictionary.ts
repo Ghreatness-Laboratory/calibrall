@@ -346,6 +346,94 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
     }
   }
 
+  // 2b. BTTS & Over/Under 2.5 Goals Combo
+  if (
+    /\b(gg|ng|btts|bts|both\s+teams?\s+to\s+score|both\s+teams?\s+score)\b/i.test(combined) &&
+    /\b(over|under|ov|un|[ou]\s*)\s*2[.,]5\b/i.test(combined)
+  ) {
+    const isOver25 = /\b(?:over|ov|o)\s*2[.,]5\b/i.test(combined);
+    const isUnder25 = /\b(?:under|un|u)\s*2[.,]5\b/i.test(combined);
+    const isBttsNo = /\b(?:ng|btts\s*no|no\s*goal|no\s+and\s+under|under\s*2[.,]5\s*(?:and|&|\+)\s*(?:btts\s*)?no)\b/i.test(combined);
+    if (isOver25 && !isBttsNo) {
+      return {
+        status: 'mapped',
+        marketCode: 'COMBO_BTTS_YES_O25',
+        marketFamily: 'both_teams_to_score',
+        canonicalLabel: 'BTTS and goals combo',
+        normalizedSelection: 'Over 2.5 goals and BTTS: Yes',
+        line: 2.5,
+      };
+    }
+    if (isUnder25 && isBttsNo) {
+      return {
+        status: 'mapped',
+        marketCode: 'COMBO_BTTS_NO_U25',
+        marketFamily: 'both_teams_to_score',
+        canonicalLabel: 'BTTS and goals combo',
+        normalizedSelection: 'Under 2.5 goals and BTTS: No',
+        line: 2.5,
+      };
+    }
+  }
+
+  // 2c. 2nd Half Double Chance & Result
+  if (isSecondHalf && !/\b(corners?|cards?|bookings?|over|under|goals?)\b/i.test(combined)) {
+    const hasOrDraw2H = /\b(or\s+draw|draw\s+or|or\s+tie|1x|x2)\b/i.test(combined);
+    const side2H = detectTeamSideFromText(rawMarket, rawSel, input.homeTeam, input.awayTeam);
+    if (hasOrDraw2H) {
+      if (/\b(?:1x|home)\b/i.test(combined) || side2H === 'HOME') {
+        return {
+          status: 'mapped',
+          marketCode: '2H_DC_1X',
+          marketFamily: 'second_half_result',
+          canonicalLabel: '2nd half result',
+          normalizedSelection: '2nd half: Home or draw',
+          line: null,
+        };
+      }
+      if (/\b(?:x2|away)\b/i.test(combined) || side2H === 'AWAY') {
+        return {
+          status: 'mapped',
+          marketCode: '2H_DC_X2',
+          marketFamily: 'second_half_result',
+          canonicalLabel: '2nd half result',
+          normalizedSelection: '2nd half: Away or draw',
+          line: null,
+        };
+      }
+    }
+    if (side2H === 'HOME' || /\b(1|w1|home)\b/i.test(selLower)) {
+      return {
+        status: 'mapped',
+        marketCode: '2H_RESULT_HOME',
+        marketFamily: 'second_half_result',
+        canonicalLabel: '2nd half result',
+        normalizedSelection: '2nd half result: Home win',
+        line: null,
+      };
+    }
+    if (side2H === 'AWAY' || /\b(2|w2|away)\b/i.test(selLower)) {
+      return {
+        status: 'mapped',
+        marketCode: '2H_RESULT_AWAY',
+        marketFamily: 'second_half_result',
+        canonicalLabel: '2nd half result',
+        normalizedSelection: '2nd half result: Away win',
+        line: null,
+      };
+    }
+    if (/\b(x|draw|tie)\b/i.test(selLower)) {
+      return {
+        status: 'mapped',
+        marketCode: '2H_RESULT_DRAW',
+        marketFamily: 'second_half_result',
+        canonicalLabel: '2nd half result',
+        normalizedSelection: '2nd half result: Draw',
+        line: null,
+      };
+    }
+  }
+
   // 3. Multi Goals (Full match, Team, 1st Half)
   if (
     /\b(multi[\s-]?goals?|goal\s*range|mg)\b/i.test(combined) ||
@@ -918,6 +1006,13 @@ export function formatSlipScopedSelectionLabel(params: {
   if (code === 'HSH_1ST') return 'Highest scoring half: 1st half';
   if (code === 'HSH_2ND') return 'Highest scoring half: 2nd half';
   if (code === 'HSH_EQUAL') return 'Highest scoring half: Equal';
+  if (code === 'COMBO_BTTS_YES_O25') return 'Over 2.5 goals and BTTS: Yes';
+  if (code === 'COMBO_BTTS_NO_U25') return 'Under 2.5 goals and BTTS: No';
+  if (code === '2H_RESULT_HOME') return cleanDisplayText(`2nd half result: ${home} win`);
+  if (code === '2H_RESULT_AWAY') return cleanDisplayText(`2nd half result: ${away} win`);
+  if (code === '2H_RESULT_DRAW') return '2nd half result: Draw';
+  if (code === '2H_DC_1X') return cleanDisplayText(`2nd half: ${home} or draw`);
+  if (code === '2H_DC_X2') return cleanDisplayText(`2nd half: ${away} or draw`);
 
   const fallbackRaw = params.selection || params.canonicalLabel || params.rawMarketText || 'Market';
   return cleanDisplayText(fallbackRaw);

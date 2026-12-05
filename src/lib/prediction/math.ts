@@ -98,6 +98,8 @@ export interface ScorelineMatrixResult {
     awayWinAndBttsYes: number;
     homeOrDrawAndUnder35: number;
     awayOrDrawAndUnder35: number;
+    bttsYesAndOver25: number;
+    bttsNoAndUnder25: number;
   };
   bttsYes: number;
   bttsNo: number;
@@ -215,6 +217,8 @@ export function generateScorelineDistribution(
     awayWinAndBttsYes: 0,
     homeOrDrawAndUnder35: 0,
     awayOrDrawAndUnder35: 0,
+    bttsYesAndOver25: 0,
+    bttsNoAndUnder25: 0,
   };
 
   for (let h = 0; h <= maxGoals; h++) {
@@ -306,6 +310,8 @@ export function generateScorelineDistribution(
       if (a > h && h >= 1 && a >= 1) combos.awayWinAndBttsYes += p;
       if (h >= a && totalMatchGoals < 3.5) combos.homeOrDrawAndUnder35 += p;
       if (a >= h && totalMatchGoals < 3.5) combos.awayOrDrawAndUnder35 += p;
+      if (h >= 1 && a >= 1 && totalMatchGoals >= 3) combos.bttsYesAndOver25 += p;
+      if ((h === 0 || a === 0) && totalMatchGoals <= 2) combos.bttsNoAndUnder25 += p;
     }
   }
 
@@ -395,6 +401,8 @@ export interface HalfGoalsDistributionResult {
     homeWin: number;
     draw: number;
     awayWin: number;
+    homeOrDraw: number;
+    awayOrDraw: number;
     overUnderGoals: Record<number, { over: number; under: number }>;
   };
   highestScoringHalf: {
@@ -546,6 +554,8 @@ export function generateHalfByHalfGoalDistribution(
       homeWin: h2Win,
       draw: h2Draw,
       awayWin: h2Away,
+      homeOrDraw: h2Win + h2Draw,
+      awayOrDraw: h2Away + h2Draw,
       overUnderGoals: h2GoalsOU,
     },
     highestScoringHalf: {

@@ -30,6 +30,7 @@ export interface MatchStatsSummary {
   homeRedCards: number;
   awayRedCards: number;
   totalCardPoints: number; // yellow=1, red=2
+  hasRealCardData?: boolean;
   goalEvents: GoalEvent[];
 }
 
@@ -77,10 +78,15 @@ export function extractMatchStats(fixture: Fixture): MatchStatsSummary {
   const awayCorners = fixture.awayCorners ?? 4;
   const totalCorners = homeCorners + awayCorners;
 
-  const homeYc = fixture.homeYellowCards ?? 2;
-  const awayYc = fixture.awayYellowCards ?? 2;
-  const homeRc = fixture.homeRedCards ?? 0;
-  const awayRc = fixture.awayRedCards ?? 0;
+  const hasRealCardData =
+    typeof fixture.homeYellowCards === 'number' &&
+    typeof fixture.awayYellowCards === 'number' &&
+    !isNaN(fixture.homeYellowCards) &&
+    !isNaN(fixture.awayYellowCards);
+  const homeYc = hasRealCardData ? fixture.homeYellowCards! : 0;
+  const awayYc = hasRealCardData ? fixture.awayYellowCards! : 0;
+  const homeRc = typeof fixture.homeRedCards === 'number' && !isNaN(fixture.homeRedCards) ? fixture.homeRedCards : 0;
+  const awayRc = typeof fixture.awayRedCards === 'number' && !isNaN(fixture.awayRedCards) ? fixture.awayRedCards : 0;
   const totalCardPoints = (homeYc + awayYc) + ((homeRc + awayRc) * 2);
 
   const realGoalEvents: GoalEvent[] = Array.isArray(fixture.goalEvents)
@@ -110,6 +116,7 @@ export function extractMatchStats(fixture: Fixture): MatchStatsSummary {
     homeRedCards: homeRc,
     awayRedCards: awayRc,
     totalCardPoints,
+    hasRealCardData,
     goalEvents: realGoalEvents,
   };
 }
@@ -331,11 +338,11 @@ export function settleMarketPrediction(
   }
 
   // 2. DOUBLE CHANCE
-  else if (code.includes('DC_1X')) {
+  else if (!code.startsWith('2H_') && code.includes('DC_1X')) {
     actualValue = `${homeG} to ${awayG}`;
     status = homeG >= awayG ? 'WON' : 'LOST';
     comparisonText = `${scoreLabel}, ${goalsSuffix} (Home win or draw)`;
-  } else if (code.includes('DC_X2')) {
+  } else if (!code.startsWith('2H_') && code.includes('DC_X2')) {
     actualValue = `${homeG} to ${awayG}`;
     status = awayG >= homeG ? 'WON' : 'LOST';
     comparisonText = `${scoreLabel}, ${goalsSuffix} (Away win or draw)`;
@@ -480,19 +487,25 @@ export function settleMarketPrediction(
     }
   }
 
-  // 6. CARDS OVER / UNDER
+  // 6. CARDS OVER / UNDER (yellow = 1, red = 2)
   else if (code.includes('CARDS') || code.includes('BOOKINGS') || prediction.optionType === 'bookings') {
-    actualValue = cards;
-    const isOver = !code.includes('_U') && !prediction.selection.toLowerCase().includes('under');
-    if (cards === line) {
-      status = 'PUSH';
-      comparisonText = `${scoreLabel}, ${cards} cards vs ${line} (Push)`;
-    } else if (isOver ? cards > line : cards < line) {
-      status = 'WON';
-      comparisonText = `${scoreLabel}, ${cards} cards`;
+    if (stats.hasRealCardData === false) {
+      actualValue = 'Card data unavailable';
+      status = 'PENDING';
+      comparisonText = 'Unsettled: official card data unavailable for this fixture.';
     } else {
-      status = 'LOST';
-      comparisonText = `${scoreLabel}, ${cards} cards`;
+      actualValue = cards;
+      const isOver = !code.includes('_U') && !prediction.selection.toLowerCase().includes('under');
+      if (cards === line) {
+        status = 'PUSH';
+        comparisonText = `${scoreLabel}, ${cards} cards vs ${line} (Push)`;
+      } else if (isOver ? cards > line : cards < line) {
+        status = 'WON';
+        comparisonText = `${scoreLabel}, ${cards} cards`;
+      } else {
+        status = 'LOST';
+        comparisonText = `${scoreLabel}, ${cards} cards`;
+      }
     }
   }
 
@@ -558,6 +571,8 @@ export function settleMarketPrediction(
     actualValue = `${homeG} to ${awayG}`;
     let hit = false;
     if (code === 'COMBO_DRAW_OR_O25') hit = homeG === awayG || totalG > 2.5;
+    else if (code === 'COMBO_BTTS_YES_O25') hit = homeG >= 1 && awayG >= 1 && totalG >= 3;
+    else if (code === 'COMBO_BTTS_NO_U25') hit = (homeG === 0 || awayG === 0) && totalG <= 2;
     else if (code === 'COMBO_1X_O15') hit = homeG >= awayG && totalG > 1.5;
     else if (code === 'COMBO_X2_O15') hit = awayG >= homeG && totalG > 1.5;
     else if (code === 'COMBO_1_O15') hit = homeG > awayG && totalG > 1.5;
@@ -571,8 +586,8 @@ export function settleMarketPrediction(
   else if (code.includes('FH_') || code.includes('HSH_') || code.startsWith('2H_') || prediction.period === 'FIRST_HALF') {
     if (stats.hasRealHalfTimeScores === false) {
       actualValue = 'HT score unavailable';
-      status = 'VOID';
-      comparisonText = 'Half time score unavailable; selection voided.';
+      status = 'PENDING';
+      comparisonText = 'Unsettled: half time score unavailable for this fixture.';
     } else {
       const htGoals = stats.homeHalfTimeScore + stats.awayHalfTimeScore;
       const secondHalfGoals = totalG - htGoals;
@@ -602,6 +617,14 @@ export function settleMarketPrediction(
       } else if (code === '2H_RESULT_AWAY') {
         actualValue = `2H ${secondHome} to ${secondAway}`;
         status = secondAway > secondHome ? 'WON' : 'LOST';
+        comparisonText = `${scoreLabel}, 2H ${secondHome} to ${secondAway}`;
+      } else if (code === '2H_DC_1X') {
+        actualValue = `2H ${secondHome} to ${secondAway}`;
+        status = secondHome >= secondAway ? 'WON' : 'LOST';
+        comparisonText = `${scoreLabel}, 2H ${secondHome} to ${secondAway}`;
+      } else if (code === '2H_DC_X2') {
+        actualValue = `2H ${secondHome} to ${secondAway}`;
+        status = secondAway >= secondHome ? 'WON' : 'LOST';
         comparisonText = `${scoreLabel}, 2H ${secondHome} to ${secondAway}`;
       } else if (code.includes('FH_GOALS_O')) {
         const fhLine = parseLineSuffix(0.5);

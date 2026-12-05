@@ -394,6 +394,22 @@ export function getMarketBaseline(
       ? (teamStats.homeTeamHomeO25Rate + teamStats.awayTeamAwayO25Rate) / 2
       : comp.o25Rate;
     teamRate = Number(Math.min(0.85, Math.max(0.35, 0.815 * adjDraw + avgTeamO25)).toFixed(3));
+  } else if (marketCode === 'COMBO_BTTS_YES_O25') {
+    marketFamily = 'both_teams_to_score';
+    // Joint baseline: BTTS Yes and Total >= 3 (excluding 1-1 draw from BTTS Yes)
+    const p11 = poissonProb(comp.avgHomeGoals, 1) * poissonProb(comp.avgAwayGoals, 1);
+    compRate = Number(Math.max(0.15, Math.min(0.65, comp.bttsRate - p11)).toFixed(3));
+    teamRate = compRate;
+  } else if (marketCode === 'COMBO_BTTS_NO_U25') {
+    marketFamily = 'both_teams_to_score';
+    // Joint baseline: BTTS No and Total <= 2 (0-0, 1-0, 0-1, 2-0, 0-2)
+    const p00 = poissonProb(comp.avgHomeGoals, 0) * poissonProb(comp.avgAwayGoals, 0);
+    const p10 = poissonProb(comp.avgHomeGoals, 1) * poissonProb(comp.avgAwayGoals, 0);
+    const p01 = poissonProb(comp.avgHomeGoals, 0) * poissonProb(comp.avgAwayGoals, 1);
+    const p20 = poissonProb(comp.avgHomeGoals, 2) * poissonProb(comp.avgAwayGoals, 0);
+    const p02 = poissonProb(comp.avgHomeGoals, 0) * poissonProb(comp.avgAwayGoals, 2);
+    compRate = Number(Math.max(0.15, Math.min(0.65, p00 + p10 + p01 + p20 + p02)).toFixed(3));
+    teamRate = compRate;
   } else if (marketCode === 'DNB_HOME' || marketCode === 'DNB_AWAY') {
     marketFamily = 'result';
     const denom = Math.max(0.1, comp.homeWinRate + comp.awayWinRate);
@@ -476,6 +492,9 @@ export function getMarketBaseline(
     if (marketCode === 'FH_GOALS_O05') {
       compRate = comp.fhO05Rate;
       teamRate = comp.fhO05Rate;
+    } else if (marketCode === 'FH_GOALS_O15') {
+      compRate = Number(Math.max(0.10, Math.min(0.65, 1 - comp.fhU15Rate)).toFixed(3));
+      teamRate = compRate;
     } else if (marketCode === 'FH_GOALS_U15') {
       compRate = comp.fhU15Rate;
       teamRate = comp.fhU15Rate;
@@ -485,8 +504,8 @@ export function getMarketBaseline(
     }
   }
 
-  // 7. Second-Half Result
-  else if (marketCode.startsWith('2H_RESULT_')) {
+  // 7. Second-Half Result & Double Chance
+  else if (marketCode.startsWith('2H_RESULT_') || marketCode.startsWith('2H_DC_')) {
     marketFamily = 'second_half_result';
     if (marketCode === '2H_RESULT_HOME') {
       compRate = comp.shHomeWinRate;
@@ -494,6 +513,12 @@ export function getMarketBaseline(
     } else if (marketCode === '2H_RESULT_DRAW') {
       compRate = comp.shDrawRate;
       teamRate = comp.shDrawRate;
+    } else if (marketCode === '2H_DC_1X') {
+      compRate = Number(Math.min(0.92, comp.shHomeWinRate + comp.shDrawRate).toFixed(3));
+      teamRate = compRate;
+    } else if (marketCode === '2H_DC_X2') {
+      compRate = Number(Math.min(0.92, comp.shAwayWinRate + comp.shDrawRate).toFixed(3));
+      teamRate = compRate;
     } else {
       compRate = comp.shAwayWinRate;
       teamRate = comp.shAwayWinRate;

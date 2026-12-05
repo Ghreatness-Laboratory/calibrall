@@ -966,8 +966,10 @@ export function resolveFootballMarketLabelAndScope(params: {
     scope = 'Match European handicap';
   } else if (opt === 'highest_scoring_half' || code.startsWith('HSH_')) {
     scope = 'Highest scoring half';
-  } else if (opt === 'second_half_result' || code.startsWith('2H_RESULT')) {
+  } else if (opt === 'second_half_result' || code.startsWith('2H_RESULT') || code.startsWith('2H_DC_')) {
     scope = '2nd half result';
+  } else if (code === 'COMBO_BTTS_YES_O25' || code === 'COMBO_BTTS_NO_U25') {
+    scope = 'BTTS and goals combo';
   } else if (cat === 'combos' || opt === 'win_draw_combo' || code.startsWith('COMBO_')) {
     scope = 'Match combos';
   }

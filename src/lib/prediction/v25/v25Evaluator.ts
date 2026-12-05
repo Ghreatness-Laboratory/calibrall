@@ -696,6 +696,19 @@ export class DixonColesV25Evaluator {
           confAssessment.confidenceTier = 'MEDIUM';
         }
         confAssessment.confidenceReasons.unshift('experimental until 100 picks settle with real goal order data');
+      } else if (!gate.isAllowed) {
+        confAssessment.confidenceTier = 'LOW';
+        confAssessment.confidenceReasons.unshift(`unvalidated walk-forward gate in ${gate.leagueGroup}`);
+      } else if (
+        cand.marketCategory === 'bookings' &&
+        baseRate >= 0.85 &&
+        edgeOverBaseline < 0.06 &&
+        (confAssessment.confidenceTier === 'HIGH' || confAssessment.confidenceTier === 'MEDIUM')
+      ) {
+        confAssessment.confidenceTier = 'LOW';
+        confAssessment.confidenceReasons.unshift(
+          `league base rate ${(baseRate * 100).toFixed(0)}% exceeds 85% threshold without +6pp lift`
+        );
       }
 
       const homeCleanName = displayName(context.homeTeamName);
@@ -1764,6 +1777,44 @@ export class DixonColesV25Evaluator {
       marketOdds: odds.bttsNo,
     });
 
+    // 4b. BTTS & Over/Under 2.5 Goals Combos (exact full-time scoreline matrix)
+    let pBttsYesO25 = 0;
+    let pBttsNoU25 = 0;
+    for (let h = 0; h < matrix.matrix.length; h++) {
+      const row = matrix.matrix[h];
+      for (let a = 0; a < row.length; a++) {
+        const p = row[a];
+        if (h >= 1 && a >= 1 && h + a >= 3) pBttsYesO25 += p;
+        if ((h === 0 || a === 0) && h + a <= 2) pBttsNoU25 += p;
+      }
+    }
+    list.push({
+      marketCode: 'COMBO_BTTS_YES_O25',
+      optionType: 'both_teams_to_score',
+      marketCategory: 'combos',
+      marketName: 'Over 2.5 goals and BTTS',
+      selection: 'Over 2.5 goals and BTTS: Yes',
+      line: 2.5,
+      period: 'REGULAR_TIME',
+      settlementRule: 'Both teams score at least 1 goal AND total regular time goals are 3 or more.',
+      rawProb: pBttsYesO25,
+      marketOdds: odds.over25AndBttsYes,
+      plainEnglishReason: `Exact full time score matrix gives ${(pBttsYesO25 * 100).toFixed(1)}% probability of both teams scoring with 3 or more total goals.`,
+    });
+    list.push({
+      marketCode: 'COMBO_BTTS_NO_U25',
+      optionType: 'both_teams_to_score',
+      marketCategory: 'combos',
+      marketName: 'Under 2.5 goals and BTTS',
+      selection: 'Under 2.5 goals and BTTS: No',
+      line: 2.5,
+      period: 'REGULAR_TIME',
+      settlementRule: 'At least one team fails to score AND total regular time goals are 2 or fewer.',
+      rawProb: pBttsNoU25,
+      marketOdds: odds.under25AndBttsNo,
+      plainEnglishReason: `Exact full time score matrix gives ${(pBttsNoU25 * 100).toFixed(1)}% probability of a clean sheet with 2 or fewer total goals.`,
+    });
+
     // 5. Draw or Over 2.5 Goals (Combo) - NO fake odds
     list.push({
       marketCode: 'COMBO_DRAW_OR_O25',
@@ -1893,6 +1944,12 @@ export class DixonColesV25Evaluator {
         typeof features.discipline.h2hRawAvgCards === 'number'
           ? ` Last ${features.discipline.h2hCardsCount} meetings averaged ${features.discipline.h2hRawAvgCards.toFixed(1)} cards vs ${features.discipline.cardsLeagueBaseline.toFixed(1)} league average, adjusted for sample size.`
           : '';
+      const cardLineOdds: Record<number, number | undefined> = {
+        2.5: odds.over25Cards,
+        3.5: odds.over35Cards,
+        4.5: odds.over45Cards,
+        5.5: odds.over55Cards,
+      };
       [2.5, 3.5, 4.5, 5.5, 6.5].forEach(kLine => {
         const dist = cards.overUnderLines[kLine];
         const codeSuf = String(kLine).replace('.', '');
@@ -1907,8 +1964,8 @@ export class DixonColesV25Evaluator {
             period: 'REGULAR_TIME',
             settlementRule: `Yellow card = 1, Red card = 2. Total cards > ${kLine}.`,
             rawProb: dist.over,
-            marketOdds: kLine === 4.5 ? odds.over45Cards : undefined,
-            plainEnglishReason: `Negative Binomial cards model expects ${cards.expectedCards.toFixed(2)} cards (${homeClean} ${cards.expectedHomeCards.toFixed(2)}, ${awayClean} ${cards.expectedAwayCards.toFixed(2)}).${pairNote}`,
+            marketOdds: cardLineOdds[kLine],
+            plainEnglishReason: `Negative Binomial cards model expects ${cards.expectedCards.toFixed(1)} cards (league average ${features.discipline.cardsLeagueBaseline.toFixed(1)}; ${homeClean} ${cards.expectedHomeCards.toFixed(1)}, ${awayClean} ${cards.expectedAwayCards.toFixed(1)}).${pairNote}`,
           });
         }
       });
@@ -1952,6 +2009,9 @@ export class DixonColesV25Evaluator {
 
     // 9 & 10. Half-time & Highest Scoring Half (Gated strictly on hasHalfTimeGoals)
     if (cap.hasHalfTimeGoals) {
+      const h1Share = getLeagueCalibratedConfig(context.competitionCode)?.halves?.firstHalfGoalShare ?? 0.439;
+      const h1SharePct = Math.round(h1Share * 100);
+      const h2SharePct = 100 - h1SharePct;
       list.push({
         marketCode: 'HSH_2ND',
         optionType: 'highest_scoring_half',
@@ -1962,7 +2022,7 @@ export class DixonColesV25Evaluator {
         settlementRule: '2nd half goals exceed 1st half goals.',
         rawProb: matrix.highestScoringHalf.secondHalf,
         marketOdds: undefined,
-        plainEnglishReason: `Separate 1st half and 2nd half goal rates project ${(matrix.highestScoringHalf.secondHalf * 100).toFixed(1)}% probability of more goals after the interval.`,
+        plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${(matrix.highestScoringHalf.secondHalf * 100).toFixed(1)}% probability of more goals after the interval).`,
       });
       list.push({
         marketCode: 'HSH_1ST',
@@ -1974,7 +2034,7 @@ export class DixonColesV25Evaluator {
         settlementRule: '1st half goals exceed 2nd half goals.',
         rawProb: matrix.highestScoringHalf.firstHalf,
         marketOdds: undefined,
-        plainEnglishReason: `Separate 1st half and 2nd half goal rates project ${(matrix.highestScoringHalf.firstHalf * 100).toFixed(1)}% probability of a higher scoring first half.`,
+        plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half in this league (${(matrix.highestScoringHalf.firstHalf * 100).toFixed(1)}% probability of a higher scoring first half).`,
       });
       list.push({
         marketCode: 'HSH_EQUAL',
@@ -1986,6 +2046,7 @@ export class DixonColesV25Evaluator {
         settlementRule: 'Equal goals scored in 1st and 2nd halves.',
         rawProb: matrix.highestScoringHalf.equal,
         marketOdds: undefined,
+        plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half and ${h2SharePct} percent in the 2nd half (${(matrix.highestScoringHalf.equal * 100).toFixed(1)}% equal half tally).`,
       });
 
       [0.5, 1.5].forEach(fhLine => {
@@ -2003,6 +2064,7 @@ export class DixonColesV25Evaluator {
             settlementRule: `Goals scored in 1st half > ${fhLine}.`,
             rawProb: fh.over,
             marketOdds: undefined,
+            plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half in this league (${(fh.over * 100).toFixed(1)}% Over ${fhLine}).`,
           });
           list.push({
             marketCode: `FH_GOALS_U${codeSuf}`,
@@ -2015,6 +2077,7 @@ export class DixonColesV25Evaluator {
             settlementRule: `Goals scored in 1st half < ${fhLine}.`,
             rawProb: fh.under,
             marketOdds: undefined,
+            plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half in this league (${(fh.under * 100).toFixed(1)}% Under ${fhLine}).`,
           });
         }
       });
@@ -2029,6 +2092,7 @@ export class DixonColesV25Evaluator {
         settlementRule: `${home} scores more goals than ${away} in 2nd half.`,
         rawProb: matrix.secondHalfResult.homeWin,
         marketOdds: undefined,
+        plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${(matrix.secondHalfResult.homeWin * 100).toFixed(1)}% ${home} 2H win).`,
       });
       list.push({
         marketCode: '2H_RESULT_DRAW',
@@ -2040,6 +2104,7 @@ export class DixonColesV25Evaluator {
         settlementRule: 'Equal goals scored by both teams in 2nd half.',
         rawProb: matrix.secondHalfResult.draw,
         marketOdds: undefined,
+        plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${(matrix.secondHalfResult.draw * 100).toFixed(1)}% 2H draw).`,
       });
       list.push({
         marketCode: '2H_RESULT_AWAY',
@@ -2051,6 +2116,33 @@ export class DixonColesV25Evaluator {
         settlementRule: `${away} scores more goals than ${home} in 2nd half.`,
         rawProb: matrix.secondHalfResult.awayWin,
         marketOdds: undefined,
+        plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${(matrix.secondHalfResult.awayWin * 100).toFixed(1)}% ${away} 2H win).`,
+      });
+      const p2h1x = matrix.secondHalfResult.homeWin + matrix.secondHalfResult.draw;
+      const p2hx2 = matrix.secondHalfResult.awayWin + matrix.secondHalfResult.draw;
+      list.push({
+        marketCode: '2H_DC_1X',
+        optionType: 'second_half_result',
+        marketCategory: 'half_time',
+        marketName: '2nd Half Double Chance',
+        selection: `2nd half: ${home} or draw`,
+        period: 'SECOND_HALF',
+        settlementRule: `${home} scores at least as many goals as ${away} in 2nd half.`,
+        rawProb: p2h1x,
+        marketOdds: undefined,
+        plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${(p2h1x * 100).toFixed(1)}% ${home} win or draw in 2H).`,
+      });
+      list.push({
+        marketCode: '2H_DC_X2',
+        optionType: 'second_half_result',
+        marketCategory: 'half_time',
+        marketName: '2nd Half Double Chance',
+        selection: `2nd half: ${away} or draw`,
+        period: 'SECOND_HALF',
+        settlementRule: `${away} scores at least as many goals as ${home} in 2nd half.`,
+        rawProb: p2hx2,
+        marketOdds: undefined,
+        plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${(p2hx2 * 100).toFixed(1)}% ${away} win or draw in 2H).`,
       });
     }
 

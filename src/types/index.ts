@@ -488,8 +488,13 @@ export interface VerifiedMatchOdds {
   bttsNo?: number;
   over95Corners?: number;
   under95Corners?: number;
+  over25Cards?: number;
+  over35Cards?: number;
   over45Cards?: number;
   under45Cards?: number;
+  over55Cards?: number;
+  over25AndBttsYes?: number;
+  under25AndBttsNo?: number;
   asianHandicapLine?: number;
   asianHandicapHome?: Record<string, number>;
   asianHandicapAway?: Record<string, number>;
