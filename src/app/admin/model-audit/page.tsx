@@ -14,7 +14,7 @@ export default async function AdminModelAuditPage() {
     redirect('/admin');
   }
 
-  const shadow = shadowLearningLoop.getSummary();
+  const shadow = await shadowLearningLoop.loadSummaryFromDb();
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
@@ -29,7 +29,7 @@ export default async function AdminModelAuditPage() {
           </Link>
           <h1 className="text-[20px] font-bold text-[var(--text)]">Model miss audit and staged promotion</h1>
           <p className="text-[12.5px] text-[var(--text-2)]">
-            {artifacts.source} ({artifacts.totalMatchesLoaded} matches, {artifacts.totalSamples} walk forward rows; closing odds excluded).
+            {artifacts.source} ({artifacts.totalMatchesLoaded} matches, {artifacts.totalSamples} walk forward rows; closing odds excluded). Shadow store: {shadow.storageSource === 'supabase' ? 'Supabase' : 'in memory fallback'} ({shadow.estimatedMbPerMonth ?? 0.6} MB per month est., 120 day retention).
           </p>
         </div>
         <div className="px-3 py-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--accent)]">

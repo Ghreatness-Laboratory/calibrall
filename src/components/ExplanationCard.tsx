@@ -288,13 +288,13 @@ export default function ExplanationCard({ prediction, noRecommendationReason }: 
               </div>
 
               <div className="bg-[var(--surface)] px-2.5 py-2 rounded-[10px] border border-[var(--line)]">
-                <span className="text-[var(--text)] font-medium">Bookmaker &amp; EV: </span>
+                <span className="text-[var(--text)] font-medium">Best available price: </span>
                 {prediction.marketOdds &&
                 prediction.evidence.expectedValue !== null &&
                 prediction.evidence.expectedValue !== undefined ? (
-                  <span className="text-[var(--accent)]">
+                  <span className="text-[var(--text-2)]">
                     {cleanDisplayText(
-                      `@${prediction.marketOdds.toFixed(2)} | Devigged prob ${((prediction.evidence.deviggedMarketProb ?? 0) * 100).toFixed(1)}% | EV ${prediction.evidence.expectedValue >= 0 ? '+' : '\u2212'}${Math.abs(prediction.evidence.expectedValue * 100).toFixed(1)}%`
+                      `@${prediction.marketOdds.toFixed(2)} | Market prob ${((prediction.evidence.deviggedMarketProb ?? 0) * 100).toFixed(1)}% | Gap ${prediction.evidence.expectedValue >= 0 ? '+' : '\u2212'}${Math.abs(prediction.evidence.expectedValue * 100).toFixed(1)}% (estimate, not a guarantee)`
                     )}
                   </span>
                 ) : (

@@ -213,12 +213,20 @@ export function evaluateFixtureMarkets(
     let effectiveTopPick = v25Result.topPick;
     let effectiveNoRecReason = v25Result.noRecommendationReason;
     try {
-      // 1. Underdog recalibration applied immediately on tail probabilities (< 0.40)
+      // 1. Pooled Platt recalibration (DC_1X, DC_X2, BTTS) + underdog tail recalibration (< 0.40) applied immediately
       for (const pred of v25Result.predictions) {
         const baseP = pred.baselineProbability ?? getMarketBaseline(pred.marketCode, context.competitionCode).baseRate;
         const rawP = pred.calibratedProbability ?? pred.modelProbability;
-        if (typeof rawP === 'number' && rawP < 0.40) {
-          pred.calibratedProbability = recalibrateUnderdogProbability(rawP, baseP);
+        const codeUpper = String(pred.marketCode || '').toUpperCase();
+        if (
+          typeof rawP === 'number' &&
+          (codeUpper === 'DC_1X' ||
+            codeUpper === 'DC_X2' ||
+            codeUpper === 'BTTS_YES' ||
+            codeUpper === 'BTTS_NO' ||
+            rawP < 0.40)
+        ) {
+          pred.calibratedProbability = recalibrateUnderdogProbability(rawP, baseP, codeUpper);
         }
       }
 
@@ -267,17 +275,22 @@ export function evaluateFixtureMarkets(
       }
 
       const logMarket = bestShadow?.marketCode ?? v25Result.topPick?.marketCode ?? '1X2_HOME';
-      shadowLearningLoop.recordShadowPair({
+      const bestShadowPred = bestShadow
+        ? v25Result.predictions.find((p) => p.marketCode === bestShadow.marketCode) ?? null
+        : null;
+      const shadowRecord = {
         fixtureId: context.fixtureId,
         league: context.competitionCode || '',
         recordedAt: new Date().toISOString(),
         family: resolvePromotionFamily(logMarket),
-        servedBy: shadowLearningLoop.isFamilyLive(logMarket) ? 'stacked' : 'v2.5',
+        servedBy: (shadowLearningLoop.isFamilyLive(logMarket) ? 'stacked' : 'v2.5') as 'stacked' | 'v2.5',
         currentPick: v25Result.topPick
           ? {
               marketCode: v25Result.topPick.marketCode,
               probability: v25Result.topPick.calibratedProbability ?? v25Result.topPick.modelProbability ?? 0.5,
               tier: v25Result.topPick.confidenceTier ?? 'LOW',
+              marketProbability: v25Result.topPick.impliedProbability ?? null,
+              price: v25Result.topPick.marketOdds ?? null,
             }
           : null,
         shadowPick: bestShadow
@@ -286,9 +299,13 @@ export function evaluateFixtureMarkets(
               probability: bestShadow.stacked.stackerProb,
               tier: bestShadow.recommendedTier,
               checksPassed: bestShadow.checksPassed,
+              marketProbability: bestShadowPred?.impliedProbability ?? null,
+              price: bestShadowPred?.marketOdds ?? null,
             }
           : null,
-      });
+      };
+      shadowLearningLoop.recordShadowPair(shadowRecord);
+      void shadowLearningLoop.persistShadowPairToDb(shadowRecord);
     } catch {
       // Non-blocking fallback to v2.5 result
     }

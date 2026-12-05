@@ -367,7 +367,7 @@ export default function MarketComparisonTable({
               </div>
               {pred.marketOdds && pred.marketOdds > 1.0 && pred.expectedValue !== null && pred.expectedValue !== undefined && (
                 <div>
-                  <span>EV: </span>
+                  <span>Gap (estimate, not a guarantee): </span>
                   <span className={`font-semibold ${evFormatted.colorClass}`}>
                     {cleanDisplayText(evFormatted.text)}
                   </span>

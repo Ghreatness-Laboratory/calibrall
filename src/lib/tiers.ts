@@ -217,7 +217,7 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
       'Referee & situational context factors',
     ],
     limitations: [
-      'Bold risk level, targets up to 10,000, unlimited slip builds & bookmaker best price comparison reserved for Premium',
+      'Bold risk level, targets up to 10,000, unlimited slip builds & best available price comparison reserved for Premium',
     ],
   },
   premium: {
@@ -248,7 +248,7 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
       'Everything in Pro access',
       'Unlimited Slip Builder runs (Safe, Balanced & Bold risk, targets up to 10,000)',
       'Bet Slip Scanner (5 screenshot or text scans per day)',
-      'Best price comparison across stored bookmakers',
+      'Best available price (line shopping across stored bookmakers)',
       'Full Poisson matrix & alternates',
       'Priority calibration audit access',
     ],

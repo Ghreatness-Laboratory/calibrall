@@ -1,0 +1,181 @@
+{
+  "generatedAt": "2026-12-05T20:43:09.746Z",
+  "seasons": [
+    "2122",
+    "2223",
+    "2324",
+    "2425",
+    "2526"
+  ],
+  "leagues": [
+    "E0",
+    "E1",
+    "SP1",
+    "D1",
+    "I1",
+    "F1"
+  ],
+  "trainRows": 4663,
+  "oosTestRows": 5701,
+  "platt": {
+    "DC_1X": {
+      "a": 0.38003,
+      "b": 0.53249,
+      "active": true
+    },
+    "DC_X2": {
+      "a": 0.08715,
+      "b": 0.5565,
+      "active": true
+    },
+    "BTTS_YES": {
+      "a": 0.11701,
+      "b": 0.16879,
+      "active": true
+    }
+  },
+  "familyOos": [
+    {
+      "family": "DC_1X",
+      "n": 5701,
+      "brierBefore": 0.1995,
+      "brierAfter": 0.1973,
+      "brierStacker": 0.2068,
+      "eceBefore": 0.0434,
+      "eceAfter": 0.0216,
+      "eceStacker": 0.0774,
+      "evidenceGatePassed": true
+    },
+    {
+      "family": "DC_X2",
+      "n": 5701,
+      "brierBefore": 0.2283,
+      "brierAfter": 0.2248,
+      "brierStacker": 0.2316,
+      "eceBefore": 0.0525,
+      "eceAfter": 0.0169,
+      "eceStacker": 0.0754,
+      "evidenceGatePassed": true
+    },
+    {
+      "family": "BTTS_YES",
+      "n": 5701,
+      "brierBefore": 0.2607,
+      "brierAfter": 0.2472,
+      "brierStacker": 0.2524,
+      "eceBefore": 0.0999,
+      "eceAfter": 0.0198,
+      "eceStacker": 0.0641,
+      "evidenceGatePassed": true
+    }
+  ],
+  "segments": [
+    {
+      "segment": "PL (E0) DC_1X <35%",
+      "n": 72,
+      "actualHit": 0.2361,
+      "predBefore": 0.2411,
+      "predAfter": 0.4342,
+      "predStacker": 0.1658,
+      "gapBefore": 0.005,
+      "gapAfter": 0.1981,
+      "gapStacker": -0.0703,
+      "eceBefore": 0.0718,
+      "eceAfter": 0.1981,
+      "eceStacker": 0.0703
+    },
+    {
+      "segment": "PD (SP1) DC_X2 <35%",
+      "n": 176,
+      "actualHit": 0.25,
+      "predBefore": 0.2387,
+      "predAfter": 0.3584,
+      "predStacker": 0.2878,
+      "gapBefore": -0.0113,
+      "gapAfter": 0.1084,
+      "gapStacker": 0.0378,
+      "eceBefore": 0.0162,
+      "eceAfter": 0.1084,
+      "eceStacker": 0.0705
+    },
+    {
+      "segment": "ELC (E1) DC_X2 <35%",
+      "n": 187,
+      "actualHit": 0.3904,
+      "predBefore": 0.2551,
+      "predAfter": 0.3711,
+      "predStacker": 0.3001,
+      "gapBefore": -0.1353,
+      "gapAfter": -0.0193,
+      "gapStacker": -0.0903,
+      "eceBefore": 0.1353,
+      "eceAfter": 0.0505,
+      "eceStacker": 0.0902
+    },
+    {
+      "segment": "FL1 (F1) DC_X2 <35%",
+      "n": 132,
+      "actualHit": 0.3485,
+      "predBefore": 0.2544,
+      "predAfter": 0.3711,
+      "predStacker": 0.3045,
+      "gapBefore": -0.0941,
+      "gapAfter": 0.0226,
+      "gapStacker": -0.044,
+      "eceBefore": 0.0941,
+      "eceAfter": 0.0227,
+      "eceStacker": 0.044
+    },
+    {
+      "segment": "FL1 (F1) BTTS >=65%",
+      "n": 98,
+      "actualHit": 0.5102,
+      "predBefore": 0.7079,
+      "predAfter": 0.5666,
+      "predStacker": 0.6763,
+      "gapBefore": 0.1977,
+      "gapAfter": 0.0564,
+      "gapStacker": 0.1661,
+      "eceBefore": 0.1977,
+      "eceAfter": 0.0564,
+      "eceStacker": 0.1661
+    }
+  ],
+  "palaceVilla": [
+    {
+      "date": "2021-11-27",
+      "dcX2Before": 0.3668,
+      "dcX2AfterPlatt": 0.4461,
+      "dcX2Stacker": 0.3596,
+      "actualHit": 1
+    },
+    {
+      "date": "2022-08-20",
+      "dcX2Before": 0.6306,
+      "dcX2AfterPlatt": 0.595,
+      "dcX2Stacker": 0.7063,
+      "actualHit": 0
+    },
+    {
+      "date": "2024-05-19",
+      "dcX2Before": 0.5202,
+      "dcX2AfterPlatt": 0.533,
+      "dcX2Stacker": 0.6032,
+      "actualHit": 0
+    },
+    {
+      "date": "2025-02-25",
+      "dcX2Before": 0.5168,
+      "dcX2AfterPlatt": 0.5311,
+      "dcX2Stacker": 0.5825,
+      "actualHit": 0
+    },
+    {
+      "date": "2026-01-07",
+      "dcX2Before": 0.7142,
+      "dcX2AfterPlatt": 0.6449,
+      "dcX2Stacker": 0.779,
+      "actualHit": 1
+    }
+  ]
+}

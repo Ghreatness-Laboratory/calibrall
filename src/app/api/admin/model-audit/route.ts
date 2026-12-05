@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAdminApiUser } from '@/lib/supabase/serverAuth';
 import artifacts from '@/lib/prediction/stackerArtifacts.json';
+import pooledRecalibration from '@/lib/prediction/pooledRecalibration.json';
 import { shadowLearningLoop } from '@/lib/prediction/shadowLearningLoop';
 
 export const dynamic = 'force-dynamic';
@@ -12,10 +13,13 @@ export async function GET(request: Request) {
     return auth.errorResponse;
   }
 
+  const shadowComparison = await shadowLearningLoop.loadSummaryFromDb();
+
   return NextResponse.json(
     {
       artifacts,
-      shadowComparison: shadowLearningLoop.getSummary(),
+      pooledRecalibration,
+      shadowComparison,
       lastLiveAuditAt: shadowLearningLoop.getLastAuditAt(),
     },
     { headers: { 'Cache-Control': 'no-store, max-age=0' } }

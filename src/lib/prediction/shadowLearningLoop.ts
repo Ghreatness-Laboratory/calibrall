@@ -14,11 +14,17 @@
  * Zero fake data: backtest CIs come strictly from stackerArtifacts.json.
  */
 import type { ConfidenceTier } from '@/types';
+import { persistenceBackendInfo, supabase } from '@/lib/supabase/client';
 import artifacts from './stackerArtifacts.json';
+import pooledRecal from './pooledRecalibration.json';
 
 export const PROMOTION_MIN_SHADOW_SETTLED = 40;
 export const ROLLBACK_WINDOW_SIZE = 50;
 export const ROLLBACK_BRIER_MARGIN = 0.005;
+export const SHADOW_RETENTION_DAYS = 120;
+/** ~110 bytes row + ~90 bytes index overhead = ~200 bytes/row; 1,500 fixtures/mo x 2 engines = ~0.60 MB/mo */
+export const ESTIMATED_SHADOW_BYTES_PER_ROW = 200;
+export const ESTIMATED_SHADOW_MB_PER_MONTH = 0.6;
 
 export type PromotionFamilyKey =
   | 'result'
@@ -91,12 +97,16 @@ export interface ShadowPickRecord {
     marketCode: string;
     probability: number;
     tier: ConfidenceTier;
+    marketProbability?: number | null;
+    price?: number | null;
   } | null;
   shadowPick: {
     marketCode: string;
     probability: number;
     tier: ConfidenceTier | 'ABSTAIN';
     checksPassed: number;
+    marketProbability?: number | null;
+    price?: number | null;
   } | null;
   settled?: {
     settledAt: string;
@@ -151,6 +161,21 @@ export interface ShadowComparisonSummary {
   rollbackAlerts: FamilyRollbackAlert[];
   immediateGuardrails: ImmediateGuardrailsStatus;
   flaggedSegments: LiveSegmentHealth[];
+  storageSource?: 'supabase' | 'memory';
+  estimatedMbPerMonth?: number;
+  recentRows?: Array<{
+    fixture_id: string;
+    market: string;
+    engine_version: string;
+    probability: number;
+    is_pick: boolean;
+    tier: string;
+    checks_passed: number | null;
+    market_probability: number | null;
+    price: number | null;
+    outcome: number | null;
+    created_at: string;
+  }>;
 }
 
 export const IMMEDIATE_GUARDRAILS: ImmediateGuardrailsStatus = {
@@ -261,15 +286,49 @@ interface MutableFamilyLifecycle {
   livePairsSincePromotion: Array<{ settledAt: string; oldBrier: number; newBrier: number }>;
 }
 
+type PlattEntry = { a: number; b: number; active: boolean };
+const PLATT_MAP = pooledRecal.platt as Record<string, PlattEntry>;
+
 /**
- * Immediate guardrail: gentle underdog recalibration for tail probabilities (< 0.40)
- * shrinking overconfident model outputs slightly toward the league base rate.
+ * Applies evidence-gated pooled Platt scaling (fitted across 6 leagues, OOS verified
+ * on N=5,701 matches) for DC_1X, DC_X2, and BTTS_YES / BTTS_NO.
  */
-export function recalibrateUnderdogProbability(prob: number, baseRate: number): number {
+export function applyPooledPlattRecalibration(marketCode: string, prob: number): number {
+  const c = String(marketCode || '').toUpperCase();
+  const p = Math.max(1e-4, Math.min(1 - 1e-4, prob));
+  const applyFit = (x: number, fit: PlattEntry) => {
+    const z = Math.log(x / (1 - x));
+    const s = 1 / (1 + Math.exp(-Math.max(-25, Math.min(25, fit.a + fit.b * z))));
+    return Number(Math.max(0.01, Math.min(0.99, s)).toFixed(4));
+  };
+  if (c === 'DC_1X' && PLATT_MAP.DC_1X?.active) return applyFit(p, PLATT_MAP.DC_1X);
+  if (c === 'DC_X2' && PLATT_MAP.DC_X2?.active) return applyFit(p, PLATT_MAP.DC_X2);
+  if (c === 'BTTS_YES' && PLATT_MAP.BTTS_YES?.active) return applyFit(p, PLATT_MAP.BTTS_YES);
+  if (c === 'BTTS_NO' && PLATT_MAP.BTTS_YES?.active) {
+    return Number((1 - applyFit(1 - p, PLATT_MAP.BTTS_YES)).toFixed(4));
+  }
+  return Number(p.toFixed(4));
+}
+
+/**
+ * Immediate guardrail: uses evidence-gated pooled Platt recalibration when available
+ * for the market family, and falls back to gentle 15% shrinkage toward base rate
+ * for underdog tail probabilities (< 0.40).
+ */
+export function recalibrateUnderdogProbability(
+  prob: number,
+  baseRate: number,
+  marketCode?: string
+): number {
+  if (marketCode) {
+    const c = marketCode.toUpperCase();
+    if (c === 'DC_1X' || c === 'DC_X2' || c === 'BTTS_YES' || c === 'BTTS_NO') {
+      return applyPooledPlattRecalibration(c, prob);
+    }
+  }
   const p = Math.max(0.01, Math.min(0.99, prob));
   const b = Math.max(0.05, Math.min(0.95, baseRate));
   if (p >= 0.40) return Number(p.toFixed(4));
-  // Shrink 15% toward base rate on underdog band where Phase 1 audit showed tail drift
   const calibrated = p * 0.85 + b * 0.15;
   return Number(Math.max(0.01, Math.min(0.99, calibrated)).toFixed(4));
 }
@@ -636,7 +695,236 @@ class ShadowLearningLoopStore {
       rollbackAlerts,
       immediateGuardrails: IMMEDIATE_GUARDRAILS,
       flaggedSegments: this.cachedHealth.filter((h) => h.status === 'DOWNGRADED'),
+      storageSource: 'memory',
+      estimatedMbPerMonth: ESTIMATED_SHADOW_MB_PER_MONTH,
+      recentRows: this.buildRecentRowsPreview(10),
     };
+  }
+
+  private buildRecentRowsPreview(limit = 10) {
+    const out: NonNullable<ShadowComparisonSummary['recentRows']> = [];
+    const sorted = Array.from(this.records.values()).sort((a, b) =>
+      b.recordedAt.localeCompare(a.recordedAt)
+    );
+    for (const r of sorted) {
+      if (r.currentPick) {
+        out.push({
+          fixture_id: r.fixtureId,
+          market: r.currentPick.marketCode,
+          engine_version: 'v2.5',
+          probability: Number(r.currentPick.probability.toFixed(4)),
+          is_pick: true,
+          tier: r.currentPick.tier,
+          checks_passed: null,
+          market_probability: r.currentPick.marketProbability ?? null,
+          price: r.currentPick.price ?? null,
+          outcome: r.settled?.currentOutcome ?? null,
+          created_at: r.recordedAt,
+        });
+      }
+      if (r.shadowPick) {
+        out.push({
+          fixture_id: r.fixtureId,
+          market: r.shadowPick.marketCode,
+          engine_version: 'stacked',
+          probability: Number(r.shadowPick.probability.toFixed(4)),
+          is_pick: r.shadowPick.tier !== 'ABSTAIN',
+          tier: r.shadowPick.tier,
+          checks_passed: r.shadowPick.checksPassed,
+          market_probability: r.shadowPick.marketProbability ?? null,
+          price: r.shadowPick.price ?? null,
+          outcome: r.settled?.shadowOutcome ?? null,
+          created_at: r.recordedAt,
+        });
+      }
+      if (out.length >= limit) break;
+    }
+    return out.slice(0, limit);
+  }
+
+  /**
+   * Persists a paired v2.5 + stacked record into Supabase `public.shadow_picks`
+   * when remote Supabase is configured. Compact rows (~200 bytes incl. indexes).
+   */
+  public async persistShadowPairToDb(record: ShadowPickRecord): Promise<{ written: number }> {
+    const backend = persistenceBackendInfo();
+    if (!backend.isRemoteSupabase || !supabase) return { written: 0 };
+
+    const family =
+      record.family ??
+      resolvePromotionFamily(
+        record.shadowPick?.marketCode ?? record.currentPick?.marketCode ?? '1X2_HOME'
+      );
+    const rows: Record<string, unknown>[] = [];
+    if (record.currentPick) {
+      rows.push({
+        fixture_id: record.fixtureId,
+        league: record.league || '',
+        market: record.currentPick.marketCode,
+        family,
+        engine_version: 'v2.5',
+        probability: Number(record.currentPick.probability.toFixed(4)),
+        is_pick: true,
+        tier: record.currentPick.tier,
+        checks_passed: null,
+        market_probability: record.currentPick.marketProbability ?? null,
+        price: record.currentPick.price ?? null,
+        created_at: record.recordedAt,
+      });
+    }
+    if (record.shadowPick) {
+      rows.push({
+        fixture_id: record.fixtureId,
+        league: record.league || '',
+        market: record.shadowPick.marketCode,
+        family,
+        engine_version: 'stacked',
+        probability: Number(record.shadowPick.probability.toFixed(4)),
+        is_pick: record.shadowPick.tier !== 'ABSTAIN',
+        tier: record.shadowPick.tier,
+        checks_passed: record.shadowPick.checksPassed,
+        market_probability: record.shadowPick.marketProbability ?? null,
+        price: record.shadowPick.price ?? null,
+        created_at: record.recordedAt,
+      });
+    }
+    if (rows.length === 0) return { written: 0 };
+
+    try {
+      const { error } = await (supabase as any)
+        .from('shadow_picks')
+        .upsert(rows, { onConflict: 'fixture_id,market,engine_version' });
+      if (error) return { written: 0 };
+      return { written: rows.length };
+    } catch {
+      return { written: 0 };
+    }
+  }
+
+  /** Updates settled outcomes for a fixture inside Supabase `public.shadow_picks`. */
+  public async settleShadowPicksInDb(
+    fixtureId: string,
+    outcomesByMarket: Record<string, number>,
+    settledAtIso?: string
+  ): Promise<void> {
+    const backend = persistenceBackendInfo();
+    if (!backend.isRemoteSupabase || !supabase) return;
+    const settledAt = settledAtIso ?? new Date().toISOString();
+    try {
+      for (const [market, outcome] of Object.entries(outcomesByMarket)) {
+        await (supabase as any)
+          .from('shadow_picks')
+          .update({ outcome, settled_at: settledAt })
+          .eq('fixture_id', fixtureId)
+          .eq('market', market)
+          .is('settled_at', null);
+      }
+    } catch {
+      // Non-blocking
+    }
+  }
+
+  /** Prunes `shadow_picks` rows older than `retentionDays` (default 120) to protect the 500 MB cap. */
+  public async pruneOldShadowPicksInDb(retentionDays = SHADOW_RETENTION_DAYS): Promise<number> {
+    const backend = persistenceBackendInfo();
+    if (!backend.isRemoteSupabase || !supabase) return 0;
+    try {
+      const cutoff = new Date(Date.now() - retentionDays * 86_400_000).toISOString();
+      const { data, error } = await (supabase as any)
+        .from('shadow_picks')
+        .delete()
+        .lt('created_at', cutoff)
+        .select('id');
+      if (error || !Array.isArray(data)) return 0;
+      return data.length;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Loads last 120 days of `shadow_picks` from Supabase when available and computes
+   * the authoritative per-family promotion & automatic rollback summary.
+   */
+  public async loadSummaryFromDb(): Promise<ShadowComparisonSummary> {
+    const backend = persistenceBackendInfo();
+    if (!backend.isRemoteSupabase || !supabase) {
+      return this.getSummary();
+    }
+    try {
+      const cutoff = new Date(Date.now() - SHADOW_RETENTION_DAYS * 86_400_000).toISOString();
+      const { data, error } = await (supabase as any)
+        .from('shadow_picks')
+        .select(
+          'fixture_id, league, market, family, engine_version, probability, is_pick, tier, checks_passed, market_probability, price, created_at, outcome, settled_at'
+        )
+        .gte('created_at', cutoff)
+        .order('created_at', { ascending: true })
+        .limit(12000);
+
+      if (error || !Array.isArray(data)) {
+        return this.getSummary();
+      }
+
+      const hydrated = ShadowLearningLoopStore.createIsolated();
+      const byFixture = new Map<string, { cur?: any; stk?: any }>();
+      for (const row of data) {
+        const key = String(row.fixture_id);
+        const entry = byFixture.get(key) ?? {};
+        if (row.engine_version === 'v2.5') entry.cur = row;
+        else if (row.engine_version === 'stacked') entry.stk = row;
+        byFixture.set(key, entry);
+      }
+
+      for (const [fixtureId, pair] of byFixture.entries()) {
+        const ref = pair.stk ?? pair.cur;
+        if (!ref) continue;
+        hydrated.recordShadowPair({
+          fixtureId,
+          league: String(ref.league || ''),
+          family: (ref.family as PromotionFamilyKey) || resolvePromotionFamily(ref.market),
+          recordedAt: String(ref.created_at),
+          currentPick: pair.cur
+            ? {
+                marketCode: String(pair.cur.market),
+                probability: Number(pair.cur.probability),
+                tier: (pair.cur.tier as ConfidenceTier) || 'LOW',
+                marketProbability: pair.cur.market_probability ?? null,
+                price: pair.cur.price ?? null,
+              }
+            : null,
+          shadowPick: pair.stk
+            ? {
+                marketCode: String(pair.stk.market),
+                probability: Number(pair.stk.probability),
+                tier: pair.stk.is_pick ? ((pair.stk.tier as ConfidenceTier) || 'LOW') : 'ABSTAIN',
+                checksPassed: Number(pair.stk.checks_passed ?? 0),
+                marketProbability: pair.stk.market_probability ?? null,
+                price: pair.stk.price ?? null,
+              }
+            : null,
+        });
+        const settledAt = pair.stk?.settled_at ?? pair.cur?.settled_at;
+        if (settledAt) {
+          hydrated.recordSettlement(
+            fixtureId,
+            typeof pair.cur?.outcome === 'number' ? pair.cur.outcome : undefined,
+            typeof pair.stk?.outcome === 'number' ? pair.stk.outcome : undefined,
+            String(settledAt)
+          );
+        }
+      }
+
+      const summary = hydrated.getSummary();
+      return {
+        ...summary,
+        storageSource: 'supabase',
+        estimatedMbPerMonth: ESTIMATED_SHADOW_MB_PER_MONTH,
+        recentRows: data.slice(-10).reverse(),
+      };
+    } catch {
+      return this.getSummary();
+    }
   }
 
   public getLastAuditAt(): string | null {

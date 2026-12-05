@@ -437,7 +437,9 @@ export default function FixtureCard({
                     ? ` · Market ${(topPrediction.evidence.deviggedMarketProb * 100).toFixed(1)}%`
                     : ''}
                 </span>
-                <span className="font-semibold text-[var(--accent)]">EV {evFormatted}</span>
+                <span className="font-medium text-[var(--text-2)]">
+                  Gap {evFormatted} (estimate, not a guarantee)
+                </span>
               </>
               ) : (
                 <span>
