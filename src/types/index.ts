@@ -271,6 +271,26 @@ export interface FixtureContext {
   halfTimeSampleCount?: number;
   goalEvents?: ProviderGoalEvent[];
   h2hModeOverride?: 'baseline' | 'h2h';
+  leagueAvgHomeGoals?: number;
+  leagueAvgAwayGoals?: number;
+  leagueAvgHomeCorners?: number;
+  leagueAvgAwayCorners?: number;
+  homeAdvantageGoalsDelta?: number;
+  homeAdvantageCornersDelta?: number;
+  shadowVenueRatings?: {
+    active: boolean;
+    promoted: boolean;
+    shrinkageK: number;
+    homeVenueMatches: number;
+    awayVenueMatches: number;
+    homeVenueAttackRating: number;
+    homeVenueDefenseRating: number;
+    awayVenueAttackRating: number;
+    awayVenueDefenseRating: number;
+    shadowHomeXg: number;
+    shadowAwayXg: number;
+    venueGoalsDiffVsAverage: number;
+  };
 }
 
 export interface WrittenMatchAlternate {
@@ -557,6 +577,13 @@ export interface Fixture {
     awayRecentGoals?: number[];
     h2hMeetingsCount?: number;
     h2hAvgTotalGoals?: number;
+    leagueAvgHomeGoals?: number;
+    leagueAvgAwayGoals?: number;
+    leagueAvgHomeCorners?: number;
+    leagueAvgAwayCorners?: number;
+    homeAdvantageGoalsDelta?: number;
+    homeAdvantageCornersDelta?: number;
+    shadowVenueRatings?: FixtureContext['shadowVenueRatings'];
   };
   verifiedOdds?: VerifiedMatchOdds;
   goalEvents?: ProviderGoalEvent[];
@@ -761,6 +788,9 @@ export interface MarketPrediction {
   h2hEffectLine?: string;
   h2hPromotedForMarket?: boolean;
   marketChoiceScore?: number;
+  competitionBaseRate?: number;
+  homeAdvantageDelta?: number;
+  homeAdvantageUnit?: 'goals' | 'corners' | 'cards';
 }
 
 export interface PickEvidence {

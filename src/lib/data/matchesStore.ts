@@ -214,6 +214,22 @@ export interface DbTeamStatsSummary {
   avgFoulsCommitted: number | null;
   avgFoulsDrawn: number | null;
   foulsWindowCount: number;
+  venueSplitShadow?: {
+    shrinkageK: number;
+    homeMatches: number;
+    awayMatches: number;
+    homeAttackRating: number;
+    homeDefenseRating: number;
+    awayAttackRating: number;
+    awayDefenseRating: number;
+    homeCornerForRating: number;
+    homeCornerAgainstRating: number;
+    awayCornerForRating: number;
+    awayCornerAgainstRating: number;
+    homeCardForRating: number;
+    awayCardForRating: number;
+    venueGoalsForDeltaRatio: number;
+  };
 }
 
 export interface ShrunkRefereeProfile {
@@ -2330,6 +2346,32 @@ class MatchesStore {
     let weightedCardForRatio = 0;
     let weightedCardAgainstRatio = 0;
 
+    // Shadow venue-split accumulators (Home vs Away separate from team pooled average)
+    let homeVenueCount = 0;
+    let awayVenueCount = 0;
+    let homeGoalWeightSum = 0;
+    let awayGoalWeightSum = 0;
+    let wHomeGoalForRatio = 0;
+    let wHomeGoalAgRatio = 0;
+    let wAwayGoalForRatio = 0;
+    let wAwayGoalAgRatio = 0;
+
+    let homeCornerCount = 0;
+    let awayCornerCount = 0;
+    let homeCornerW = 0;
+    let awayCornerW = 0;
+    let wHomeCornerFor = 0;
+    let wHomeCornerAg = 0;
+    let wAwayCornerFor = 0;
+    let wAwayCornerAg = 0;
+
+    let homeCardCount = 0;
+    let awayCardCount = 0;
+    let homeCardW = 0;
+    let awayCardW = 0;
+    let wHomeCardFor = 0;
+    let wAwayCardFor = 0;
+
     for (const m of matches) {
       const isHome = this.matchSideForTeam(m, idVariants, normName) === 'home';
       const ts = isHome ? (m.home_score ?? 0) : (m.away_score ?? 0);
@@ -2341,9 +2383,24 @@ class MatchesStore {
       const mHomeG = mCfg?.goals.avgHomeGoals ?? defaultHomeGoals;
       const mAwayG = mCfg?.goals.avgAwayGoals ?? defaultAwayGoals;
 
+      const gfRatio = ts / Math.max(0.4, isHome ? mHomeG : mAwayG);
+      const gaRatio = os / Math.max(0.4, isHome ? mAwayG : mHomeG);
+
       weightSum += w;
-      weightedGoalForRatio += (ts / Math.max(0.4, isHome ? mHomeG : mAwayG)) * w;
-      weightedGoalAgainstRatio += (os / Math.max(0.4, isHome ? mAwayG : mHomeG)) * w;
+      weightedGoalForRatio += gfRatio * w;
+      weightedGoalAgainstRatio += gaRatio * w;
+
+      if (isHome) {
+        homeVenueCount++;
+        homeGoalWeightSum += w;
+        wHomeGoalForRatio += gfRatio * w;
+        wHomeGoalAgRatio += gaRatio * w;
+      } else {
+        awayVenueCount++;
+        awayGoalWeightSum += w;
+        wAwayGoalForRatio += gfRatio * w;
+        wAwayGoalAgRatio += gaRatio * w;
+      }
 
       // Half-time goals (only when valid HT scores exist and FT >= HT)
       const hht = m.home_half_time_score;
@@ -2380,10 +2437,24 @@ class MatchesStore {
         const baseCF = isHome ? (mCfg?.corners?.avgHomeCorners ?? defaultHomeCorners) : (mCfg?.corners?.avgAwayCorners ?? defaultAwayCorners);
         const baseCA = isHome ? (mCfg?.corners?.avgAwayCorners ?? defaultAwayCorners) : (mCfg?.corners?.avgHomeCorners ?? defaultHomeCorners);
 
+        const cfRatio = cf / Math.max(1.5, baseCF);
+        const caRatio = ca / Math.max(1.5, baseCA);
         cornersSampleCount++;
         cornerWeightSum += w;
-        weightedCornerForRatio += (cf / Math.max(1.5, baseCF)) * w;
-        weightedCornerAgainstRatio += (ca / Math.max(1.5, baseCA)) * w;
+        weightedCornerForRatio += cfRatio * w;
+        weightedCornerAgainstRatio += caRatio * w;
+
+        if (isHome) {
+          homeCornerCount++;
+          homeCornerW += w;
+          wHomeCornerFor += cfRatio * w;
+          wHomeCornerAg += caRatio * w;
+        } else {
+          awayCornerCount++;
+          awayCornerW += w;
+          wAwayCornerFor += cfRatio * w;
+          wAwayCornerAg += caRatio * w;
+        }
       }
 
       // Disciplinary Cards FOR and AGAINST
@@ -2396,10 +2467,21 @@ class MatchesStore {
         const ca = isHome ? awayCards : homeCards;
         const baseC = Math.max(0.8, (mCfg?.cards?.avgTotalCards ?? (defaultTeamCards * 2)) / 2);
 
+        const cardForR = cf / baseC;
         cardsSampleCount++;
         cardWeightSum += w;
-        weightedCardForRatio += (cf / baseC) * w;
+        weightedCardForRatio += cardForR * w;
         weightedCardAgainstRatio += (ca / baseC) * w;
+
+        if (isHome) {
+          homeCardCount++;
+          homeCardW += w;
+          wHomeCardFor += cardForR * w;
+        } else {
+          awayCardCount++;
+          awayCardW += w;
+          wAwayCardFor += cardForR * w;
+        }
       }
     }
 
@@ -2449,6 +2531,18 @@ class MatchesStore {
       ? Number(Math.max(0.60, Math.min(1.65, ((cardsSampleCount * (weightedCardAgainstRatio / cardWeightSum)) + K_CARDS) / (cardsSampleCount + K_CARDS))).toFixed(3))
       : 1.00;
 
+    // Shadow venue-split ratings shrunk with K=16 toward pooled ratings
+    const K_VENUE_SHADOW = 16;
+    const shrinkVenue = (sumW: number, rawSum: number, n: number, prior: number, lo: number, hi: number) => {
+      if (sumW <= 0 || n <= 0) return prior;
+      const obs = rawSum / sumW;
+      return Number(Math.max(lo, Math.min(hi, ((n * obs) + (K_VENUE_SHADOW * prior)) / (n + K_VENUE_SHADOW))).toFixed(3));
+    };
+    const homeVenueAttackRating = shrinkVenue(homeGoalWeightSum, wHomeGoalForRatio, homeVenueCount, attackRating, 0.25, 2.50);
+    const homeVenueDefenseRating = shrinkVenue(homeGoalWeightSum, wHomeGoalAgRatio, homeVenueCount, defenseRating, 0.25, 2.50);
+    const awayVenueAttackRating = shrinkVenue(awayGoalWeightSum, wAwayGoalForRatio, awayVenueCount, attackRating, 0.25, 2.50);
+    const awayVenueDefenseRating = shrinkVenue(awayGoalWeightSum, wAwayGoalAgRatio, awayVenueCount, defenseRating, 0.25, 2.50);
+
     const summaryResult: DbTeamStatsSummary = {
       teamId: canonicalId,
       teamName: formattedTeamName,
@@ -2493,6 +2587,22 @@ class MatchesStore {
       avgFoulsCommitted,
       avgFoulsDrawn,
       foulsWindowCount: recentFoulsCount,
+      venueSplitShadow: {
+        shrinkageK: K_VENUE_SHADOW,
+        homeMatches: homeVenueCount,
+        awayMatches: awayVenueCount,
+        homeAttackRating: homeVenueAttackRating,
+        homeDefenseRating: homeVenueDefenseRating,
+        awayAttackRating: awayVenueAttackRating,
+        awayDefenseRating: awayVenueDefenseRating,
+        homeCornerForRating: shrinkVenue(homeCornerW, wHomeCornerFor, homeCornerCount, cornerForRating, 0.55, 1.75),
+        homeCornerAgainstRating: shrinkVenue(homeCornerW, wHomeCornerAg, homeCornerCount, cornerAgainstRating, 0.55, 1.75),
+        awayCornerForRating: shrinkVenue(awayCornerW, wAwayCornerFor, awayCornerCount, cornerForRating, 0.55, 1.75),
+        awayCornerAgainstRating: shrinkVenue(awayCornerW, wAwayCornerAg, awayCornerCount, cornerAgainstRating, 0.55, 1.75),
+        homeCardForRating: shrinkVenue(homeCardW, wHomeCardFor, homeCardCount, cardForRating, 0.60, 1.65),
+        awayCardForRating: shrinkVenue(awayCardW, wAwayCardFor, awayCardCount, cardForRating, 0.60, 1.65),
+        venueGoalsForDeltaRatio: Number((homeVenueAttackRating - attackRating).toFixed(3)),
+      },
     };
     this.teamStatsMemo.set(memoKey, { stats: summaryResult, computedAt: Date.now() });
     return summaryResult;

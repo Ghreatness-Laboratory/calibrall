@@ -24,6 +24,7 @@ import {
 } from './marketCatalog';
 import {
   compareFootballPicksByRank,
+  getAlternatePickFamily,
   getMarketEvidenceFamily,
   isEvidenceFieldAllowed,
   resolveBasketballTargetScope,
@@ -543,14 +544,15 @@ function deriveFootballHeadlineReason(
       topPick.expectedValue > 0
   );
 
-  if (hasPricedEv) {
-    const higherProbAlt = predictions.find(
-      (p) =>
-        p.marketCode !== topPick.marketCode &&
-        isFiniteNum(getEffectiveFootballProb(p)) &&
-        getEffectiveFootballProb(p) > topProb + 0.0025
-    );
-    if (higherProbAlt) {
+  const higherProbAlt = predictions.find(
+    (p) =>
+      p.marketCode !== topPick.marketCode &&
+      isFiniteNum(getEffectiveFootballProb(p)) &&
+      getEffectiveFootballProb(p) > topProb + 0.0025
+  );
+
+  if (higherProbAlt) {
+    if (hasPricedEv) {
       const evPct = ((topPick.expectedValue ?? 0) * 100).toFixed(1);
       return cleanDisplayText(
         `Selected ahead of higher probability alternates because verified market odds (${topPick.marketOdds!.toFixed(
@@ -558,6 +560,11 @@ function deriveFootballHeadlineReason(
         )}) generate +${evPct}% expected value.`
       );
     }
+    const baseRef = Math.max(0.05, topPick.competitionBaseRate ?? topPick.baselineProbability ?? 0.5);
+    const relLiftPct = Math.max(0, ((topProb - baseRef) / baseRef) * 100).toFixed(0);
+    return cleanDisplayText(
+      `Selected ahead of higher probability alternates because its +${relLiftPct}% lift over league base rate and calibrated confidence outrank raw probability alone.`
+    );
   }
   return undefined;
 }
@@ -570,11 +577,13 @@ export function selectTopFootballAlternates(
   const seenCodes = new Set<string>();
   const seenSelections = new Set<string>();
   const seenCanonicalKeys = new Set<string>();
+  const seenFamilies = new Set<string>();
 
   if (topPick) {
     seenCodes.add(topPick.marketCode);
     seenSelections.add(cleanDisplayText(topPick.selection).toLowerCase());
     seenCanonicalKeys.add(getEquivalentCanonicalKey(topPick.marketCode, topPick.selection));
+    seenFamilies.add(getAlternatePickFamily(topPick));
   }
 
   const topProb = topPick ? getEffectiveFootballProb(topPick) : null;
@@ -591,6 +600,9 @@ export function selectTopFootballAlternates(
     if (seenCodes.has(p.marketCode)) continue;
     if (p.isSpeculative) continue;
     if (p.marketCategory === 'multi_goals' && (p.rankingScore ?? 0) <= 0) continue;
+
+    const altFamily = getAlternatePickFamily(p);
+    if (seenFamilies.has(altFamily)) continue;
 
     const scopedLabel = resolveFootballMarketLabelAndScope({
       marketCode: p.marketCode,
@@ -619,13 +631,13 @@ export function selectTopFootballAlternates(
     const effProb = getEffectiveFootballProb(p);
     if (!isFiniteNum(effProb) || effProb <= 0) continue;
 
-    // Never show an alternate that outranks headline probability unless an explicit selection reason is stated
     if (!hasSelectionReason && topProb !== null && effProb - topProb > 0.0025) {
       continue;
     }
 
     seenCodes.add(p.marketCode);
     seenSelections.add(selLower);
+    seenFamilies.add(altFamily);
     if (canonKey && canonKey !== 'UNKNOWN') seenCanonicalKeys.add(canonKey);
 
     out.push({
@@ -1648,6 +1660,58 @@ export function generateFootballExplanation(params: {
         );
       } else {
         contextDrivers.push('referee assignment is not announced yet');
+      }
+    }
+  }
+
+  if (allow('homeAdvantageDelta')) {
+    const fmtSigned = (n: number) => `${n >= 0 ? '+' : '\u2212'}${Math.abs(n).toFixed(2)}`;
+    if (family === 'cards') {
+      if (expCards !== null) {
+        contextDrivers.push(`cards model applies +0.00 home venue adjustment`);
+      }
+    } else if (family === 'corners') {
+      if (expCornersHome !== null && expCornersAway !== null) {
+        const cfg = getLeagueCalibratedConfig(context?.competitionCode || fixture.competition?.code);
+        const lh = context?.leagueAvgHomeCorners ?? cfg?.corners?.avgHomeCorners ?? 5.4;
+        const la = context?.leagueAvgAwayCorners ?? cfg?.corners?.avgAwayCorners ?? 4.6;
+        const nm = (lh + la) / 2;
+        const haCorners =
+          topPick?.homeAdvantageUnit === 'corners' && isFiniteNum(topPick.homeAdvantageDelta)
+            ? topPick.homeAdvantageDelta
+            : isFiniteNum(context?.homeAdvantageCornersDelta)
+            ? context.homeAdvantageCornersDelta
+            : lh > 0
+            ? Number((expCornersHome * (1 - nm / lh)).toFixed(2))
+            : null;
+        if (haCorners !== null) {
+          contextDrivers.push(`home advantage adds ${fmtSigned(haCorners)} corners for ${home}`);
+        }
+      }
+    } else if (homeXg !== null && awayXg !== null) {
+      const cfg = getLeagueCalibratedConfig(context?.competitionCode || fixture.competition?.code);
+      const lh = context?.leagueAvgHomeGoals ?? cfg?.goals?.avgHomeGoals ?? 1.45;
+      const la = context?.leagueAvgAwayGoals ?? cfg?.goals?.avgAwayGoals ?? 1.20;
+      const nm = (lh + la) / 2;
+      const haGoals =
+        (topPick?.homeAdvantageUnit === 'goals' || topPick?.homeAdvantageUnit === undefined) &&
+        isFiniteNum(topPick?.homeAdvantageDelta)
+          ? topPick.homeAdvantageDelta
+          : isFiniteNum(context?.homeAdvantageGoalsDelta)
+          ? context.homeAdvantageGoalsDelta
+          : lh > 0
+          ? Number((homeXg * (1 - nm / lh)).toFixed(2))
+          : null;
+      if (haGoals !== null) {
+        contextDrivers.push(`home advantage adds ${fmtSigned(haGoals)} goals for ${home}`);
+      }
+      if (
+        context?.shadowVenueRatings?.active &&
+        isFiniteNum(context.shadowVenueRatings.venueGoalsDiffVsAverage)
+      ) {
+        contextDrivers.push(
+          `${home} at home: ${fmtSigned(context.shadowVenueRatings.venueGoalsDiffVsAverage)} goals vs their average`
+        );
       }
     }
   }

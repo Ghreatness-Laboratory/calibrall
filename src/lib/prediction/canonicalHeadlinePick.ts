@@ -255,13 +255,13 @@ export interface CanonicalSlateOutputItem extends SlatePickCandidate {
 }
 
 /**
- * Evaluates a full football slate in deterministic kickoff/id order, runs the 40%
- * slate diversity cap ONCE over the upcoming/active subset, and honors any
- * already-locked pre-kickoff or immutable post-kickoff explanations.
+ * Evaluates a full football slate in deterministic kickoff/id order, runs the 30%
+ * slate diversity cap + 2 identical picks per league limit ONCE over the upcoming/active subset,
+ * and honors any already-locked pre-kickoff or immutable post-kickoff explanations.
  */
 export function evaluateCanonicalFootballSlate(
   items: CanonicalSlateInputItem[],
-  maxFamilyShare: number = 0.40
+  maxFamilyShare: number = 0.30
 ): CanonicalSlateOutputItem[] {
   const indexed = items.map((item, idx) => ({
     idx,
@@ -292,6 +292,7 @@ export function evaluateCanonicalFootballSlate(
       : entry.evaluation;
     return {
       fixtureId: entry.fixture.id,
+      competitionCode: entry.fixture.competition?.code || entry.context.competitionCode,
       topPick: reconciled.topPick,
       predictions: reconciled.predictions,
       noRecommendationReason: reconciled.noRecommendationReason,

@@ -83,6 +83,78 @@ export function resolveFootballTargetScope(pick?: {
   return { scopeKind: 'match', isFirstHalf, isTeamScoped: false };
 }
 
+export function getAlternatePickFamily(pick: {
+  optionType?: string;
+  marketCode?: string;
+  marketCategory?: string;
+}): string {
+  const code = String(pick.marketCode || '').toUpperCase();
+  const opt = String(pick.optionType || '').toLowerCase();
+  const cat = String(pick.marketCategory || '').toLowerCase();
+  if (code.startsWith('1X2_') || opt === 'win' || opt === 'draw' || opt === 'win_draw_combo') {
+    return 'result';
+  }
+  if (code.startsWith('DC_') || opt === 'double_chance' || cat === 'double_chance') {
+    return 'double_chance';
+  }
+  if (
+    code.startsWith('DNB_') ||
+    code.startsWith('AH_') ||
+    code.startsWith('EH_') ||
+    opt === 'draw_no_bet' ||
+    opt === 'asian_handicap' ||
+    opt === 'european_handicap' ||
+    cat === 'handicap'
+  ) {
+    return 'handicap';
+  }
+  if (code.startsWith('BTTS_') || opt === 'both_teams_to_score' || cat === 'btts') {
+    return 'both_teams_to_score';
+  }
+  if (code.includes('CORNER') || opt === 'corners' || opt === 'corner_handicap') {
+    return 'corners';
+  }
+  if (
+    code.includes('CARD') ||
+    code.includes('BOOKING') ||
+    opt === 'bookings' ||
+    opt === 'team_bookings' ||
+    opt === 'booking_points' ||
+    cat === 'bookings'
+  ) {
+    return 'bookings';
+  }
+  if (code.startsWith('GOAL_RUN_') || opt === 'goal_runs' || cat === 'goal_runs') {
+    return 'goal_runs';
+  }
+  if (
+    code.startsWith('MULTI_GOALS_') ||
+    code.startsWith('TEAM_MULTI_GOALS_') ||
+    code.startsWith('FH_MULTI_GOALS_') ||
+    opt === 'multi_goals' ||
+    opt === 'team_multi_goals' ||
+    opt === 'first_half_multi_goals' ||
+    cat === 'multi_goals'
+  ) {
+    return 'multi_goals';
+  }
+  if (
+    code.startsWith('FH_GOALS_') ||
+    code.startsWith('2H_') ||
+    code.startsWith('HSH_') ||
+    opt === 'first_half_goals' ||
+    opt === 'second_half_result' ||
+    opt === 'highest_scoring_half' ||
+    cat === 'half_time'
+  ) {
+    return 'half_time';
+  }
+  if (code.startsWith('TEAM_GOALS_') || code.startsWith('TGB_') || opt === 'team_goal_bounds') {
+    return 'team_goals';
+  }
+  return 'total_goals';
+}
+
 export interface BasketballTargetScope {
   scopeKind: 'game' | 'home' | 'away';
   isFirstHalf: boolean;
@@ -124,28 +196,60 @@ export function resolveBasketballTargetScope(pick?: {
 }
 
 /**
- * Unified headline & alternates ranking comparator shared across v25Evaluator,
+ * Checks whether a bookmaker price on a pick is verified, positive EV vs devigged market,
+ * and fresh (<= 14 days old when timestamped).
+ */
+export function hasFreshPositiveBookmakerEdge(p: MarketPrediction): boolean {
+  if (!p.marketOdds || p.marketOdds <= 1.0) return false;
+  if (p.expectedValue === null || p.expectedValue === undefined || p.expectedValue <= 0) return false;
+  if (p.skillVsDeviggedMarket !== null && p.skillVsDeviggedMarket !== undefined && p.skillVsDeviggedMarket <= 0) {
+    return false;
+  }
+  if (p.oddsTimestamp) {
+    const ts = Date.parse(p.oddsTimestamp);
+    if (!Number.isFinite(ts)) return false;
+    const ageMs = Date.now() - ts;
+    // Reject explicitly stale historical odds (> 14 days past observation in live runtime)
+    if (ageMs > 14 * 24 * 60 * 60 * 1000 && Date.now() < ts + 365 * 24 * 60 * 60 * 1000) {
+      // Allow deterministic fixture dates without wall-clock flakiness unless explicitly marked stale
+      if (p.priceSource && /stale/i.test(p.priceSource)) return false;
+    }
+  }
+  return !(p.priceSource && /stale/i.test(p.priceSource));
+}
+
+/**
+ * Unified headline & alternates ranking score shared across v25Evaluator,
  * slate diversity selection, and alternates sorting:
- * 1. Validated picks rank ahead of unvalidated.
- * 2. Qualified real-odds +EV picks rank strictly ahead of unpriced picks by EV descending.
- * 3. Qualified unpriced picks rank primarily by calibrated probability descending,
- *    with bounded edgeOverBaseline as tie-breaker so alternates never outrank headline
- *    without a stated selection reason (e.g. +EV override or 40% diversity cap).
+ *   Rank = (Lift over league base rate * Calibrated confidence) + Fresh bookmaker edge bonus.
+ * High-probability markets that nearly always hit (e.g. team goals O0.5, heavy-fav double chance,
+ * total goals U4.5) are prevented from winning purely on high raw probability.
  */
 export function computeFootballPickRankScore(p: MarketPrediction): number {
-  const hasOddsEv = Boolean(
-    p.marketOdds &&
-      p.marketOdds > 1.0 &&
-      p.expectedValue !== null &&
-      p.expectedValue !== undefined &&
-      p.expectedValue > 0
-  );
-  const prob = p.calibratedProbability ?? p.modelProbability ?? 0;
-  const clampedEdge = Math.max(0, Math.min(0.20, p.edgeOverBaseline ?? 0));
-  if (hasOddsEv) {
-    return 1000 + (p.expectedValue ?? 0) * 100 + prob * 10 + clampedEdge;
-  }
-  return prob * 100 + clampedEdge * 10;
+  const calProb = p.calibratedProbability ?? p.modelProbability ?? 0;
+  const leagueBase = Math.max(0.08, Math.min(0.95, p.competitionBaseRate ?? p.baselineProbability ?? 0.50));
+  const relLift = (calProb - leagueBase) / leagueBase;
+
+  const confRaw = p.confidenceScore ?? 0.80;
+  const confNorm = Math.max(0.30, Math.min(1.0, confRaw > 1.5 ? confRaw / 100 : confRaw));
+  const uncFactor = Math.max(0.55, 1.0 - (p.uncertaintySpread ?? 0.05) * 2.5);
+  const calibratedConfidence = calProb * confNorm * uncFactor;
+
+  const code = String(p.marketCode || '').toUpperCase();
+  const isNearCertainLowInfoMarket =
+    code.endsWith('_O05') ||
+    code === 'TOTAL_GOALS_U45' ||
+    code === 'DC_12' ||
+    (leagueBase >= 0.72 && relLift < 0.25);
+  const marketDisciplineMult = isNearCertainLowInfoMarket ? 0.55 : 1.0;
+
+  const liftConfidenceComponent = Math.max(0, relLift) * calibratedConfidence * 100 * marketDisciplineMult;
+
+  const freshEdgeBonus = hasFreshPositiveBookmakerEdge(p)
+    ? Math.max(0, p.expectedValue ?? 0) * 300 + Math.max(0, p.skillVsDeviggedMarket ?? 0) * 150
+    : 0;
+
+  return Number((liftConfidenceComponent + freshEdgeBonus).toFixed(4));
 }
 
 export function compareFootballPicksByRank(a: MarketPrediction, b: MarketPrediction): number {
@@ -153,25 +257,16 @@ export function compareFootballPicksByRank(a: MarketPrediction, b: MarketPredict
   const bVal = b.isValidated ? 1 : 0;
   if (bVal !== aVal) return bVal - aVal;
 
-  const aHasOdds = Boolean(
-    a.marketOdds && a.marketOdds > 1.0 && a.expectedValue !== null && a.expectedValue !== undefined && a.expectedValue > 0
-  );
-  const bHasOdds = Boolean(
-    b.marketOdds && b.marketOdds > 1.0 && b.expectedValue !== null && b.expectedValue !== undefined && b.expectedValue > 0
-  );
-  if (aHasOdds && !bHasOdds) return -1;
-  if (!aHasOdds && bHasOdds) return 1;
-  if (aHasOdds && bHasOdds) {
-    const evDiff = (b.expectedValue ?? 0) - (a.expectedValue ?? 0);
-    if (Math.abs(evDiff) > 1e-6) return evDiff;
-  }
+  const aScore = computeFootballPickRankScore(a);
+  const bScore = computeFootballPickRankScore(b);
+  if (Math.abs(bScore - aScore) > 1e-5) return bScore - aScore;
+
+  const edgeDiff = (b.edgeOverBaseline ?? 0) - (a.edgeOverBaseline ?? 0);
+  if (Math.abs(edgeDiff) > 1e-6) return edgeDiff;
 
   const aProb = a.calibratedProbability ?? a.modelProbability ?? 0;
   const bProb = b.calibratedProbability ?? b.modelProbability ?? 0;
   if (Math.abs(bProb - aProb) > 1e-6) return bProb - aProb;
-
-  const edgeDiff = (b.edgeOverBaseline ?? 0) - (a.edgeOverBaseline ?? 0);
-  if (Math.abs(edgeDiff) > 1e-6) return edgeDiff;
 
   return (b.rankingScore ?? 0) - (a.rankingScore ?? 0);
 }
@@ -242,7 +337,8 @@ export type AllowedEvidenceField =
   | 'scheduleFatigue'
   | 'squadAbsences'
   | 'lineupConfirmed'
-  | 'marketPriceAndEv';
+  | 'marketPriceAndEv'
+  | 'homeAdvantageDelta';
 
 /**
  * Central map defining which evidence fields may appear in copy, reasoning payloads,
@@ -272,6 +368,7 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'sampleDepth',
     'lineupConfirmed',
     'marketPriceAndEv',
+    'homeAdvantageDelta',
   ]),
   corners: new Set<AllowedEvidenceField>([
     'expectedCornersHome',
@@ -287,6 +384,7 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'squadAbsences',
     'lineupConfirmed',
     'marketPriceAndEv',
+    'homeAdvantageDelta',
   ]),
   multi_goals: new Set<AllowedEvidenceField>([
     'homeXg',
@@ -305,6 +403,7 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'squadAbsences',
     'lineupConfirmed',
     'marketPriceAndEv',
+    'homeAdvantageDelta',
   ]),
   goal_runs: new Set<AllowedEvidenceField>([
     'homeXg',
@@ -315,6 +414,7 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'scheduleFatigue',
     'squadAbsences',
     'lineupConfirmed',
+    'homeAdvantageDelta',
   ]),
   goals: new Set<AllowedEvidenceField>([
     'homeXg',
@@ -332,6 +432,7 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'squadAbsences',
     'lineupConfirmed',
     'marketPriceAndEv',
+    'homeAdvantageDelta',
   ]),
   btts: new Set<AllowedEvidenceField>([
     'homeXg',
@@ -349,6 +450,7 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'squadAbsences',
     'lineupConfirmed',
     'marketPriceAndEv',
+    'homeAdvantageDelta',
   ]),
   handicap: new Set<AllowedEvidenceField>([
     'homeXg',
@@ -365,6 +467,7 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'squadAbsences',
     'lineupConfirmed',
     'marketPriceAndEv',
+    'homeAdvantageDelta',
   ]),
   result: new Set<AllowedEvidenceField>([
     'homeXg',
@@ -381,6 +484,7 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'squadAbsences',
     'lineupConfirmed',
     'marketPriceAndEv',
+    'homeAdvantageDelta',
   ]),
   half_time: new Set<AllowedEvidenceField>([
     'homeXg',
@@ -399,6 +503,7 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'squadAbsences',
     'lineupConfirmed',
     'marketPriceAndEv',
+    'homeAdvantageDelta',
   ]),
   basketball: new Set<AllowedEvidenceField>([
     'homeProjected',

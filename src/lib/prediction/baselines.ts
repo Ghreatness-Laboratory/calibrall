@@ -281,6 +281,8 @@ function resolveCompetitionFreq(competitionCode: string) {
       ...fallback,
       avgHomeGoals: gm.avgHomeGoals,
       avgAwayGoals: gm.avgAwayGoals,
+      avgHomeCorners: Number((fallback.avgCorners * 0.545).toFixed(2)),
+      avgAwayCorners: Number((fallback.avgCorners * 0.455).toFixed(2)),
     };
   }
   return {
@@ -288,6 +290,8 @@ function resolveCompetitionFreq(competitionCode: string) {
     avgHomeGoals: cal.goals.avgHomeGoals,
     avgAwayGoals: cal.goals.avgAwayGoals,
     avgCorners: cal.corners?.avgTotalCorners ?? fallback.avgCorners,
+    avgHomeCorners: cal.corners?.avgHomeCorners ?? Number(((cal.corners?.avgTotalCorners ?? fallback.avgCorners) * 0.545).toFixed(2)),
+    avgAwayCorners: cal.corners?.avgAwayCorners ?? Number(((cal.corners?.avgTotalCorners ?? fallback.avgCorners) * 0.455).toFixed(2)),
     avgCards: cal.cards?.avgTotalCards ?? fallback.avgCards,
     homeWinRate: cal.goals.homeWinRate,
     drawRate: cal.goals.drawRate,
@@ -378,6 +382,11 @@ export function getMarketBaseline(
       ? (teamStats.homeTeamHomeO25Rate + teamStats.awayTeamAwayO25Rate) / 2
       : comp.o25Rate;
     teamRate = Number(Math.min(0.85, Math.max(0.35, 0.815 * adjDraw + avgTeamO25)).toFixed(3));
+  } else if (marketCode === 'DNB_HOME' || marketCode === 'DNB_AWAY') {
+    marketFamily = 'result';
+    const denom = Math.max(0.1, comp.homeWinRate + comp.awayWinRate);
+    compRate = Number((marketCode === 'DNB_HOME' ? comp.homeWinRate / denom : comp.awayWinRate / denom).toFixed(3));
+    teamRate = compRate;
   }
 
   // 2b. Team Totals Over / Under Goals (Home or Away 0.5, 1.5, 2.5)
@@ -479,8 +488,21 @@ export function getMarketBaseline(
     }
   }
 
-  // 8. Corners
-  else if (marketCode.includes('CORNER')) {
+  // 8. Corners (Match Total and Team Corners)
+  else if (marketCode.startsWith('TEAM_CORNERS_')) {
+    marketFamily = 'corners';
+    const isHomeTeam = marketCode.includes('_HOME_');
+    const isOver = marketCode.includes('_O');
+    const l = line ?? 4.5;
+    const meanCorners = isHomeTeam ? comp.avgHomeCorners : comp.avgAwayCorners;
+    let underProb = 0;
+    for (let c = 0; c <= Math.floor(l); c++) {
+      underProb += poissonProb(meanCorners, c);
+    }
+    underProb = Math.min(0.95, Math.max(0.05, underProb));
+    compRate = Number((isOver ? 1 - underProb : underProb).toFixed(3));
+    teamRate = compRate;
+  } else if (marketCode.includes('CORNER')) {
     marketFamily = 'corners';
     const isOver = marketCode.includes('_O');
     const l = line ?? 9.5;

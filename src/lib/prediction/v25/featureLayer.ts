@@ -178,6 +178,26 @@ export interface V25FixtureFeatures {
   teamFormProfileAway?: TeamFormProfile;
   externalBenchmark?: BenchmarkComparisonResult;
 
+  // Shadow venue & venue+opponent tracking (inactive unless all-league bootstrap rule passes)
+  shadowVenueEffect?: {
+    active: boolean;
+    promoted: boolean;
+    promotionReason: string;
+    shrinkageK: number;
+    homeVenueMatches: number;
+    awayVenueMatches: number;
+    homeVenueAttackRating: number;
+    homeVenueDefenseRating: number;
+    awayVenueAttackRating: number;
+    awayVenueDefenseRating: number;
+    shadowHomeXg: number;
+    shadowAwayXg: number;
+    venueGoalsDiffVsAverage: number;
+    sameVenueH2HMeetings: number;
+    sameVenueH2HGoalDiffAvg: number;
+    sameVenueH2HShrunkDiff: number;
+  };
+
   // Data Completeness & Missing Indicators (Zero silent fills)
   dataCompletenessScore: number; // 0.0 to 1.0
   missingFactorsList: string[];
@@ -419,6 +439,18 @@ export class FeatureLayerEngine {
       weatherCondition,
       h2hContext,
       externalBenchmark,
+      shadowVenueEffect: context.shadowVenueRatings
+        ? {
+            ...context.shadowVenueRatings,
+            active: false,
+            promoted: false,
+            promotionReason:
+              'Shadow mode: team venue split cleared 1X2 (+0.00147 Brier) but regressed O/U 2.5 (-0.00076), corners (-0.00225), and cards (-0.00134); same venue H2H failed bootstrap O/U 2.5 CI.',
+            sameVenueH2HMeetings: h2hRecord.meetingsCount,
+            sameVenueH2HGoalDiffAvg: h2hRecord.homeGoalDiffAvg,
+            sameVenueH2HShrunkDiff: h2hRecord.shrunkGoalDiff,
+          }
+        : undefined,
       dataCompletenessScore: completenessScore,
       missingFactorsList: missingFactors,
       uncertaintyExpansionFactor,

@@ -222,6 +222,13 @@ export interface FixtureStatisticalContext {
   awayAvgFoulsCommitted?: number | null;
   awayAvgFoulsDrawn?: number | null;
   foulsSampleCount?: number | null;
+  leagueAvgHomeGoals?: number;
+  leagueAvgAwayGoals?: number;
+  leagueAvgHomeCorners?: number;
+  leagueAvgAwayCorners?: number;
+  homeAdvantageGoalsDelta?: number;
+  homeAdvantageCornersDelta?: number;
+  shadowVenueRatings?: FixtureContext['shadowVenueRatings'];
 }
 
 export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContext {
@@ -457,6 +464,49 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     ? Math.min(homeDb.foulsWindowCount, awayDb.foulsWindowCount)
     : null;
 
+  const neutralGoalsMean = (goalMeans.avgHomeGoals + goalMeans.avgAwayGoals) / 2;
+  const homeXgNeutral = homeAttack * awayDefense * neutralGoalsMean;
+  const homeAdvantageGoalsDelta = Number(Math.max(0, homeXg - homeXgNeutral).toFixed(2));
+
+  const avgHomeCorners = leagueCfg?.corners?.avgHomeCorners ?? 0;
+  const avgAwayCorners = leagueCfg?.corners?.avgAwayCorners ?? 0;
+  const neutralCornersMean = (avgHomeCorners + avgAwayCorners) / 2;
+  const homeAdvantageCornersDelta =
+    cornersEligible && avgHomeCorners > 0
+      ? Number(
+          Math.max(
+            0,
+            expectedCornersHome - neutralCornersMean * homeDb.cornerForRating * awayDb.cornerAgainstRating
+          ).toFixed(2)
+        )
+      : 0;
+
+  const hVen = homeDb.venueSplitShadow;
+  const aVen = awayDb.venueSplitShadow;
+  const shadowVenueRatings =
+    hVen && aVen
+      ? {
+          active: false,
+          promoted: false,
+          shrinkageK: hVen.shrinkageK,
+          homeVenueMatches: hVen.homeMatches,
+          awayVenueMatches: aVen.awayMatches,
+          homeVenueAttackRating: hVen.homeAttackRating,
+          homeVenueDefenseRating: hVen.homeDefenseRating,
+          awayVenueAttackRating: aVen.awayAttackRating,
+          awayVenueDefenseRating: aVen.awayDefenseRating,
+          shadowHomeXg: Number(
+            (hVen.homeAttackRating * aVen.awayDefenseRating * goalMeans.avgHomeGoals).toFixed(2)
+          ),
+          shadowAwayXg: Number(
+            (aVen.awayAttackRating * hVen.homeDefenseRating * goalMeans.avgAwayGoals).toFixed(2)
+          ),
+          venueGoalsDiffVsAverage: Number(
+            ((hVen.homeAttackRating * aVen.awayDefenseRating - homeAttack * awayDefense) * goalMeans.avgHomeGoals).toFixed(2)
+          ),
+        }
+      : undefined;
+
   return {
     homeXg,
     awayXg,
@@ -536,6 +586,13 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     awayAvgFoulsCommitted: awayDb.avgFoulsCommitted,
     awayAvgFoulsDrawn: awayDb.avgFoulsDrawn,
     foulsSampleCount,
+    leagueAvgHomeGoals: goalMeans.avgHomeGoals,
+    leagueAvgAwayGoals: goalMeans.avgAwayGoals,
+    leagueAvgHomeCorners: avgHomeCorners > 0 ? avgHomeCorners : undefined,
+    leagueAvgAwayCorners: avgAwayCorners > 0 ? avgAwayCorners : undefined,
+    homeAdvantageGoalsDelta,
+    homeAdvantageCornersDelta,
+    shadowVenueRatings,
   };
 }
 
@@ -633,5 +690,12 @@ export function buildFixtureContextFromStats(
     awayAvgFoulsDrawn: stats.awayAvgFoulsDrawn,
     foulsSampleCount: stats.foulsSampleCount,
     halfTimeSampleCount: stats.halfTimeSampleCount,
+    leagueAvgHomeGoals: stats.leagueAvgHomeGoals,
+    leagueAvgAwayGoals: stats.leagueAvgAwayGoals,
+    leagueAvgHomeCorners: stats.leagueAvgHomeCorners,
+    leagueAvgAwayCorners: stats.leagueAvgAwayCorners,
+    homeAdvantageGoalsDelta: stats.homeAdvantageGoalsDelta,
+    homeAdvantageCornersDelta: stats.homeAdvantageCornersDelta,
+    shadowVenueRatings: stats.shadowVenueRatings,
   };
 }

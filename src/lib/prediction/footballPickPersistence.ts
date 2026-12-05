@@ -60,7 +60,7 @@ export interface StoredFootballPickBundle {
   recordedAt: string | null;
 }
 
-export const CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION = 'v2.5.8';
+export const CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION = 'v2.5.9';
 
 export function computeFootballPickHash(payload: {
   fixtureId: string;

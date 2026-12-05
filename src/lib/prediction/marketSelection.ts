@@ -43,9 +43,9 @@ import {
   resolveFootballMarketLabelAndScope
 } from './marketCatalog';
 import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
-import { compareFootballPicksByRank, computeFootballPickRankScore } from './explanationValidator';
+import { compareFootballPicksByRank, computeFootballPickRankScore, getAlternatePickFamily } from './explanationValidator';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
-export { compareFootballPicksByRank, computeFootballPickRankScore };
+export { compareFootballPicksByRank, computeFootballPickRankScore, getAlternatePickFamily };
 import { 
   getMarketBaseline, 
   MarketFamily, 
@@ -2077,20 +2077,26 @@ function generateGroundedExplanation(params: {
 
 export interface SlatePickCandidate {
   fixtureId: string;
+  competitionCode?: string;
+  locked?: boolean;
   topPick: MarketPrediction | null;
   predictions: MarketPrediction[];
   noRecommendationReason?: string;
 }
 
 /**
- * Enforces the slate diversity cap: no more than 40% of active picks may come from one market family.
- * Over-represented families demote/swap the weakest marginal picks (lowest EV/edge) to their next
- * highest-ranked eligible alternative in an uncapped family, or abstain if none exists.
+ * Enforces slate pick diversity rules:
+ * 1. No more than 30% (maxFamilyShare) of active headline picks from the same market or family.
+ * 2. No more than 2 identical picks (same marketCode) per league.
+ * Over-represented slots swap the weakest marginal picks to the best eligible alternative that
+ * satisfies both caps, or abstain when no qualifying alternative exists.
  */
 export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
   items: T[],
-  maxFamilyShare: number = 0.40
+  maxFamilyShare: number = 0.30
 ): T[] {
+  const MAX_IDENTICAL_PER_LEAGUE = 2;
+
   const result = items.map(item => {
     const cleanPreds = item.predictions.filter(p => !isDisabledRecommendationMarket(p));
     let cleanTop = item.topPick && !isDisabledRecommendationMarket(item.topPick) ? item.topPick : null;
@@ -2139,48 +2145,89 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
     return !p.isGenericPick && (p.edgeOverBaseline ?? 0) > 0.010;
   };
 
-  for (let iter = 0; iter < result.length * 4 + 10; iter++) {
+  for (let iter = 0; iter < result.length * 6 + 20; iter++) {
     const active = result.filter(r => r.topPick !== null);
     if (active.length <= 1) break;
 
     const cap = Math.max(1, Math.floor(active.length * maxFamilyShare));
-    const counts = new Map<string, number>();
-    for (const r of active) {
-      const fam = getFamily(r.topPick!);
-      counts.set(fam, (counts.get(fam) || 0) + 1);
-    }
+    const marketCounts = new Map<string, number>();
+    const familyCounts = new Map<string, number>();
+    const leagueMarketCounts = new Map<string, number>();
 
-    let overFam: string | null = null;
-    let maxExcess = 0;
-    for (const [fam, count] of counts.entries()) {
-      const excess = count - cap;
-      if (excess > maxExcess) {
-        maxExcess = excess;
-        overFam = fam;
+    for (const r of active) {
+      const code = r.topPick!.marketCode;
+      const fam = getFamily(r.topPick!);
+      marketCounts.set(code, (marketCounts.get(code) || 0) + 1);
+      familyCounts.set(fam, (familyCounts.get(fam) || 0) + 1);
+      if (r.competitionCode) {
+        const lk = `${r.competitionCode}::${code}`;
+        leagueMarketCounts.set(lk, (leagueMarketCounts.get(lk) || 0) + 1);
       }
     }
 
-    if (!overFam) break;
+    type Violation =
+      | { kind: 'market'; key: string; excess: number }
+      | { kind: 'leagueMarket'; key: string; excess: number }
+      | { kind: 'family'; key: string; excess: number };
+
+    let worst: Violation | null = null;
+
+    for (const [code, count] of marketCounts.entries()) {
+      const excess = count - cap;
+      if (excess > 0 && (!worst || excess > worst.excess)) {
+        worst = { kind: 'market', key: code, excess };
+      }
+    }
+    for (const [lk, count] of leagueMarketCounts.entries()) {
+      const excess = count - MAX_IDENTICAL_PER_LEAGUE;
+      if (excess > 0 && (!worst || excess > worst.excess)) {
+        worst = { kind: 'leagueMarket', key: lk, excess };
+      }
+    }
+    for (const [fam, count] of familyCounts.entries()) {
+      const excess = count - cap;
+      if (excess > 0 && (!worst || excess > worst.excess)) {
+        worst = { kind: 'family', key: fam, excess };
+      }
+    }
+
+    if (!worst) break;
 
     const holders = active
-      .filter(r => getFamily(r.topPick!) === overFam)
-      .sort((a, b) => pickStrength(a.topPick!) - pickStrength(b.topPick!));
+      .filter(r => {
+        if (worst!.kind === 'market') return r.topPick!.marketCode === worst!.key;
+        if (worst!.kind === 'leagueMarket') {
+          return `${r.competitionCode || ''}::${r.topPick!.marketCode}` === worst!.key;
+        }
+        return getFamily(r.topPick!) === worst!.key;
+      })
+      .sort((a, b) => {
+        if (Boolean(a.locked) !== Boolean(b.locked)) return a.locked ? 1 : -1;
+        return pickStrength(a.topPick!) - pickStrength(b.topPick!);
+      });
 
     let swapped = false;
     for (const holder of holders) {
+      if (holder.locked) continue;
       const currentCode = holder.topPick!.marketCode;
       const alternatives = holder.predictions
         .filter(p => {
           if (p.marketCode === currentCode) return false;
           if (!isEligibleAlternative(p)) return false;
           const altFam = getFamily(p);
-          return (counts.get(altFam) || 0) < cap;
+          if ((marketCounts.get(p.marketCode) || 0) >= cap) return false;
+          if ((familyCounts.get(altFam) || 0) >= cap) return false;
+          if (holder.competitionCode) {
+            const lk = `${holder.competitionCode}::${p.marketCode}`;
+            if ((leagueMarketCounts.get(lk) || 0) >= MAX_IDENTICAL_PER_LEAGUE) return false;
+          }
+          return true;
         })
         .sort(compareFootballPicksByRank);
 
       if (alternatives.length > 0) {
         const chosen = alternatives[0];
-        const diversityReason = `Promoted by the ${Math.round(maxFamilyShare * 100)}% slate market diversity cap so no single market family dominates today's recommendations.`;
+        const diversityReason = `Promoted by the ${Math.round(maxFamilyShare * 100)}% slate diversity cap so recommendations span varied markets.`;
         holder.predictions = holder.predictions.map(p => ({
           ...p,
           isTopPick: p.marketCode === chosen.marketCode,
@@ -2197,11 +2244,14 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
     }
 
     if (!swapped) {
-      const weakest = holders[0];
+      const weakest = holders.find(h => !h.locked) || holders[0];
       if (!weakest) break;
       weakest.predictions = weakest.predictions.map(p => ({ ...p, isTopPick: false }));
       weakest.topPick = null;
-      weakest.noRecommendationReason = `Withheld by ${Math.round(maxFamilyShare * 100)}% market family diversity cap across slate`;
+      weakest.noRecommendationReason =
+        worst.kind === 'leagueMarket'
+          ? `Withheld by league limit and diversity cap of ${MAX_IDENTICAL_PER_LEAGUE} identical picks per competition`
+          : `Withheld by ${Math.round(maxFamilyShare * 100)}% market diversity cap across slate`;
     }
   }
 

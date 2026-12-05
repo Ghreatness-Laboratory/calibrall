@@ -933,7 +933,7 @@ export async function runSyncStep(
           };
         });
 
-        const slate = evaluateCanonicalFootballSlate(inputs, 0.40);
+        const slate = evaluateCanonicalFootballSlate(inputs, 0.30);
         // Persist strictly pre-kickoff fixtures (locked at kickoff; never backfill post-kickoff picks)
         const toPersistItems = slate.filter((item) => {
           const isUpcoming = item.fixture.status === 'TIMED' || item.fixture.status === 'SCHEDULED';

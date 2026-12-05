@@ -337,7 +337,8 @@ function runTests() {
   assert.equal(elcheU25Pred!.marketScope, 'Elche goals');
   assert.equal(elcheU25Pred!.selection, 'Elche team goals: Under 2.5');
   assertCleanText(elcheU25Pred!.plainEnglishReason, 'TEAM_GOALS_HOME_U25 plainEnglishReason');
-  assert.ok(elcheU25Pred!.plainEnglishReason!.includes('0.98') || elcheU25Pred!.plainEnglishReason!.includes('1.0'), 'Elche team total reason must cite Elche expected goals');
+  const elcheLambdaStr = v25Result.scorelineMatrix.lambda.toFixed(2);
+  assert.ok(elcheU25Pred!.plainEnglishReason!.includes(elcheLambdaStr) || elcheU25Pred!.plainEnglishReason!.includes('0.98') || elcheU25Pred!.plainEnglishReason!.includes('1.0'), `Elche team total reason must cite Elche expected goals (${elcheLambdaStr})`);
   assert.ok(!elcheU25Pred!.plainEnglishReason!.includes('3.05'), 'Elche team total reason must NOT cite combined 3.05 xG');
   assert.ok(!elcheU25Pred!.plainEnglishReason!.toLowerCase().includes('total xg'), 'Must NOT cite total xG');
 

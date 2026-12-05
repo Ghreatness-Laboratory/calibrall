@@ -1135,7 +1135,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         };
       });
 
-      const canonicalSlate = evaluateCanonicalFootballSlate(inputs, 0.40);
+      const canonicalSlate = evaluateCanonicalFootballSlate(inputs, 0.30);
       for (const item of canonicalSlate) {
         try {
           const expl = persistOrLoadImmutableFootballExplanation(

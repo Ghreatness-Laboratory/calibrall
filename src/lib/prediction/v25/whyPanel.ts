@@ -22,7 +22,8 @@ export class WhyPanelGenerator {
     calibratedProb: number,
     uncertaintySpread: number,
     features: V25FixtureFeatures,
-    riskEval: V25RiskFlagEvaluation
+    riskEval: V25RiskFlagEvaluation,
+    haContext?: { goalsDelta?: number; cornersDelta?: number }
   ): V25WhyPanelData {
     const factorsFor: string[] = [];
     const factorsAgainst: string[] = [];
@@ -51,14 +52,34 @@ export class WhyPanelGenerator {
     const isTotalOver = selLower.includes('over');
     const isTotalUnder = selLower.includes('under');
     const isBtts = selLower.includes('btts');
-    const isCorners = optionType === 'corners';
-    const isCards = optionType === 'bookings' || optionType === 'team_bookings';
+    const isCorners = optionType === 'corners' || optionType === 'corner_handicap';
+    const isCards = optionType === 'bookings' || optionType === 'team_bookings' || optionType === 'booking_points';
     const isMultiGoals =
       optionType === 'multi_goals' ||
       optionType === 'team_multi_goals' ||
       optionType === 'first_half_multi_goals';
 
-    // 1. Build Factors FOR
+    const homeClean = cleanDisplayText(features.homeTeam);
+    const fmtSigned = (n: number) => `${n >= 0 ? '+' : '\u2212'}${Math.abs(n).toFixed(2)}`;
+
+    // 1. Build Factors FOR (include real-number Home Advantage and strictly gate shadow venue effect)
+    if (isCards) {
+      factorsFor.push(`Cards model applies +0.00 home venue adjustment`);
+    } else if (isCorners) {
+      const haCorners = haContext?.cornersDelta ?? 0.45;
+      factorsFor.push(`Home advantage adds ${fmtSigned(haCorners)} corners for ${homeClean}`);
+    } else {
+      const haGoals =
+        haContext?.goalsDelta ??
+        Number(((features.homeAdvantage.shrunkHomeAdvantage - 1) * 1.45).toFixed(2));
+      factorsFor.push(`Home advantage adds ${fmtSigned(haGoals)} goals for ${homeClean}`);
+      if (features.shadowVenueEffect?.active) {
+        factorsFor.push(
+          `${homeClean} at home: ${fmtSigned(features.shadowVenueEffect.venueGoalsDiffVsAverage)} goals vs their average`
+        );
+      }
+    }
+
     if (isMultiGoals) {
       factorsFor.push(`Dixon Coles scoreline distribution concentrates ${(calibratedProb * 100).toFixed(1)}% calibrated mass inside ${cleanDisplayText(selection)}`);
       if (isTeamMultiGoals) {

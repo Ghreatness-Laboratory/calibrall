@@ -25,8 +25,8 @@ import { formatSelectionName, isOptionTypeEnabled, resolveFootballMarketLabelAnd
 import { isMultiGoalsEnabled } from './featureFlags';
 import { getMarketBaseline } from '../baselines';
 import { marketMonitor, getEquivalentCanonicalKey } from '../marketMonitor';
-import { getMarketFamily } from '../marketSelection';
-import { compareFootballPicksByRank } from '../explanationValidator';
+import { getMarketFamily, getAlternatePickFamily } from '../marketSelection';
+import { compareFootballPicksByRank, computeFootballPickRankScore } from '../explanationValidator';
 import { calculateFragilityScore } from '../fragilityAndSubstitutes';
 import { getCalibratedParams, getLeagueCalibratedConfig, getLeagueCapabilities } from '../calibratedParams';
 import { checkMarketGating } from '../marketGating';
@@ -417,6 +417,26 @@ export class DixonColesV25Evaluator {
       ? cleanDisplayText(`${h2hMeetingsCount} prior meetings (${features.h2h.homeWins}W ${features.h2h.draws}D ${features.h2h.awayWins}L), shrunk goal diff ${features.h2h.shrunkGoalDiff >= 0 ? '+' : ''}${features.h2h.shrunkGoalDiff.toFixed(2)}`)
       : 'No qualifying head to head sample of 3 or more meetings in stored window';
 
+    const leagueHomeMeanGoals = context.leagueAvgHomeGoals ?? leagueCfg?.goals?.avgHomeGoals ?? 1.45;
+    const leagueAwayMeanGoals = context.leagueAvgAwayGoals ?? leagueCfg?.goals?.avgAwayGoals ?? 1.20;
+    const neutralGoalMean = (leagueHomeMeanGoals + leagueAwayMeanGoals) / 2;
+    const baseNeutralHomeXg =
+      leagueHomeMeanGoals > 0 ? Math.max(0.2, context.homeXg) * (neutralGoalMean / leagueHomeMeanGoals) : lambda;
+    const haGoalsDelta =
+      typeof context.homeAdvantageGoalsDelta === 'number' && Number.isFinite(context.homeAdvantageGoalsDelta)
+        ? Number(context.homeAdvantageGoalsDelta.toFixed(2))
+        : Number((lambda - baseNeutralHomeXg).toFixed(2));
+    const haCornersDelta =
+      typeof context.homeAdvantageCornersDelta === 'number' && Number.isFinite(context.homeAdvantageCornersDelta)
+        ? Number(context.homeAdvantageCornersDelta.toFixed(2))
+        : (() => {
+            const lh = context.leagueAvgHomeCorners ?? leagueCfg?.corners?.avgHomeCorners ?? 5.4;
+            const la = context.leagueAvgAwayCorners ?? leagueCfg?.corners?.avgAwayCorners ?? 4.6;
+            const neutralCornerMean = (lh + la) / 2;
+            const baseCornerHome = lh > 0 ? context.expectedCornersHome * (neutralCornerMean / lh) : context.expectedCornersHome;
+            return Number((context.expectedCornersHome - baseCornerHome).toFixed(2));
+          })();
+
     // 5. Calibrate, gate by walk-forward BSS, compute EV only on real odds
     const processed: MarketPrediction[] = [];
     const verifiedOdds = context.verifiedOdds || {};
@@ -678,17 +698,42 @@ export class DixonColesV25Evaluator {
         qualStatus = 'QUALIFIED_PROBABILITY';
       }
 
-      // Ranking score (used for ordering; actual topPick prioritizes real-odds +EV first, then unpriced edge)
+      const isCandCards =
+        cand.optionType === 'bookings' || cand.optionType === 'team_bookings' || cand.optionType === 'booking_points';
+      const isCandCorners = cand.optionType === 'corners' || cand.optionType === 'corner_handicap';
+      const candHaDelta = isCandCards ? 0 : isCandCorners ? haCornersDelta : haGoalsDelta;
+      const candHaUnit: 'goals' | 'corners' | 'cards' = isCandCards ? 'cards' : isCandCorners ? 'corners' : 'goals';
+
+      // Ranking score powered by lift over league base rate * calibrated confidence (+ real-odds EV edge)
       let rankingScore = 0;
-      if (!gate.isAllowed || sanityTripwire || hasNonPositiveSkillVsMarket || calProb < candThreshold || !passesMultiGoalsTightness || isSpeculativeOnlyLeague || isSpeculativeOnlyGoalRuns) {
+      if (
+        !gate.isAllowed ||
+        sanityTripwire ||
+        hasNonPositiveSkillVsMarket ||
+        calProb < candThreshold ||
+        !passesMultiGoalsTightness ||
+        isSpeculativeOnlyLeague ||
+        isSpeculativeOnlyGoalRuns
+      ) {
         rankingScore = 0;
-      } else if (cand.marketOdds && (ev ?? 0) > 0) {
-        // Real odds present: EV dominates ranking!
-        rankingScore = Number((1000 + (ev ?? 0) * 1000 + (edge ?? 0) * 100).toFixed(3));
-      } else if (!cand.marketOdds && edgeOverBaseline > 0.010 && !isGenericPick) {
-        // Probability-only mode (no odds on this line)
-        const uncertaintyFactor = Math.max(0.5, 1.0 - uncertaintySpread * 2.0);
-        rankingScore = Number((edgeOverBaseline * 100 * confAssessment.confidenceScore * uncertaintyFactor + calProb * 10).toFixed(3));
+      } else if ((cand.marketOdds && (ev ?? 0) > 0) || (!cand.marketOdds && edgeOverBaseline > 0.010 && !isGenericPick)) {
+        rankingScore = Number(
+          computeFootballPickRankScore({
+            optionType: cand.optionType,
+            marketCode: cand.marketCode,
+            marketCategory: cand.marketCategory,
+            modelProbability: calProb,
+            calibratedProbability: calProb,
+            baselineProbability: baseRate,
+            competitionBaseRate: baselineResult.competitionBaseRate,
+            edgeOverBaseline,
+            marketOdds: cand.marketOdds,
+            expectedValue: ev,
+            skillVsDeviggedMarket,
+            confidenceScore: confAssessment.confidenceScore,
+            uncertaintySpread,
+          }).toFixed(3)
+        );
       }
 
       const whyData = WhyPanelGenerator.generateWhyPanel(
@@ -697,7 +742,8 @@ export class DixonColesV25Evaluator {
         calProb,
         uncertaintySpread,
         features,
-        riskEval
+        riskEval,
+        { goalsDelta: haGoalsDelta, cornersDelta: haCornersDelta }
       );
 
       const fragility = calculateFragilityScore({
@@ -990,6 +1036,9 @@ export class DixonColesV25Evaluator {
         engineVersion: 'v25.0',
         abstainReason: abstainReasonText ? cleanDisplayText(abstainReasonText) : undefined,
         baselineProbability: baseRate,
+        competitionBaseRate: baselineResult.competitionBaseRate,
+        homeAdvantageDelta: candHaDelta,
+        homeAdvantageUnit: candHaUnit,
         edgeOverBaseline,
         isGenericPick,
         isValidated: gate.isAllowed && !isSpeculativeOnlyLeague && !isSpeculativeOnlyGoalRuns,
@@ -1313,8 +1362,19 @@ export class DixonColesV25Evaluator {
       const higherProbAlt = eligibleTopPicks.slice(1).find(
         (alt) => (alt.calibratedProbability ?? alt.modelProbability) > topProb + 0.0025
       );
-      if (higherProbAlt && topPick.marketOdds && (topPick.expectedValue ?? 0) > 0 && !topPick.headlineSelectionReason) {
-        topPick.headlineSelectionReason = `Selected ahead of higher probability alternates because verified bookmaker odds (${topPick.marketOdds.toFixed(2)}) yield +${((topPick.expectedValue ?? 0) * 100).toFixed(1)}% expected value.`;
+      if (higherProbAlt && !topPick.headlineSelectionReason) {
+        if (topPick.marketOdds && (topPick.expectedValue ?? 0) > 0) {
+          topPick.headlineSelectionReason = cleanDisplayText(
+            `Selected ahead of higher probability alternates because verified bookmaker odds (${topPick.marketOdds.toFixed(2)}) yield +${((topPick.expectedValue ?? 0) * 100).toFixed(1)}% expected value.`
+          );
+        } else {
+          const baseRef = Math.max(0.05, topPick.competitionBaseRate ?? topPick.baselineProbability ?? 0.5);
+          const relLiftPct = Math.max(0, ((topProb - baseRef) / baseRef) * 100).toFixed(0);
+          const altPct = ((higherProbAlt.calibratedProbability ?? higherProbAlt.modelProbability) * 100).toFixed(1);
+          topPick.headlineSelectionReason = cleanDisplayText(
+            `Selected ahead of higher probability alternates (${altPct}%) due to +${relLiftPct}% lift over league base rate and calibrated confidence.`
+          );
+        }
       }
 
       const fam = getMarketFamily(topPick.optionType, topPick.marketCode, topPick.marketCategory);
@@ -1327,15 +1387,16 @@ export class DixonColesV25Evaluator {
         );
       }
 
-      const pickedCategories = new Set<string>([topPick.marketCategory]);
+      const pickedFamilies = new Set<string>([getAlternatePickFamily(topPick)]);
       const pickedEquivKeys = new Set<string>([getEquivalentCanonicalKey(topPick.marketCode, topPick.selection)]);
 
       for (let i = 1; i < eligibleTopPicks.length && alternativePicks.length < 4; i++) {
         const alt = eligibleTopPicks[i];
+        const altFamily = getAlternatePickFamily(alt);
         const altEquivKey = getEquivalentCanonicalKey(alt.marketCode, alt.selection);
-        if (!pickedCategories.has(alt.marketCategory) && !pickedEquivKeys.has(altEquivKey)) {
+        if (!pickedFamilies.has(altFamily) && !pickedEquivKeys.has(altEquivKey)) {
           alternativePicks.push(alt);
-          pickedCategories.add(alt.marketCategory);
+          pickedFamilies.add(altFamily);
           pickedEquivKeys.add(altEquivKey);
         }
       }
