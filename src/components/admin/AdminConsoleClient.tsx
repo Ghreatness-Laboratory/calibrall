@@ -22,6 +22,7 @@ import AdminContentModelSection from './AdminContentModelSection';
 import AdminTierConfigSection from './AdminTierConfigSection';
 import AdminSystemHealthSection from './AdminSystemHealthSection';
 import AdminAuditLogSection from './AdminAuditLogSection';
+import { AdminStatsBackfillCard } from './AdminStatsBackfillCard';
 
 export type AdminTabKey =
   | 'overview'
@@ -89,6 +90,8 @@ export default function AdminConsoleClient() {
           </Link>
         </div>
       </div>
+
+      <AdminStatsBackfillCard />
 
       {/* Responsive Tab Navigation (scrolls inside its own container) */}
       <div

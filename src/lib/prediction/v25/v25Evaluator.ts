@@ -712,6 +712,59 @@ export class DixonColesV25Evaluator {
         );
       }
 
+      // Market-benchmark, borderline-CI, and league-coverage tier caps (walk-forward verified on E0/E1/SP1/D1/I1/F1)
+      const BACKTESTED_NEW_MARKET_LEAGUES = new Set(['PL', 'ELC', 'PD', 'BL1', 'SA', 'FL1']);
+      const compUpper = (context.competitionCode || '').toUpperCase();
+      const mCode = cand.marketCode;
+      const isNewDerivableMarket =
+        mCode.startsWith('GIBH_') ||
+        mCode.startsWith('ANY_TEAM_') ||
+        mCode.startsWith('FH_GB_') ||
+        mCode.startsWith('2H_DC_') ||
+        mCode.startsWith('2H_RESULT_') ||
+        mCode.startsWith('HSH_') ||
+        mCode.startsWith('FH_GOALS_') ||
+        mCode.startsWith('CORNERS_1X2_') ||
+        mCode.startsWith('COMBO_BTTS_');
+      const failsPreMatchMarketBenchmark =
+        mCode.startsWith('1X2_') ||
+        mCode === 'DC_1X' ||
+        mCode === 'DC_X2' ||
+        mCode === 'DC_12' ||
+        mCode === 'TOTAL_GOALS_O25' ||
+        mCode === 'TOTAL_GOALS_U25' ||
+        mCode.startsWith('AH_');
+      const failsBaseRateCI =
+        mCode === 'DC_12' ||
+        mCode === 'BTTS_YES' ||
+        mCode === 'BTTS_NO' ||
+        mCode.startsWith('FH_GB_') ||
+        mCode === '2H_DC_12' ||
+        mCode.startsWith('ANY_TEAM_2PLUS_') ||
+        mCode === 'CORNERS_1X2_DRAW';
+
+      if (isNewDerivableMarket && !BACKTESTED_NEW_MARKET_LEAGUES.has(compUpper)) {
+        confAssessment.confidenceTier = 'LOW';
+        confAssessment.confidenceReasons.unshift(
+          `speculative until ${compUpper || 'this league'} has at least 300 backtested matches`
+        );
+      } else if (failsBaseRateCI) {
+        confAssessment.confidenceTier = 'LOW';
+        confAssessment.confidenceReasons.unshift(
+          'walk forward confidence interval does not beat base rate'
+        );
+      } else if ((mCode === 'GIBH_YES' || mCode === 'GIBH_NO') && confAssessment.confidenceTier === 'HIGH') {
+        confAssessment.confidenceTier = 'MEDIUM';
+        confAssessment.confidenceReasons.unshift(
+          'capped at medium until forward shadow results confirm borderline interval'
+        );
+      } else if (failsPreMatchMarketBenchmark && confAssessment.confidenceTier === 'HIGH') {
+        confAssessment.confidenceTier = 'MEDIUM';
+        confAssessment.confidenceReasons.unshift(
+          'beats league base rate only, not pre match bookmaker odds'
+        );
+      }
+
       const homeCleanName = displayName(context.homeTeamName);
       const awayCleanName = displayName(context.awayTeamName);
       let confidenceReasonText: string | undefined = undefined;
