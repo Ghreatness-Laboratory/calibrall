@@ -64,7 +64,7 @@ export class WhyPanelGenerator {
 
     // 1. Build Factors FOR (include real-number Home Advantage and strictly gate shadow venue effect)
     if (isCards) {
-      factorsFor.push(`Cards model applies +0.00 home venue adjustment`);
+      // Active card drivers are added in the isCards branch below; do not push unused venue effect ahead of them.
     } else if (isCorners) {
       const haCorners = haContext?.cornersDelta ?? 0.45;
       factorsFor.push(`Home advantage adds ${fmtSigned(haCorners)} corners for ${homeClean}`);
@@ -111,7 +111,7 @@ export class WhyPanelGenerator {
 
       if (isTeamCards) {
         factorsFor.push(
-          `${targetClean} projected for ${targetExp.toFixed(2)} cards against ${oppClean} (match total ${disc.expectedTotalBookings.toFixed(2)}, league average ${disc.cardsLeagueBaseline.toFixed(2)})`
+          `${targetClean} projected for ${targetExp.toFixed(2)} cards against ${oppClean} (league team average ${(disc.cardsLeagueBaseline / 2).toFixed(2)})`
         );
       } else {
         factorsFor.push(
@@ -136,7 +136,7 @@ export class WhyPanelGenerator {
       if (factorsFor.length < 3) {
         factorsFor.push(
           isTeamCards
-            ? `${targetClean} own card rate paired with ${oppClean} cards conceded rate sets team expectation`
+            ? `${targetClean} own card rate paired with ${oppClean} cards drawn rate sets team expectation`
             : `Both clubs own card issuance and cards conceded rates drive the Negative Binomial projection`
         );
       }

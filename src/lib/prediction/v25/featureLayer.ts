@@ -351,7 +351,10 @@ export class FeatureLayerEngine {
     const discipline = this.computeDiscipline(context, isDerby);
 
     // 12. Contextual H2H across any competition (last 5y, max 8 meetings) with recency, venue, and manager/squad shrinkage
-    const h2hData = matchesStore.getHeadToHeadMeetingsSync(context.homeTeamName, context.awayTeamName, context.kickoffTime);
+    const h2hData =
+      context.h2hMeetingsCount === 0
+        ? { meetings: [] }
+        : matchesStore.getHeadToHeadMeetingsSync(context.homeTeamName, context.awayTeamName, context.kickoffTime);
     const mappedMeetings: H2HMeetingRecord[] = h2hData.meetings.map(m => ({
       date: m.date,
       season: m.season,
@@ -460,12 +463,30 @@ export class FeatureLayerEngine {
             active: false,
             promoted: false,
             promotionReason:
-              'Shadow mode: team venue split cleared 1X2 (+0.00147 Brier) but regressed O/U 2.5 (-0.00076), corners (-0.00225), and cards (-0.00134); same venue H2H failed bootstrap O/U 2.5 CI.',
+              'Shadow mode: team venue split regressed held-out 1X2, O/U 2.5, corners, and cards vs pooled ratings.',
             sameVenueH2HMeetings: h2hRecord.meetingsCount,
             sameVenueH2HGoalDiffAvg: h2hRecord.homeGoalDiffAvg,
             sameVenueH2HShrunkDiff: h2hRecord.shrunkGoalDiff,
           }
-        : undefined,
+        : {
+            active: false,
+            promoted: false,
+            promotionReason:
+              'Shadow mode: team venue split regressed held-out 1X2, O/U 2.5, corners, and cards vs pooled ratings.',
+            shrinkageK: 16,
+            homeVenueMatches: 0,
+            awayVenueMatches: 0,
+            homeVenueAttackRating: 1.0,
+            homeVenueDefenseRating: 1.0,
+            awayVenueAttackRating: 1.0,
+            awayVenueDefenseRating: 1.0,
+            shadowHomeXg: context.homeXg,
+            shadowAwayXg: context.awayXg,
+            venueGoalsDiffVsAverage: 0,
+            sameVenueH2HMeetings: h2hRecord.meetingsCount,
+            sameVenueH2HGoalDiffAvg: h2hRecord.homeGoalDiffAvg,
+            sameVenueH2HShrunkDiff: h2hRecord.shrunkGoalDiff,
+          },
       dataCompletenessScore: completenessScore,
       missingFactorsList: missingFactors,
       uncertaintyExpansionFactor,
@@ -473,7 +494,10 @@ export class FeatureLayerEngine {
   }
 
   private static computeVenueH2H(homeSlug: string, awaySlug: string, context: FixtureContext): V25VenueH2HRecord {
-    const h2h = matchesStore.getHeadToHeadMeetingsSync(context.homeTeamName, context.awayTeamName, context.kickoffTime);
+    const h2h =
+      context.h2hMeetingsCount === 0
+        ? { meetings: [] }
+        : matchesStore.getHeadToHeadMeetingsSync(context.homeTeamName, context.awayTeamName, context.kickoffTime);
     // Filter to meetings where context.homeTeamName played at home
     const venueMeetings = h2h.meetings.filter(m => m.isHomeForA);
 

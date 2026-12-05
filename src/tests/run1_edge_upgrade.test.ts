@@ -7,6 +7,7 @@ import { DixonColesV25Evaluator } from '../lib/prediction/v25/v25Evaluator';
 import { DixonColesV25Engine } from '../lib/prediction/v25/dixonColesV25';
 import { WhyPanelGenerator } from '../lib/prediction/v25/whyPanel';
 import { FeatureLayerEngine } from '../lib/prediction/v25/featureLayer';
+import { ConfidenceEngine } from '../lib/prediction/v25/confidenceEngine';
 import { generateFootballExplanation } from '../lib/prediction/explanationGenerator';
 import { getCalibratedParams } from '../lib/prediction/calibratedParams';
 import type { Competition, Fixture, FixtureContext } from '../types';
@@ -123,8 +124,8 @@ async function runTests() {
     expectedCards: 4.88,
     expectedCardsHome: 2.52,
     expectedCardsAway: 2.36,
-    homeCardRating: 1.18,
-    awayCardRating: 1.04,
+    homeCardForRating: 1.18,
+    awayCardForRating: 1.04,
     homeCardAgainstRating: 1.05,
     awayCardAgainstRating: 1.12,
     pairCardsMultiplier: 1.14,
@@ -148,11 +149,17 @@ async function runTests() {
     },
     referee: 'S Hooper',
     refereeAnnounced: true,
-    refereeRate: 5.95, // Deliberately high shadow rate — MUST NOT move active expectedTotalBookings!
-    refereeSampleMatches: 42,
+    refereeShrunkRate: 5.95, // Deliberately high shadow rate — MUST NOT move active expectedTotalBookings!
+    refereeMatchCount: 42,
     refereeLeagueBaseline: 4.12,
     shadowRefereeMultiplier: 1.32,
-    shadowDataDerivedRivalry: true,
+    shadowDataDerivedRivalry: {
+      active: false,
+      promoted: false,
+      flagged: true,
+      excessCards: 1.08,
+      meetingsCount: 6,
+    },
     homeSampleMatches: 28,
     awaySampleMatches: 28,
     sampleSizeMatches: 28,
@@ -172,7 +179,7 @@ async function runTests() {
     `Active expectedTotalBookings must NOT absorb shadow referee boost (got ${evalCards.features.discipline.expectedTotalBookings})`
   );
   assert.ok(evalCards.features.discipline.expectedHomeCards > 2.2 && evalCards.features.discipline.expectedAwayCards > 2.0);
-  assert.strictEqual(evalCards.features.venueSplitShadow?.active, false, 'Venue split must stay shadow-only');
+  assert.strictEqual(evalCards.features.shadowVenueEffect?.active, false, 'Venue split must stay shadow-only');
 
   // Verify Over-only Team Cards & Zero Under Bookings anywhere
   const allCardsPreds = evalCards.predictions.filter(
@@ -195,7 +202,11 @@ async function runTests() {
   // 3. Why text integrity for Cards: active H2H phrasing, no invented unused shadow factors, no hyphens/underscores/"bookings"
   const o45CardPred = evalCards.predictions.find(p => p.marketCode === 'CARDS_O45');
   assert.ok(o45CardPred, 'CARDS_O45 should exist for E0 fixture');
-  const expl = generateFootballExplanation(chelseaFix, o45CardPred!, { context: e0CardsCtx });
+  const expl = generateFootballExplanation({
+    fixture: chelseaFix,
+    evaluation: { topPick: o45CardPred!, predictions: [o45CardPred!] },
+    context: e0CardsCtx,
+  });
   assert.ok(
     expl.fullSummary.includes('last 6 meetings averaged 5.2 cards, league average 4.1, adjusted for sample size'),
     `Expected exact H2H pairing phrasing in explanation, got: ${expl.fullSummary}`
@@ -208,13 +219,18 @@ async function runTests() {
   assertCleanDisplayCopy(expl.oneLineSummary, 'explanation.oneLineSummary');
   assertCleanDisplayCopy(expl.fullSummary, 'explanation.fullSummary');
 
+  const o45Risk = ConfidenceEngine.evaluateRiskFlags(
+    o45CardPred!.optionType,
+    o45CardPred!.selection,
+    evalCards.features
+  );
   const v25Why = WhyPanelGenerator.generateWhyPanel(
     'bookings',
     'Over 4.5 cards',
     o45CardPred!.calibratedProbability,
     0.04,
     evalCards.features,
-    evalCards.riskEval
+    o45Risk
   );
   assert.ok(
     v25Why.factorsFor.some(f => f.includes('Last 6 meetings averaged 5.2 cards, league average 4.1, adjusted for sample size')),
@@ -225,12 +241,50 @@ async function runTests() {
   console.log('✓ PASS [3]: Why text cites only active factors with clean display formatting');
 
   // 4. Late-season motivation 1X2 zero-sum shift preserves draw + goals totals
-  const baseMatrix = DixonColesV25Engine.generateScorelineMatrix(1.45, 1.45, -0.05, 8, { motivationHomeShift: 0 });
-  const shiftedMatrix = DixonColesV25Engine.generateScorelineMatrix(1.45, 1.45, -0.05, 8, { motivationHomeShift: 0.025 });
+  const baseMatrix = DixonColesV25Engine.generateScorelineMatrix(
+    1.45,
+    1.45,
+    {
+      ...evalCards.features,
+      standingsContext: {
+        homePos: 3,
+        awayPos: 12,
+        teamCount: 20,
+        posGap: 9,
+        seasonProgress: 0.85,
+        homeStakesGap: 2,
+        awayStakesGap: 14,
+        asymmetricMotivation: 'balanced',
+        motivationHomeShift: 0,
+      },
+    },
+    -0.05,
+    8
+  );
+  const shiftedMatrix = DixonColesV25Engine.generateScorelineMatrix(
+    1.45,
+    1.45,
+    {
+      ...evalCards.features,
+      standingsContext: {
+        homePos: 3,
+        awayPos: 12,
+        teamCount: 20,
+        posGap: 9,
+        seasonProgress: 0.85,
+        homeStakesGap: 2,
+        awayStakesGap: 14,
+        asymmetricMotivation: 'home',
+        motivationHomeShift: 0.025,
+      },
+    },
+    -0.05,
+    8
+  );
   assert.ok(shiftedMatrix.homeWin > baseMatrix.homeWin, 'Positive motivationHomeShift must lift homeWin');
   assert.ok(shiftedMatrix.awayWin < baseMatrix.awayWin, 'Positive motivationHomeShift must trim awayWin symmetrically');
   assert.ok(Math.abs(shiftedMatrix.draw - baseMatrix.draw) < 1e-6, 'Zero-sum shift must preserve draw probability');
-  assert.ok(Math.abs(shiftedMatrix.over25 - baseMatrix.over25) < 1e-6, 'Zero-sum 1X2 shift must preserve Over 2.5 probability');
+  assert.ok(Math.abs(shiftedMatrix.overUnderGoals[2.5].over - baseMatrix.overUnderGoals[2.5].over) < 1e-6, 'Zero-sum 1X2 shift must preserve Over 2.5 probability');
   console.log('✓ PASS [4]: Late-season motivation 1X2 shift preserves draw & O/U 2.5 invariants');
 
   // 5. Promoted EURO_NO_REF TOTAL_GOALS_O25 H2H adjustment (D1 active vs E0 NOT applied)
@@ -245,15 +299,16 @@ async function runTests() {
     refereeAnnounced: false,
     h2hMeetingsCount: 8,
     h2hAvgTotalGoals: 4.5, // high historical goals -> pulls D1 O2.5 slightly higher than no-H2H
+    h2hOver25Rate: 0.875,
   };
-  const d1NoH2h = DixonColesV25Evaluator.evaluateFixture({ ...d1BaseCtx, h2hMeetingsCount: 0, h2hAvgTotalGoals: undefined });
+  const d1NoH2h = DixonColesV25Evaluator.evaluateFixture({ ...d1BaseCtx, h2hMeetingsCount: 0, h2hAvgTotalGoals: undefined, h2hOver25Rate: undefined });
   const d1WithH2h = DixonColesV25Evaluator.evaluateFixture(d1BaseCtx);
   const d1O25No = d1NoH2h.predictions.find(p => p.marketCode === 'TOTAL_GOALS_O25')!;
   const d1O25Yes = d1WithH2h.predictions.find(p => p.marketCode === 'TOTAL_GOALS_O25')!;
   assert.ok(d1O25Yes.calibratedProbability > d1O25No.calibratedProbability, 'EURO_NO_REF D1 O2.5 must lift when H2H avg goals is high');
 
-  const plNoH2h = DixonColesV25Evaluator.evaluateFixture({ ...e0CardsCtx, h2hMeetingsCount: 0, h2hAvgTotalGoals: undefined });
-  const plWithH2h = DixonColesV25Evaluator.evaluateFixture({ ...e0CardsCtx, h2hMeetingsCount: 8, h2hAvgTotalGoals: 4.5 });
+  const plNoH2h = DixonColesV25Evaluator.evaluateFixture({ ...e0CardsCtx, h2hMeetingsCount: 0, h2hAvgTotalGoals: undefined, h2hOver25Rate: undefined });
+  const plWithH2h = DixonColesV25Evaluator.evaluateFixture({ ...e0CardsCtx, h2hMeetingsCount: 8, h2hAvgTotalGoals: 4.5, h2hOver25Rate: 0.875 });
   const plO25No = plNoH2h.predictions.find(p => p.marketCode === 'TOTAL_GOALS_O25')!;
   const plO25Yes = plWithH2h.predictions.find(p => p.marketCode === 'TOTAL_GOALS_O25')!;
   assert.ok(
@@ -269,13 +324,18 @@ async function runTests() {
     h2hCardsMeetingsCount: 1,
     h2hAvgTotalCards: 7.0,
   });
+  const noH2hRisk = ConfidenceEngine.evaluateRiskFlags(
+    'bookings',
+    'Over 4.5 cards',
+    featNoH2h
+  );
   const whyNoH2h = WhyPanelGenerator.generateWhyPanel(
     'bookings',
     'Over 4.5 cards',
     0.58,
     0.04,
     featNoH2h,
-    evalCards.riskEval
+    noH2hRisk
   );
   assert.ok(
     !whyNoH2h.factorsFor.some(f => f.includes('meetings averaged')),

@@ -579,17 +579,28 @@ export class DixonColesV25Evaluator {
       const gate = checkMarketGating(fam, context.competitionCode, 30, cand.multiGoalsMeta?.scope);
 
       // Promoted Run 1 H2H for EURO_NO_REF Total Goals O2.5/U2.5 (K=20, min 3 meetings)
+      const o25H2hCount =
+        typeof context.h2hMeetingsCount === 'number'
+          ? context.h2hMeetingsCount
+          : h2hBundle?.meetingsCount ?? 0;
+      const o25H2hRate =
+        typeof context.h2hOver25Rate === 'number'
+          ? context.h2hOver25Rate
+          : h2hBundle && h2hBundle.meetingsCount >= 3 && typeof h2hBundle.over25Rate === 'number'
+          ? h2hBundle.over25Rate
+          : null;
       if (
+        context.h2hModeOverride !== 'baseline' &&
         gate.leagueGroup === 'EURO_NO_REF' &&
         (cand.marketCode === 'TOTAL_GOALS_O25' || cand.marketCode === 'TOTAL_GOALS_U25') &&
-        h2hBundle &&
-        h2hBundle.meetingsCount >= 3 &&
-        typeof h2hBundle.over25Rate === 'number'
+        o25H2hCount >= 3 &&
+        o25H2hRate !== null &&
+        Number.isFinite(o25H2hRate)
       ) {
-        const nMeetings = h2hBundle.meetingsCount;
+        const nMeetings = o25H2hCount;
         const empiricalTarget = cand.marketCode === 'TOTAL_GOALS_O25'
-          ? h2hBundle.over25Rate
-          : 1 - h2hBundle.over25Rate;
+          ? o25H2hRate
+          : 1 - o25H2hRate;
         const K_H2H_O25 = 20;
         calProb = Number(
           Math.max(

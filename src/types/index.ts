@@ -243,6 +243,7 @@ export interface FixtureContext {
   awayRecentGoals?: number[];
   h2hMeetingsCount?: number;
   h2hAvgTotalGoals?: number;
+  h2hOver25Rate?: number;
   h2hCardsMeetingsCount?: number;
   h2hAvgTotalCards?: number;
   h2hCornersMeetingsCount?: number;
@@ -301,9 +302,7 @@ export interface FixtureContext {
   };
   expectedCardsHome?: number;
   expectedCardsAway?: number;
-  homeCardForRating?: number;
   homeCardAgainstRating?: number;
-  awayCardForRating?: number;
   awayCardAgainstRating?: number;
   pairCardsMultiplier?: number;
   h2hCardsAdjustedAvg?: number;
@@ -573,6 +572,7 @@ export interface Fixture {
   awayShotsOnTarget?: number | null;
   venue?: string;
   referee?: string;
+  refereeAnnounced?: boolean;
   homeLineup?: LineupPlayer[];
   awayLineup?: LineupPlayer[];
   dataFreshness: string;
