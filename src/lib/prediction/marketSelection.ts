@@ -142,6 +142,8 @@ export function getMarketFamily(optionType: SupportedOptionType, marketCode: str
 
 import { isDixonColesV25Active } from './v25/featureFlags';
 import { DixonColesV25Evaluator } from './v25/v25Evaluator';
+import { evaluateMultiCheckScorecard } from './stackedMultiCheckEngine';
+import { shadowLearningLoop } from './shadowLearningLoop';
 
 export function evaluateFixtureMarkets(
   context: FixtureContext, 
@@ -201,6 +203,54 @@ export function evaluateFixtureMarkets(
     const attackingDefendingMatchup = buildAttackingDefendingMatchup(context);
 
     const rankedOptions = [v25Result.topPick, ...v25Result.alternativePicks].filter((p): p is MarketPrediction => p !== null);
+
+    // Shadow mode: score candidate markets with the Phase 3 stacked 7-check engine (does NOT alter live pick until promoted)
+    try {
+      const downgraded = shadowLearningLoop.getDowngradedSegments();
+      const shadowEvals = v25Result.predictions.map((pred) =>
+        evaluateMultiCheckScorecard(
+          {
+            marketCode: pred.marketCode,
+            league: context.competitionCode || '',
+            pGoals: pred.calibratedProbability ?? pred.modelProbability ?? 0.5,
+            pMarket: pred.impliedProbability ?? (pred.marketOdds && pred.marketOdds > 1.01 ? 1 / pred.marketOdds : null),
+            bookmakerOdds: pred.marketOdds ?? null,
+            pBase: pred.baselineProbability ?? getMarketBaseline(pred.marketCode, context.competitionCode).baseRate,
+            homeMatches: context.homeSampleMatches ?? context.sampleSizeMatches ?? 0,
+            awayMatches: context.awaySampleMatches ?? context.sampleSizeMatches ?? 0,
+            isDataFresh: !context.insufficientData,
+          },
+          pred.selection,
+          downgraded
+        )
+      );
+      const bestShadow = shadowEvals
+        .filter((e) => e.recommendedTier !== 'ABSTAIN')
+        .sort((a, b) => b.compositeScore - a.compositeScore)[0] ?? null;
+
+      shadowLearningLoop.recordShadowPair({
+        fixtureId: context.fixtureId,
+        league: context.competitionCode || '',
+        recordedAt: new Date().toISOString(),
+        currentPick: v25Result.topPick
+          ? {
+              marketCode: v25Result.topPick.marketCode,
+              probability: v25Result.topPick.calibratedProbability ?? v25Result.topPick.modelProbability ?? 0.5,
+              tier: v25Result.topPick.confidenceTier ?? 'LOW',
+            }
+          : null,
+        shadowPick: bestShadow
+          ? {
+              marketCode: bestShadow.marketCode,
+              probability: bestShadow.stacked.stackerProb,
+              tier: bestShadow.recommendedTier,
+              checksPassed: bestShadow.checksPassed,
+            }
+          : null,
+      });
+    } catch {
+      // Shadow mode is non-blocking
+    }
 
     return {
       predictions: v25Result.predictions,

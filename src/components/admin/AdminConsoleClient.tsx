@@ -82,6 +82,13 @@ export default function AdminConsoleClient() {
             <span>Team logos</span>
           </Link>
           <Link
+            href="/admin/model-audit"
+            className="h-9 px-3.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] text-[12.5px] font-medium flex items-center justify-center gap-1.5 hover:border-[var(--accent)] transition-colors shrink-0"
+          >
+            <Activity className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>Model audit</span>
+          </Link>
+          <Link
             href="/admin/backfill"
             className="h-9 px-3.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] text-[12.5px] font-medium flex items-center justify-center gap-1.5 hover:border-[var(--accent)] transition-colors shrink-0"
           >
