@@ -88,11 +88,14 @@ export class MarketSpecificModelsEngine {
     const totalCornersExp = homeCornersExp + awayCornersExp;
     const cornersO95 = this.calculateNegativeBinomialOver(totalCornersExp, 9.5, cornersAlpha);
 
-    // Negative Binomial Bookings Model (Referee rate + statistically verified derby cards multiplier)
+    // Negative Binomial Bookings Model
     const derbyMultiplier = isDerby && cal.derbySignificance.applyCardsAdjustment
       ? cal.derbySignificance.cardsMultiplier
       : 1.0;
-    const adjustedCardsExp = refereeCardsPerGame * derbyMultiplier;
+    const baseCardsExp = cal.cardsAndRefereeValidation?.refereeShadowOnly
+      ? (leagueCfg?.cards?.avgTotalCards ?? refereeCardsPerGame)
+      : refereeCardsPerGame;
+    const adjustedCardsExp = baseCardsExp * derbyMultiplier;
     const cardsO45 = this.calculateNegativeBinomialOver(adjustedCardsExp, 4.5, cardsAlpha);
 
     return {

@@ -745,6 +745,7 @@ function buildFootballDriverTiles(params: {
       const targetWin = isHomeTarget ? context?.homeCardsWindow : context?.awayCardsWindow;
       const targetSamples = isHomeTarget ? homeSamples : awaySamples;
       if (expCards !== null) {
+        const explicitSide = isHomeTarget ? context?.expectedCardsHome : context?.expectedCardsAway;
         const hRate = context?.homeCardForRating;
         const aRate = context?.awayCardForRating;
         const share =
@@ -753,23 +754,22 @@ function buildFootballDriverTiles(params: {
             : isHomeTarget
             ? 0.48
             : 0.52;
+        const sideExp = isFiniteNum(explicitSide) && explicitSide > 0 ? explicitSide : expCards * share;
         tiles.push({
           label: `${targetTeam} cards proj`,
-          value: `${(expCards * share).toFixed(1)} cards`,
+          value: `${sideExp.toFixed(1)} cards`,
         });
       }
       if (context?.refereeAnnounced && context.referee && isFiniteNum(context.refereeShrunkRate)) {
         tiles.push({
           label: `Ref (${cleanDisplayText(context.referee)})`,
-          value: `${context.refereeShrunkRate.toFixed(2)} cards/match`,
+          value: `${context.refereeShrunkRate.toFixed(2)} shadow`,
         });
       } else if (leagueCardsBaseline !== null) {
         tiles.push({
-          label: 'Referee',
-          value: `Unannounced (${leagueCardsBaseline.toFixed(2)} avg)`,
+          label: 'League card avg',
+          value: `${leagueCardsBaseline.toFixed(2)} cards/match`,
         });
-      } else {
-        tiles.push({ label: 'Referee', value: 'Unannounced' });
       }
       if (isFiniteNum(targetAvgCards)) {
         const winSuffix = isFiniteNum(targetWin) && targetWin > 0 ? ` (${targetWin}m)` : '';
@@ -792,15 +792,13 @@ function buildFootballDriverTiles(params: {
     if (context?.refereeAnnounced && context.referee && isFiniteNum(context.refereeShrunkRate)) {
       tiles.push({
         label: `Ref (${cleanDisplayText(context.referee)})`,
-        value: `${context.refereeShrunkRate.toFixed(2)} cards/match`,
+        value: `${context.refereeShrunkRate.toFixed(2)} shadow`,
       });
     } else if (leagueCardsBaseline !== null) {
       tiles.push({
-        label: 'Referee',
-        value: `Unannounced (${leagueCardsBaseline.toFixed(2)} avg)`,
+        label: 'League card avg',
+        value: `${leagueCardsBaseline.toFixed(2)} cards/match`,
       });
-    } else {
-      tiles.push({ label: 'Referee', value: 'Unannounced' });
     }
 
     if (isFiniteNum(context?.homeAvgCardsFor) && isFiniteNum(context?.awayAvgCardsFor)) {
@@ -819,8 +817,6 @@ function buildFootballDriverTiles(params: {
         label: `H2H cards (${h2hCardsMeetingsCount})`,
         value: `${h2hAvgTotalCards.toFixed(2)} / match`,
       });
-    } else if (context?.isDerby) {
-      tiles.push({ label: 'Rivalry factor', value: 'Derby intensity active' });
     }
 
     if (sampleLabel) {
@@ -1361,7 +1357,9 @@ export function generateFootballExplanation(params: {
   const expCornersAway = isFiniteNum(context?.expectedCornersAway) ? context.expectedCornersAway : null;
   const expCards = isFiniteNum(context?.expectedCards) ? context.expectedCards : null;
 
-  const leagueCardsBaseline = isFiniteNum(context?.refereeLeagueBaseline)
+  const leagueCardsBaseline = isFiniteNum(context?.rollingCardsBaseline?.avgTotalCards)
+    ? context.rollingCardsBaseline.avgTotalCards
+    : isFiniteNum(context?.refereeLeagueBaseline)
     ? context.refereeLeagueBaseline
     : isFiniteNum(fixture.competition?.avgCardsPerGame) && fixture.competition.avgCardsPerGame > 0
     ? fixture.competition.avgCardsPerGame
@@ -1450,6 +1448,7 @@ export function generateFootballExplanation(params: {
       const targetRed = isHomeTarget ? context?.homeAvgRedCards : context?.awayAvgRedCards;
       const oppDrawn = isHomeTarget ? context?.awayAvgCardsAgainst : context?.homeAvgCardsAgainst;
 
+      const explicitSide = isHomeTarget ? context?.expectedCardsHome : context?.expectedCardsAway;
       const hRate = context?.homeCardForRating;
       const aRate = context?.awayCardForRating;
       const share =
@@ -1458,7 +1457,8 @@ export function generateFootballExplanation(params: {
           : isHomeTarget
           ? 0.48
           : 0.52;
-      const targetExpCards = expCards * share;
+      const targetExpCards =
+        isFiniteNum(explicitSide) && explicitSide > 0 ? explicitSide : expCards * share;
 
       const teamCardParts: string[] = [];
       if (isFiniteNum(targetFor) && isFiniteNum(targetWin) && targetWin > 0) {
@@ -1475,6 +1475,13 @@ export function generateFootballExplanation(params: {
       }
       const teamClause = teamCardParts.length > 0 ? `, as ${teamCardParts.join(' while ')}` : '';
       sentence2Body = `Model projects ${targetExpCards.toFixed(1)} cards for ${targetTeam}${teamClause}`;
+      if (allow('h2hAvgTotalCards') && h2hCardsMeetingsCount >= 3 && h2hAvgTotalCards !== null) {
+        const lgAvg = isFiniteNum(leagueCardsBaseline) ? `, league average ${leagueCardsBaseline.toFixed(1)}` : '';
+        const adjSuffix = isFiniteNum(context?.pairCardsMultiplier) && context.pairCardsMultiplier !== 1.0
+          ? ', adjusted for sample size'
+          : '';
+        sentence2Body += `; last ${h2hCardsMeetingsCount} ${h2hCardsMeetingsCount === 1 ? 'meeting' : 'meetings'} averaged ${h2hAvgTotalCards.toFixed(1)} cards${lgAvg}${adjSuffix}`;
+      }
     } else {
       const teamCardParts: string[] = [];
 
@@ -1524,11 +1531,11 @@ export function generateFootballExplanation(params: {
       sentence2Body = `Model projects ${expCards.toFixed(1)} total cards${teamClause}`;
 
       if (allow('h2hAvgTotalCards') && h2hCardsMeetingsCount >= 3 && h2hAvgTotalCards !== null) {
-        sentence2Body += `; their last ${plural(
-          h2hCardsMeetingsCount,
-          'head to head meeting',
-          'head to head meetings'
-        )} averaged ${h2hAvgTotalCards.toFixed(2)} cards`;
+        const lgAvg = isFiniteNum(leagueCardsBaseline) ? `, league average ${leagueCardsBaseline.toFixed(1)}` : '';
+        const adjSuffix = isFiniteNum(context?.pairCardsMultiplier) && context.pairCardsMultiplier !== 1.0
+          ? ', adjusted for sample size'
+          : '';
+        sentence2Body += `; last ${h2hCardsMeetingsCount} ${h2hCardsMeetingsCount === 1 ? 'meeting' : 'meetings'} averaged ${h2hAvgTotalCards.toFixed(1)} cards${lgAvg}${adjSuffix}`;
       }
     }
   } else if (family === 'goal_runs') {
@@ -1671,19 +1678,31 @@ export function generateFootballExplanation(params: {
       contextDrivers.push(
         `referee ${cleanDisplayText(context.referee)} averages ${context.refereeShrunkRate.toFixed(
           2
-        )} cards vs ${context.refereeLeagueBaseline.toFixed(2)} league baseline`
+        )} cards vs ${context.refereeLeagueBaseline.toFixed(2)} league baseline in shadow tracking`
       );
     } else if (family === 'cards') {
-      if (leagueCardsBaseline !== null) {
-        contextDrivers.push(
-          `referee is unannounced so the league baseline of ${leagueCardsBaseline.toFixed(
-            2
-          )} cards per match applies`
-        );
-      } else {
-        contextDrivers.push('referee assignment is not announced yet');
-      }
+      contextDrivers.push('referee assignment is not announced yet');
     }
+  }
+
+  if (
+    family === 'cards' &&
+    isFiniteNum(context?.standingsPosGap) &&
+    isFiniteNum(context?.standingsPosGapCardsMultiplier) &&
+    Math.abs(context.standingsPosGapCardsMultiplier - 1) >= 0.004
+  ) {
+    const pct = Math.abs((context.standingsPosGapCardsMultiplier - 1) * 100).toFixed(1);
+    const dir = context.standingsPosGapCardsMultiplier >= 1 ? 'raises' : 'trims';
+    contextDrivers.push(`league table gap of ${context.standingsPosGap} places ${dir} cards by ${pct}%`);
+  }
+
+  if (
+    family === 'result' &&
+    context?.standingsContext &&
+    Math.abs(context.standingsContext.motivationHomeShift) >= 0.01
+  ) {
+    const favoredSide = context.standingsContext.asymmetricMotivation === 'home' ? home : away;
+    contextDrivers.push(`late season table stakes favor ${favoredSide}`);
   }
 
   if (allow('homeAdvantageDelta')) {
@@ -1738,7 +1757,7 @@ export function generateFootballExplanation(params: {
     }
   }
 
-  if (allow('isDerby') && context?.isDerby) {
+  if (allow('isDerby') && context?.isDerby && family !== 'cards') {
     contextDrivers.push('derby rivalry intensity applies');
   }
 

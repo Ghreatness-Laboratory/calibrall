@@ -201,7 +201,13 @@
     "poissonO95LogLoss": 0.690067
   },
   "cardsAndRefereeValidation": {
-    "optimalRefShrinkageK": 5,
+    "optimalRefShrinkageK": 25,
+    "teamCardsShrinkageK": 22,
+    "pairCardsShrinkageK": 14,
+    "pairCardsMinMeetings": 3,
+    "refereeShadowOnly": true,
+    "standingsPosGapActive": true,
+    "lateMotivation1x2Active": true,
     "announcedRefereeSweep": [
       {
         "k": 3,
@@ -296,8 +302,8 @@
       "pValue": 0.272127,
       "significant05": false
     },
-    "applyCardsAdjustment": true,
-    "cardsMultiplier": 1.2213,
+    "applyCardsAdjustment": false,
+    "cardsMultiplier": 1.0,
     "applyGoalsAdjustment": false,
     "applyDrawAdjustment": false,
     "applyCornersAdjustment": false

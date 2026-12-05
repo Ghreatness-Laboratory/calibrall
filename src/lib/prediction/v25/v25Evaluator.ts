@@ -146,6 +146,12 @@ function getLadderInfo(p: Pick<MarketPrediction, 'marketCode' | 'marketCategory'
   if (code.startsWith('CARDS_O') && p.line !== undefined) {
     return { ladderKey: 'cards_over', kind: 'over', numericValue: p.line };
   }
+  if (code.startsWith('TEAM_CARDS_HOME_O') && p.line !== undefined) {
+    return { ladderKey: 'team_cards_home_over', kind: 'over', numericValue: p.line };
+  }
+  if (code.startsWith('TEAM_CARDS_AWAY_O') && p.line !== undefined) {
+    return { ladderKey: 'team_cards_away_over', kind: 'over', numericValue: p.line };
+  }
   if (code.startsWith('CARDS_U') && p.line !== undefined) {
     return { ladderKey: 'cards_under', kind: 'under', numericValue: p.line };
   }
@@ -568,6 +574,34 @@ export class DixonColesV25Evaluator {
         }
       }
 
+      // Walk-Forward Brier Skill Gate per (leagueGroup, marketFamily) and Multi Goals scope
+      const fam = getMarketFamily(cand.optionType, cand.marketCode, cand.marketCategory);
+      const gate = checkMarketGating(fam, context.competitionCode, 30, cand.multiGoalsMeta?.scope);
+
+      // Promoted Run 1 H2H for EURO_NO_REF Total Goals O2.5/U2.5 (K=20, min 3 meetings)
+      if (
+        gate.leagueGroup === 'EURO_NO_REF' &&
+        (cand.marketCode === 'TOTAL_GOALS_O25' || cand.marketCode === 'TOTAL_GOALS_U25') &&
+        h2hBundle &&
+        h2hBundle.meetingsCount >= 3 &&
+        typeof h2hBundle.over25Rate === 'number'
+      ) {
+        const nMeetings = h2hBundle.meetingsCount;
+        const empiricalTarget = cand.marketCode === 'TOTAL_GOALS_O25'
+          ? h2hBundle.over25Rate
+          : 1 - h2hBundle.over25Rate;
+        const K_H2H_O25 = 20;
+        calProb = Number(
+          Math.max(
+            0.03,
+            Math.min(0.97, ((nMeetings * empiricalTarget) + (K_H2H_O25 * calProb)) / (nMeetings + K_H2H_O25))
+          ).toFixed(4)
+        );
+        if (cand.marketOdds && cand.marketOdds > 1.0 && deviggedMarketProb !== undefined) {
+          skillVsDeviggedMarket = Number((calProb - deviggedMarketProb).toFixed(4));
+        }
+      }
+
       // Expected Value (p * odds - 1, or exact AH settlement when quarter/push applies) — strictly null without real odds
       let ev: number | null = null;
       let edge: number | undefined = undefined;
@@ -604,15 +638,15 @@ export class DixonColesV25Evaluator {
         implied = undefined;
       }
 
-      // Baseline comparison
-      const baselineResult = getMarketBaseline(cand.marketCode, context.competitionCode, cand.line, (context as any).teamStats);
+      // Baseline comparison (include rolling contemporary card baseline when available)
+      const baselineTeamStats = {
+        ...((context as any).teamStats || {}),
+        ...(context.rollingCardsBaseline ? { rollingCardsBaseline: context.rollingCardsBaseline } : {}),
+      };
+      const baselineResult = getMarketBaseline(cand.marketCode, context.competitionCode, cand.line, baselineTeamStats);
       const baseRate = baselineResult.baseRate;
       const edgeOverBaseline = Number((calProb - baseRate).toFixed(4));
       const isGenericPick = Math.abs(calProb - baseRate) <= 0.020;
-
-      // Walk-Forward Brier Skill Gate per (leagueGroup, marketFamily) and Multi Goals scope
-      const fam = getMarketFamily(cand.optionType, cand.marketCode, cand.marketCategory);
-      const gate = checkMarketGating(fam, context.competitionCode, 30, cand.multiGoalsMeta?.scope);
 
       // Confidence assessment
       const confAssessment = ConfidenceEngine.evaluateConfidence(
@@ -888,6 +922,8 @@ export class DixonColesV25Evaluator {
           } : {}),
           ...(cap.hasCards && features.discipline.expectedTotalBookings > 0 ? {
             expectedCards: Number(features.discipline.expectedTotalBookings.toFixed(2)),
+            expectedCardsHome: Number(features.discipline.expectedHomeCards.toFixed(2)),
+            expectedCardsAway: Number(features.discipline.expectedAwayCards.toFixed(2)),
           } : {}),
         },
         expectedValue: ev,
@@ -1835,10 +1871,17 @@ export class DixonColesV25Evaluator {
       });
     }
 
-    // 8. Total & Disciplinary Cards (Negative Binomial across [2.5, 3.5, 4.5, 5.5, 6.5])
+    // 8. Total & Team Disciplinary Cards (Negative Binomial, strictly Over lines — zero under bookings)
     if (cap.hasCards && features.discipline.expectedTotalBookings > 0) {
       const cards = DixonColesV25Engine.calculateCards(features);
-      const refReason = features.discipline.refereeExplanation;
+      const homeClean = displayName(context.homeTeamName);
+      const awayClean = displayName(context.awayTeamName);
+      const pairNote =
+        features.discipline.pairCardsMultiplier !== 1.0 &&
+        features.discipline.h2hCardsCount >= 3 &&
+        typeof features.discipline.h2hRawAvgCards === 'number'
+          ? ` Last ${features.discipline.h2hCardsCount} meetings averaged ${features.discipline.h2hRawAvgCards.toFixed(1)} cards vs ${features.discipline.cardsLeagueBaseline.toFixed(1)} league average, adjusted for sample size.`
+          : '';
       [2.5, 3.5, 4.5, 5.5, 6.5].forEach(kLine => {
         const dist = cards.overUnderLines[kLine];
         const codeSuf = String(kLine).replace('.', '');
@@ -1854,7 +1897,43 @@ export class DixonColesV25Evaluator {
             settlementRule: `Yellow card = 1, Red card = 2. Total cards > ${kLine}.`,
             rawProb: dist.over,
             marketOdds: kLine === 4.5 ? odds.over45Cards : undefined,
-            plainEnglishReason: `Negative Binomial cards model expects ${cards.expectedCards.toFixed(2)} cards. ${refReason}`,
+            plainEnglishReason: `Negative Binomial cards model expects ${cards.expectedCards.toFixed(2)} cards (${homeClean} ${cards.expectedHomeCards.toFixed(2)}, ${awayClean} ${cards.expectedAwayCards.toFixed(2)}).${pairNote}`,
+          });
+        }
+      });
+
+      [1.5, 2.5].forEach(tLine => {
+        const codeSuf = String(tLine).replace('.', '');
+        const pHomeOver = cards.teamOverLines.home[tLine];
+        if (typeof pHomeOver === 'number' && pHomeOver > 0) {
+          list.push({
+            marketCode: `TEAM_CARDS_HOME_O${codeSuf}`,
+            optionType: 'team_bookings',
+            marketCategory: 'bookings',
+            marketName: `${homeClean} Total Cards Over ${tLine}`,
+            selection: `${homeClean} Over ${tLine} cards`,
+            line: tLine,
+            period: 'REGULAR_TIME',
+            settlementRule: `Yellow card = 1, Red card = 2. ${homeClean} cards > ${tLine}.`,
+            rawProb: pHomeOver,
+            marketOdds: undefined,
+            plainEnglishReason: `${homeClean} projected for ${cards.expectedHomeCards.toFixed(2)} cards from own card issuance and ${awayClean} cards drawn.${pairNote}`,
+          });
+        }
+        const pAwayOver = cards.teamOverLines.away[tLine];
+        if (typeof pAwayOver === 'number' && pAwayOver > 0) {
+          list.push({
+            marketCode: `TEAM_CARDS_AWAY_O${codeSuf}`,
+            optionType: 'team_bookings',
+            marketCategory: 'bookings',
+            marketName: `${awayClean} Total Cards Over ${tLine}`,
+            selection: `${awayClean} Over ${tLine} cards`,
+            line: tLine,
+            period: 'REGULAR_TIME',
+            settlementRule: `Yellow card = 1, Red card = 2. ${awayClean} cards > ${tLine}.`,
+            rawProb: pAwayOver,
+            marketOdds: undefined,
+            plainEnglishReason: `${awayClean} projected for ${cards.expectedAwayCards.toFixed(2)} cards from own card issuance and ${homeClean} cards drawn.${pairNote}`,
           });
         }
       });

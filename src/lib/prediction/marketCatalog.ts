@@ -378,7 +378,7 @@ export const SUPPORTED_OPTIONS_CATALOGUE: Record<SupportedOptionType, OptionType
     title: 'Team Cards',
     category: 'bookings',
     period: 'REGULAR_TIME',
-    description: 'Over/under disciplinary cards on specific teams.',
+    description: 'Over disciplinary cards on specific teams.',
     defaultSelections: ['Home Over 1.5 Cards', 'Away Over 1.5 Cards'],
     supportedLines: [1.5, 2.5],
     settlementRule: 'Regular time cards shown to active players on pitch.',
@@ -393,7 +393,7 @@ export const SUPPORTED_OPTIONS_CATALOGUE: Record<SupportedOptionType, OptionType
       minEv: 0.04,
       minEdge: 0.03,
     },
-    isEnabled: false,
+    isEnabled: true,
   },
   booking_points: {
     type: 'booking_points',

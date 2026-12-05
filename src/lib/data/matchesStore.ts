@@ -26,7 +26,7 @@ import {
   CANONICAL_ID_ALIASES,
 } from './canonicalTeams';
 import { PROMOTED_BRAZIL_2026_IDS } from './backfillCatalog';
-import { getCalibratedParams, getLeagueCalibratedConfig } from '@/lib/prediction/calibratedParams';
+import { getCalibratedParams, getLeagueCalibratedConfig, getCanonicalLeagueKey } from '@/lib/prediction/calibratedParams';
 import type { Fixture, VerifiedMatchOdds } from '@/types';
 
 export interface FormMatchRecord {
@@ -227,8 +227,46 @@ export interface DbTeamStatsSummary {
     awayCornerForRating: number;
     awayCornerAgainstRating: number;
     homeCardForRating: number;
+    homeCardAgainstRating?: number;
     awayCardForRating: number;
+    awayCardAgainstRating?: number;
     venueGoalsForDeltaRatio: number;
+  };
+}
+
+export interface RollingLeagueCardsBaseline {
+  avgTotalCards: number;
+  avgTeamCards: number;
+  o25Rate: number;
+  o35Rate: number;
+  o45Rate: number;
+  o55Rate: number;
+  homeO15Rate: number;
+  homeO25Rate: number;
+  awayO15Rate: number;
+  awayO25Rate: number;
+  sampleSize: number;
+}
+
+export interface StandingsContextSummary {
+  homePos: number;
+  awayPos: number;
+  teamCount: number;
+  posGap: number;
+  seasonProgress: number;
+  homeStakesGap: number | null;
+  awayStakesGap: number | null;
+  asymmetricMotivation: 'home' | 'away' | 'balanced';
+  motivationHomeShift: number;
+  shadowMetrics: {
+    homePpg: number;
+    awayPpg: number;
+    homeGdPerMatch: number;
+    awayGdPerMatch: number;
+    homeLast5Ppg: number;
+    awayLast5Ppg: number;
+    homeOnlyPpg: number;
+    awayOnlyPpg: number;
   };
 }
 
@@ -409,6 +447,20 @@ class MatchesStore {
       (globalThis as any).__calibrall_rivalries_index = new Map<string, RivalryLookupResult>();
     }
     return (globalThis as any).__calibrall_rivalries_index;
+  }
+
+  private get leagueMatchesIndex(): Map<string, StoredMatch[]> {
+    if (!(globalThis as any).__calibrall_league_matches_index) {
+      (globalThis as any).__calibrall_league_matches_index = new Map<string, StoredMatch[]>();
+    }
+    return (globalThis as any).__calibrall_league_matches_index;
+  }
+
+  private get leagueSeasonCardsAvgIndex(): Map<string, number> {
+    if (!(globalThis as any).__calibrall_league_season_cards_avg_index) {
+      (globalThis as any).__calibrall_league_season_cards_avg_index = new Map<string, number>();
+    }
+    return (globalThis as any).__calibrall_league_season_cards_avg_index;
   }
 
   private get fixtureScheduledKickoffsIndex(): Map<string, Set<string>> {
@@ -1233,7 +1285,11 @@ class MatchesStore {
     this.teamMatchesIndex.clear();
     this.normNameMatchesIndex.clear();
     this.refereeMatchesIndex.clear();
+    this.leagueMatchesIndex.clear();
+    this.leagueSeasonCardsAvgIndex.clear();
     this.teamStatsMemo.clear();
+
+    const seasonCardsAccum = new Map<string, { sum: number; count: number }>();
 
     const addToBucket = (map: Map<string, StoredMatch[]>, key: string, match: StoredMatch) => {
       if (!key) return;
@@ -1248,10 +1304,31 @@ class MatchesStore {
     for (const match of Array.from(this.inMemoryMatches.values())) {
       const homeId = this.canonicalizeTeamId(match.home_team_id);
       const awayId = this.canonicalizeTeamId(match.away_team_id);
+      const canonComp = getCanonicalLeagueKey(match.competition_code) || (match.competition_code || '').toUpperCase();
 
       if (match.is_playoff !== 1 && (match.status === 'FINISHED' || match.home_score !== null)) {
         this.teamMatchCounts.set(homeId, (this.teamMatchCounts.get(homeId) || 0) + 1);
         this.teamMatchCounts.set(awayId, (this.teamMatchCounts.get(awayId) || 0) + 1);
+
+        if (canonComp) {
+          addToBucket(this.leagueMatchesIndex, canonComp, match);
+          const hy = match.home_yellow_cards;
+          const ay = match.away_yellow_cards;
+          if (typeof hy === 'number' && typeof ay === 'number' && !isNaN(hy) && !isNaN(ay)) {
+            const tc = hy + ay + (match.home_red_cards ?? 0) + (match.away_red_cards ?? 0);
+            const sKey = `${canonComp}|${match.season || ''}`;
+            const curS = seasonCardsAccum.get(sKey) || { sum: 0, count: 0 };
+            curS.sum += tc;
+            curS.count++;
+            seasonCardsAccum.set(sKey, curS);
+
+            const allKey = `${canonComp}|ALL`;
+            const curAll = seasonCardsAccum.get(allKey) || { sum: 0, count: 0 };
+            curAll.sum += tc;
+            curAll.count++;
+            seasonCardsAccum.set(allKey, curAll);
+          }
+        }
       }
 
       addToBucket(this.teamMatchesIndex, homeId, match);
@@ -1277,6 +1354,12 @@ class MatchesStore {
       }
     }
 
+    for (const [k, acc] of Array.from(seasonCardsAccum.entries())) {
+      if (acc.count >= 8) {
+        this.leagueSeasonCardsAvgIndex.set(k, acc.sum / acc.count);
+      }
+    }
+
     const descByKickoff = (a: StoredMatch, b: StoredMatch) =>
       (this.getKickoffMs(b) || 0) - (this.getKickoffMs(a) || 0);
 
@@ -1289,6 +1372,37 @@ class MatchesStore {
     for (const bucket of Array.from(this.refereeMatchesIndex.values())) {
       if (bucket.length > 1) bucket.sort(descByKickoff);
     }
+    for (const bucket of Array.from(this.leagueMatchesIndex.values())) {
+      if (bucket.length > 1) bucket.sort(descByKickoff);
+    }
+  }
+
+  private getSeasonalLeagueAvgTotalCards(
+    competitionCode: string,
+    season?: string | null,
+    fallbackTotalCards: number = 4.1
+  ): number {
+    if (this.leagueMatchesIndex.size === 0 && this.inMemoryMatches.size > 0) {
+      this.rebuildTeamCounts();
+    }
+    const canonComp = getCanonicalLeagueKey(competitionCode) || (competitionCode || '').toUpperCase();
+    if (season) {
+      const sAvg = this.leagueSeasonCardsAvgIndex.get(`${canonComp}|${season}`);
+      if (typeof sAvg === 'number' && sAvg > 0) return sAvg;
+    }
+    const cfgAvg = getLeagueCalibratedConfig(canonComp)?.cards?.avgTotalCards;
+    if (typeof cfgAvg === 'number' && cfgAvg > 0) return cfgAvg;
+    const allAvg = this.leagueSeasonCardsAvgIndex.get(`${canonComp}|ALL`);
+    if (typeof allAvg === 'number' && allAvg > 0) return allAvg;
+    return fallbackTotalCards > 0 ? fallbackTotalCards : 4.1;
+  }
+
+  private getSeasonalLeagueAvgTeamCards(
+    competitionCode: string,
+    season?: string | null,
+    fallbackTotalCards: number = 4.1
+  ): number {
+    return Math.max(0.8, this.getSeasonalLeagueAvgTotalCards(competitionCode, season, fallbackTotalCards) / 2);
   }
 
   clearPreloadCache() {
@@ -2370,7 +2484,9 @@ class MatchesStore {
     let homeCardW = 0;
     let awayCardW = 0;
     let wHomeCardFor = 0;
+    let wHomeCardAg = 0;
     let wAwayCardFor = 0;
+    let wAwayCardAg = 0;
 
     for (const m of matches) {
       const isHome = this.matchSideForTeam(m, idVariants, normName) === 'home';
@@ -2457,7 +2573,7 @@ class MatchesStore {
         }
       }
 
-      // Disciplinary Cards FOR and AGAINST
+      // Disciplinary Cards FOR and AGAINST (normalized by seasonal league card baseline)
       const hy = m.home_yellow_cards;
       const ay = m.away_yellow_cards;
       if (typeof hy === 'number' && typeof ay === 'number' && !isNaN(hy) && !isNaN(ay)) {
@@ -2465,22 +2581,29 @@ class MatchesStore {
         const awayCards = ay + (m.away_red_cards ?? 0);
         const cf = isHome ? homeCards : awayCards;
         const ca = isHome ? awayCards : homeCards;
-        const baseC = Math.max(0.8, (mCfg?.cards?.avgTotalCards ?? (defaultTeamCards * 2)) / 2);
+        const baseC = this.getSeasonalLeagueAvgTeamCards(
+          m.competition_code,
+          m.season,
+          mCfg?.cards?.avgTotalCards ?? (defaultTeamCards * 2)
+        );
 
         const cardForR = cf / baseC;
+        const cardAgR = ca / baseC;
         cardsSampleCount++;
         cardWeightSum += w;
         weightedCardForRatio += cardForR * w;
-        weightedCardAgainstRatio += (ca / baseC) * w;
+        weightedCardAgainstRatio += cardAgR * w;
 
         if (isHome) {
           homeCardCount++;
           homeCardW += w;
           wHomeCardFor += cardForR * w;
+          wHomeCardAg += cardAgR * w;
         } else {
           awayCardCount++;
           awayCardW += w;
           wAwayCardFor += cardForR * w;
+          wAwayCardAg += cardAgR * w;
         }
       }
     }
@@ -2522,8 +2645,8 @@ class MatchesStore {
       ? Number(Math.max(0.55, Math.min(1.75, ((cornersSampleCount * (weightedCornerAgainstRatio / cornerWeightSum)) + K_CORNERS) / (cornersSampleCount + K_CORNERS))).toFixed(3))
       : 1.00;
 
-    // Cards FOR and AGAINST with Bayesian shrinkage K=10 toward 1.00
-    const K_CARDS = 10;
+    // Cards FOR and AGAINST with walk-forward calibrated Bayesian shrinkage K=22 toward 1.00
+    const K_CARDS = calParams.cardsAndRefereeValidation?.teamCardsShrinkageK ?? 22;
     const cardForRating = cardWeightSum > 0
       ? Number(Math.max(0.60, Math.min(1.65, ((cardsSampleCount * (weightedCardForRatio / cardWeightSum)) + K_CARDS) / (cardsSampleCount + K_CARDS))).toFixed(3))
       : 1.00;
@@ -2600,7 +2723,9 @@ class MatchesStore {
         awayCornerForRating: shrinkVenue(awayCornerW, wAwayCornerFor, awayCornerCount, cornerForRating, 0.55, 1.75),
         awayCornerAgainstRating: shrinkVenue(awayCornerW, wAwayCornerAg, awayCornerCount, cornerAgainstRating, 0.55, 1.75),
         homeCardForRating: shrinkVenue(homeCardW, wHomeCardFor, homeCardCount, cardForRating, 0.60, 1.65),
+        homeCardAgainstRating: shrinkVenue(homeCardW, wHomeCardAg, homeCardCount, cardAgainstRating, 0.60, 1.65),
         awayCardForRating: shrinkVenue(awayCardW, wAwayCardFor, awayCardCount, cardForRating, 0.60, 1.65),
+        awayCardAgainstRating: shrinkVenue(awayCardW, wAwayCardAg, awayCardCount, cardAgainstRating, 0.60, 1.65),
         venueGoalsForDeltaRatio: Number((homeVenueAttackRating - attackRating).toFixed(3)),
       },
     };
@@ -2631,7 +2756,307 @@ class MatchesStore {
   }
 
   /**
-   * Computes a time-decayed referee card issuance rate shrunk toward the league baseline (K=5).
+   * Computes rolling EWMA cards averages and empirical over rates for a league prior to `asOfDate`.
+   */
+  getRollingLeagueCardsBaselineSync(
+    competitionCode: string,
+    asOfDate?: string
+  ): RollingLeagueCardsBaseline | null {
+    this.ensureHydratedFromDbSync();
+    if (this.leagueMatchesIndex.size === 0 && this.inMemoryMatches.size > 0) {
+      this.rebuildTeamCounts();
+    }
+    const canonComp = getCanonicalLeagueKey(competitionCode) || (competitionCode || '').toUpperCase();
+    const compCfg = getLeagueCalibratedConfig(canonComp);
+    const leagueMatches = this.leagueMatchesIndex.get(canonComp) || [];
+    const refTime = asOfDate ? Date.parse(asOfDate) : Date.now();
+
+    const validCardMatches: StoredMatch[] = [];
+    for (const m of leagueMatches) {
+      if (m.is_playoff === 1) continue;
+      const ms = this.getKickoffMs(m);
+      if (asOfDate && Number.isFinite(refTime) && Number.isFinite(ms) && ms >= refTime) continue;
+      if (typeof m.home_yellow_cards !== 'number' || typeof m.away_yellow_cards !== 'number') continue;
+      if (isNaN(m.home_yellow_cards) || isNaN(m.away_yellow_cards)) continue;
+      validCardMatches.push(m);
+      if (validCardMatches.length >= 600) break;
+    }
+
+    if (validCardMatches.length < 10) return null;
+
+    // Reverse to chronological order (ascending kickoff) for rolling EWMA alpha=0.012
+    validCardMatches.reverse();
+    const initLen = Math.min(25, validCardMatches.length);
+    let initTotal = 0;
+    let initO25 = 0;
+    let initO35 = 0;
+    let initO45 = 0;
+    let initO55 = 0;
+    let initHo15 = 0;
+    let initHo25 = 0;
+    let initAo15 = 0;
+    let initAo25 = 0;
+
+    for (let i = 0; i < initLen; i++) {
+      const m = validCardMatches[i];
+      const hc = (m.home_yellow_cards ?? 0) + (m.home_red_cards ?? 0);
+      const ac = (m.away_yellow_cards ?? 0) + (m.away_red_cards ?? 0);
+      const tc = hc + ac;
+      initTotal += tc;
+      if (tc > 2.5) initO25++;
+      if (tc > 3.5) initO35++;
+      if (tc > 4.5) initO45++;
+      if (tc > 5.5) initO55++;
+      if (hc > 1.5) initHo15++;
+      if (hc > 2.5) initHo25++;
+      if (ac > 1.5) initAo15++;
+      if (ac > 2.5) initAo25++;
+    }
+
+    let avgTotal = initTotal / initLen || (compCfg?.cards?.avgTotalCards ?? 4.1);
+    let o25 = initO25 / initLen;
+    let o35 = initO35 / initLen;
+    let o45 = initO45 / initLen;
+    let o55 = initO55 / initLen;
+    let ho15 = initHo15 / initLen;
+    let ho25 = initHo25 / initLen;
+    let ao15 = initAo15 / initLen;
+    let ao25 = initAo25 / initLen;
+
+    const alpha = 0.012;
+    for (let i = initLen; i < validCardMatches.length; i++) {
+      const m = validCardMatches[i];
+      const hc = (m.home_yellow_cards ?? 0) + (m.home_red_cards ?? 0);
+      const ac = (m.away_yellow_cards ?? 0) + (m.away_red_cards ?? 0);
+      const tc = hc + ac;
+      avgTotal = (1 - alpha) * avgTotal + alpha * tc;
+      o25 = (1 - alpha) * o25 + alpha * (tc > 2.5 ? 1 : 0);
+      o35 = (1 - alpha) * o35 + alpha * (tc > 3.5 ? 1 : 0);
+      o45 = (1 - alpha) * o45 + alpha * (tc > 4.5 ? 1 : 0);
+      o55 = (1 - alpha) * o55 + alpha * (tc > 5.5 ? 1 : 0);
+      ho15 = (1 - alpha) * ho15 + alpha * (hc > 1.5 ? 1 : 0);
+      ho25 = (1 - alpha) * ho25 + alpha * (hc > 2.5 ? 1 : 0);
+      ao15 = (1 - alpha) * ao15 + alpha * (ac > 1.5 ? 1 : 0);
+      ao25 = (1 - alpha) * ao25 + alpha * (ac > 2.5 ? 1 : 0);
+    }
+
+    return {
+      avgTotalCards: Number(avgTotal.toFixed(3)),
+      avgTeamCards: Number((avgTotal / 2).toFixed(3)),
+      o25Rate: Number(Math.max(0.05, Math.min(0.95, o25)).toFixed(4)),
+      o35Rate: Number(Math.max(0.05, Math.min(0.95, o35)).toFixed(4)),
+      o45Rate: Number(Math.max(0.05, Math.min(0.95, o45)).toFixed(4)),
+      o55Rate: Number(Math.max(0.05, Math.min(0.95, o55)).toFixed(4)),
+      homeO15Rate: Number(Math.max(0.05, Math.min(0.95, ho15)).toFixed(4)),
+      homeO25Rate: Number(Math.max(0.05, Math.min(0.95, ho25)).toFixed(4)),
+      awayO15Rate: Number(Math.max(0.05, Math.min(0.95, ao15)).toFixed(4)),
+      awayO25Rate: Number(Math.max(0.05, Math.min(0.95, ao25)).toFixed(4)),
+      sampleSize: validCardMatches.length,
+    };
+  }
+
+  /**
+   * Derives causal league table, position gap, form/H&A shadow metrics, and late-season motivation
+   * strictly from stored finished matches prior to `asOfDate`.
+   */
+  computeStandingsContextSync(
+    competitionCode: string,
+    season: string | undefined,
+    homeTeam: string | { id?: string; name?: string },
+    awayTeam: string | { id?: string; name?: string },
+    asOfDate?: string
+  ): StandingsContextSummary | null {
+    this.ensureHydratedFromDbSync();
+    if (this.leagueMatchesIndex.size === 0 && this.inMemoryMatches.size > 0) {
+      this.rebuildTeamCounts();
+    }
+    const canonComp = getCanonicalLeagueKey(competitionCode) || (competitionCode || '').toUpperCase();
+    const leagueMatches = this.leagueMatchesIndex.get(canonComp) || [];
+    if (leagueMatches.length === 0) return null;
+
+    const refTime = asOfDate ? Date.parse(asOfDate) : Date.now();
+    const priorMatches = leagueMatches.filter((m) => {
+      if (m.is_playoff === 1) return false;
+      if (m.home_score === null || m.away_score === null) return false;
+      const ms = this.getKickoffMs(m);
+      if (asOfDate && Number.isFinite(refTime) && Number.isFinite(ms) && ms >= refTime) return false;
+      return true;
+    });
+    if (priorMatches.length === 0) return null;
+
+    const normalizeSeason = (raw?: string): string => {
+      const s = (raw || '').trim();
+      const slash = s.match(/^(\d{4})\/(\d{2,4})$/);
+      if (slash) return `${slash[1].slice(-2)}${slash[2].slice(-2)}`;
+      return s;
+    };
+
+    let targetSeason = normalizeSeason(season);
+    if (!targetSeason || !priorMatches.some((m) => normalizeSeason(m.season) === targetSeason)) {
+      targetSeason = normalizeSeason(priorMatches[0].season);
+    }
+
+    const seasonMatches = priorMatches.filter((m) => normalizeSeason(m.season) === targetSeason);
+    if (seasonMatches.length < 10) return null;
+
+    const hResolved = this.resolveCanonicalAndAliases(homeTeam, canonComp);
+    const aResolved = this.resolveCanonicalAndAliases(awayTeam, canonComp);
+
+    interface TableAcc {
+      teamId: string;
+      pts: number;
+      played: number;
+      gf: number;
+      ga: number;
+      homePts: number;
+      homePlayed: number;
+      awayPts: number;
+      awayPlayed: number;
+      recentPts: number[];
+    }
+    const table = new Map<string, TableAcc>();
+    const ensureRow = (id: string): TableAcc => {
+      let row = table.get(id);
+      if (!row) {
+        row = {
+          teamId: id,
+          pts: 0,
+          played: 0,
+          gf: 0,
+          ga: 0,
+          homePts: 0,
+          homePlayed: 0,
+          awayPts: 0,
+          awayPlayed: 0,
+          recentPts: [],
+        };
+        table.set(id, row);
+      }
+      return row;
+    };
+
+    // Traverse chronological ascending for L5 slice accuracy
+    const ascSeason = [...seasonMatches].reverse();
+    for (const m of ascSeason) {
+      const hid = this.canonicalizeTeamId(m.home_team_id, m.home_team_name, canonComp);
+      const aid = this.canonicalizeTeamId(m.away_team_id, m.away_team_name, canonComp);
+      const hg = m.home_score ?? 0;
+      const ag = m.away_score ?? 0;
+      const hRow = ensureRow(hid);
+      const aRow = ensureRow(aid);
+
+      const hPts = hg > ag ? 3 : hg === ag ? 1 : 0;
+      const aPts = ag > hg ? 3 : ag === hg ? 1 : 0;
+
+      hRow.played++;
+      hRow.pts += hPts;
+      hRow.gf += hg;
+      hRow.ga += ag;
+      hRow.homePlayed++;
+      hRow.homePts += hPts;
+      hRow.recentPts.push(hPts);
+
+      aRow.played++;
+      aRow.pts += aPts;
+      aRow.gf += ag;
+      aRow.ga += hg;
+      aRow.awayPlayed++;
+      aRow.awayPts += aPts;
+      aRow.recentPts.push(aPts);
+    }
+
+    const sorted = Array.from(table.values()).sort((x, y) => {
+      if (y.pts !== x.pts) return y.pts - x.pts;
+      const gdY = y.gf - y.ga;
+      const gdX = x.gf - x.ga;
+      if (gdY !== gdX) return gdY - gdX;
+      if (y.gf !== x.gf) return y.gf - x.gf;
+      return x.teamId.localeCompare(y.teamId);
+    });
+
+    const teamCount = sorted.length;
+    if (teamCount < 8) return null;
+
+    const findPos = (variants: Set<string>, canonId: string) => {
+      const idx = sorted.findIndex((r) => r.teamId === canonId || variants.has(r.teamId));
+      return idx >= 0 ? idx : -1;
+    };
+    const hIdx = findPos(hResolved.idVariants, hResolved.canonicalId);
+    const aIdx = findPos(aResolved.idVariants, aResolved.canonicalId);
+    if (hIdx < 0 || aIdx < 0) return null;
+
+    const hRow = sorted[hIdx];
+    const aRow = sorted[aIdx];
+    if (hRow.played < 3 || aRow.played < 3) return null;
+
+    const totalExpectedRounds = Math.max(20, (teamCount - 1) * 2);
+    const avgPlayed = sorted.reduce((acc, r) => acc + r.played, 0) / teamCount;
+    const seasonProgress = Number(Math.min(1, avgPlayed / totalExpectedRounds).toFixed(3));
+
+    const leaderPts = sorted[0].pts;
+    const euroRankIdx = Math.min(teamCount - 1, 3);
+    const euroCutPts = sorted[euroRankIdx].pts;
+    const euroNextPts = sorted[Math.min(teamCount - 1, euroRankIdx + 1)].pts;
+    const relZoneCount = teamCount >= 18 ? 3 : 2;
+    const relSafeIdx = Math.max(0, teamCount - relZoneCount - 1);
+    const relDropIdx = Math.max(0, teamCount - relZoneCount);
+    const relSafePts = sorted[relSafeIdx].pts;
+    const relDropPts = sorted[relDropIdx].pts;
+
+    const minStakesGap = (idx: number, pts: number): number => {
+      const titleGap = idx === 0 ? Math.max(0, pts - sorted[1].pts) : leaderPts - pts;
+      const euroGap = idx <= euroRankIdx ? Math.max(0, pts - euroNextPts) : euroCutPts - pts;
+      const relGap = idx >= relDropIdx ? relSafePts - pts : Math.max(0, pts - relDropPts);
+      return Math.min(titleGap, euroGap, relGap);
+    };
+
+    const homeStakesGap = minStakesGap(hIdx, hRow.pts);
+    const awayStakesGap = minStakesGap(aIdx, aRow.pts);
+
+    let asymmetricMotivation: 'home' | 'away' | 'balanced' = 'balanced';
+    let motivationHomeShift = 0;
+    if (seasonProgress >= 0.70) {
+      const homeHighStakes = homeStakesGap <= 6;
+      const awayHighStakes = awayStakesGap <= 6;
+      if (homeHighStakes && !awayHighStakes) {
+        asymmetricMotivation = 'home';
+        motivationHomeShift = 0.025;
+      } else if (awayHighStakes && !homeHighStakes) {
+        asymmetricMotivation = 'away';
+        motivationHomeShift = -0.025;
+      }
+    }
+
+    const last5Ppg = (arr: number[]) => {
+      const slice = arr.slice(-5);
+      return slice.length > 0 ? Number((slice.reduce((a, b) => a + b, 0) / slice.length).toFixed(3)) : 1.3;
+    };
+
+    return {
+      homePos: hIdx + 1,
+      awayPos: aIdx + 1,
+      teamCount,
+      posGap: Math.abs(hIdx - aIdx),
+      seasonProgress,
+      homeStakesGap,
+      awayStakesGap,
+      asymmetricMotivation,
+      motivationHomeShift,
+      shadowMetrics: {
+        homePpg: Number((hRow.pts / Math.max(1, hRow.played)).toFixed(3)),
+        awayPpg: Number((aRow.pts / Math.max(1, aRow.played)).toFixed(3)),
+        homeGdPerMatch: Number(((hRow.gf - hRow.ga) / Math.max(1, hRow.played)).toFixed(3)),
+        awayGdPerMatch: Number(((aRow.gf - aRow.ga) / Math.max(1, aRow.played)).toFixed(3)),
+        homeLast5Ppg: last5Ppg(hRow.recentPts),
+        awayLast5Ppg: last5Ppg(aRow.recentPts),
+        homeOnlyPpg: Number((hRow.homePts / Math.max(1, hRow.homePlayed)).toFixed(3)),
+        awayOnlyPpg: Number((aRow.awayPts / Math.max(1, aRow.awayPlayed)).toFixed(3)),
+      },
+    };
+  }
+
+  /**
+   * Computes a time-decayed referee card issuance rate shrunk toward the contemporary league baseline (K=25).
    * If no referee is announced (or the league lacks referee records), returns league baseline explicitly.
    */
   getShrunkRefereeProfileSync(
@@ -2641,10 +3066,13 @@ class MatchesStore {
   ): ShrunkRefereeProfile {
     this.ensureHydratedFromDbSync();
     const calParams = getCalibratedParams();
-    const shrinkageK = calParams.cardsAndRefereeValidation?.optimalRefShrinkageK ?? 5;
+    const shrinkageK = calParams.cardsAndRefereeValidation?.optimalRefShrinkageK ?? 25;
     const compCfg = getLeagueCalibratedConfig(competitionCode);
     const hasRefereeDataInLeague = Boolean(compCfg?.capabilities.hasReferee);
-    const leagueBaseline = Number((compCfg?.cards?.avgTotalCards ?? 4.05).toFixed(3));
+    const rollingBase = this.getRollingLeagueCardsBaselineSync(competitionCode, asOfDate);
+    const leagueBaseline = Number(
+      (rollingBase?.avgTotalCards ?? compCfg?.cards?.avgTotalCards ?? 4.05).toFixed(3)
+    );
 
     const hasPositiveBaseline = leagueBaseline > 0;
     const cleanRef = (refereeName || '').trim();
@@ -2660,10 +3088,10 @@ class MatchesStore {
         shrinkageK,
         explanation: !hasRefereeDataInLeague
           ? hasPositiveBaseline
-            ? `Referee column unavailable for ${competitionCode}; using league baseline (${leagueBaseline.toFixed(2)} cards/match).`
+            ? `Referee column unavailable for ${competitionCode}; league baseline ${leagueBaseline.toFixed(2)} cards/match.`
             : `Referee column unavailable for ${competitionCode}.`
           : hasPositiveBaseline
-          ? `No referee announced yet; using league baseline (${leagueBaseline.toFixed(2)} cards/match).`
+          ? `No referee announced yet; league baseline ${leagueBaseline.toFixed(2)} cards/match.`
           : 'Referee unannounced.',
       };
     }
@@ -2672,7 +3100,7 @@ class MatchesStore {
     const refTime = asOfDate ? new Date(asOfDate).getTime() : Date.now();
     let sampleSize = 0;
     let weightSum = 0;
-    let weightedCards = 0;
+    let weightedCardRatio = 0;
 
     if (this.refereeMatchesIndex.size === 0 && this.inMemoryMatches.size > 0) {
       this.rebuildTeamCounts();
@@ -2689,12 +3117,16 @@ class MatchesStore {
         m.away_yellow_cards +
         (m.home_red_cards ?? 0) +
         (m.away_red_cards ?? 0);
+      const seasonBaseline = Math.max(
+        1.5,
+        this.getSeasonalLeagueAvgTotalCards(m.competition_code, m.season, leagueBaseline)
+      );
 
       const daysAgo = Math.max(0, (refTime - (this.getKickoffMs(m) || refTime)) / (1000 * 60 * 60 * 24));
       const w = Math.exp(-0.005 * daysAgo);
       sampleSize++;
       weightSum += w;
-      weightedCards += totalCards * w;
+      weightedCardRatio += (totalCards / seasonBaseline) * w;
     }
 
     if (sampleSize === 0 || weightSum <= 0) {
@@ -2708,13 +3140,15 @@ class MatchesStore {
         leagueBaseline,
         shrinkageK,
         explanation: hasPositiveBaseline
-          ? `Appointed referee ${cleanRef} has 0 stored matches; shrunk to league baseline (${leagueBaseline.toFixed(2)} cards/match).`
+          ? `Appointed referee ${cleanRef} has 0 stored matches; shadow shrunk toward league baseline (${leagueBaseline.toFixed(2)} cards/match).`
           : `Appointed referee ${cleanRef} has 0 stored matches.`,
       };
     }
 
-    const rawAvgCards = Number((weightedCards / weightSum).toFixed(3));
-    const shrunkRate = Number((((sampleSize * rawAvgCards) + (shrinkageK * leagueBaseline)) / (sampleSize + shrinkageK)).toFixed(3));
+    const rawAvgCards = Number(((weightedCardRatio / weightSum) * leagueBaseline).toFixed(3));
+    const shrunkRate = Number(
+      (((sampleSize * rawAvgCards) + (shrinkageK * leagueBaseline)) / (sampleSize + shrinkageK)).toFixed(3)
+    );
 
     return {
       refereeName: cleanRef,
@@ -2726,8 +3160,8 @@ class MatchesStore {
       leagueBaseline,
       shrinkageK,
       explanation: hasPositiveBaseline
-        ? `Appointed referee ${cleanRef}: ${rawAvgCards.toFixed(2)} raw cards/match across ${sampleSize} matches, shrunk (K=${shrinkageK}) to ${shrunkRate.toFixed(2)} vs ${leagueBaseline.toFixed(2)} league baseline.`
-        : `Appointed referee ${cleanRef}: ${rawAvgCards.toFixed(2)} raw cards/match across ${sampleSize} matches.`,
+        ? `Appointed referee ${cleanRef}: ${rawAvgCards.toFixed(2)} season-normalized cards/match across ${sampleSize} matches, shrunk toward league baseline (K=${shrinkageK}) to ${shrunkRate.toFixed(2)} vs ${leagueBaseline.toFixed(2)} (shadow mode only).`
+        : `Appointed referee ${cleanRef}: ${rawAvgCards.toFixed(2)} cards/match across ${sampleSize} matches.`,
     };
   }
 
@@ -2841,6 +3275,9 @@ class MatchesStore {
     let cornerMatchesCount = 0;
     let sumCards = 0;
     let cardMatchesCount = 0;
+    let sumNormCardRatio = 0;
+    let sumSameVenueCards = 0;
+    let sameVenueCardMatchesCount = 0;
     let sumShots = 0;
     let shotMatchesCount = 0;
     let sumShotsOnTarget = 0;
@@ -2962,6 +3399,15 @@ class MatchesStore {
       if (totalCards !== null) {
         sumCards += totalCards;
         cardMatchesCount++;
+        const seasonCardsAvg = Math.max(
+          1.5,
+          this.getSeasonalLeagueAvgTotalCards(m.competition_code, m.season, 4.1)
+        );
+        sumNormCardRatio += totalCards / seasonCardsAvg;
+        if (isAHome) {
+          sumSameVenueCards += totalCards;
+          sameVenueCardMatchesCount++;
+        }
       }
 
       const refereeName = typeof m.referee === 'string' && m.referee.trim().length > 0 ? m.referee.trim() : null;
@@ -3077,6 +3523,10 @@ class MatchesStore {
       cornerMatchesCount,
       avgTotalCards,
       cardMatchesCount,
+      normalizedCardRatio: cardMatchesCount > 0 ? Number((sumNormCardRatio / cardMatchesCount).toFixed(4)) : null,
+      sameVenueCardMatchesCount,
+      sameVenueAvgTotalCards:
+        sameVenueCardMatchesCount > 0 ? Number((sumSameVenueCards / sameVenueCardMatchesCount).toFixed(2)) : null,
       avgTotalShots,
       avgTotalShotsOnTarget,
       bttsHitCount,

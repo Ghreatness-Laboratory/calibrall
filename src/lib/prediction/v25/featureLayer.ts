@@ -121,6 +121,16 @@ export interface V25DisciplinaryProfile {
   teamCardsPerMatch: number;
   derbyCardMultiplier: number;
   expectedTotalBookings: number;
+  expectedHomeCards: number;
+  expectedAwayCards: number;
+  cardsLeagueBaseline: number;
+  pairCardsMultiplier: number;
+  h2hCardsCount: number;
+  h2hRawAvgCards?: number;
+  h2hAdjustedAvgCards?: number;
+  standingsPosGap?: number;
+  standingsPosGapCardsMultiplier: number;
+  shadowRefereeMultiplier: number;
 }
 
 export interface V25MarketPrior {
@@ -197,6 +207,9 @@ export interface V25FixtureFeatures {
     sameVenueH2HGoalDiffAvg: number;
     sameVenueH2HShrunkDiff: number;
   };
+
+  standingsContext?: FixtureContext['standingsContext'];
+  shadowDataDerivedRivalry?: FixtureContext['shadowDataDerivedRivalry'];
 
   // Data Completeness & Missing Indicators (Zero silent fills)
   dataCompletenessScore: number; // 0.0 to 1.0
@@ -439,6 +452,8 @@ export class FeatureLayerEngine {
       weatherCondition,
       h2hContext,
       externalBenchmark,
+      standingsContext: context.standingsContext,
+      shadowDataDerivedRivalry: context.shadowDataDerivedRivalry,
       shadowVenueEffect: context.shadowVenueRatings
         ? {
             ...context.shadowVenueRatings,
@@ -734,7 +749,10 @@ export class FeatureLayerEngine {
       context.kickoffTime
     );
 
-    const refereeLeagueBaseline = context.refereeLeagueBaseline ?? refProfile.leagueBaseline;
+    const refereeLeagueBaseline =
+      context.rollingCardsBaseline?.avgTotalCards ??
+      context.refereeLeagueBaseline ??
+      refProfile.leagueBaseline;
     const refereeShrunkRate = context.refereeShrunkRate ?? refProfile.shrunkRate;
     const refereeAnnounced = context.refereeAnnounced ?? refProfile.announced;
     const refereeSampleSize = context.refereeMatchCount ?? refProfile.sampleSize;
@@ -756,16 +774,61 @@ export class FeatureLayerEngine {
         teamCardsPerMatch: 0,
         derbyCardMultiplier: 1.0,
         expectedTotalBookings: 0,
+        expectedHomeCards: 0,
+        expectedAwayCards: 0,
+        cardsLeagueBaseline: 0,
+        pairCardsMultiplier: 1.0,
+        h2hCardsCount: 0,
+        standingsPosGapCardsMultiplier: 1.0,
+        shadowRefereeMultiplier: 1.0,
       };
     }
 
-    const teamCardFactor = (context.homeCardForRating !== undefined && context.awayCardForRating !== undefined)
-      ? (context.homeCardForRating + context.awayCardForRating) / 2
-      : 1.0;
+    const baseTotalCards = refereeLeagueBaseline > 0 ? refereeLeagueBaseline : 4.10;
+    const baseTeamCards = baseTotalCards / 2;
+    const homeCardFor = context.homeCardForRating ?? 1.0;
+    const awayCardFor = context.awayCardForRating ?? 1.0;
+    const homeCardAg = context.homeCardAgainstRating ?? 1.0;
+    const awayCardAg = context.awayCardAgainstRating ?? 1.0;
+    const pairCardsMultiplier = context.pairCardsMultiplier ?? 1.0;
+    const standingsPosGapCardsMultiplier = context.standingsPosGapCardsMultiplier ?? 1.0;
 
-    const computedBookings = (context.expectedCards && context.expectedCards > 0)
-      ? context.expectedCards
-      : Number((refereeShrunkRate * teamCardFactor * derbyCardMultiplier).toFixed(2));
+    let expectedHomeCards =
+      context.expectedCardsHome && context.expectedCardsHome > 0
+        ? context.expectedCardsHome
+        : Number(
+            Math.max(
+              0.45,
+              baseTeamCards * homeCardFor * awayCardAg * pairCardsMultiplier * standingsPosGapCardsMultiplier * derbyCardMultiplier
+            ).toFixed(2)
+          );
+    let expectedAwayCards =
+      context.expectedCardsAway && context.expectedCardsAway > 0
+        ? context.expectedCardsAway
+        : Number(
+            Math.max(
+              0.45,
+              baseTeamCards * awayCardFor * homeCardAg * pairCardsMultiplier * standingsPosGapCardsMultiplier * derbyCardMultiplier
+            ).toFixed(2)
+          );
+
+    const computedBookings =
+      context.expectedCards && context.expectedCards > 0
+        ? context.expectedCards
+        : Number((expectedHomeCards + expectedAwayCards).toFixed(2));
+    if (
+      context.expectedCards &&
+      context.expectedCards > 0 &&
+      !(context.expectedCardsHome && context.expectedCardsAway)
+    ) {
+      const sideDenom = Math.max(0.5, expectedHomeCards + expectedAwayCards);
+      expectedHomeCards = Number(((expectedHomeCards / sideDenom) * computedBookings).toFixed(2));
+      expectedAwayCards = Number(Math.max(0.45, computedBookings - expectedHomeCards).toFixed(2));
+    }
+
+    const shadowRefereeMultiplier =
+      context.shadowRefereeMultiplier ??
+      (refereeAnnounced && baseTotalCards > 0 ? Number((refereeShrunkRate / baseTotalCards).toFixed(4)) : 1.0);
 
     const refereeName = refereeAnnounced && refProfile.refereeName
       ? refProfile.refereeName
@@ -774,10 +837,10 @@ export class FeatureLayerEngine {
     const hasPositiveBaseline = refereeLeagueBaseline > 0;
     const refereeExplanation = refereeAnnounced && refProfile.refereeName
       ? hasPositiveBaseline
-        ? `Appointed referee ${refProfile.refereeName} (${refereeSampleSize} matches) shrunk toward league baseline (${refereeLeagueBaseline.toFixed(2)}) yields ${refereeShrunkRate.toFixed(2)} cards per fixture.`
+        ? `Appointed referee ${refProfile.refereeName} (${refereeSampleSize} matches) shrunk toward league baseline (${refereeLeagueBaseline.toFixed(2)}) in shadow mode at ${refereeShrunkRate.toFixed(2)} cards per fixture.`
         : `Appointed referee ${refProfile.refereeName} (${refereeSampleSize} matches) averages ${refereeShrunkRate.toFixed(2)} cards per fixture.`
       : hasPositiveBaseline
-      ? `No referee announced; using league baseline of ${refereeLeagueBaseline.toFixed(2)} cards per fixture.`
+      ? `No referee announced; league baseline ${refereeLeagueBaseline.toFixed(2)} cards per fixture.`
       : 'Referee unannounced.';
 
     const hasMeasuredTeamCards =
@@ -811,6 +874,16 @@ export class FeatureLayerEngine {
       teamCardsPerMatch,
       derbyCardMultiplier,
       expectedTotalBookings: Number(computedBookings.toFixed(2)),
+      expectedHomeCards: Number(expectedHomeCards.toFixed(2)),
+      expectedAwayCards: Number(expectedAwayCards.toFixed(2)),
+      cardsLeagueBaseline: Number(baseTotalCards.toFixed(2)),
+      pairCardsMultiplier,
+      h2hCardsCount: context.h2hCardsMeetingsCount ?? 0,
+      h2hRawAvgCards: context.h2hAvgTotalCards,
+      h2hAdjustedAvgCards: context.h2hCardsAdjustedAvg,
+      standingsPosGap: context.standingsPosGap ?? context.standingsContext?.posGap,
+      standingsPosGapCardsMultiplier,
+      shadowRefereeMultiplier,
     };
   }
 

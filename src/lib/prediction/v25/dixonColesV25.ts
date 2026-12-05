@@ -99,7 +99,13 @@ export interface V25CornerDistribution {
 
 export interface V25CardDistribution {
   expectedCards: number;
+  expectedHomeCards: number;
+  expectedAwayCards: number;
   overUnderLines: Record<number, { over: number; under: number }>;
+  teamOverLines: {
+    home: Record<number, number>;
+    away: Record<number, number>;
+  };
 }
 
 export interface V25CalibratedPrediction {
@@ -412,6 +418,18 @@ export class DixonColesV25Engine {
       aOut.effectiveWinProb = Number((aOut.win + 0.5 * aOut.halfWin).toFixed(4));
     });
 
+    // Promoted Run 1 late-season motivation adjustment applies strictly to 1X2 (zero-sum H<->A, neutral draw/totals)
+    const calParamsForMot = getCalibratedParams();
+    const motActive = calParamsForMot.cardsAndRefereeValidation?.lateMotivation1x2Active !== false;
+    const rawMotShift = motActive ? (features?.standingsContext?.motivationHomeShift ?? 0) : 0;
+    if (rawMotShift !== 0) {
+      const boundedShift = rawMotShift > 0
+        ? Math.min(rawMotShift, Math.max(0, awayWin - 0.02))
+        : -Math.min(-rawMotShift, Math.max(0, homeWin - 0.02));
+      homeWin = Math.max(0.01, homeWin + boundedShift);
+      awayWin = Math.max(0.01, awayWin - boundedShift);
+    }
+
     // Double chance
     const doubleChance = {
       homeOrDraw: homeWin + draw,
@@ -578,13 +596,17 @@ export class DixonColesV25Engine {
   }
 
   /**
-   * Negative Binomial Bookings model with shrunk referee rate, derby flag, and calibrated overdispersion alpha
+   * Negative Binomial Cards model using own+conceded team card profiles,
+   * sample-shrunk H2H pairing effect, and standings position gap (Over lines only).
    */
   public static calculateCards(
     features: V25FixtureFeatures,
     overdispersionAlpha?: number
   ): V25CardDistribution {
-    const totalExpected = Math.max(0, features.discipline.expectedTotalBookings);
+    const disc = features.discipline;
+    const expectedHome = Math.max(0, disc.expectedHomeCards || (disc.expectedTotalBookings / 2));
+    const expectedAway = Math.max(0, disc.expectedAwayCards || (disc.expectedTotalBookings / 2));
+    const totalExpected = Math.max(0, disc.expectedTotalBookings || (expectedHome + expectedAway));
     const alpha = overdispersionAlpha ??
       getLeagueCalibratedConfig(features.competitionCode)?.cards?.overdispersionAlpha ??
       0.045;
@@ -603,9 +625,34 @@ export class DixonColesV25Engine {
       };
     });
 
+    const teamAlpha = Math.min(0.12, alpha * 1.4);
+    const calcTeamOver = (mu: number, line: number) => {
+      if (mu <= 0) return 0;
+      let underP = 0;
+      for (let k = 0; k <= Math.floor(line); k++) {
+        underP += negBinomialProb(mu, k, teamAlpha);
+      }
+      underP = Math.min(0.98, Math.max(0.02, underP));
+      return Number((1.0 - underP).toFixed(4));
+    };
+
+    const teamOverLines = {
+      home: {
+        1.5: calcTeamOver(expectedHome, 1.5),
+        2.5: calcTeamOver(expectedHome, 2.5),
+      },
+      away: {
+        1.5: calcTeamOver(expectedAway, 1.5),
+        2.5: calcTeamOver(expectedAway, 2.5),
+      },
+    };
+
     return {
       expectedCards: Number(totalExpected.toFixed(2)),
+      expectedHomeCards: Number(expectedHome.toFixed(2)),
+      expectedAwayCards: Number(expectedAway.toFixed(2)),
       overUnderLines,
+      teamOverLines,
     };
   }
 

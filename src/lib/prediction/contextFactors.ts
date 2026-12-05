@@ -496,8 +496,6 @@ export function evaluateContextFactors(params: {
   const isDerby = stateTags.includes('derby');
   const isHighStakes = stateTags.includes('high-stakes');
   const isDeadRubber = stateTags.includes('dead-rubber');
-  const calParams = getCalibratedParams();
-  const derbyBoostPct = ((calParams.derbySignificance.cardsMultiplier - 1) * 100).toFixed(1);
   activeFactors.push({
     factorCode: 'match_stakes',
     factorName: FACTOR_DEFINITIONS.match_stakes.name,
@@ -505,7 +503,7 @@ export function evaluateContextFactors(params: {
     homeValue: isDerby ? 'Rivalry Priority' : isHighStakes ? 'Title Contention' : isDeadRubber ? 'Mid-Table Inactive' : 'Standard League Fixture',
     awayValue: isDerby ? 'Rivalry Priority' : isHighStakes ? 'European Qualifying' : 'Standard League Points',
     description: isDerby 
-      ? `Verified derby fixture: stored matches show significant card uplift (+${derbyBoostPct}%); goals and draws remain unadjusted.` 
+      ? 'Named rivalry fixture: goals, draws, corners, and cards remain unadjusted by rivalry label.'
       : isDeadRubber 
       ? 'Zero competitive positioning leverage; variance inflated.'
       : 'Competitive league matchday pressure active.',

@@ -68,6 +68,8 @@ import {
 } from './providerCallLogger';
 import {
   syncRecentResultsAndCompleteness,
+  fetchFootballDataCoUkUpcomingReferees,
+  applyUpcomingRefereesToFixtures,
   type RecentResultsSyncResult,
 } from './resultsIngestion';
 import {
@@ -1458,6 +1460,18 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         if (ofFixtures.length > 0) {
           ingestedFixtures.push(...ofFixtures);
           providerNameUsed = 'OpenFootball CC0';
+        }
+      }
+
+      // 2c. Enrich upcoming fixtures with pre-kickoff referee assignments from football-data.co.uk/fixtures.csv
+      if (ingestedFixtures.some((f) => !f.referee && f.status !== 'FINISHED')) {
+        try {
+          const refFeed = await fetchFootballDataCoUkUpcomingReferees();
+          if (refFeed.assignments.length > 0) {
+            applyUpcomingRefereesToFixtures(ingestedFixtures, refFeed.assignments);
+          }
+        } catch {
+          // Non-fatal: fixtures proceed without referee if upstream fixtures.csv is temporarily unavailable
         }
       }
 

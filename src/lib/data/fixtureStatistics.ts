@@ -229,6 +229,20 @@ export interface FixtureStatisticalContext {
   homeAdvantageGoalsDelta?: number;
   homeAdvantageCornersDelta?: number;
   shadowVenueRatings?: FixtureContext['shadowVenueRatings'];
+  expectedCardsHome?: number;
+  expectedCardsAway?: number;
+  homeCardAgainstRating?: number;
+  awayCardAgainstRating?: number;
+  pairCardsMultiplier?: number;
+  h2hCardsAdjustedAvg?: number;
+  h2hCardsSameVenueCount?: number;
+  h2hCardsSameVenueAvg?: number;
+  standingsPosGapCardsMultiplier?: number;
+  standingsPosGap?: number;
+  standingsContext?: FixtureContext['standingsContext'];
+  rollingCardsBaseline?: FixtureContext['rollingCardsBaseline'];
+  shadowRefereeMultiplier?: number;
+  shadowDataDerivedRivalry?: FixtureContext['shadowDataDerivedRivalry'];
 }
 
 export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContext {
@@ -394,20 +408,89 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     : 0;
 
   const cardsCfg = baseCap.hasCards ? leagueCfg?.cards : null;
+  const rollingCardsBaseline = baseCap.hasCards
+    ? matchesStore.getRollingLeagueCardsBaselineSync(compCode, fixture.kickoffTime) ?? undefined
+    : undefined;
   const refProfile = matchesStore.getShrunkRefereeProfileSync(fixture.referee, compCode, fixture.kickoffTime);
   const derbyInfo = matchesStore.getDerbyInfoSync(fixture.homeTeam, fixture.awayTeam);
-  const derbyCardMult = derbyInfo.isDerby && calParams.derbySignificance.applyCardsAdjustment
-    ? calParams.derbySignificance.cardsMultiplier
+  // Hand-written derby card multiplier rejected under walk-forward gate (kept disabled at 1.0)
+  const derbyCardMult = calParams.derbySignificance.applyCardsAdjustment
+    ? (derbyInfo.isDerby ? calParams.derbySignificance.cardsMultiplier : 1.0)
     : 1.0;
 
-  const expectedCards = cardsCfg
-    ? Number(
-        Math.max(
-          1.2,
-          refProfile.shrunkRate * ((homeDb.cardForRating + awayDb.cardForRating) / 2) * derbyCardMult
-        ).toFixed(2)
-      )
+  const h2hResult = matchesStore.getHeadToHeadMeetingsSync(
+    fixture.homeTeam.id || fixture.homeTeam.name,
+    fixture.awayTeam.id || fixture.awayTeam.name,
+    fixture.kickoffTime
+  );
+
+  const standingsCtxRaw = matchesStore.computeStandingsContextSync(
+    compCode,
+    fixture.seasonYear,
+    fixture.homeTeam,
+    fixture.awayTeam,
+    fixture.kickoffTime
+  );
+  const standingsPosGap = standingsCtxRaw?.posGap;
+  const posGapActive = calParams.cardsAndRefereeValidation?.standingsPosGapActive !== false;
+  const standingsPosGapCardsMultiplier =
+    posGapActive && typeof standingsPosGap === 'number'
+      ? Number(Math.max(0.94, Math.min(1.04, 1 - 0.004 * (standingsPosGap - 6.5))).toFixed(4))
+      : 1.0;
+
+  const baseTotalCards = rollingCardsBaseline?.avgTotalCards ?? cardsCfg?.avgTotalCards ?? 4.10;
+  const baseTeamCards = Math.max(0.8, baseTotalCards / 2);
+  const rawExpHomeCards = baseTeamCards * homeDb.cardForRating * awayDb.cardAgainstRating;
+  const rawExpAwayCards = baseTeamCards * awayDb.cardForRating * homeDb.cardAgainstRating;
+  const rawExpTotalCards = Math.max(1.2, rawExpHomeCards + rawExpAwayCards);
+
+  const pairMinMeetings = calParams.cardsAndRefereeValidation?.pairCardsMinMeetings ?? 3;
+  const pairShrinkK = calParams.cardsAndRefereeValidation?.pairCardsShrinkageK ?? 14;
+  const h2hCardsMeetingsCount = h2hResult.cardMatchesCount ?? 0;
+  let pairCardsMultiplier = 1.0;
+  let h2hCardsAdjustedAvg: number | undefined = undefined;
+  if (
+    cardsCfg &&
+    h2hCardsMeetingsCount >= pairMinMeetings &&
+    typeof h2hResult.normalizedCardRatio === 'number' &&
+    h2hResult.normalizedCardRatio > 0
+  ) {
+    const h2hScaledTotal = h2hResult.normalizedCardRatio * baseTotalCards;
+    const shrunkPairTotal =
+      ((h2hCardsMeetingsCount * h2hScaledTotal) + (pairShrinkK * rawExpTotalCards)) /
+      (h2hCardsMeetingsCount + pairShrinkK);
+    h2hCardsAdjustedAvg = Number(shrunkPairTotal.toFixed(2));
+    pairCardsMultiplier = Number(
+      Math.max(0.78, Math.min(1.28, shrunkPairTotal / rawExpTotalCards)).toFixed(4)
+    );
+  }
+
+  const expectedCardsHome = cardsCfg
+    ? Number(Math.max(0.45, rawExpHomeCards * pairCardsMultiplier * standingsPosGapCardsMultiplier * derbyCardMult).toFixed(2))
     : 0;
+  const expectedCardsAway = cardsCfg
+    ? Number(Math.max(0.45, rawExpAwayCards * pairCardsMultiplier * standingsPosGapCardsMultiplier * derbyCardMult).toFixed(2))
+    : 0;
+  const expectedCards = cardsCfg
+    ? Number(Math.max(1.2, expectedCardsHome + expectedCardsAway).toFixed(2))
+    : 0;
+
+  // Shadow signals (do NOT enter active model expectations)
+  const shadowRefereeMultiplier =
+    refProfile.announced && baseTotalCards > 0
+      ? Number((refProfile.shrunkRate / baseTotalCards).toFixed(4))
+      : 1.0;
+  const excessCardsH2H =
+    h2hCardsMeetingsCount >= pairMinMeetings && typeof h2hResult.normalizedCardRatio === 'number'
+      ? Number(((h2hResult.normalizedCardRatio - 1) * baseTotalCards).toFixed(2))
+      : null;
+  const shadowDataDerivedRivalry: FixtureContext['shadowDataDerivedRivalry'] = {
+    active: false,
+    promoted: false,
+    flagged: Boolean(excessCardsH2H !== null && excessCardsH2H >= 0.75),
+    excessCards: excessCardsH2H,
+    meetingsCount: h2hCardsMeetingsCount,
+  };
 
   const effectiveCapabilities: LeagueColumnCapabilities = {
     ...baseCap,
@@ -446,18 +529,14 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     stateTags.push('derby');
   }
 
-  const h2hResult = matchesStore.getHeadToHeadMeetingsSync(
-    fixture.homeTeam.id || fixture.homeTeam.name,
-    fixture.awayTeam.id || fixture.awayTeam.name,
-    fixture.kickoffTime
-  );
   const h2hMeetings = h2hResult.meetings;
   const h2hMeetingsCount = h2hMeetings.length;
   const h2hAvgTotalGoals = h2hMeetingsCount > 0
     ? Number((h2hMeetings.reduce((acc, m) => acc + (m.homeGoals + m.awayGoals), 0) / h2hMeetingsCount).toFixed(2))
     : undefined;
-  const h2hCardsMeetingsCount = h2hResult.cardMatchesCount ?? 0;
   const h2hAvgTotalCards = h2hResult.avgTotalCards ?? undefined;
+  const h2hCardsSameVenueCount = h2hResult.sameVenueCardMatchesCount ?? undefined;
+  const h2hCardsSameVenueAvg = h2hResult.sameVenueAvgTotalCards ?? undefined;
   const h2hCornersMeetingsCount = h2hResult.cornerMatchesCount ?? 0;
   const h2hAvgTotalCorners = h2hResult.avgTotalCorners ?? undefined;
   const foulsSampleCount = Math.min(homeDb.foulsWindowCount, awayDb.foulsWindowCount) > 0
@@ -495,6 +574,14 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
           homeVenueDefenseRating: hVen.homeDefenseRating,
           awayVenueAttackRating: aVen.awayAttackRating,
           awayVenueDefenseRating: aVen.awayDefenseRating,
+          homeVenueCornersForRating: hVen.homeCornerForRating,
+          homeVenueCornersAgainstRating: hVen.homeCornerAgainstRating,
+          awayVenueCornersForRating: aVen.awayCornerForRating,
+          awayVenueCornersAgainstRating: aVen.awayCornerAgainstRating,
+          homeVenueCardsForRating: hVen.homeCardForRating,
+          homeVenueCardsAgainstRating: hVen.homeCardAgainstRating,
+          awayVenueCardsForRating: aVen.awayCardForRating,
+          awayVenueCardsAgainstRating: aVen.awayCardAgainstRating,
           shadowHomeXg: Number(
             (hVen.homeAttackRating * aVen.awayDefenseRating * goalMeans.avgHomeGoals).toFixed(2)
           ),
@@ -513,6 +600,8 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     expectedCornersHome,
     expectedCornersAway,
     expectedCards,
+    expectedCardsHome,
+    expectedCardsAway,
     uncertaintyScore: uncertainty,
     dataCoverageScore: dataCoverage,
     sampleSizeMatches: Math.round(sampleMatches / 2),
@@ -539,9 +628,21 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     homeCornerSampleCount: homeDb.cornersSampleCount,
     awayCornerSampleCount: awayDb.cornersSampleCount,
     homeCardForRating: homeDb.cardForRating,
+    homeCardAgainstRating: homeDb.cardAgainstRating,
     awayCardForRating: awayDb.cardForRating,
+    awayCardAgainstRating: awayDb.cardAgainstRating,
     homeCardSampleCount: homeDb.cardsSampleCount,
     awayCardSampleCount: awayDb.cardsSampleCount,
+    pairCardsMultiplier,
+    h2hCardsAdjustedAvg,
+    h2hCardsSameVenueCount,
+    h2hCardsSameVenueAvg,
+    standingsPosGapCardsMultiplier,
+    standingsPosGap,
+    standingsContext: standingsCtxRaw ?? undefined,
+    rollingCardsBaseline,
+    shadowRefereeMultiplier,
+    shadowDataDerivedRivalry,
     referee: fixture.referee || undefined,
     refereeAnnounced: refProfile.announced,
     refereeMatchCount: refProfile.sampleSize,
@@ -626,7 +727,9 @@ export function buildFixtureContextFromStats(
     homeCornerSampleCount: stats.homeCornerSampleCount,
     awayCornerSampleCount: stats.awayCornerSampleCount,
     homeCardForRating: stats.homeCardForRating,
+    homeCardAgainstRating: stats.homeCardAgainstRating,
     awayCardForRating: stats.awayCardForRating,
+    awayCardAgainstRating: stats.awayCardAgainstRating,
     homeCardSampleCount: stats.homeCardSampleCount,
     awayCardSampleCount: stats.awayCardSampleCount,
     homeXg: stats.homeXg,
@@ -634,6 +737,18 @@ export function buildFixtureContextFromStats(
     expectedCornersHome: stats.expectedCornersHome,
     expectedCornersAway: stats.expectedCornersAway,
     expectedCards: stats.expectedCards,
+    expectedCardsHome: stats.expectedCardsHome,
+    expectedCardsAway: stats.expectedCardsAway,
+    pairCardsMultiplier: stats.pairCardsMultiplier,
+    h2hCardsAdjustedAvg: stats.h2hCardsAdjustedAvg,
+    h2hCardsSameVenueCount: stats.h2hCardsSameVenueCount,
+    h2hCardsSameVenueAvg: stats.h2hCardsSameVenueAvg,
+    standingsPosGapCardsMultiplier: stats.standingsPosGapCardsMultiplier,
+    standingsPosGap: stats.standingsPosGap,
+    standingsContext: stats.standingsContext,
+    rollingCardsBaseline: stats.rollingCardsBaseline,
+    shadowRefereeMultiplier: stats.shadowRefereeMultiplier,
+    shadowDataDerivedRivalry: stats.shadowDataDerivedRivalry,
     referee: fixture.referee || stats.referee,
     refereeAnnounced: stats.refereeAnnounced,
     refereeMatchCount: stats.refereeMatchCount,

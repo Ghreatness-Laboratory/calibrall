@@ -2150,3 +2150,125 @@ export async function reconcileAndSyncStaleFixtures(options?: {
   };
 }
 
+export interface UpcomingRefereeAssignment {
+  competitionCode: string;
+  divCode: string;
+  kickoffDate: string;
+  kickoffTime: string | null;
+  homeTeamId: string;
+  awayTeamId: string;
+  homeTeamName: string;
+  awayTeamName: string;
+  referee: string;
+}
+
+export function parseFootballDataCoUkUpcomingRefereesCsv(csvText: string): UpcomingRefereeAssignment[] {
+  const cleanText = String(csvText || '').replace(/^\uFEFF/, '');
+  if (!cleanText.trim()) return [];
+  const records: Record<string, string>[] = parse(cleanText, {
+    columns: true,
+    skip_empty_lines: true,
+    bom: true,
+    quote: '"',
+    trim: true,
+    relax_column_count: true,
+  });
+
+  const out: UpcomingRefereeAssignment[] = [];
+  for (const row of records) {
+    const rawDiv = (row['Div'] || '').trim().toUpperCase();
+    const rawHome = (row['HomeTeam'] || row['Home'] || '').trim();
+    const rawAway = (row['AwayTeam'] || row['Away'] || '').trim();
+    const rawDate = (row['Date'] || '').trim();
+    const referee = (row['Referee'] || '').trim();
+    if (!rawDiv || !rawHome || !rawAway || !rawDate || !referee) continue;
+
+    const mappedDiv = DIVISION_MAP[rawDiv] || rawDiv;
+    const compCode = canonicalStoredCompetitionCode(mappedDiv);
+    const isoKickoff = parseLondonCsvDateTime(rawDate, (row['Time'] || '').trim() || null);
+    const kickoffDate = isoKickoff ? isoKickoff.slice(0, 10) : '';
+    if (!kickoffDate) continue;
+
+    const homeResolved = getCanonicalTeamForCsv(compCode, rawHome);
+    const awayResolved = getCanonicalTeamForCsv(compCode, rawAway);
+    if (!homeResolved || !awayResolved) continue;
+
+    out.push({
+      competitionCode: compCode,
+      divCode: mappedDiv,
+      kickoffDate,
+      kickoffTime: isoKickoff,
+      homeTeamId: homeResolved.id,
+      awayTeamId: awayResolved.id,
+      homeTeamName: homeResolved.name,
+      awayTeamName: awayResolved.name,
+      referee,
+    });
+  }
+  return out;
+}
+
+export function applyUpcomingRefereesToFixtures(
+  fixtures: Fixture[],
+  assignments: UpcomingRefereeAssignment[]
+): number {
+  if (!fixtures.length || !assignments.length) return 0;
+  let patched = 0;
+
+  for (const fix of fixtures) {
+    if (fix.referee && fix.referee.trim()) continue;
+    const compCode = canonicalStoredCompetitionCode(fix.competition?.code || fix.competitionId || '');
+    const fixHomeId = fix.homeTeam?.id || '';
+    const fixAwayId = fix.awayTeam?.id || '';
+    const fixHomeLower = (fix.homeTeam?.name || '').trim().toLowerCase();
+    const fixAwayLower = (fix.awayTeam?.name || '').trim().toLowerCase();
+    const fixMs = Date.parse(fix.kickoffTime || '');
+
+    const match = assignments.find((a) => {
+      if (canonicalStoredCompetitionCode(a.competitionCode) !== compCode) return false;
+      const homeOk =
+        (fixHomeId && a.homeTeamId === fixHomeId) ||
+        (fixHomeLower && a.homeTeamName.toLowerCase() === fixHomeLower);
+      const awayOk =
+        (fixAwayId && a.awayTeamId === fixAwayId) ||
+        (fixAwayLower && a.awayTeamName.toLowerCase() === fixAwayLower);
+      if (!homeOk || !awayOk) return false;
+
+      const assignMs = Date.parse(`${a.kickoffDate}T12:00:00Z`);
+      if (Number.isFinite(fixMs) && Number.isFinite(assignMs)) {
+        return Math.abs(fixMs - assignMs) <= 48 * 3600_000;
+      }
+      return (fix.kickoffTime || '').slice(0, 10) === a.kickoffDate;
+    });
+
+    if (match) {
+      fix.referee = match.referee;
+      fix.refereeAnnounced = true;
+      patched++;
+    }
+  }
+  return patched;
+}
+
+export async function fetchFootballDataCoUkUpcomingReferees(): Promise<{
+  assignments: UpcomingRefereeAssignment[];
+  error?: string;
+}> {
+  try {
+    const url = 'https://www.football-data.co.uk/fixtures.csv';
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'Calibrall/1.0' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      return { assignments: [], error: `HTTP ${res.status}` };
+    }
+    const text = await res.text();
+    const assignments = parseFootballDataCoUkUpcomingRefereesCsv(text);
+    return { assignments };
+  } catch (err: any) {
+    return { assignments: [], error: err?.message || 'fixtures.csv fetch failed' };
+  }
+}
+

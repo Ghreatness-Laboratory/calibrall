@@ -120,6 +120,12 @@ export interface CalibratedParamsData {
   };
   cardsAndRefereeValidation: {
     optimalRefShrinkageK: number;
+    teamCardsShrinkageK?: number;
+    pairCardsShrinkageK?: number;
+    pairCardsMinMeetings?: number;
+    refereeShadowOnly?: boolean;
+    standingsPosGapActive?: boolean;
+    lateMotivation1x2Active?: boolean;
     noRefereeHeldOutMatches: number;
     noRefereeNegBinomialBrier: number;
     noRefereePoissonBrier: number;

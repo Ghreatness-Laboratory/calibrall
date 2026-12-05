@@ -101,33 +101,45 @@ export class WhyPanelGenerator {
         factorsFor.push(`Pre match corner generation baseline established across trailing 10 matches`);
       }
     } else if (isCards) {
-      if (features.discipline.refereeAnnounced) {
+      const disc = features.discipline;
+      const homeClean = cleanDisplayText(features.homeTeam);
+      const awayClean = cleanDisplayText(features.awayTeam);
+      const targetClean = cleanDisplayText(targetTeam);
+      const oppClean = cleanDisplayText(oppTeam);
+      const targetIsHome = targetClean === homeClean;
+      const targetExp = targetIsHome ? disc.expectedHomeCards : disc.expectedAwayCards;
+
+      if (isTeamCards) {
         factorsFor.push(
-          features.discipline.refereeLeagueBaseline > 0
-            ? `Appointed referee ${features.discipline.refereeName} averages ${features.discipline.refereeCardsPerMatch.toFixed(2)} cards per fixture (shrunk toward ${features.discipline.refereeLeagueBaseline.toFixed(2)} league baseline)`
-            : `Appointed referee ${features.discipline.refereeName} averages ${features.discipline.refereeCardsPerMatch.toFixed(2)} cards per fixture`
-        );
-      } else if (features.discipline.refereeLeagueBaseline > 0) {
-        factorsFor.push(
-          `Referee unannounced; using league baseline of ${features.discipline.refereeLeagueBaseline.toFixed(2)} cards per fixture`
+          `${targetClean} projected for ${targetExp.toFixed(2)} cards against ${oppClean} (match total ${disc.expectedTotalBookings.toFixed(2)}, league average ${disc.cardsLeagueBaseline.toFixed(2)})`
         );
       } else {
-        factorsFor.push('Referee unannounced');
+        factorsFor.push(
+          `Team card profiles project ${disc.expectedTotalBookings.toFixed(2)} match cards (${homeClean} ${disc.expectedHomeCards.toFixed(2)}, ${awayClean} ${disc.expectedAwayCards.toFixed(2)}, league average ${disc.cardsLeagueBaseline.toFixed(2)})`
+        );
       }
-      if (features.isDerby) {
-        factorsFor.push(`High intensity derby rivalry elevates duel friction and disciplinary cards`);
-      } else {
+
+      if (disc.pairCardsMultiplier !== 1.0 && disc.h2hCardsCount >= 3 && typeof disc.h2hRawAvgCards === 'number') {
+        factorsFor.push(
+          `Last ${disc.h2hCardsCount} meetings averaged ${disc.h2hRawAvgCards.toFixed(1)} cards, league average ${disc.cardsLeagueBaseline.toFixed(1)}, adjusted for sample size`
+        );
+      }
+
+      if (typeof disc.standingsPosGap === 'number' && Math.abs(disc.standingsPosGapCardsMultiplier - 1) >= 0.004) {
+        const pct = Math.abs((disc.standingsPosGapCardsMultiplier - 1) * 100).toFixed(1);
+        const dir = disc.standingsPosGapCardsMultiplier >= 1 ? 'raises' : 'trims';
+        factorsFor.push(
+          `League table gap of ${disc.standingsPosGap} places ${dir} card expectation by ${pct}%`
+        );
+      }
+
+      if (factorsFor.length < 3) {
         factorsFor.push(
           isTeamCards
-            ? `${cleanDisplayText(targetTeam)} midfield duel density and foul rate drive team card risk`
-            : `Tactical midfield duel density in transition phases`
+            ? `${targetClean} own card rate paired with ${oppClean} cards conceded rate sets team expectation`
+            : `Both clubs own card issuance and cards conceded rates drive the Negative Binomial projection`
         );
       }
-      factorsFor.push(
-        isTeamCards
-          ? `${cleanDisplayText(targetTeam)} disciplinary trend confirms persistent foul volume`
-          : `Team disciplinary trend confirms persistent foul volume`
-      );
     } else if (isTeamGoalsScope && isTotalOver) {
       factorsFor.push(`${cleanDisplayText(targetTeam)} rolling expected goals rate drives scoring upside`);
       factorsFor.push(`${cleanDisplayText(oppTeam)} defensive concession profile creates high quality chances`);

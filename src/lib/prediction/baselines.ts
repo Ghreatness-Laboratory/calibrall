@@ -52,6 +52,18 @@ export interface TeamHistoricalStats {
   awayTeam1HGoalsAvg?: number;
   homeTeam2HGoalsAvg?: number;
   awayTeam2HGoalsAvg?: number;
+  rollingCardsBaseline?: {
+    avgTotalCards: number;
+    avgTeamCards: number;
+    o25Rate: number;
+    o35Rate: number;
+    o45Rate: number;
+    o55Rate: number;
+    homeO15Rate: number;
+    homeO25Rate: number;
+    awayO15Rate: number;
+    awayO25Rate: number;
+  };
 }
 
 export interface BaselineResult {
@@ -525,19 +537,51 @@ export function getMarketBaseline(
     teamRate = isOver ? Number(tOver.toFixed(3)) : Number((1 - tOver).toFixed(3));
   }
 
-  // 9. Cards
-  else if (marketCode.includes('CARD') || marketCode.includes('BOOKING')) {
+  // 9. Cards (Match Totals & Team Cards Over lines)
+  else if (marketCode.startsWith('TEAM_CARDS_')) {
+    marketFamily = 'bookings';
+    const isHomeTeam = marketCode.includes('_HOME_');
+    const isOver = !marketCode.includes('_U');
+    const l = line ?? 1.5;
+    const rb = teamStats?.rollingCardsBaseline;
+    let cOver: number;
+    if (rb) {
+      if (isHomeTeam) {
+        cOver = l <= 1.5 ? rb.homeO15Rate : rb.homeO25Rate;
+      } else {
+        cOver = l <= 1.5 ? rb.awayO15Rate : rb.awayO25Rate;
+      }
+    } else {
+      const teamMean = (comp.avgCards || 4.1) / 2;
+      let underP = 0;
+      for (let k = 0; k <= Math.floor(l); k++) {
+        underP += poissonProb(teamMean, k);
+      }
+      cOver = Number(Math.max(0.05, Math.min(0.95, 1 - underP)).toFixed(4));
+    }
+    compRate = isOver ? cOver : Number((1 - cOver).toFixed(4));
+    teamRate = compRate;
+  } else if (marketCode.includes('CARD') || marketCode.includes('BOOKING')) {
     marketFamily = 'bookings';
     const isOver = marketCode.includes('_O');
     const l = line ?? 4.5;
+    const rb = teamStats?.rollingCardsBaseline;
 
-    let cOver = comp.cardsO45Rate;
-    if (l <= 2.5) cOver = comp.cardsO25Rate;
-    else if (l <= 3.5) cOver = comp.cardsO35Rate;
-    else if (l <= 4.5) cOver = comp.cardsO45Rate;
-    else cOver = comp.cardsO55Rate;
+    let cOver = rb?.o45Rate ?? comp.cardsO45Rate;
+    if (l <= 2.5) cOver = rb?.o25Rate ?? comp.cardsO25Rate;
+    else if (l <= 3.5) cOver = rb?.o35Rate ?? comp.cardsO35Rate;
+    else if (l <= 4.5) cOver = rb?.o45Rate ?? comp.cardsO45Rate;
+    else if (l <= 5.5) cOver = rb?.o55Rate ?? comp.cardsO55Rate;
+    else {
+      const baseMean = rb?.avgTotalCards ?? comp.avgCards ?? 4.1;
+      let underP = 0;
+      for (let k = 0; k <= Math.floor(l); k++) {
+        underP += poissonProb(baseMean, k);
+      }
+      cOver = Number(Math.max(0.03, Math.min(0.95, 1 - underP)).toFixed(4));
+    }
 
-    compRate = isOver ? cOver : (1 - cOver);
+    compRate = isOver ? cOver : Number((1 - cOver).toFixed(4));
     teamRate = compRate;
   }
 
