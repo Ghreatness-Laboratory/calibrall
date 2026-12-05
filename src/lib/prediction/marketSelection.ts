@@ -143,7 +143,11 @@ export function getMarketFamily(optionType: SupportedOptionType, marketCode: str
 import { isDixonColesV25Active } from './v25/featureFlags';
 import { DixonColesV25Evaluator } from './v25/v25Evaluator';
 import { evaluateMultiCheckScorecard } from './stackedMultiCheckEngine';
-import { shadowLearningLoop } from './shadowLearningLoop';
+import {
+  recalibrateUnderdogProbability,
+  resolvePromotionFamily,
+  shadowLearningLoop,
+} from './shadowLearningLoop';
 
 export function evaluateFixtureMarkets(
   context: FixtureContext, 
@@ -204,8 +208,20 @@ export function evaluateFixtureMarkets(
 
     const rankedOptions = [v25Result.topPick, ...v25Result.alternativePicks].filter((p): p is MarketPrediction => p !== null);
 
-    // Shadow mode: score candidate markets with the Phase 3 stacked 7-check engine (does NOT alter live pick until promoted)
+    // Immediate guardrails (ship now, no wait): underdog recalibration, checks-passed text, abstain rule,
+    // plus staged per-market-family promotion and shadow logging for rolling-50 rollback checks.
+    let effectiveTopPick = v25Result.topPick;
+    let effectiveNoRecReason = v25Result.noRecommendationReason;
     try {
+      // 1. Underdog recalibration applied immediately on tail probabilities (< 0.40)
+      for (const pred of v25Result.predictions) {
+        const baseP = pred.baselineProbability ?? getMarketBaseline(pred.marketCode, context.competitionCode).baseRate;
+        const rawP = pred.calibratedProbability ?? pred.modelProbability;
+        if (typeof rawP === 'number' && rawP < 0.40) {
+          pred.calibratedProbability = recalibrateUnderdogProbability(rawP, baseP);
+        }
+      }
+
       const downgraded = shadowLearningLoop.getDowngradedSegments();
       const shadowEvals = v25Result.predictions.map((pred) =>
         evaluateMultiCheckScorecard(
@@ -224,14 +240,39 @@ export function evaluateFixtureMarkets(
           downgraded
         )
       );
-      const bestShadow = shadowEvals
-        .filter((e) => e.recommendedTier !== 'ABSTAIN')
-        .sort((a, b) => b.compositeScore - a.compositeScore)[0] ?? null;
+      const evalByCode = new Map(shadowEvals.map((e) => [e.marketCode, e]));
+      const bestShadow =
+        shadowEvals
+          .filter((e) => e.recommendedTier !== 'ABSTAIN')
+          .sort((a, b) => b.compositeScore - a.compositeScore)[0] ?? null;
 
+      // 2. Attach checks-passed text immediately & apply abstain rule when top pick fails checks
+      if (effectiveTopPick) {
+        const topEval = evalByCode.get(effectiveTopPick.marketCode);
+        if (topEval) {
+          const checksNote = `${topEval.checksPassed} of 7 checks passed`;
+          if (!effectiveTopPick.confidenceReason) {
+            effectiveTopPick.confidenceReason = checksNote;
+          } else if (!effectiveTopPick.confidenceReason.includes('of 7 checks passed')) {
+            effectiveTopPick.confidenceReason = `${effectiveTopPick.confidenceReason} (${checksNote})`;
+          }
+          if (topEval.recommendedTier === 'ABSTAIN' && topEval.checksPassed < 4) {
+            effectiveTopPick = null;
+            effectiveNoRecReason = `Abstained: top candidate passed only ${topEval.checksPassed} of 7 checks.`;
+          } else if (shadowLearningLoop.isFamilyLive(effectiveTopPick.marketCode)) {
+            // Staged promotion: use stacked probability when this market family is LIVE
+            effectiveTopPick.calibratedProbability = topEval.stacked.stackerProb;
+          }
+        }
+      }
+
+      const logMarket = bestShadow?.marketCode ?? v25Result.topPick?.marketCode ?? '1X2_HOME';
       shadowLearningLoop.recordShadowPair({
         fixtureId: context.fixtureId,
         league: context.competitionCode || '',
         recordedAt: new Date().toISOString(),
+        family: resolvePromotionFamily(logMarket),
+        servedBy: shadowLearningLoop.isFamilyLive(logMarket) ? 'stacked' : 'v2.5',
         currentPick: v25Result.topPick
           ? {
               marketCode: v25Result.topPick.marketCode,
@@ -249,14 +290,14 @@ export function evaluateFixtureMarkets(
           : null,
       });
     } catch {
-      // Shadow mode is non-blocking
+      // Non-blocking fallback to v2.5 result
     }
 
     return {
       predictions: v25Result.predictions,
       rankedOptions,
-      topPick: v25Result.topPick,
-      noRecommendationReason: v25Result.noRecommendationReason,
+      topPick: effectiveTopPick,
+      noRecommendationReason: effectiveNoRecReason,
       contextEvaluation: contextEval,
       fixtureProfile,
       attackingDefendingMatchup,

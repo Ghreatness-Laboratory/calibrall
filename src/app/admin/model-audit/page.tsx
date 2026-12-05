@@ -1,7 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { ArrowLeft, Activity, AlertTriangle, CheckCircle2, Layers } from 'lucide-react';
+import { ArrowLeft, Activity, AlertTriangle, CheckCircle2, Layers, ShieldCheck } from 'lucide-react';
 import { getServerAuthSession } from '@/lib/supabase/serverAuth';
 import artifacts from '@/lib/prediction/stackerArtifacts.json';
 import { shadowLearningLoop } from '@/lib/prediction/shadowLearningLoop';
@@ -27,47 +27,120 @@ export default async function AdminModelAuditPage() {
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to admin</span>
           </Link>
-          <h1 className="text-[20px] font-bold text-[var(--text)]">Model miss audit and shadow comparison</h1>
+          <h1 className="text-[20px] font-bold text-[var(--text)]">Model miss audit and staged promotion</h1>
           <p className="text-[12.5px] text-[var(--text-2)]">
             {artifacts.source} ({artifacts.totalMatchesLoaded} matches, {artifacts.totalSamples} walk forward rows; closing odds excluded).
           </p>
         </div>
         <div className="px-3 py-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--accent)]">
-          Mode: {shadow.mode === 'READY_FOR_PROMOTION' ? 'Ready for promotion' : 'Shadow mode active'}
+          {shadow.liveFamiliesCount > 0
+            ? `Staged live (${shadow.liveFamiliesCount} of ${shadow.families.length} families)`
+            : `All ${shadow.families.length} families in shadow`}
         </div>
       </div>
 
-      {/* Shadow vs Current Forward Comparison */}
-      <section className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3">
-        <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--text)]">
-          <Activity className="w-4 h-4 text-[var(--accent)]" />
-          <span>Shadow vs current engine (live forward record)</span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[12.5px]">
-          <div className="p-3 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)]">
-            <div className="text-[var(--text-2)]">Settled paired fixtures</div>
-            <div className="text-[18px] font-bold text-[var(--text)]">{shadow.settledPairs}</div>
-            <div className="text-[11px] text-[var(--text-3)]">{shadow.totalFixturesLogged} logged in shadow</div>
+      {/* Automatic Rollback Alerts */}
+      {shadow.rollbackAlerts.length > 0 && (
+        <section
+          role="alert"
+          className="p-4 rounded-[12px] border border-rose-500/40 bg-rose-500/10 space-y-2"
+        >
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-rose-300">
+            <AlertTriangle className="w-4 h-4 text-rose-400" />
+            <span>Automatic rollback alerts ({shadow.rollbackAlerts.length})</span>
           </div>
-          <div className="p-3 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)]">
-            <div className="text-[var(--text-2)]">Current engine Brier / Hit rate</div>
-            <div className="text-[18px] font-bold text-[var(--text)]">
-              {shadow.currentEngine.brier !== null ? shadow.currentEngine.brier.toFixed(4) : 'Pending'}
-            </div>
-            <div className="text-[11px] text-[var(--text-3)]">
-              Hit rate: {shadow.currentEngine.hitRate !== null ? `${(shadow.currentEngine.hitRate * 100).toFixed(1)}%` : 'Awaiting settlements'}
-            </div>
-          </div>
-          <div className="p-3 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)]">
-            <div className="text-[var(--text-2)]">Shadow stacked engine Brier</div>
-            <div className="text-[18px] font-bold text-[var(--text)]">
-              {shadow.shadowEngine.brier !== null ? shadow.shadowEngine.brier.toFixed(4) : 'Pending'}
-            </div>
-            <div className="text-[11px] text-[var(--text-3)]">
-              Abstains: {shadow.shadowEngine.abstains} (requires 100 settled pairs to promote)
-            </div>
+          <ul className="space-y-1 text-[12.5px] text-[var(--text)]">
+            {shadow.rollbackAlerts.map((a) => (
+              <li key={a.family}>
+                <span className="font-semibold">{a.label}:</span> {a.message}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Immediate Guardrails Shipped Without Wait */}
+      <section className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12.5px]">
+        <div className="flex items-start gap-2">
+          <ShieldCheck className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+          <div>
+            <div className="font-semibold text-[var(--text)]">Immediate guardrails active now</div>
+            <div className="text-[var(--text-2)]">{shadow.immediateGuardrails.summary}</div>
           </div>
         </div>
+      </section>
+
+      {/* Per-Market-Family Staged Promotion & Automatic Rollback Table */}
+      <section className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3 overflow-x-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--text)]">
+            <Activity className="w-4 h-4 text-[var(--accent)]" />
+            <span>Per market family promotion status</span>
+          </div>
+          <span className="text-[11.5px] text-[var(--text-3)]">
+            Promote: OOS 95% CI above 0 and 40 settled shadow picks. Rollback: rolling 50 Brier worse by more than 0.005.
+          </span>
+        </div>
+        <table className="w-full text-left text-[12px] border-collapse">
+          <thead>
+            <tr className="border-b border-[var(--border)] text-[var(--text-2)]">
+              <th className="py-2 pr-3">Family</th>
+              <th className="py-2 pr-3">Status</th>
+              <th className="py-2 pr-3">Backtest gain (95% CI)</th>
+              <th className="py-2 pr-3">Shadow settled</th>
+              <th className="py-2 pr-3">v2.5 Brier</th>
+              <th className="py-2 pr-3">Stacked Brier</th>
+              <th className="py-2 pr-3">Rolling 50</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shadow.families.map((fam) => {
+              const badgeClass =
+                fam.status === 'LIVE'
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                  : fam.status === 'ROLLED_BACK'
+                  ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                  : 'bg-[var(--surface-2)] text-[var(--text-2)] border-[var(--border)]';
+              return (
+                <tr key={fam.family} className="border-b border-[var(--border)]/50 text-[var(--text)]">
+                  <td className="py-2 pr-3 font-medium">{fam.label}</td>
+                  <td className="py-2 pr-3">
+                    <span className={`inline-block px-2 py-0.5 rounded-[6px] border text-[11px] font-semibold ${badgeClass}`}>
+                      {fam.statusLabel}
+                    </span>
+                  </td>
+                  <td className="py-2 pr-3 font-mono tabular-nums">
+                    <span className={fam.backtest.passesBacktestGate ? 'text-emerald-300' : 'text-amber-300'}>
+                      {fam.backtest.brierGain >= 0 ? '+' : ''}
+                      {fam.backtest.brierGain.toFixed(4)}
+                    </span>{' '}
+                    <span className="text-[11px] text-[var(--text-3)]">
+                      [{fam.backtest.ciLo.toFixed(4)}, {fam.backtest.ciHi.toFixed(4)}]
+                    </span>
+                  </td>
+                  <td className="py-2 pr-3 font-mono tabular-nums">
+                    {fam.shadowSettledCount} / {fam.minShadowRequired}
+                  </td>
+                  <td className="py-2 pr-3 font-mono tabular-nums">
+                    {fam.shadowCurrentBrier !== null ? fam.shadowCurrentBrier.toFixed(4) : 'Pending'}
+                  </td>
+                  <td className="py-2 pr-3 font-mono tabular-nums">
+                    {fam.shadowNewBrier !== null ? fam.shadowNewBrier.toFixed(4) : 'Pending'}
+                  </td>
+                  <td className="py-2 pr-3 font-mono tabular-nums text-[11px] text-[var(--text-2)]">
+                    {fam.status === 'SHADOW'
+                      ? 'Starts when live'
+                      : `${fam.rollingWindowCount}/${fam.rollingWindowSize} (${
+                          fam.rollingBrierDegradation !== null
+                            ? `${fam.rollingBrierDegradation > 0 ? '+' : ''}${fam.rollingBrierDegradation.toFixed(4)}`
+                            : 'pending'
+                        })`}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </section>
 
       {/* Top 10 Worst-Calibrated Segments */}
@@ -151,7 +224,6 @@ export default async function AdminModelAuditPage() {
               <th className="py-2 pr-3">Stack no mkt</th>
               <th className="py-2 pr-3">Stack + mkt</th>
               <th className="py-2 pr-3">Market only</th>
-              <th className="py-2 pr-3">3pp edge ROI</th>
             </tr>
           </thead>
           <tbody>
@@ -163,9 +235,6 @@ export default async function AdminModelAuditPage() {
                 <td className="py-1.5 pr-3">{c.stackNoMkt.brier.toFixed(4)}</td>
                 <td className="py-1.5 pr-3">{c.stackWithMkt ? c.stackWithMkt.brier.toFixed(4) : 'vs base only'}</td>
                 <td className="py-1.5 pr-3">{c.marketOnly ? c.marketOnly.brier.toFixed(4) : 'no CSV odds'}</td>
-                <td className="py-1.5 pr-3">
-                  {c.edge3ppRoiPct !== null ? `${c.edge3ppRoiPct.toFixed(1)}% (n=${c.edge3ppBets})` : 'n/a'}
-                </td>
               </tr>
             ))}
           </tbody>
