@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { GitCompareArrows, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 
 interface MarketMetric {
   market: string;
@@ -82,9 +83,9 @@ export default function AdminH2HShadowPanel() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/admin/h2h-models', { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to load H2H configuration.');
+      const res = await safeFetchJson<any>('/api/admin/h2h-models', { cache: 'no-store' });
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to load H2H configuration.');
+      const json = res.data;
       setOverall(json.overallMarketSummary || {});
       setLeagues(Array.isArray(json.leagues) ? json.leagues : []);
       setShadowPreview(Array.isArray(json.shadowPreview) ? json.shadowPreview : []);
@@ -104,13 +105,13 @@ export default function AdminH2HShadowPanel() {
     setSavingLeague(competitionCode);
     setNotice(null);
     try {
-      const res = await fetch('/api/admin/h2h-models', {
+      const res = await safeFetchJson<any>('/api/admin/h2h-models', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ competitionCode, mode: nextMode }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to switch model mode.');
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to switch model mode.');
+      const json = res.data;
       setLeagues(prev =>
         prev.map(l =>
           l.competitionCode === competitionCode

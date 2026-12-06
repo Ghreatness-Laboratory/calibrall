@@ -47,6 +47,7 @@ import {
   runBasketballSettlement,
   syncBasketballFixturesOnly,
 } from '@/lib/basketball/liveSync';
+import { pruneOldBasketballOddsSnapshots } from '@/lib/basketball/oddsService';
 import { bustBasketballSlateCache } from '@/lib/basketball/readService';
 import { ensureDailyRecordSlips, settleDailyRecordSlips } from '@/lib/slips/dailySlipRecord';
 
@@ -320,7 +321,7 @@ export async function syncFootballOddsCapped(
   }
 
   const attemptIso = new Date().toISOString();
-  const STALE_REFRESH_THRESHOLD_MINUTES = 135;
+  const STALE_REFRESH_THRESHOLD_MINUTES = 180;
   const creditsTodayBefore = await getTheOddsApiCreditsUsedToday();
   const creditsUsedTodayBeforeRun = creditsTodayBefore.total;
 
@@ -466,6 +467,7 @@ export async function syncFootballOddsCapped(
   let matchesUpdated = 0;
   let snapshotsUpserted = 0;
   let snapshotsSkipped = 0;
+  let snapshotsUnchangedSkipped = 0;
   const snapshotWarnings: string[] = [];
   let lastOk = false;
   let lastStatus: number | null = null;
@@ -670,6 +672,7 @@ export async function syncFootballOddsCapped(
         const snapRes = await matchesStore.upsertLiveOddsSnapshotsDetailed(rawSnapshots);
         snapshotsUpserted += snapRes.upserted;
         snapshotsSkipped += snapRes.skipped;
+        snapshotsUnchangedSkipped += snapRes.unchangedSkipped ?? 0;
         if (snapRes.errors.length > 0) {
           snapshotWarnings.push(...snapRes.errors.slice(0, 3));
         }
@@ -725,11 +728,64 @@ export async function syncFootballOddsCapped(
     matchesUpdatedWithOdds: matchesUpdated,
     snapshotsUpserted,
     snapshotsSkipped,
+    unchangedSkipped: snapshotsUnchangedSkipped,
     newestOddsTimestamp: freshness.newestOddsTimestamp,
     freshFixturesCount: freshness.freshFixturesCount,
     snapshotWarnings: snapshotWarnings.slice(0, 5),
     leaguesWithOddsUpdated,
   };
+}
+
+export async function runDailyRetentionIfDue(force = false): Promise<{
+  ran: boolean;
+  reason?: string;
+  football?: {
+    deletedExpiredOdds: number;
+    deletedIntermediateOdds: number;
+    deletedOldCallLogs: number;
+  };
+  basketballDeleted?: number;
+}> {
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  if (!force) {
+    const existing = await getProviderSyncState('job:daily-retention');
+    if (existing?.lastSuccessAt && existing.lastSuccessAt.slice(0, 10) === todayUtc) {
+      return { ran: false, reason: 'Already ran today' };
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  try {
+    const [football, basketballDeleted] = await Promise.all([
+      matchesStore.pruneRetentionData({
+        retentionDays: 120,
+        intermediateDays: 7,
+        callLogDays: 30,
+      }),
+      pruneOldBasketballOddsSnapshots(120),
+    ]);
+
+    await upsertProviderSyncState('job:daily-retention', {
+      sport: 'maintenance',
+      providerName: 'Daily Odds & Log Retention',
+      status: 'ONLINE',
+      lastAttemptAt: nowIso,
+      lastSuccessAt: nowIso,
+      lastError: null,
+      callsUsedLastRun: 1,
+    });
+
+    return { ran: true, football, basketballDeleted };
+  } catch (err: any) {
+    await upsertProviderSyncState('job:daily-retention', {
+      sport: 'maintenance',
+      providerName: 'Daily Odds & Log Retention',
+      status: 'ERROR',
+      lastAttemptAt: nowIso,
+      lastError: err?.message || 'Retention failed',
+    }).catch(() => {});
+    return { ran: false, reason: err?.message || 'Retention error' };
+  }
 }
 
 export async function runSyncStep(

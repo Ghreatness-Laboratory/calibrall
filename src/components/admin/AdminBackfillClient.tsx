@@ -15,6 +15,7 @@ import {
   Clock,
   ShieldAlert,
 } from 'lucide-react';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 
 interface CallListItem {
   league: string;
@@ -567,18 +568,18 @@ export default function AdminBackfillClient() {
         setBbCurrentIndex(-1);
 
         try {
-          const listRes = await fetch('/api/admin/backfill', {
+          const listRes = await safeFetchJson<any>('/api/admin/backfill', {
             method: 'GET',
             headers: { 'x-admin-secret': trimmedSecret },
             cache: 'no-store',
             signal: controller.signal,
           });
-          const listJson = await listRes.json().catch(() => null);
-          if (!listRes.ok) {
+          if (!listRes.ok || !listRes.data) {
             setBbRunState('error');
-            setBbErrorMessage(`HTTP ${listRes.status}: ${listJson?.error || listRes.statusText || 'Unauthorized'}`);
+            setBbErrorMessage(listRes.error || `HTTP ${listRes.status}: Unauthorized`);
             return;
           }
+          const listJson = listRes.data;
 
           const rawList: BasketballCallListItem[] = Array.isArray(listJson?.basketballCallList)
             ? listJson.basketballCallList

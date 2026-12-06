@@ -5,11 +5,13 @@ import { requireAdminApiUser } from '@/lib/supabase/serverAuth';
 import { recomputeTodaysPicks } from '@/lib/admin/adminService';
 import { supabase, persistenceBackendInfo } from '@/lib/supabase/client';
 import { DIVISION_MAP } from '@/lib/data/sources/footballDataCoUk';
+import { computeBackfillBatchOffsets } from '@/lib/admin/backfillStatsHelpers';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 export const maxDuration = 60;
 
+const JSON_HEADERS = { 'Cache-Control': 'no-store, max-age=0' };
 const SEASONS = ['2526', '2425', '2324'] as const;
 const COMP_TO_DIV: Record<string, string> = Object.fromEntries(
   Object.entries(DIVISION_MAP).map(([div, comp]) => [comp, div])
@@ -116,8 +118,11 @@ async function loadDivisionCsv(div: string, season: string): Promise<CsvStatRow[
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) return cached.rows;
 
   const url = `https://www.football-data.co.uk/mmz4281/${season}/${div}.csv`;
-  const resp = await fetch(url, { headers: { 'User-Agent': 'CalibrallBackfill/1.0' } });
-  if (!resp.ok) {
+  const resp = await fetch(url, {
+    headers: { 'User-Agent': 'CalibrallBackfill/1.0' },
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => null);
+  if (!resp || !resp.ok) {
     csvCache.set(key, { fetchedAt: Date.now(), rows: [] });
     return [];
   }
@@ -198,159 +203,193 @@ async function getLiveCoverageStats() {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await authorizeRequest(req);
-  if (!auth.ok) return auth.response;
+  try {
+    const auth = await authorizeRequest(req);
+    if (!auth.ok) return auth.response;
 
-  const stats = await getLiveCoverageStats();
-  return NextResponse.json(
-    {
-      service: 'Resumable Half Time, Corners, and Cards Backfill',
-      authModes: ['Admin session cookie', 'x-admin-secret', 'x-sync-secret'],
-      supportedLeagues: Object.keys(COMP_TO_DIV),
-      seasons: SEASONS,
-      ...stats,
-    },
-    { headers: { 'Cache-Control': 'no-store, max-age=0' } }
-  );
+    const stats = await getLiveCoverageStats();
+    return NextResponse.json(
+      {
+        service: 'Resumable Half Time, Corners, and Cards Backfill',
+        authModes: ['Admin session cookie', 'x-admin-secret', 'x-sync-secret'],
+        supportedLeagues: Object.keys(COMP_TO_DIV),
+        seasons: SEASONS,
+        ...stats,
+      },
+      { headers: JSON_HEADERS }
+    );
+  } catch (err: unknown) {
+    return NextResponse.json(
+      { success: false, error: (err as Error)?.message || 'Failed to inspect stats coverage.' },
+      { status: 500, headers: JSON_HEADERS }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await authorizeRequest(req);
-  if (!auth.ok) return auth.response;
+  const t0 = Date.now();
+  try {
+    const auth = await authorizeRequest(req);
+    if (!auth.ok) return auth.response;
 
-  const body = await req.json().catch(() => ({} as Record<string, unknown>));
-  const rawBatch = Number(body?.batchSize ?? 50);
-  const batchSize = Math.max(10, Math.min(100, Number.isFinite(rawBatch) ? Math.round(rawBatch) : 50));
-  const rawOffset = Number(body?.offset ?? 0);
-  const offset = Math.max(0, Number.isFinite(rawOffset) ? Math.round(rawOffset) : 0);
-  const shouldRecompute = body?.recompute === true;
+    const body = await req.json().catch(() => ({} as Record<string, unknown>));
+    const rawBatch = Number(body?.batchSize ?? 25);
+    const batchSize = Math.max(5, Math.min(40, Number.isFinite(rawBatch) ? Math.round(rawBatch) : 25));
+    const rawOffset = Number(body?.offset ?? 0);
+    const offset = Math.max(0, Number.isFinite(rawOffset) ? Math.round(rawOffset) : 0);
+    const shouldRecompute = body?.recompute === true;
 
-  const backend = persistenceBackendInfo();
-  const client: any = supabase;
-  if (!client || typeof client.from !== 'function') {
-    return NextResponse.json(
-      { success: false, error: 'Database client is not configured.' },
-      { status: 503 }
-    );
-  }
-
-  const { data: missingRows, error: queryErr } = await client
-    .from('fixtures')
-    .select(
-      'id, competition_code, kickoff_time, home_team_name, away_team_name, home_half_time_score, away_half_time_score, home_corners, away_corners, home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards'
-    )
-    .eq('status', 'FINISHED')
-    .order('kickoff_time', { ascending: false });
-
-  if (queryErr || !Array.isArray(missingRows)) {
-    return NextResponse.json(
-      { success: false, error: queryErr?.message || 'Failed to query finished fixtures.' },
-      { status: 500 }
-    );
-  }
-
-  const candidates = missingRows.filter(
-    (r: any) =>
-      r.home_half_time_score == null ||
-      r.away_half_time_score == null ||
-      r.home_corners == null ||
-      r.away_corners == null ||
-      r.home_yellow_cards == null ||
-      r.away_yellow_cards == null
-  );
-
-  const slice = candidates.slice(offset, offset + batchSize);
-  let rowsUpdated = 0;
-  let rowsSkipped = 0;
-  const pendingReasons: Record<string, number> = {};
-  const bumpReason = (reason: string) => {
-    pendingReasons[reason] = (pendingReasons[reason] || 0) + 1;
-  };
-
-  for (const fx of slice) {
-    const comp = String(fx.competition_code || '').toUpperCase();
-    const div = COMP_TO_DIV[comp];
-    if (!div) {
-      rowsSkipped++;
-      bumpReason(`league ${comp || 'unknown'} not in football-data.co.uk CSV archive`);
-      continue;
-    }
-    const kickoffIso = String(fx.kickoff_time || '').slice(0, 10);
-    const hNorm = normTeam(fx.home_team_name || '');
-    const aNorm = normTeam(fx.away_team_name || '');
-    let matched: CsvStatRow | undefined;
-    for (const season of SEASONS) {
-      const csvRows = await loadDivisionCsv(div, season);
-      matched = csvRows.find(
-        (c) =>
-          daysBetween(c.dateIso, kickoffIso) <= 2 &&
-          (c.homeNorm === hNorm || c.homeNorm.includes(hNorm) || hNorm.includes(c.homeNorm)) &&
-          (c.awayNorm === aNorm || c.awayNorm.includes(aNorm) || aNorm.includes(c.awayNorm))
+    const backend = persistenceBackendInfo();
+    const client: any = supabase;
+    if (!client || typeof client.from !== 'function') {
+      return NextResponse.json(
+        { success: false, error: 'Database client is not configured.' },
+        { status: 503, headers: JSON_HEADERS }
       );
-      if (matched) break;
     }
 
-    if (!matched) {
-      rowsSkipped++;
-      bumpReason('no matching row in football-data.co.uk 2023 to 2026 CSVs');
-      continue;
+    const { data: missingRows, error: queryErr } = await client
+      .from('fixtures')
+      .select(
+        'id, competition_code, kickoff_time, home_team_name, away_team_name, home_half_time_score, away_half_time_score, home_corners, away_corners, home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards'
+      )
+      .eq('status', 'FINISHED')
+      .order('kickoff_time', { ascending: false });
+
+    if (queryErr || !Array.isArray(missingRows)) {
+      return NextResponse.json(
+        { success: false, error: queryErr?.message || 'Failed to query finished fixtures.' },
+        { status: 500, headers: JSON_HEADERS }
+      );
     }
 
-    const patch: Record<string, number> = {};
-    if (fx.home_half_time_score == null && matched.hthg != null) patch.home_half_time_score = matched.hthg;
-    if (fx.away_half_time_score == null && matched.htag != null) patch.away_half_time_score = matched.htag;
-    if (fx.home_corners == null && matched.hc != null) patch.home_corners = matched.hc;
-    if (fx.away_corners == null && matched.ac != null) patch.away_corners = matched.ac;
-    if (fx.home_yellow_cards == null && matched.hy != null) patch.home_yellow_cards = matched.hy;
-    if (fx.away_yellow_cards == null && matched.ay != null) patch.away_yellow_cards = matched.ay;
-    if (fx.home_red_cards == null && matched.hr != null) patch.home_red_cards = matched.hr;
-    if (fx.away_red_cards == null && matched.ar != null) patch.away_red_cards = matched.ar;
+    const candidates = missingRows.filter(
+      (r: any) =>
+        r.home_half_time_score == null ||
+        r.away_half_time_score == null ||
+        r.home_corners == null ||
+        r.away_corners == null ||
+        r.home_yellow_cards == null ||
+        r.away_yellow_cards == null
+    );
 
-    if (Object.keys(patch).length === 0) {
-      rowsSkipped++;
-      bumpReason('CSV row has blank half time, corner, or card fields');
-      continue;
+    const slice = candidates.slice(offset, offset + batchSize);
+    let rowsUpdated = 0;
+    let rowsSkipped = 0;
+    let processedInBatch = 0;
+    let timedOutInBatch = false;
+    const batchDeadlineMs = t0 + 20_000;
+    const pendingReasons: Record<string, number> = {};
+    const bumpReason = (reason: string) => {
+      pendingReasons[reason] = (pendingReasons[reason] || 0) + 1;
+    };
+
+    for (const fx of slice) {
+      if (processedInBatch > 0 && Date.now() >= batchDeadlineMs) {
+        timedOutInBatch = true;
+        break;
+      }
+      processedInBatch++;
+
+      const comp = String(fx.competition_code || '').toUpperCase();
+      const div = COMP_TO_DIV[comp];
+      if (!div) {
+        rowsSkipped++;
+        bumpReason(`league ${comp || 'unknown'} not in football-data.co.uk corner and card CSV archive`);
+        continue;
+      }
+      const kickoffIso = String(fx.kickoff_time || '').slice(0, 10);
+      const hNorm = normTeam(fx.home_team_name || '');
+      const aNorm = normTeam(fx.away_team_name || '');
+      let matched: CsvStatRow | undefined;
+      for (const season of SEASONS) {
+        const csvRows = await loadDivisionCsv(div, season);
+        matched = csvRows.find(
+          (c) =>
+            daysBetween(c.dateIso, kickoffIso) <= 2 &&
+            (c.homeNorm === hNorm || c.homeNorm.includes(hNorm) || hNorm.includes(c.homeNorm)) &&
+            (c.awayNorm === aNorm || c.awayNorm.includes(aNorm) || aNorm.includes(c.awayNorm))
+        );
+        if (matched) break;
+      }
+
+      if (!matched) {
+        rowsSkipped++;
+        bumpReason('recent or unmatched fixture awaiting football-data.co.uk weekly CSV upload');
+        continue;
+      }
+
+      const patch: Record<string, number> = {};
+      if (fx.home_half_time_score == null && matched.hthg != null) patch.home_half_time_score = matched.hthg;
+      if (fx.away_half_time_score == null && matched.htag != null) patch.away_half_time_score = matched.htag;
+      if (fx.home_corners == null && matched.hc != null) patch.home_corners = matched.hc;
+      if (fx.away_corners == null && matched.ac != null) patch.away_corners = matched.ac;
+      if (fx.home_yellow_cards == null && matched.hy != null) patch.home_yellow_cards = matched.hy;
+      if (fx.away_yellow_cards == null && matched.ay != null) patch.away_yellow_cards = matched.ay;
+      if (fx.home_red_cards == null && matched.hr != null) patch.home_red_cards = matched.hr;
+      if (fx.away_red_cards == null && matched.ar != null) patch.away_red_cards = matched.ar;
+
+      if (Object.keys(patch).length === 0) {
+        rowsSkipped++;
+        bumpReason('CSV row has blank half time, corner, or card fields');
+        continue;
+      }
+
+      const { error: updErr } = await client.from('fixtures').update(patch).eq('id', fx.id);
+      if (updErr) {
+        rowsSkipped++;
+        bumpReason(`write error: ${updErr.message}`);
+      } else {
+        rowsUpdated++;
+      }
     }
 
-    const { error: updErr } = await client.from('fixtures').update(patch).eq('id', fx.id);
-    if (updErr) {
-      rowsSkipped++;
-      bumpReason(`write error: ${updErr.message}`);
-    } else {
-      rowsUpdated++;
-    }
-  }
-
-  const nextOffset = offset + slice.length;
-  const rowsLeft = Math.max(0, candidates.length - nextOffset);
-  const hasMore = rowsLeft > 0;
-
-  let recomputed: { ran: boolean; message?: string } = { ran: false };
-  if (shouldRecompute && !hasMore) {
-    try {
-      await recomputeTodaysPicks(auth.session);
-      recomputed = { ran: true, message: 'Stored picks and market boards recomputed.' };
-    } catch (e: unknown) {
-      recomputed = { ran: false, message: (e as Error).message };
-    }
-  }
-
-  return NextResponse.json(
-    {
-      success: true,
-      backend: backend.isRemoteSupabase ? 'supabase_remote' : 'local_fallback',
+    const progress = computeBackfillBatchOffsets({
       totalCandidates: candidates.length,
-      batchProcessed: slice.length,
-      rowsDone: nextOffset,
+      offset,
       rowsUpdated,
       rowsSkipped,
-      rowsLeft,
-      nextOffset,
-      hasMore,
-      stillPending: rowsLeft + rowsSkipped,
-      pendingReasons,
-      recomputed,
-    },
-    { headers: { 'Cache-Control': 'no-store, max-age=0' } }
-  );
+    });
+
+    let recomputed: { ran: boolean; message?: string } = { ran: false };
+    if (shouldRecompute && !progress.hasMore && Date.now() - t0 < 22_000) {
+      try {
+        await recomputeTodaysPicks(auth.session);
+        recomputed = { ran: true, message: 'Stored picks and market boards recomputed.' };
+      } catch (e: unknown) {
+        recomputed = { ran: false, message: (e as Error).message };
+      }
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        backend: backend.isRemoteSupabase ? 'supabase_remote' : 'local_fallback',
+        batchSize,
+        durationMs: Math.max(0, Date.now() - t0),
+        timedOutInBatch,
+        totalCandidates: candidates.length,
+        batchProcessed: processedInBatch,
+        rowsDone: progress.nextOffset,
+        rowsUpdated,
+        rowsSkipped,
+        rowsLeft: progress.rowsLeft,
+        nextOffset: progress.nextOffset,
+        hasMore: progress.hasMore,
+        stillPending: progress.stillPending,
+        pendingReasons,
+        recomputed,
+      },
+      { headers: JSON_HEADERS }
+    );
+  } catch (err: unknown) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: (err as Error)?.message || 'Backfill stats batch failed.',
+        durationMs: Math.max(0, Date.now() - t0),
+      },
+      { status: 500, headers: JSON_HEADERS }
+    );
+  }
 }

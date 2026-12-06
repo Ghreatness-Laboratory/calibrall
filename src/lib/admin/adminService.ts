@@ -26,8 +26,14 @@ import { getBasketballDataStatus } from '@/lib/basketball/store';
 import {
   getAllProviderSyncStates,
   getStoredSportFreshness,
+  getTheOddsApiCreditsUsedToday,
+  SHARED_DAILY_ODDS_CAP,
 } from '@/lib/data/providerCallLogger';
 import { getBudgetSummary, PROVIDER_BUDGETS, type SyncMode } from '@/lib/data/providerBudget';
+import {
+  computeSyncFreshnessSummary,
+  getNextUtcMidnightIso,
+} from '@/lib/admin/syncFreshnessHelpers';
 import { serverCache } from '@/lib/cache/serverCache';
 import { bustBasketballSlateCache } from '@/lib/basketball/readService';
 import { getFootballDataProvider } from '@/lib/data/provider';
@@ -777,31 +783,63 @@ export async function getAdminOverview() {
     goalRunsCalibration.realGoalOrderSettled >= goalRunsCalibration.targetSampleSize;
   goalRunsCalibration.promotionEligible = false;
 
-  const [footballStatus, basketballStatus, syncStates, footballFreshness, basketballFreshness] =
-    await Promise.all([
-      matchesStore.getDataStatus(),
-      getBasketballDataStatus(),
-      getAllProviderSyncStates(),
-      getStoredSportFreshness('football'),
-      getStoredSportFreshness('basketball'),
-    ]);
+  const [
+    footballStatus,
+    basketballStatus,
+    syncStates,
+    stepStates,
+    oddsCreditsToday,
+    footballFreshness,
+    basketballFreshness,
+  ] = await Promise.all([
+    matchesStore.getDataStatus(),
+    getBasketballDataStatus(),
+    getAllProviderSyncStates(),
+    readSyncStepStates(),
+    getTheOddsApiCreditsUsedToday(),
+    getStoredSportFreshness('football'),
+    getStoredSportFreshness('basketball'),
+  ]);
 
-  let latestSyncTime: string | null = null;
-  for (const st of syncStates) {
-    const candidate = st.lastSuccessAt || st.lastAttemptAt;
-    if (candidate && (!latestSyncTime || candidate > latestSyncTime)) {
-      latestSyncTime = candidate;
-    }
-  }
+  const syncFreshness = computeSyncFreshnessSummary({
+    syncStates,
+    stepStates,
+    nowMs: now.getTime(),
+  });
+
+  const resetsAtUtc = getNextUtcMidnightIso(now.getTime());
+  const oddsState = syncStates.find((st) => st.id === 'provider:the-odds-api');
+  const monthlyRemainingNum = oddsState?.quotaRemaining ? Number(oddsState.quotaRemaining) : NaN;
+  const monthlyRemaining = Number.isFinite(monthlyRemainingNum) ? monthlyRemainingNum : null;
+  const monthlyLimit = 500;
+  const monthlyUsed =
+    monthlyRemaining !== null ? Math.max(0, monthlyLimit - monthlyRemaining) : null;
+
+  const normalizedCallsByProvider: Record<string, number> = { ...callsTodayByProvider };
+  const combinedBbCalls =
+    (callsTodayByProvider['espn_nba'] || 0) +
+    (callsTodayByProvider['espn_ncaab'] || 0) +
+    (callsTodayByProvider['euroleague'] || 0);
+  normalizedCallsByProvider['espn_nba'] = combinedBbCalls;
+  normalizedCallsByProvider['the-odds-api'] = Math.max(
+    callsTodayByProvider['the-odds-api'] || 0,
+    oddsCreditsToday.total
+  );
+  const adjustedCallsTodayTotal = Math.max(
+    callsTodayTotal,
+    callsTodayTotal - (callsTodayByProvider['the-odds-api'] || 0) + normalizedCallsByProvider['the-odds-api']
+  );
 
   const budgetSummary = getBudgetSummary();
   const providerBudgets = Object.values(PROVIDER_BUDGETS).map((spec) => ({
     id: spec.id,
     name: spec.name,
     sport: spec.sport,
-    callsToday: callsTodayByProvider[spec.id] || 0,
+    callsToday: normalizedCallsByProvider[spec.id] || 0,
     dailyQuotaLimit: spec.dailyQuotaLimit,
     budgetedCallsPerDay: spec.budgetedCallsPerDay,
+    resetsAtUtc,
+    unitLabel: spec.id === 'the-odds-api' ? 'credits' : 'calls',
   }));
 
   const matchesPerLeague = [
@@ -837,7 +875,12 @@ export async function getAdminOverview() {
     timestamp: nowIso,
     users: userMetrics,
     sync: {
-      latestSyncTime,
+      latestSyncTime: syncFreshness.latestSyncTime,
+      lastSuccessfulSyncAt: syncFreshness.lastSuccessfulSyncAt,
+      syncAgeMinutes: syncFreshness.syncAgeMinutes,
+      isSyncStaleOver6h: syncFreshness.isSyncStaleOver6h,
+      nextScheduledRunAt: syncFreshness.nextScheduledRunAt,
+      scheduledCronUtc: syncFreshness.scheduledCronUtc,
       footballFreshness: {
         fixtureCount: footballFreshness.fixtureCount,
         newestUpdatedAt: footballFreshness.newestUpdatedAt,
@@ -862,9 +905,21 @@ export async function getAdminOverview() {
       matchesPerLeague,
     },
     providerBudget: {
-      callsTodayTotal,
-      callsTodayByProvider,
+      callsTodayTotal: adjustedCallsTodayTotal,
+      callsTodayByProvider: normalizedCallsByProvider,
       totalBudgetedCallsPerDay: budgetSummary.totalBudgetedCallsPerDay,
+      resetsAtUtc,
+      monthlyOddsSummary: {
+        monthlyLimit,
+        monthlyRemaining,
+        monthlyUsed,
+        sharedDailyCap: SHARED_DAILY_ODDS_CAP,
+        footballCreditsToday: oddsCreditsToday.football,
+        basketballCreditsToday: oddsCreditsToday.basketball,
+        lastUpdatedAt: oddsState?.lastSuccessAt || oddsState?.lastAttemptAt || null,
+        spendAllocationNote:
+          'Shared 500 monthly credits capped at 16 per day: active 36h football leagues every 180m at ~2 credits per league plus basketball totals capped at 8 per day.',
+      },
       providers: providerBudgets,
     },
     payments: paymentsSummary,
@@ -2604,7 +2659,7 @@ export async function triggerCatchupResultsBatch(
   const databaseSizeBytesBefore = await getDatabaseSizeBytes();
   const batchResult = await runSeasonCatchupBatch({
     cursor: options?.cursor ?? 0,
-    timeBudgetMs: options?.timeBudgetMs ?? 32_000,
+    timeBudgetMs: options?.timeBudgetMs ?? 14_000,
   });
 
   if (batchResult.batchInserted > 0) {

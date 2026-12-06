@@ -4,18 +4,18 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle } from 'lucide-react';
 import type { FamilyRollbackAlert } from '@/lib/prediction/shadowLearningLoop';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 
 export function AdminRollbackAlertBanner() {
   const [alerts, setAlerts] = useState<FamilyRollbackAlert[]>([]);
 
   useEffect(() => {
     let active = true;
-    fetch('/api/admin/model-audit', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        const list = Array.isArray(data?.shadowComparison?.rollbackAlerts)
-          ? (data.shadowComparison.rollbackAlerts as FamilyRollbackAlert[])
+    safeFetchJson<any>('/api/admin/model-audit', { cache: 'no-store' })
+      .then((res) => {
+        if (!active || !res.ok || !res.data) return;
+        const list = Array.isArray(res.data?.shadowComparison?.rollbackAlerts)
+          ? (res.data.shadowComparison.rollbackAlerts as FamilyRollbackAlert[])
           : [];
         setAlerts(list);
       })

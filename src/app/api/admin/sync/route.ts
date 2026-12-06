@@ -8,21 +8,23 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 export const maxDuration = 60;
 
+const JSON_HEADERS = { 'Cache-Control': 'no-store, max-age=0' };
+
 export async function POST(request: Request) {
-  const auth = await requireAdminApiUser(request);
-  if (!auth.authorized) {
-    return auth.errorResponse;
-  }
-
-  const rl = checkRateLimit({
-    key: `admin:sync:${auth.session.user.id}`,
-    limit: 5,
-    windowMs: 5 * 60_000,
-    message: 'Manual sync rate limit exceeded. Wait a few minutes before retrying.',
-  });
-  if (!rl.allowed) return rl.errorResponse!;
-
   try {
+    const auth = await requireAdminApiUser(request);
+    if (!auth.authorized) {
+      return auth.errorResponse;
+    }
+
+    const rl = checkRateLimit({
+      key: `admin:sync:${auth.session.user.id}`,
+      limit: 5,
+      windowMs: 5 * 60_000,
+      message: 'Manual sync rate limit exceeded. Wait a few minutes before retrying.',
+    });
+    if (!rl.allowed) return rl.errorResponse!;
+
     const body = await request.json().catch(() => ({}));
     const rawSport = String(body?.sport || 'all').toLowerCase();
     const sport: 'all' | 'football' | 'basketball' =
@@ -45,14 +47,13 @@ export async function POST(request: Request) {
     const resetCursor = Boolean(body?.resetCursor);
 
     const result = await triggerAdminSync(auth.session, { sport, mode, step, resetCursor });
-    return NextResponse.json(result, {
-      headers: { 'Cache-Control': 'no-store, max-age=0' },
-    });
+    return NextResponse.json(result, { headers: JSON_HEADERS });
   } catch (err: any) {
     const status = err instanceof AdminServiceError ? err.status : 500;
     return NextResponse.json(
-      { error: err?.message || 'Sync execution failed.' },
-      { status, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      { success: false, error: err?.message || 'Sync execution failed.' },
+      { status, headers: JSON_HEADERS }
     );
   }
 }
+

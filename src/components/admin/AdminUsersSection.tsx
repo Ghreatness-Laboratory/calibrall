@@ -10,6 +10,7 @@ import {
   getAdminUserStatusDisplay,
   type AdminStatusBadgeTone,
 } from './adminTypes';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 
 function getStatusBadgeClasses(tone: AdminStatusBadgeTone): string {
   if (tone === 'accent') {
@@ -56,9 +57,9 @@ export default function AdminUsersSection() {
       });
       if (search.trim()) qs.set('search', search.trim());
 
-      const res = await fetch(`/api/admin/users?${qs.toString()}`, { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to load users.');
+      const res = await safeFetchJson<any>(`/api/admin/users?${qs.toString()}`, { cache: 'no-store' });
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to load users.');
+      const json = res.data;
       setUsers(Array.isArray(json.users) ? json.users : []);
       setTotal(Number(json.total) || 0);
       setTotalPages(Math.max(1, Number(json.totalPages) || 1));

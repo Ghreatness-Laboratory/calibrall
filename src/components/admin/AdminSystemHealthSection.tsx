@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Clock, Layers, Play, RefreshCw } from 'lucide-react';
 import { PaginationControls, formatAdminDate } from './adminTypes';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 
 interface SyncStepStateItem {
   stepName: 'fixtures' | 'results' | 'recompute' | 'settlement';
@@ -121,10 +122,11 @@ export default function AdminSystemHealthSection() {
         provider: providerFilter,
         onlyErrors: String(onlyErrors),
       });
-      const res = await fetch(`/api/admin/system-health?${qs.toString()}`, { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to load system health.');
-      setData(json);
+      const res = await safeFetchJson<SystemHealthResponse>(`/api/admin/system-health?${qs.toString()}`, {
+        cache: 'no-store',
+      });
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to load system health.');
+      setData(res.data);
     } catch (err: any) {
       setError(err?.message || 'Unable to load system health.');
     } finally {
@@ -141,15 +143,15 @@ export default function AdminSystemHealthSection() {
     setStepNotice(null);
     setError(null);
     try {
-      const res = await fetch('/api/admin/sync', {
+      const res = await safeFetchJson<any>('/api/admin/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sport: 'all', mode: 'full', step }),
       });
-      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json?.error || `Step ${step} failed.`);
+        throw new Error(res.error || `Step ${step} failed.`);
       }
+      const json = res.data || {};
       setStepNotice(
         `Step "${step}" finished: ${json?.stepState?.status || 'COMPLETED'} (${json?.recordsProcessed ?? 0} items, ${json?.stepState?.durationMs ?? 0}ms).`
       );

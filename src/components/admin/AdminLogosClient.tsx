@@ -14,6 +14,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import TeamCrest from '@/components/TeamCrest';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 
 interface LeagueLogoStats {
   competitionCode: string;
@@ -99,12 +100,11 @@ export default function AdminLogosClient() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/admin/logos', { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json?.error || `HTTP ${res.status}`);
+      const res = await safeFetchJson<any>('/api/admin/logos', { cache: 'no-store' });
+      if (!res.ok || !res.data) {
+        throw new Error(res.error || `HTTP ${res.status}`);
       }
-      setData(json);
+      setData(res.data);
     } catch (err: any) {
       setError(err?.message || 'Failed to load team logos.');
     } finally {
@@ -132,7 +132,7 @@ export default function AdminLogosClient() {
     try {
       const maxRounds = 12;
       for (let round = 0; round < maxRounds; round++) {
-        const res = await fetch('/api/admin/logos/fetch', {
+        const res = await safeFetchJson<any>('/api/admin/logos/fetch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -142,12 +142,11 @@ export default function AdminLogosClient() {
             competitions: selectedLeague !== 'ALL' ? [selectedLeague] : undefined,
           }),
         });
-        const json = await res.json();
-        if (!res.ok) {
-          throw new Error(json?.error || `HTTP ${res.status}`);
+        if (!res.ok || !res.data) {
+          throw new Error(res.error || `HTTP ${res.status}`);
         }
 
-        const report = json as FetchLogosReport;
+        const report = res.data as FetchLogosReport;
         if (!initialBefore) initialBefore = report.before;
         totalFdUpdated += report.updatedBySource.footballDataOrg;
         totalTsdbUpdated += report.updatedBySource.theSportsDb;
@@ -205,18 +204,17 @@ export default function AdminLogosClient() {
     });
 
     try {
-      const res = await fetch('/api/admin/logos/team', {
+      const res = await safeFetchJson<any>('/api/admin/logos/team', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ teamId, imageUrl: rawUrl }),
       });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json?.error || `HTTP ${res.status}`);
+      if (!res.ok || !res.data) {
+        throw new Error(res.error || `HTTP ${res.status}`);
       }
       setRowMessages((prev) => ({
         ...prev,
-        [teamId]: { ok: true, text: `Saved (${Math.max(1, Math.round((json.byteSize || 0) / 1024))} KB WebP)` },
+        [teamId]: { ok: true, text: `Saved (${Math.max(1, Math.round((res.data.byteSize || 0) / 1024))} KB WebP)` },
       }));
       await loadSummary();
     } catch (err: any) {
@@ -243,17 +241,16 @@ export default function AdminLogosClient() {
       form.append('teamId', teamId);
       form.append('file', file);
 
-      const res = await fetch('/api/admin/logos/team', {
+      const res = await safeFetchJson<any>('/api/admin/logos/team', {
         method: 'POST',
         body: form,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json?.error || `HTTP ${res.status}`);
+      if (!res.ok || !res.data) {
+        throw new Error(res.error || `HTTP ${res.status}`);
       }
       setRowMessages((prev) => ({
         ...prev,
-        [teamId]: { ok: true, text: `Uploaded (${Math.max(1, Math.round((json.byteSize || 0) / 1024))} KB WebP)` },
+        [teamId]: { ok: true, text: `Uploaded (${Math.max(1, Math.round((res.data.byteSize || 0) / 1024))} KB WebP)` },
       }));
       await loadSummary();
     } catch (err: any) {

@@ -9,6 +9,7 @@ import {
   formatActionLabel,
   formatAdminDate,
 } from './adminTypes';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 
 export default function AdminAuditLogSection() {
   const [logs, setLogs] = useState<AdminAuditItem[]>([]);
@@ -32,9 +33,9 @@ export default function AdminAuditLogSection() {
       });
       if (search.trim()) qs.set('search', search.trim());
 
-      const res = await fetch(`/api/admin/audit-log?${qs.toString()}`, { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to load audit log.');
+      const res = await safeFetchJson<any>(`/api/admin/audit-log?${qs.toString()}`, { cache: 'no-store' });
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to load audit log.');
+      const json = res.data;
       setLogs(Array.isArray(json.logs) ? json.logs : []);
       setTotal(Number(json.total) || 0);
       setTotalPages(Math.max(1, Number(json.totalPages) || 1));

@@ -7,6 +7,7 @@ import {
 import { SyncMode } from '@/lib/data/providerBudget';
 import {
   ALL_SYNC_STEPS,
+  runDailyRetentionIfDue,
   runSyncStep,
   SyncStepName,
 } from '@/lib/data/syncStepService';
@@ -201,6 +202,13 @@ async function handleSync(request: Request) {
       timeBudgetMs: Math.max(5_000, 50_000 - elapsedAfterRecompute),
     });
     stepOutcomes.settlement = setOut;
+  }
+
+  if (Date.now() - t0 < 48_000) {
+    stepOutcomes.retention = await runDailyRetentionIfDue().catch((err: any) => ({
+      ran: false,
+      reason: err?.message || 'Retention failed',
+    }));
   }
 
   results.steps = stepOutcomes;

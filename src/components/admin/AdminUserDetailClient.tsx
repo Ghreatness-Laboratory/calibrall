@@ -16,6 +16,7 @@ import {
   Check,
 } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 import {
   AdminUserItem,
   AdminAuditItem,
@@ -86,11 +87,11 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      const res = await safeFetchJson<any>(`/api/admin/users/${encodeURIComponent(userId)}`, {
         cache: 'no-store',
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to load user details.');
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to load user details.');
+      const json = res.data;
       setTargetUser(json.user);
       setSelectedTier(json.user.tier);
       setPendingTierInput(json.user.pendingTier || '');
@@ -119,13 +120,12 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
     setSubmitting(true);
     setNotice(null);
     try {
-      const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      const res = await safeFetchJson<any>(`/api/admin/users/${encodeURIComponent(userId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Update failed.');
+      if (!res.ok) throw new Error(res.error || 'Update failed.');
       setNotice({ type: 'ok', text: successMessage });
       setPendingRoleChange(null);
       setRoleConfirmed(false);
@@ -175,12 +175,11 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
     setSubmitting(true);
     setNotice(null);
     try {
-      const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}/password-reset`, {
+      const res = await safeFetchJson<any>(`/api/admin/users/${encodeURIComponent(userId)}/password-reset`, {
         method: 'POST',
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to dispatch password reset.');
-      setNotice({ type: 'ok', text: json.message || 'Password reset logged.' });
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to dispatch password reset.');
+      setNotice({ type: 'ok', text: res.data.message || 'Password reset logged.' });
       await loadDetail();
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'Unable to send password reset.' });

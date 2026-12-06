@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { formatAdminDate, formatBytes } from './adminTypes';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
+import { formatSyncAgeLabel } from '@/lib/admin/syncFreshnessHelpers';
 
 interface OverviewResponse {
   timestamp: string;
@@ -34,6 +36,11 @@ interface OverviewResponse {
   };
   sync: {
     latestSyncTime: string | null;
+    lastSuccessfulSyncAt?: string | null;
+    syncAgeMinutes?: number | null;
+    isSyncStaleOver6h?: boolean;
+    nextScheduledRunAt?: string | null;
+    scheduledCronUtc?: string | null;
     footballFreshness: { fixtureCount: number; newestUpdatedAt: string | null; ageMinutes: number | null };
     basketballFreshness: { fixtureCount: number; newestUpdatedAt: string | null; ageMinutes: number | null };
   };
@@ -59,6 +66,17 @@ interface OverviewResponse {
   providerBudget: {
     callsTodayTotal: number;
     totalBudgetedCallsPerDay: number;
+    resetsAtUtc?: string | null;
+    monthlyOddsSummary?: {
+      monthlyLimit: number;
+      monthlyRemaining: number | null;
+      monthlyUsed: number | null;
+      sharedDailyCap: number;
+      footballCreditsToday: number;
+      basketballCreditsToday: number;
+      lastUpdatedAt: string | null;
+      spendAllocationNote: string;
+    };
     providers: Array<{
       id: string;
       name: string;
@@ -66,6 +84,8 @@ interface OverviewResponse {
       callsToday: number;
       dailyQuotaLimit: number;
       budgetedCallsPerDay: number;
+      resetsAtUtc?: string;
+      unitLabel?: string;
     }>;
   };
   payments: {
@@ -165,12 +185,11 @@ export default function AdminOverviewSection() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/admin/overview', { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to load overview metrics.');
-      setData(json);
+      const res = await safeFetchJson<OverviewResponse>('/api/admin/overview', { cache: 'no-store' });
+      if (!res.ok || !res.data) throw new Error(cleanDisplayText(res.error || 'Failed to load overview metrics.'));
+      setData(res.data);
     } catch (err: any) {
-      setError(err?.message || 'Unable to load admin overview.');
+      setError(cleanDisplayText(err?.message || 'Unable to load admin overview.'));
     } finally {
       setLoading(false);
     }
@@ -201,16 +220,16 @@ export default function AdminOverviewSection() {
     const accumulatedErrors: string[] = [];
 
     try {
-      for (let loop = 0; loop < 30; loop++) {
-        const res = await fetch('/api/admin/catchup-results', {
+      for (let loop = 0; loop < 50; loop++) {
+        const res = await safeFetchJson<any>('/api/admin/catchup-results', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ cursor }),
+          body: JSON.stringify({ cursor, maxBatchMs: 14_000 }),
         });
-        const json = await res.json();
-        if (!res.ok || !json?.success) {
-          throw new Error(json?.error || 'Catch up batch failed.');
+        if (!res.ok || !res.data?.success) {
+          throw new Error(res.error || res.data?.error || 'Catch up batch failed.');
         }
+        const json = res.data;
 
         if (loop === 0 && typeof json.databaseSizeBytesBefore === 'number') {
           firstBeforeSize = json.databaseSizeBytesBefore;
@@ -271,14 +290,14 @@ export default function AdminOverviewSection() {
   const handleRecomputePicks = useCallback(async () => {
     setRecompute((prev) => ({ ...prev, running: true, error: null }));
     try {
-      const res = await fetch('/api/admin/recompute-picks', {
+      const res = await safeFetchJson<any>('/api/admin/recompute-picks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
       });
-      const json = await res.json();
-      if (!res.ok || !json?.success) {
-        throw new Error(json?.error || 'Recompute picks failed.');
+      if (!res.ok || !res.data?.success) {
+        throw new Error(res.error || res.data?.error || 'Recompute picks failed.');
       }
+      const json = res.data;
       setRecompute({
         running: false,
         error: null,
@@ -333,8 +352,33 @@ export default function AdminOverviewSection() {
     );
   }
 
+  const syncAgeLabel = formatSyncAgeLabel(data.sync.syncAgeMinutes ?? null);
+  const resetsLabel = data.providerBudget.resetsAtUtc
+    ? cleanDisplayText(formatAdminDate(data.providerBudget.resetsAtUtc))
+    : '00:00 UTC';
+
   return (
     <div className="space-y-4">
+      {data.sync.isSyncStaleOver6h && (
+        <div
+          role="alert"
+          data-testid="admin-sync-stale-alert"
+          className="p-3.5 rounded-[12px] border border-[var(--danger)]/45 bg-[var(--danger-soft)] text-[var(--text)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertCircle className="w-4 h-4 text-[var(--danger)] shrink-0 mt-0.5" />
+            <div className="space-y-0.5 text-[12px]">
+              <div className="font-semibold text-[var(--danger)]">
+                Sync freshness alert: last successful sync was {cleanDisplayText(syncAgeLabel)} (over 6 hours old)
+              </div>
+              <div className="text-[var(--text-2)]">
+                Last successful sync: {cleanDisplayText(formatAdminDate(data.sync.lastSuccessfulSyncAt || data.sync.latestSyncTime))} · Next scheduled workflow run: {cleanDisplayText(formatAdminDate(data.sync.nextScheduledRunAt || null))} (every 2 hours UTC). Check GitHub Actions secrets if runs are failing.
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-[15px] font-semibold text-[var(--text)]">System overview</h2>
         <button
@@ -547,10 +591,10 @@ export default function AdminOverviewSection() {
             <span>API budget today</span>
           </div>
           <div className="text-[22px] font-bold text-[var(--text)] mt-1 tabular-nums">
-            {data.providerBudget.callsTodayTotal}
+            {data.providerBudget.callsTodayTotal} / {data.providerBudget.totalBudgetedCallsPerDay}
           </div>
           <div className="text-[11.5px] text-[var(--text-2)] mt-0.5 tabular-nums">
-            of {data.providerBudget.totalBudgetedCallsPerDay} daily budget
+            used today · resets at 00:00 UTC ({resetsLabel})
           </div>
         </div>
       </div>
@@ -619,8 +663,16 @@ export default function AdminOverviewSection() {
           </h3>
           <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)] space-y-1 text-[12px]">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--text-2)]">Latest sync time</span>
-              <span className="font-mono text-[var(--text)]">{formatAdminDate(data.sync.latestSyncTime)}</span>
+              <span className="text-[var(--text-2)]">Last successful sync</span>
+              <span className={`font-mono ${data.sync.isSyncStaleOver6h ? 'text-[var(--danger)] font-semibold' : 'text-[var(--text)]'}`}>
+                {cleanDisplayText(formatAdminDate(data.sync.lastSuccessfulSyncAt || data.sync.latestSyncTime))} ({cleanDisplayText(syncAgeLabel)})
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--text-2)]">Next scheduled run</span>
+              <span className="font-mono text-[var(--text)]">
+                {cleanDisplayText(formatAdminDate(data.sync.nextScheduledRunAt || null))} (every 2h UTC)
+              </span>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[var(--text-2)]">Football active slate</span>
@@ -631,15 +683,32 @@ export default function AdminOverviewSection() {
               <span className="tabular-nums text-[var(--text)]">{data.sync.basketballFreshness.fixtureCount} games</span>
             </div>
           </div>
+
+          {data.providerBudget.monthlyOddsSummary && (
+            <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)] space-y-1 text-[11.5px]">
+              <div className="flex items-center justify-between gap-2 font-medium text-[var(--text)]">
+                <span>Monthly Odds API 500 credit pool</span>
+                <span className="font-mono tabular-nums">
+                  {data.providerBudget.monthlyOddsSummary.monthlyUsed !== null
+                    ? `${data.providerBudget.monthlyOddsSummary.monthlyUsed} used / ${data.providerBudget.monthlyOddsSummary.monthlyLimit} (${data.providerBudget.monthlyOddsSummary.monthlyRemaining} left)`
+                    : `${data.providerBudget.monthlyOddsSummary.sharedDailyCap} per day cap of ${data.providerBudget.monthlyOddsSummary.monthlyLimit} monthly`}
+                </span>
+              </div>
+              <div className="text-[11px] text-[var(--text-2)]">
+                {cleanDisplayText(data.providerBudget.monthlyOddsSummary.spendAllocationNote)} Today: {data.providerBudget.monthlyOddsSummary.footballCreditsToday} football + {data.providerBudget.monthlyOddsSummary.basketballCreditsToday} basketball credits.
+              </div>
+            </div>
+          )}
+
           <div className="space-y-1.5">
             {data.providerBudget.providers.map((p) => {
               const pct = p.budgetedCallsPerDay > 0 ? Math.min(100, (p.callsToday / p.budgetedCallsPerDay) * 100) : 0;
               return (
                 <div key={p.id} className="space-y-1">
-                  <div className="flex items-center justify-between text-[11.5px]">
-                    <span className="text-[var(--text)] font-medium">{cleanDisplayText(p.name)}</span>
-                    <span className="font-mono text-[var(--text-2)] tabular-nums">
-                      {p.callsToday} / {p.budgetedCallsPerDay} (limit {p.dailyQuotaLimit})
+                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                    <span className="text-[var(--text)] font-medium truncate">{cleanDisplayText(p.name)}</span>
+                    <span className="font-mono text-[var(--text-2)] tabular-nums shrink-0">
+                      {p.callsToday} / {p.budgetedCallsPerDay} {p.unitLabel || 'calls'} · resets 00:00 UTC
                     </span>
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">

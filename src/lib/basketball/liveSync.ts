@@ -303,9 +303,9 @@ export async function recomputeBasketballSlateAndPicks(
         }
       }
 
-      // Apply the same 135-minute freshness guard used for football so 30m scheduled recomputes
+      // Enforce a 180-minute freshness guard so 2h scheduled recomputes
       // never waste Odds API credits refreshing already-fresh basketball odds.
-      const STALE_BB_ODDS_MINUTES = 135;
+      const STALE_BB_ODDS_MINUTES = 180;
       const nowMs = Date.now();
       let newestBbOddsMs = 0;
       for (const qList of Object.values(slate.quotesByGameId || {})) {

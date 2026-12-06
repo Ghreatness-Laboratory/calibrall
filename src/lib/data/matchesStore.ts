@@ -153,10 +153,25 @@ export interface OddsSnapshotInvalidRow {
 export interface OddsSnapshotsUpsertResult {
   upserted: number;
   skipped: number;
+  unchangedSkipped?: number;
   invalidCount: number;
   failedCount: number;
   invalidRows: OddsSnapshotInvalidRow[];
   errors: string[];
+}
+
+export function isOddsSnapshotUnchanged(
+  existing: Pick<StoredOddsSnapshot, 'decimal_odds' | 'snapshot_type' | 'selection'> | undefined,
+  incoming: Pick<StoredOddsSnapshot, 'decimal_odds' | 'snapshot_type' | 'selection'>
+): boolean {
+  if (!existing) return false;
+  const oldOdds = Number(existing.decimal_odds);
+  const newOdds = Number(incoming.decimal_odds);
+  if (!Number.isFinite(oldOdds) || !Number.isFinite(newOdds)) return false;
+  if (Math.abs(oldOdds - newOdds) >= 0.001) return false;
+  if (existing.snapshot_type !== incoming.snapshot_type) return false;
+  if (String(existing.selection || '') !== String(incoming.selection || '')) return false;
+  return true;
 }
 
 export interface LeagueFeatureCoverage {
@@ -1803,26 +1818,29 @@ class MatchesStore {
           }
         }
 
-        // Step 3c: Upsert odds snapshots with deterministic UUID v5 IDs and row-level isolation
+        // Step 3c: Upsert only changed/new odds snapshots with deterministic UUID v5 IDs and row-level isolation
         if (dedupedOddsSnapshots.length > 0) {
-          const oddsPersist = await this.upsertOddsSnapshotBatchWithIsolation(
-            dedupedOddsSnapshots,
-            'upsertMatches:odds_snapshots'
-          );
-          if (oddsPersist.failedRows.length > 0) {
-            await this.logInvalidOddsSnapshotRows(
-              oddsPersist.failedRows,
-              oddsPersist.saved,
-              'upsertMatches:db_isolation'
+          const { changedRows } = await this.filterChangedOddsSnapshots(dedupedOddsSnapshots);
+          if (changedRows.length > 0) {
+            const oddsPersist = await this.upsertOddsSnapshotBatchWithIsolation(
+              changedRows,
+              'upsertMatches:odds_snapshots'
             );
-            errors.push(`Skipped ${oddsPersist.failedRows.length} failed odds snapshots (${oddsPersist.saved} saved)`);
-          }
-          if (oddsPersist.fatalError) {
-            console.warn('[MatchesStore] Supabase odds snapshot upsert warning:', oddsPersist.fatalError);
-            if (isProduction) {
-              throw new Error(`[MatchesStore] Fatal: Odds snapshots upsert to Supabase failed: ${oddsPersist.fatalError}`);
+            if (oddsPersist.failedRows.length > 0) {
+              await this.logInvalidOddsSnapshotRows(
+                oddsPersist.failedRows,
+                oddsPersist.saved,
+                'upsertMatches:db_isolation'
+              );
+              errors.push(`Skipped ${oddsPersist.failedRows.length} failed odds snapshots (${oddsPersist.saved} saved)`);
             }
-            errors.push(oddsPersist.fatalError);
+            if (oddsPersist.fatalError) {
+              console.warn('[MatchesStore] Supabase odds snapshot upsert warning:', oddsPersist.fatalError);
+              if (isProduction) {
+                throw new Error(`[MatchesStore] Fatal: Odds snapshots upsert to Supabase failed: ${oddsPersist.fatalError}`);
+              }
+              errors.push(oddsPersist.fatalError);
+            }
           }
         }
       } catch (err: any) {
@@ -4220,14 +4238,68 @@ class MatchesStore {
     return created;
   }
 
+  private async filterChangedOddsSnapshots(
+    rows: Array<StoredOddsSnapshot & { id: string }>
+  ): Promise<{
+    changedRows: Array<StoredOddsSnapshot & { id: string }>;
+    unchangedCount: number;
+  }> {
+    if (!rows || rows.length === 0) {
+      return { changedRows: [], unchangedCount: 0 };
+    }
+
+    const existingByKey = new Map<string, Pick<StoredOddsSnapshot, 'decimal_odds' | 'snapshot_type' | 'selection'>>();
+    for (const [k, v] of this.inMemoryOdds.entries()) {
+      existingByKey.set(k, v);
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      const matchIds = Array.from(new Set(rows.map((r) => r.match_id).filter(Boolean)));
+      for (const batch of chunkArray(matchIds, 150)) {
+        try {
+          const { data } = await supabase
+            .from('odds_snapshots')
+            .select('match_id, bookmaker, market_code, source, decimal_odds, snapshot_type, selection')
+            .in('match_id', batch);
+          if (Array.isArray(data)) {
+            for (const item of data as any[]) {
+              const key = `${item.match_id}:${item.bookmaker}:${item.market_code}:${item.source}`;
+              existingByKey.set(key, {
+                decimal_odds: Number(item.decimal_odds),
+                snapshot_type: item.snapshot_type,
+                selection: String(item.selection || ''),
+              });
+            }
+          }
+        } catch {
+          // If lookup fails, fall back to writing all valid rows safely
+          return { changedRows: rows, unchangedCount: 0 };
+        }
+      }
+    }
+
+    const changedRows: Array<StoredOddsSnapshot & { id: string }> = [];
+    let unchangedCount = 0;
+    for (const row of rows) {
+      const key = `${row.match_id}:${row.bookmaker}:${row.market_code}:${row.source}`;
+      const existing = existingByKey.get(key);
+      if (isOddsSnapshotUnchanged(existing, row)) {
+        unchangedCount++;
+      } else {
+        changedRows.push(row);
+      }
+    }
+    return { changedRows, unchangedCount };
+  }
+
   /**
-   * Persists live pre-kickoff bookmaker snapshots into odds_snapshots + in-memory cache.
+   * Persists only changed/new live pre-kickoff bookmaker snapshots into odds_snapshots + in-memory cache.
    * Uses deterministic RFC 4122 UUID v5 IDs, validates every row before persistence,
-   * isolates partial batch failures so valid rows still commit, and logs skipped rows.
+   * skips unchanged odds to minimize DB churn, and isolates partial batch failures.
    */
   async upsertLiveOddsSnapshotsDetailed(snapshots: StoredOddsSnapshot[]): Promise<OddsSnapshotsUpsertResult> {
     if (!snapshots || snapshots.length === 0) {
-      return { upserted: 0, skipped: 0, invalidCount: 0, failedCount: 0, invalidRows: [], errors: [] };
+      return { upserted: 0, skipped: 0, unchangedSkipped: 0, invalidCount: 0, failedCount: 0, invalidRows: [], errors: [] };
     }
 
     const { validRows, invalidRows } = this.prepareAndValidateOddsSnapshots(
@@ -4238,33 +4310,39 @@ class MatchesStore {
     const errors: string[] = [];
 
     let saved = 0;
+    let unchangedSkipped = 0;
     let failedRows: OddsSnapshotInvalidRow[] = [];
 
     if (validRows.length > 0) {
-      if (isSupabaseConfigured && supabase) {
-        const persistOut = await this.upsertOddsSnapshotBatchWithIsolation(
-          validRows,
-          'upsertLiveOddsSnapshots'
-        );
-        saved = persistOut.saved;
-        failedRows = persistOut.failedRows;
-        for (const row of persistOut.succeededRows) {
-          const uniqueKey = `${row.match_id}:${row.bookmaker}:${row.market_code}:${row.source}`;
-          this.inMemoryOdds.set(uniqueKey, row);
-        }
-        if (persistOut.succeededRows.length > 0) {
+      const { changedRows, unchangedCount } = await this.filterChangedOddsSnapshots(validRows);
+      unchangedSkipped = unchangedCount;
+
+      if (changedRows.length > 0) {
+        if (isSupabaseConfigured && supabase) {
+          const persistOut = await this.upsertOddsSnapshotBatchWithIsolation(
+            changedRows,
+            'upsertLiveOddsSnapshots'
+          );
+          saved = persistOut.saved;
+          failedRows = persistOut.failedRows;
+          for (const row of persistOut.succeededRows) {
+            const uniqueKey = `${row.match_id}:${row.bookmaker}:${row.market_code}:${row.source}`;
+            this.inMemoryOdds.set(uniqueKey, row);
+          }
+          if (persistOut.succeededRows.length > 0) {
+            this.rebuildOddsIndex();
+          }
+          if (persistOut.fatalError) {
+            errors.push(persistOut.fatalError);
+          }
+        } else {
+          for (const row of changedRows) {
+            const uniqueKey = `${row.match_id}:${row.bookmaker}:${row.market_code}:${row.source}`;
+            this.inMemoryOdds.set(uniqueKey, row);
+          }
           this.rebuildOddsIndex();
+          saved = changedRows.length;
         }
-        if (persistOut.fatalError) {
-          errors.push(persistOut.fatalError);
-        }
-      } else {
-        for (const row of validRows) {
-          const uniqueKey = `${row.match_id}:${row.bookmaker}:${row.market_code}:${row.source}`;
-          this.inMemoryOdds.set(uniqueKey, row);
-        }
-        this.rebuildOddsIndex();
-        saved = validRows.length;
       }
     }
 
@@ -4281,11 +4359,129 @@ class MatchesStore {
 
     return {
       upserted: saved,
-      skipped: allSkippedRows.length,
+      skipped: allSkippedRows.length + unchangedSkipped,
+      unchangedSkipped,
       invalidCount: invalidRows.length,
       failedCount: failedRows.length,
       invalidRows: allSkippedRows,
       errors,
+    };
+  }
+
+  /**
+   * Daily retention job for odds_snapshots + ephemeral logs:
+   * - Drops non-closing odds_snapshots older than retentionDays (120d) not tied to Record picks
+   * - Drops duplicate intermediate snapshots (>7d) while keeping first, latest pre-kickoff, and closing
+   * - Prunes ephemeral provider_call_logs (>30d) and api_response_logs (>14d)
+   */
+  async pruneRetentionData(options?: {
+    retentionDays?: number;
+    intermediateDays?: number;
+    callLogDays?: number;
+  }): Promise<{
+    deletedExpiredOdds: number;
+    deletedIntermediateOdds: number;
+    deletedOldCallLogs: number;
+  }> {
+    const retentionDays = Math.max(30, options?.retentionDays ?? 120);
+    const intermediateDays = Math.max(3, options?.intermediateDays ?? 7);
+    const callLogDays = Math.max(7, options?.callLogDays ?? 30);
+
+    let deletedExpiredOdds = 0;
+    let deletedIntermediateOdds = 0;
+    let deletedOldCallLogs = 0;
+
+    if (!isSupabaseConfigured || !supabase) {
+      return { deletedExpiredOdds, deletedIntermediateOdds, deletedOldCallLogs };
+    }
+
+    const cutoffRetentionIso = new Date(Date.now() - retentionDays * 86_400_000).toISOString();
+    const cutoffIntermediateIso = new Date(Date.now() - intermediateDays * 86_400_000).toISOString();
+    const cutoffCallLogIso = new Date(Date.now() - callLogDays * 86_400_000).toISOString();
+    const cutoffApiLogIso = new Date(Date.now() - 14 * 86_400_000).toISOString();
+
+    try {
+      const protectedIds = new Set<string>();
+      const { data: pickRows } = await fetchAllRows<{ fixture_id: string }>((from, to) =>
+        supabase
+          .from('football_picks')
+          .select('fixture_id')
+          .order('fixture_id', { ascending: true })
+          .range(from, to)
+      );
+      for (const r of pickRows || []) {
+        if (r?.fixture_id) protectedIds.add(String(r.fixture_id));
+      }
+
+      const { data: oldRows } = await supabase
+        .from('odds_snapshots')
+        .select('id, match_id, market_code, bookmaker, observed_at, snapshot_type')
+        .not('observed_at', 'is', null)
+        .lt('observed_at', cutoffIntermediateIso)
+        .neq('snapshot_type', 'csv_closing')
+        .order('observed_at', { ascending: true })
+        .limit(3000);
+
+      if (Array.isArray(oldRows) && oldRows.length > 0) {
+        const toDeleteExpired: string[] = [];
+        const byGroup = new Map<string, Array<{ id: string; observed_at: string; snapshot_type: string }>>();
+
+        for (const r of oldRows as any[]) {
+          const matchId = String(r.match_id || '');
+          const obsAt = String(r.observed_at || '');
+          if (obsAt && obsAt < cutoffRetentionIso && !protectedIds.has(matchId)) {
+            toDeleteExpired.push(String(r.id));
+            continue;
+          }
+          const groupKey = `${matchId}:${r.market_code}:${r.bookmaker}`;
+          const list = byGroup.get(groupKey) || [];
+          list.push({ id: String(r.id), observed_at: obsAt, snapshot_type: String(r.snapshot_type || '') });
+          byGroup.set(groupKey, list);
+        }
+
+        const toDeleteIntermediate: string[] = [];
+        for (const group of byGroup.values()) {
+          if (group.length <= 2) continue;
+          group.sort((a, b) => a.observed_at.localeCompare(b.observed_at));
+          const keepIds = new Set<string>();
+          keepIds.add(group[0].id);
+          const preRows = group.filter(
+            (g) => g.snapshot_type === 'live_pre_kickoff' || g.snapshot_type === 'csv_pre_match'
+          );
+          if (preRows.length > 0) keepIds.add(preRows[preRows.length - 1].id);
+          const closeRows = group.filter((g) => g.snapshot_type === 'csv_closing');
+          if (closeRows.length > 0) keepIds.add(closeRows[closeRows.length - 1].id);
+          for (const g of group) {
+            if (!keepIds.has(g.id)) toDeleteIntermediate.push(g.id);
+          }
+        }
+
+        for (const chunk of chunkArray(toDeleteExpired, 200)) {
+          const { error } = await supabase.from('odds_snapshots').delete().in('id', chunk);
+          if (!error) deletedExpiredOdds += chunk.length;
+        }
+        for (const chunk of chunkArray(toDeleteIntermediate, 200)) {
+          const { error } = await supabase.from('odds_snapshots').delete().in('id', chunk);
+          if (!error) deletedIntermediateOdds += chunk.length;
+        }
+      }
+
+      const { data: deletedLogs } = await supabase
+        .from('provider_call_logs')
+        .delete()
+        .lt('timestamp', cutoffCallLogIso)
+        .select('id');
+      if (Array.isArray(deletedLogs)) deletedOldCallLogs += deletedLogs.length;
+
+      await supabase.from('api_response_logs').delete().lt('created_at', cutoffApiLogIso);
+    } catch (err: any) {
+      console.warn('[MatchesStore] Retention pruning warning:', err?.message || err);
+    }
+
+    return {
+      deletedExpiredOdds,
+      deletedIntermediateOdds,
+      deletedOldCallLogs,
     };
   }
 

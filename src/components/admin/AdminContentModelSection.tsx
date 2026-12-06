@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AdminPickItem, PaginationControls, formatAdminDate } from './adminTypes';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 import AdminH2HShadowPanel from './AdminH2HShadowPanel';
 
 interface BackfillSummary {
@@ -65,9 +66,9 @@ export default function AdminContentModelSection() {
       });
       if (search.trim()) qs.set('search', search.trim());
 
-      const res = await fetch(`/api/admin/picks?${qs.toString()}`, { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to load picks.');
+      const res = await safeFetchJson<any>(`/api/admin/picks?${qs.toString()}`, { cache: 'no-store' });
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to load picks.');
+      const json = res.data;
       setPicks(Array.isArray(json.picks) ? json.picks : []);
       setTotal(Number(json.total) || 0);
       setTotalPages(Math.max(1, Number(json.totalPages) || 1));
@@ -80,12 +81,9 @@ export default function AdminContentModelSection() {
 
   const loadBackfillStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/admin/system-health?page=1&pageSize=1', { cache: 'no-store' });
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.backfillStatus) {
-          setBackfillStatus(json.backfillStatus);
-        }
+      const res = await safeFetchJson<any>('/api/admin/system-health?page=1&pageSize=1', { cache: 'no-store' });
+      if (res.ok && res.data?.backfillStatus) {
+        setBackfillStatus(res.data.backfillStatus);
       }
     } catch {
       // Non-fatal
@@ -105,13 +103,13 @@ export default function AdminContentModelSection() {
     setSyncing(true);
     setSyncNotice(null);
     try {
-      const res = await fetch('/api/admin/sync', {
+      const res = await safeFetchJson<any>('/api/admin/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sport: syncSport, mode: syncMode }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(cleanDisplayText(json?.error || 'Sync run failed.'));
+      if (!res.ok || !res.data) throw new Error(cleanDisplayText(res.error || 'Sync run failed.'));
+      const json = res.data;
       const oddsSummary = json?.oddsSummary;
       const warnings: string[] = Array.isArray(oddsSummary?.warnings) ? oddsSummary.warnings : [];
       const summaryParts = [
@@ -144,7 +142,7 @@ export default function AdminContentModelSection() {
     setModSubmitting(true);
     setModNotice(null);
     try {
-      const res = await fetch(`/api/admin/picks/${encodeURIComponent(activeMod.pick.id)}`, {
+      const res = await safeFetchJson<any>(`/api/admin/picks/${encodeURIComponent(activeMod.pick.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -153,8 +151,7 @@ export default function AdminContentModelSection() {
           reason: modReason.trim(),
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Pick update failed.');
+      if (!res.ok) throw new Error(res.error || 'Pick update failed.');
       setModNotice({
         type: 'ok',
         text: `Pick ${activeMod.pick.id} updated (${activeMod.action}).`,

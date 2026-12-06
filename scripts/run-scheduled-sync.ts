@@ -1,4 +1,4 @@
-import { ALL_SYNC_STEPS, runSyncStep, type SyncStepName } from '../src/lib/data/syncStepService';
+import { ALL_SYNC_STEPS, runDailyRetentionIfDue, runSyncStep } from '../src/lib/data/syncStepService';
 
 async function runDirectInRunner(): Promise<void> {
   console.log('[scheduled-sync] Running directly inside GitHub Actions runner (0 Vercel CPU).');
@@ -17,6 +17,10 @@ async function runDirectInRunner(): Promise<void> {
       throw new Error(`Sync step '${step}' failed: ${res.state.lastError || res.status}`);
     }
   }
+
+  console.log('\n=== Checking daily retention cleanup ===');
+  const retentionRes = await runDailyRetentionIfDue();
+  console.log('[sync:retention]', JSON.stringify(retentionRes));
 
   const appUrl = process.env.CALIBRALL_APP_URL?.trim();
   const revalSecret = process.env.REVALIDATE_SECRET?.trim();

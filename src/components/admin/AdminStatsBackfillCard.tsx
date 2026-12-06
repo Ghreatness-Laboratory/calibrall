@@ -2,6 +2,8 @@
 
 import React, { useState, useCallback, useEffect } from 'react';
 import { Database, Play, Pause, RefreshCw } from 'lucide-react';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
+import { cleanDisplayText } from '@/lib/utils/formatText';
 
 interface CoverageStats {
   configured?: boolean;
@@ -27,12 +29,11 @@ export function AdminStatsBackfillCard() {
 
   const loadCoverage = useCallback(async () => {
     try {
-      const res = await fetch('/api/admin/backfill-stats', { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      setCoverage(data);
-      if (typeof data.missingAny === 'number') {
-        setRowsLeft(data.missingAny);
+      const res = await safeFetchJson<CoverageStats>('/api/admin/backfill-stats', { cache: 'no-store' });
+      if (!res.ok || !res.data) return;
+      setCoverage(res.data);
+      if (typeof res.data.missingAny === 'number') {
+        setRowsLeft(res.data.missingAny);
       }
     } catch {
       // Ignore transient load error
@@ -47,26 +48,35 @@ export function AdminStatsBackfillCard() {
     pauseRef.current = false;
     setPaused(false);
     setRunning(true);
+    setRowsDone(0);
+    setRowsUpdated(0);
+    setPendingReasons({});
     setStatusMessage('Running batch backfill for half time scores, corners, and cards...');
     let offset = 0;
+    let totalChecked = 0;
     let totalUpd = 0;
+    let initialTotal: number | null = null;
     const aggReasons: Record<string, number> = {};
 
     try {
-      while (!pauseRef.current) {
-        const res = await fetch('/api/admin/backfill-stats', {
+      for (let round = 0; round < 30 && !pauseRef.current; round++) {
+        const res = await safeFetchJson<any>('/api/admin/backfill-stats', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ batchSize: 50, offset, recompute: true }),
+          body: JSON.stringify({ batchSize: 25, offset, recompute: true }),
         });
-        const json = await res.json();
-        if (!res.ok || !json.success) {
-          setStatusMessage(json.error || 'Backfill batch failed.');
+        if (!res.ok || !res.data?.success) {
+          setStatusMessage(cleanDisplayText(res.error || res.data?.error || 'Backfill batch failed.'));
           break;
         }
+        const json = res.data;
+        if (initialTotal === null) {
+          initialTotal = Number(json.totalCandidates || 0);
+          setTotalCandidates(initialTotal);
+        }
+        totalChecked += Number(json.batchProcessed || 0);
         totalUpd += Number(json.rowsUpdated || 0);
-        setTotalCandidates(Number(json.totalCandidates || 0));
-        setRowsDone(Number(json.rowsDone || 0));
+        setRowsDone(totalChecked);
         setRowsUpdated(totalUpd);
         setRowsLeft(Number(json.rowsLeft || 0));
         if (json.pendingReasons && typeof json.pendingReasons === 'object') {
@@ -78,18 +88,20 @@ export function AdminStatsBackfillCard() {
         if (!json.hasMore) {
           const recompNote = json.recomputed?.ran ? ' Picks and market boards recomputed.' : '';
           setStatusMessage(
-            `Completed: ${totalUpd} fixtures updated, ${json.stillPending ?? 0} still pending.${recompNote}`
+            cleanDisplayText(
+              `Completed: ${totalUpd} fixtures updated, ${json.stillPending ?? 0} remaining without CSV stats.${recompNote}`
+            )
           );
           break;
         }
-        offset = Number(json.nextOffset || offset + 50);
+        offset = Number(json.nextOffset ?? offset);
       }
       if (pauseRef.current) {
         setPaused(true);
-        setStatusMessage(`Paused at ${offset} rows checked (${totalUpd} updated). Click Run backfill to resume.`);
+        setStatusMessage(`Paused at ${totalChecked} rows checked (${totalUpd} updated). Click Resume backfill to continue.`);
       }
     } catch (e: unknown) {
-      setStatusMessage((e as Error).message || 'Network error during backfill.');
+      setStatusMessage(cleanDisplayText((e as Error).message || 'Network error during backfill.'));
     } finally {
       setRunning(false);
       await loadCoverage();
@@ -116,7 +128,7 @@ export function AdminStatsBackfillCard() {
           <p className="text-[12px] text-[var(--text-2)]">
             {coverage
               ? `${coverage.totalFinished} finished fixtures (${coverage.missingHalfTime} missing half time, ${coverage.missingCorners} missing corners, ${coverage.missingCards} missing cards).`
-              : 'Checks finished fixtures and backfills missing stats in resumable batches of 50.'}
+              : 'Checks finished fixtures and backfills missing stats in resumable batches of 25.'}
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -173,9 +185,11 @@ export function AdminStatsBackfillCard() {
           {Object.keys(pendingReasons).length > 0 && (
             <p className="text-[11px] text-[var(--text-3)]">
               Skipped reasons:{' '}
-              {Object.entries(pendingReasons)
-                .map(([reason, cnt]) => `${cnt} ${reason}`)
-                .join('; ')}
+              {cleanDisplayText(
+                Object.entries(pendingReasons)
+                  .map(([reason, cnt]) => `${cnt} ${reason}`)
+                  .join('; ')
+              )}
             </p>
           )}
         </div>
@@ -183,3 +197,4 @@ export function AdminStatsBackfillCard() {
     </div>
   );
 }
+

@@ -1065,6 +1065,8 @@ export interface CatchupBatchResult {
   totalSteps: number;
   completedSteps: number;
   progressPct: number;
+  batchSize: number;
+  durationMs: number;
   batchInserted: number;
   ingestedByLeague: Record<string, number>;
   stepsExecuted: Array<{ index: number; kind: string; label: string; fetched: number; inserted: number; error?: string }>;
@@ -1073,22 +1075,23 @@ export interface CatchupBatchResult {
 }
 
 /**
- * Resumable current-season catch-up pipeline designed for Vercel Hobby/Pro 60s maxDuration.
+ * Resumable current-season catch-up pipeline designed for short Vercel maxDuration batches (~4-14s).
  * Caller loops POST /api/admin/catchup-results with `{ cursor: res.nextCursor }` until `done === true`.
  */
 export async function runSeasonCatchupBatch(options?: {
   cursor?: number;
   timeBudgetMs?: number;
 }): Promise<CatchupBatchResult> {
-  const fetchTime = new Date().toISOString();
+  const t0 = Date.now();
+  const fetchTime = new Date(t0).toISOString();
   const todayYmd = fetchTime.slice(0, 10);
   const manifest = buildSeasonCatchupManifest(todayYmd);
   const totalSteps = manifest.length;
 
   let cursor = Math.max(0, Math.min(totalSteps, Math.floor(Number(options?.cursor) || 0)));
   const startCursor = cursor;
-  const budgetMs = Math.max(8_000, Math.min(45_000, Number(options?.timeBudgetMs) || 32_000));
-  const deadlineMs = Date.now() + budgetMs;
+  const budgetMs = Math.max(5_000, Math.min(22_000, Number(options?.timeBudgetMs) || 14_000));
+  const deadlineMs = t0 + budgetMs;
 
   const footballDataKey = process.env.FOOTBALL_DATA_API_KEY?.trim();
   const sportmonksToken =
@@ -1259,7 +1262,7 @@ export async function runSeasonCatchupBatch(options?: {
 
     cursor++;
 
-    if (isProductionRuntime() && stepsExecuted.length >= 12) {
+    if (isProductionRuntime() && stepsExecuted.length >= 4) {
       break;
     }
   }
@@ -1272,6 +1275,8 @@ export async function runSeasonCatchupBatch(options?: {
     totalSteps,
     completedSteps: cursor,
     progressPct: totalSteps > 0 ? Math.min(100, Math.round((cursor / totalSteps) * 100)) : 100,
+    batchSize: stepsExecuted.length,
+    durationMs: Math.max(0, Date.now() - t0),
     batchInserted,
     ingestedByLeague,
     stepsExecuted,

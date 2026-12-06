@@ -10,6 +10,7 @@ import {
   formatCurrencyAmount,
 } from './adminTypes';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 
 export default function AdminPaymentsSection() {
   const [payments, setPayments] = useState<AdminPaymentItem[]>([]);
@@ -44,9 +45,9 @@ export default function AdminPaymentsSection() {
       });
       if (search.trim()) qs.set('search', search.trim());
 
-      const res = await fetch(`/api/admin/payments?${qs.toString()}`, { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to load payments.');
+      const res = await safeFetchJson<any>(`/api/admin/payments?${qs.toString()}`, { cache: 'no-store' });
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to load payments.');
+      const json = res.data;
       setPayments(Array.isArray(json.payments) ? json.payments : []);
       setTotal(Number(json.total) || 0);
       setTotalPages(Math.max(1, Number(json.totalPages) || 1));
@@ -67,7 +68,7 @@ export default function AdminPaymentsSection() {
     setGrantSubmitting(true);
     setGrantFeedback(null);
     try {
-      const res = await fetch('/api/admin/payments', {
+      const res = await safeFetchJson<any>('/api/admin/payments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -78,8 +79,8 @@ export default function AdminPaymentsSection() {
           grantNote: grantNote.trim(),
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Failed to record manual grant.');
+      if (!res.ok || !res.data) throw new Error(res.error || 'Failed to record manual grant.');
+      const json = res.data;
 
       setGrantFeedback({
         type: 'ok',

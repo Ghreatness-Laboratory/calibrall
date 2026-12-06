@@ -42,10 +42,30 @@ export interface BasketballOddsSyncResult {
   dailyBudgetCap: number;
   monthlyQuotaRemaining: number | null;
   quotesUpserted: number;
+  quotesUnchangedSkipped?: number;
   leaguesQueried: BasketballLeague[];
   perEventGamesQueried: number;
   notes: string[];
   error?: string;
+}
+
+function numsClose(a: number | null | undefined, b: number | null | undefined): boolean {
+  if (a === null || a === undefined || b === null || b === undefined) {
+    return (a ?? null) === (b ?? null);
+  }
+  return Math.abs(Number(a) - Number(b)) < 0.001;
+}
+
+export function isBbOddsQuoteUnchanged(
+  existing: { line?: number | null; over_odds?: number | null; under_odds?: number | null } | undefined,
+  incoming: Pick<BbOddsQuote, 'line' | 'over_odds' | 'under_odds'>
+): boolean {
+  if (!existing) return false;
+  return (
+    numsClose(existing.line, incoming.line) &&
+    numsClose(existing.over_odds, incoming.over_odds) &&
+    numsClose(existing.under_odds, incoming.under_odds)
+  );
 }
 
 function estimateCallCreditCost(
@@ -313,26 +333,66 @@ function extractTeamTotalsQuotes(
   return out;
 }
 
-export async function upsertBasketballOddsSnapshots(quotes: BbOddsQuote[]): Promise<number> {
-  if (!isSupabaseConfigured || !supabase || quotes.length === 0) return 0;
+export async function upsertBasketballOddsSnapshotsDetailed(
+  quotes: BbOddsQuote[]
+): Promise<{ upserted: number; unchangedSkipped: number }> {
+  if (!isSupabaseConfigured || !supabase || quotes.length === 0) {
+    return { upserted: 0, unchangedSkipped: 0 };
+  }
   const nowIso = new Date().toISOString();
   let saved = 0;
 
-  const payloads = quotes.map((q) => ({
-    id: q.id,
-    game_id: q.game_id,
-    league: q.league,
-    market_category: q.market_category,
-    side: q.side,
-    line: q.line,
-    over_odds: q.over_odds,
-    under_odds: q.under_odds,
-    bookmaker: q.bookmaker,
-    observed_at: q.observed_at,
-    updated_at: nowIso,
-  }));
+  const existingById = new Map<
+    string,
+    { line: number | null; over_odds: number | null; under_odds: number | null }
+  >();
+  const ids = Array.from(new Set(quotes.map((q) => q.id).filter(Boolean)));
+  for (const idChunk of chunkArray(ids, 200)) {
+    try {
+      const { data } = await supabase
+        .from('bb_odds_snapshots')
+        .select('id, line, over_odds, under_odds')
+        .in('id', idChunk);
+      if (Array.isArray(data)) {
+        for (const r of data as any[]) {
+          existingById.set(String(r.id), {
+            line: r.line !== null && r.line !== undefined ? Number(r.line) : null,
+            over_odds: r.over_odds !== null && r.over_odds !== undefined ? Number(r.over_odds) : null,
+            under_odds: r.under_odds !== null && r.under_odds !== undefined ? Number(r.under_odds) : null,
+          });
+        }
+      }
+    } catch {
+      // Non-fatal read error: fall back to upserting
+      existingById.clear();
+      break;
+    }
+  }
 
-  for (const chunk of chunkArray(payloads, 200)) {
+  const changedPayloads: Array<Record<string, any>> = [];
+  let unchangedSkipped = 0;
+
+  for (const q of quotes) {
+    if (isBbOddsQuoteUnchanged(existingById.get(q.id), q)) {
+      unchangedSkipped++;
+      continue;
+    }
+    changedPayloads.push({
+      id: q.id,
+      game_id: q.game_id,
+      league: q.league,
+      market_category: q.market_category,
+      side: q.side,
+      line: q.line,
+      over_odds: q.over_odds,
+      under_odds: q.under_odds,
+      bookmaker: q.bookmaker,
+      observed_at: q.observed_at,
+      updated_at: nowIso,
+    });
+  }
+
+  for (const chunk of chunkArray(changedPayloads, 200)) {
     const { error } = await supabase
       .from('bb_odds_snapshots')
       .upsert(chunk, { onConflict: 'id' });
@@ -340,7 +400,52 @@ export async function upsertBasketballOddsSnapshots(quotes: BbOddsQuote[]): Prom
       saved += chunk.length;
     }
   }
-  return saved;
+  return { upserted: saved, unchangedSkipped };
+}
+
+export async function upsertBasketballOddsSnapshots(quotes: BbOddsQuote[]): Promise<number> {
+  const res = await upsertBasketballOddsSnapshotsDetailed(quotes);
+  return res.upserted;
+}
+
+export async function pruneOldBasketballOddsSnapshots(retentionDays = 120): Promise<number> {
+  if (!isSupabaseConfigured || !supabase) return 0;
+  const days = Math.max(30, retentionDays);
+  const cutoffIso = new Date(Date.now() - days * 86_400_000).toISOString();
+  let deleted = 0;
+
+  try {
+    const protectedGameIds = new Set<string>();
+    const { data: pickRows } = await fetchAllRows<{ game_id: string }>((from, to) =>
+      supabase
+        .from('bb_picks')
+        .select('game_id')
+        .order('game_id', { ascending: true })
+        .range(from, to)
+    );
+    for (const r of pickRows || []) {
+      if (r?.game_id) protectedGameIds.add(String(r.game_id));
+    }
+
+    const { data: oldRows } = await supabase
+      .from('bb_odds_snapshots')
+      .select('id, game_id')
+      .not('observed_at', 'is', null)
+      .lt('observed_at', cutoffIso)
+      .limit(2000);
+
+    const toDelete = (oldRows || [])
+      .filter((r: any) => !protectedGameIds.has(String(r.game_id || '')))
+      .map((r: any) => String(r.id));
+
+    for (const chunk of chunkArray(toDelete, 200)) {
+      const { error } = await supabase.from('bb_odds_snapshots').delete().in('id', chunk);
+      if (!error) deleted += chunk.length;
+    }
+  } catch {
+    // Non-fatal retention cleanup
+  }
+  return deleted;
 }
 
 /**
@@ -680,7 +785,8 @@ export async function syncBasketballOdds(params: {
     }
   }
 
-  const quotesUpserted = await upsertBasketballOddsSnapshots(collectedQuotes);
+  const { upserted: quotesUpserted, unchangedSkipped } =
+    await upsertBasketballOddsSnapshotsDetailed(collectedQuotes);
 
   return {
     status: lastError && quotesUpserted === 0 && callsMade > 0 ? 'ERROR' : 'ONLINE',
@@ -690,6 +796,7 @@ export async function syncBasketballOdds(params: {
     dailyBudgetCap: BB_DAILY_ODDS_CREDIT_CAP,
     monthlyQuotaRemaining: monthlyRemaining,
     quotesUpserted,
+    quotesUnchangedSkipped: unchangedSkipped,
     leaguesQueried,
     perEventGamesQueried,
     notes,
