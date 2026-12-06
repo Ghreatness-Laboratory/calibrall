@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     },
     {
       headers: {
-        'Cache-Control': 'no-store, max-age=0',
+        'Cache-Control': forceRefresh ? 'no-store, max-age=0' : 'private, max-age=120',
       },
     }
   );

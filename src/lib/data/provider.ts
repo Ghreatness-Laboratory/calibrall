@@ -1988,6 +1988,12 @@ export class LiveFootballDataProvider implements FootballDataProvider {
   }
 
   async getFixtureById(id: string): Promise<Fixture | null> {
+    const cacheKey = `fixture_by_id:v1:${id}`;
+    const cachedFixture = await serverCache.get<Fixture>(cacheKey);
+    if (cachedFixture) {
+      return cachedFixture;
+    }
+
     // DB-only read path: checks precomputed football_picks first (never scans full slate)
     if (isSupabaseConfigured && supabase) {
       try {
@@ -1996,17 +2002,23 @@ export class LiveFootballDataProvider implements FootballDataProvider {
           const bundles = await loadStoredFootballPicksBatch([dbMatch.id]);
           const bundle = bundles.get(dbMatch.id);
           if (bundle && (bundle.writtenExplanation || bundle.isHidden || bundle.voidedReason)) {
-            return this.attachStoredFootballPickToFixture(dbMatch, bundle);
+            const attached = this.attachStoredFootballPickToFixture(dbMatch, bundle);
+            await serverCache.set(cacheKey, attached, 120);
+            return attached;
           }
           const isUpcomingPreKickoff =
             (dbMatch.status === 'TIMED' || dbMatch.status === 'SCHEDULED') &&
             Number.isFinite(Date.parse(dbMatch.kickoffTime)) &&
             Date.parse(dbMatch.kickoffTime) > Date.now();
           if (!isUpcomingPreKickoff) {
-            return this.attachStoredFootballPickToFixture(dbMatch, bundle);
+            const attached = this.attachStoredFootballPickToFixture(dbMatch, bundle);
+            await serverCache.set(cacheKey, attached, 120);
+            return attached;
           }
           await matchesStore.preloadForFixtures([dbMatch]);
-          return this.enrichFixtureWithDbStats(dbMatch);
+          const enriched = this.enrichFixtureWithDbStats(dbMatch);
+          await serverCache.set(cacheKey, enriched, 120);
+          return enriched;
         }
       } catch (_) {}
 
@@ -2028,10 +2040,14 @@ export class LiveFootballDataProvider implements FootballDataProvider {
             const bundles = await loadStoredFootballPicksBatch([converted.id]);
             const bundle = bundles.get(converted.id);
             if (bundle && (bundle.writtenExplanation || bundle.isHidden || bundle.voidedReason)) {
-              return this.attachStoredFootballPickToFixture(converted, bundle);
+              const attached = this.attachStoredFootballPickToFixture(converted, bundle);
+              await serverCache.set(cacheKey, attached, 120);
+              return attached;
             }
             await matchesStore.preloadForFixtures([converted]);
-            return this.enrichFixtureWithDbStats(converted);
+            const enriched = this.enrichFixtureWithDbStats(converted);
+            await serverCache.set(cacheKey, enriched, 120);
+            return enriched;
           }
         }
       } catch (_) {}
@@ -2042,10 +2058,14 @@ export class LiveFootballDataProvider implements FootballDataProvider {
       const bundles = await loadStoredFootballPicksBatch([cachedHit.id]);
       const bundle = bundles.get(cachedHit.id);
       if (bundle && (bundle.writtenExplanation || bundle.isHidden || bundle.voidedReason)) {
-        return this.attachStoredFootballPickToFixture(cachedHit, bundle);
+        const attached = this.attachStoredFootballPickToFixture(cachedHit, bundle);
+        await serverCache.set(cacheKey, attached, 120);
+        return attached;
       }
       await matchesStore.preloadForFixtures([cachedHit]);
-      return this.enrichFixtureWithDbStats(cachedHit);
+      const enriched = this.enrichFixtureWithDbStats(cachedHit);
+      await serverCache.set(cacheKey, enriched, 120);
+      return enriched;
     }
 
     return null;

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, Layers, ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import type { DailySlipRecordRow, SlipRecordSummary } from '@/lib/slips/types';
 
 export default function SlipRecordSection() {
@@ -15,10 +16,11 @@ export default function SlipRecordSection() {
     let active = true;
     async function load() {
       try {
-        const res = await fetch('/api/v1/slips/record', { cache: 'no-store' });
-        if (!res.ok) return;
-        const json = (await res.json()) as SlipRecordSummary;
-        if (active) setSummary(json);
+        const res = await cachedFetchJson<SlipRecordSummary>('/api/v1/slips/record', {
+          ttlMs: 120_000,
+        });
+        if (!res.ok || !res.data) return;
+        if (active) setSummary(res.data);
       } catch {
         // Non-fatal
       } finally {

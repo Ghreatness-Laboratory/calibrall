@@ -17,6 +17,7 @@ import {
 import { computeManagerMatchup, ManagerMatchupScore } from '@/lib/prediction/managerStyleEngine';
 import { fetchKickoffWeather, WeatherCondition } from '@/lib/prediction/weatherEngine';
 import { evaluateContextualH2H, H2HEvaluationResult } from '@/lib/prediction/h2hEngine';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
   generateMultiBookmakerPricing,
   blendModelWithMarket,
@@ -80,12 +81,12 @@ export default function QuantitativeFactorsAuditPanel({
     async function loadForm() {
       try {
         setLoadingForm(true);
-        const res = await fetch(
-          `/api/v1/fixtures/form?home=${encodeURIComponent(homeTeamName)}&away=${encodeURIComponent(awayTeamName)}`
+        const res = await cachedFetchJson<any>(
+          `/api/v1/fixtures/form?home=${encodeURIComponent(homeTeamName)}&away=${encodeURIComponent(awayTeamName)}`,
+          { ttlMs: 120_000 }
         );
-        if (res.ok) {
-          const json = await res.json();
-          if (isMounted) setFormData(json);
+        if (res.ok && res.data) {
+          if (isMounted) setFormData(res.data);
         }
       } catch (err) {
         console.error('Failed to load team form:', err);

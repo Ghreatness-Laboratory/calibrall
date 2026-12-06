@@ -48,6 +48,7 @@ import {
 } from '@/lib/data/competitionSearch';
 import { SLIP_BUILDER_GLOBAL_BOUNDS } from '@/lib/tiers';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
+import { serverCache } from '@/lib/cache/serverCache';
 import { resolveUpgradedLegProbability } from './slipModelConfig';
 import { getFlaggedExplanationFixtureIds } from './storage';
 import type {
@@ -1613,6 +1614,17 @@ export async function loadAndBuildSlipCandidates(
   const compSet = normalizeCompetitionFilterSet(input.competitionIds || []);
   const candidateDeadlineMs = input.candidateDeadlineMs ?? Infinity;
 
+  const compKey = compSet && compSet.size > 0 ? Array.from(compSet).sort().join(',') : 'all';
+  const marketsKey =
+    input.markets && input.markets.length > 0 ? [...input.markets].sort().join(',') : 'all';
+  const candidateCacheKey = `slip_candidates_pool:v1:${input.day}:${input.sport}:${compKey}:${marketsKey}:${input.oddsBasis}:${input.bestPriceComparison ? 1 : 0}:${input.maxPriceAgeMinutes ?? 'def'}`;
+  if (!input.nowMs) {
+    const cachedPool = await serverCache.get<CandidateBuildOutput>(candidateCacheKey);
+    if (cachedPool) {
+      return cachedPool;
+    }
+  }
+
   const footballEntries: EvaluatedFootballSlateEntry[] = [];
   const basketballEntries: EvaluatedBasketballSlateEntry[] = [];
 
@@ -1780,6 +1792,8 @@ export async function loadAndBuildSlipCandidates(
   });
   if (partialResults) {
     output.diagnostics.partialResults = true;
+  } else if (!input.nowMs && output.candidates.length > 0) {
+    await serverCache.set(candidateCacheKey, output, 120);
   }
   return output;
 }

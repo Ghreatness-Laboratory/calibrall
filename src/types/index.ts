@@ -455,6 +455,7 @@ export interface WrittenMatchExplanation {
   validationIssues?: string[];
   fallbackApplied?: boolean;
   generatedAt: string;
+  recordedAt?: string | null;
   confidenceTier?: ConfidenceTier;
   confidenceReason?: string;
   rawProbability?: number;

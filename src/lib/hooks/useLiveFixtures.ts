@@ -52,7 +52,7 @@ interface SavedFixturesPayload {
 }
 
 const SAVED_FIXTURES_PREFIX = 'calibrall_saved_fixtures_v1:';
-const LIVE_FIXTURES_CLIENT_TTL_MS = 30_000;
+const LIVE_FIXTURES_CLIENT_TTL_MS = 120_000;
 const inFlightLiveFixtureRequests = new Map<
   string,
   Promise<{ status: number; ok: boolean; json: any; text: string; swSavedCopyHeader: boolean; swServerError?: string; swServerStatus: number }>
@@ -501,46 +501,6 @@ export function useLiveFixtures(
       setEvaluations({});
     }
     load();
-
-    // Poll DB-backed API every 120 seconds only while tab is visible (paused when hidden)
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const startPolling = () => {
-      if (timer || typeof document === 'undefined' || document.visibilityState === 'hidden') return;
-      timer = setInterval(() => {
-        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-          void load();
-        }
-      }, 120_000);
-    };
-    const stopPolling = () => {
-      if (timer) {
-        clearInterval(timer);
-        timer = null;
-      }
-    };
-    const handleVisibility = () => {
-      if (typeof document === 'undefined') return;
-      if (document.visibilityState === 'hidden') {
-        stopPolling();
-      } else {
-        startPolling();
-        if (Date.now() - lastFetchedAtRef.current >= 120_000) {
-          void load();
-        }
-      }
-    };
-
-    startPolling();
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', handleVisibility);
-    }
-
-    return () => {
-      stopPolling();
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', handleVisibility);
-      }
-    };
   }, [normalizedCompId, status, sport, day, view, load]);
 
   return {

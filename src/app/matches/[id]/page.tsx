@@ -47,6 +47,7 @@ import {
   formatSettlementBadgeLabel,
 } from '@/lib/utils/formatText';
 import { formatMonthlyPrice } from '@/lib/tiers';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
 const BB_CAT_TITLES: Record<BasketballMarketCategory, string> = {
   game_total: 'Game Total Over/Under',
@@ -115,26 +116,16 @@ export default function MatchAnalysisPage() {
       try {
         setIsLoading(true);
         const isBb = id?.startsWith('bbg_') || id?.startsWith('nba_');
-        const res = await fetch(
+        const res = await cachedFetchJson<any>(
           `/api/v1/fixtures?sport=${isBb ? 'basketball' : 'football'}&id=${encodeURIComponent(id)}`,
-          {
-            cache: 'no-store',
-          }
+          { ttlMs: 120_000 }
         );
-        if (!res.ok) {
+        if (!res.ok || !res.data) {
           setFixture(null);
           setBbEvaluation(null);
           return;
         }
-        const text = await res.text();
-        let json;
-        try {
-          json = JSON.parse(text);
-        } catch {
-          setFixture(null);
-          setBbEvaluation(null);
-          return;
-        }
+        const json = res.data;
         if (json.lastUpdated) setLastUpdated(json.lastUpdated);
         const found = (json.data || []).find((f: Fixture) => f.id === id);
         setFixture(found || null);

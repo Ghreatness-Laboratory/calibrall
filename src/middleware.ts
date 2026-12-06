@@ -72,13 +72,21 @@ export async function handleAuthMiddleware(
     const botRes = shouldBlockApiCrawler(pathname, request);
     if (botRes) return botRes;
 
-    // Rate limit unauthenticated/public/auth API endpoints by IP
+    // Rate limit API endpoints by IP before route auth/DB work runs
+    const clientIp = extractClientIp(request);
     if (pathname.startsWith('/api/auth/') || pathname.startsWith('/api/health')) {
-      const clientIp = extractClientIp(request);
       const limit = pathname.startsWith('/api/auth/') ? 30 : 60;
       const rl = checkRateLimit({
         key: `mw_api:${pathname.startsWith('/api/auth/') ? 'auth' : 'health'}:${clientIp}`,
         limit,
+        windowMs: 60_000,
+      });
+      if (!rl.allowed && rl.errorResponse) return rl.errorResponse;
+    } else if (pathname.startsWith('/api/v1/') || pathname.startsWith('/api/slip-scan')) {
+      const isSlipApi = pathname.startsWith('/api/slip-scan') || pathname.startsWith('/api/v1/slips/build');
+      const rl = checkRateLimit({
+        key: `mw_api:${isSlipApi ? 'slip' : 'v1'}:${clientIp}`,
+        limit: isSlipApi ? 60 : 180,
         windowMs: 60_000,
       });
       if (!rl.allowed && rl.errorResponse) return rl.errorResponse;

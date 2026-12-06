@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Database, AlertTriangle, CheckCircle2, RefreshCw, Key, Terminal, Copy, Check } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
 interface LeagueSeasonStat {
   league: string;
@@ -176,11 +177,11 @@ export default function DataStatusDiagnostics() {
   ];
 
   const fetchPublicHealthFallback = async (reasonMsg: string) => {
-    const res = await fetch('/api/health/data', { cache: 'no-store' });
-    if (!res.ok) {
+    const res = await cachedFetchJson<any>('/api/health/data', { ttlMs: 120_000 });
+    if (!res.ok || !res.data) {
       throw new Error(reasonMsg);
     }
-    const json = await res.json();
+    const json = res.data;
     setData({
       totalMatches: json.storeStats?.totalMatches ?? 0,
       earliestDate: json.storeStats?.earliestDate ?? null,

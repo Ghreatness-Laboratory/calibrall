@@ -3,6 +3,7 @@ import { getFootballDataProvider } from '@/lib/data/provider';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
 import { STATE_TAG_REGISTRY, FACTOR_DEFINITIONS } from '@/lib/prediction/contextFactors';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
+import { serverCache } from '@/lib/cache/serverCache';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -14,6 +15,14 @@ export async function GET(
   const auth = await requireApiUser(request);
   if (!auth.authorized) {
     return auth.errorResponse;
+  }
+
+  const cacheKey = `fixture_factors:v1:${params.id}`;
+  const cached = await serverCache.get<Record<string, any>>(cacheKey);
+  if (cached) {
+    return NextResponse.json(cached, {
+      headers: { 'Cache-Control': 'private, no-store, max-age=0' },
+    });
   }
 
   const provider = getFootballDataProvider();
@@ -50,7 +59,7 @@ export async function GET(
     };
   });
 
-  return NextResponse.json({
+  const payload = {
     fixtureId: fixture.id,
     matchName: `${fixture.homeTeam.name} vs ${fixture.awayTeam.name}`,
     competition: fixture.competition.name,
@@ -105,5 +114,11 @@ export async function GET(
     noRecommendationReason,
     complianceNotice: 'Quantitative research and analysis options only. The platform does not take or place wagers, provide staking advice, or use guarantee language.',
     evaluatedAt: new Date().toISOString(),
+  };
+
+  await serverCache.set(cacheKey, payload, 120);
+
+  return NextResponse.json(payload, {
+    headers: { 'Cache-Control': 'private, no-store, max-age=0' },
   });
 }

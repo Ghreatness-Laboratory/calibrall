@@ -1,6 +1,19 @@
 import { getLocalDatabase } from '@/lib/supabase/client';
 import { getSupabaseServiceClient, type ServerAuthSession } from '@/lib/supabase/serverAuth';
 
+const reminderCheckMemo = new Map<string, number>();
+const REMINDER_CHECK_TTL_MS = 60 * 60 * 1000;
+
+function wasCheckedRecently(key: string): boolean {
+  const exp = reminderCheckMemo.get(key);
+  if (exp && exp > Date.now()) return true;
+  if (reminderCheckMemo.size > 2000) {
+    reminderCheckMemo.clear();
+  }
+  reminderCheckMemo.set(key, Date.now() + REMINDER_CHECK_TTL_MS);
+  return false;
+}
+
 function getEmailProviderConfig(): {
   configured: boolean;
   provider: 'resend' | null;
@@ -97,6 +110,9 @@ export async function maybeSendTrialReminderEmail(
 ): Promise<{ sent: '5d' | 'ended' | null }> {
   const cfg = getEmailProviderConfig();
   if (!cfg.configured || !session.user.email) {
+    return { sent: null };
+  }
+  if (wasCheckedRecently(`trial:${session.user.id}:${session.entitlements.status}:${session.entitlements.trialDaysRemaining}`)) {
     return { sent: null };
   }
 

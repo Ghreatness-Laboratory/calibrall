@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getFootballDataProvider } from '@/lib/data/provider';
 import { matchesStore } from '@/lib/data/matchesStore';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
+import { serverCache } from '@/lib/cache/serverCache';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -13,6 +14,14 @@ export async function GET(
   const auth = await requireApiUser(req);
   if (!auth.authorized) {
     return auth.errorResponse;
+  }
+
+  const cacheKey = `fixture_form:v1:${params.id}`;
+  const cached = await serverCache.get<Record<string, any>>(cacheKey);
+  if (cached) {
+    return NextResponse.json(cached, {
+      headers: { 'Cache-Control': 'private, max-age=120' },
+    });
   }
 
   const provider = getFootballDataProvider();
@@ -31,7 +40,7 @@ export async function GET(
       matchesStore.getHeadToHeadMeetings(homeTeamKey, awayTeamKey),
     ]);
 
-    return NextResponse.json({
+    const payload = {
       fixtureId: fixture.id,
       competition: fixture.competition.name,
       kickoff: fixture.kickoffTime,
@@ -40,6 +49,11 @@ export async function GET(
       h2h,
       definition: 'History is defined as team form (last 5 & 10 matches with scores, goals for/against, home/away splits, rest days, time-decayed attack and defence strengths). H2H is retained as a secondary feature with low weight.',
       timestamp: new Date().toISOString(),
+    };
+    await serverCache.set(cacheKey, payload, 120);
+
+    return NextResponse.json(payload, {
+      headers: { 'Cache-Control': 'private, max-age=120' },
     });
   } catch (error: any) {
     return NextResponse.json(

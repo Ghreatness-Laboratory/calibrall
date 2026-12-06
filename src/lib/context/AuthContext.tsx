@@ -59,6 +59,8 @@ export function AuthProvider({
   const router = useRouter();
   const [user, setUser] = useState<AuthUserSummary | null>(initialUser);
   const [isLoading, setIsLoading] = useState<boolean>(() => !initialUser);
+  const userRef = useRef<AuthUserSummary | null>(initialUser);
+  const lastRefreshedAtRef = useRef<number>(initialUser ? Date.now() : 0);
   const prevInitialUserIdRef = useRef<string | null>(initialUser?.id ?? null);
   const inFlightRefreshRef = useRef<Promise<AuthUserSummary | null> | null>(null);
 
@@ -69,9 +71,12 @@ export function AuthProvider({
 
     const run = (async () => {
       try {
-        setIsLoading(true);
+        if (!userRef.current) {
+          setIsLoading(true);
+        }
         const res = await fetch('/api/account', { cache: 'no-store' });
         if (!res.ok) {
+          userRef.current = null;
           setUser(null);
           return null;
         }
@@ -103,9 +108,12 @@ export function AuthProvider({
             emailConfirmed: json.profile.emailConfirmed !== false,
             createdAt: String(json.profile.createdAt || ''),
           };
+          userRef.current = nextUser;
+          lastRefreshedAtRef.current = Date.now();
           setUser(nextUser);
           return nextUser;
         }
+        userRef.current = null;
         setUser(null);
         return null;
       } catch {
@@ -126,9 +134,13 @@ export function AuthProvider({
     prevInitialUserIdRef.current = nextId;
 
     if (initialUser) {
+      userRef.current = initialUser;
+      lastRefreshedAtRef.current = Date.now();
       setUser(initialUser);
       setIsLoading(false);
     } else if (prevId !== null && nextId === null) {
+      userRef.current = null;
+      lastRefreshedAtRef.current = 0;
       setUser(null);
     }
   }, [initialUser]);
@@ -173,21 +185,29 @@ export function AuthProvider({
     } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (!active) return;
       if (event === 'SIGNED_OUT') {
+        userRef.current = null;
+        lastRefreshedAtRef.current = 0;
         setUser(null);
         setIsLoading(false);
         await clearAllClientUserCaches();
       } else if (event === 'INITIAL_SESSION') {
         if (session) {
-          await refreshProfile();
+          if (userRef.current?.id === session.user.id) {
+            setIsLoading(false);
+          } else {
+            await refreshProfile();
+          }
         } else if (!inFlightRefreshRef.current) {
           setIsLoading(false);
         }
-      } else if (
-        event === 'SIGNED_IN' ||
-        event === 'TOKEN_REFRESHED' ||
-        event === 'USER_UPDATED'
-      ) {
+      } else if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
         await refreshProfile();
+      } else if (event === 'TOKEN_REFRESHED') {
+        const sameUser = session?.user?.id && userRef.current?.id === session.user.id;
+        const recentlyRefreshed = Date.now() - lastRefreshedAtRef.current < 300_000;
+        if (!sameUser || !recentlyRefreshed) {
+          await refreshProfile();
+        }
       }
     });
 
