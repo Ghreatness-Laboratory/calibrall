@@ -108,6 +108,7 @@ export interface EvaluatedBasketballSlate {
   fixtures: Fixture[];
   evaluationsById: Record<string, BasketballGameEvaluation>;
   gamesById: Record<string, StoredBbGame>;
+  quotesByGameId?: Record<string, BbOddsQuote[]>;
   leagueCounts: Record<BasketballLeague, { totalStored: number; windowCount: number }>;
 }
 
@@ -532,6 +533,7 @@ export async function buildEvaluatedBasketballSlate(forceRefresh = false): Promi
       fixtures: [],
       evaluationsById: {},
       gamesById: {},
+      quotesByGameId: {},
       leagueCounts: emptyCounts,
     };
   }
@@ -800,6 +802,7 @@ export async function buildEvaluatedBasketballSlate(forceRefresh = false): Promi
     fixtures,
     evaluationsById,
     gamesById,
+    quotesByGameId: Object.fromEntries(oddsByGameId.entries()),
     leagueCounts: emptyCounts,
   };
 

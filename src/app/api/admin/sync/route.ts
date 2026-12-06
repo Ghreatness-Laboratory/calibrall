@@ -33,7 +33,7 @@ export async function POST(request: Request) {
         ? 'results'
         : rawMode === 'full'
           ? 'full'
-          : rawMode === 'odds' || rawMode === 'live'
+          : rawMode === 'live'
             ? 'live'
             : 'schedule';
 

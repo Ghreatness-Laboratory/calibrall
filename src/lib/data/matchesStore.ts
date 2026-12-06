@@ -1698,7 +1698,9 @@ class MatchesStore {
         }
         normalizedMatches = Array.from(finalDedup.values());
 
+        let dedupedOddsSnapshots = normalizedOddsSnapshots;
         if (pidRemap.size > 0 && normalizedOddsSnapshots.length > 0) {
+          const remapDedup = new Map<string, StoredOddsSnapshot & { id: string }>();
           for (let idx = 0; idx < normalizedOddsSnapshots.length; idx++) {
             const snap = normalizedOddsSnapshots[idx];
             const remapped = pidRemap.get(snap.match_id);
@@ -1712,7 +1714,10 @@ class MatchesStore {
                 source: snap.source,
               });
             }
+            const uniqueKey = `${snap.match_id}:${snap.bookmaker}:${snap.market_code}:${snap.source}`;
+            remapDedup.set(uniqueKey, snap);
           }
+          dedupedOddsSnapshots = Array.from(remapDedup.values());
         }
 
         // Step 3a: Create canonical teams rows first so foreign keys home_team_id and away_team_id can NEVER fail.
@@ -1799,9 +1804,9 @@ class MatchesStore {
         }
 
         // Step 3c: Upsert odds snapshots with deterministic UUID v5 IDs and row-level isolation
-        if (normalizedOddsSnapshots.length > 0) {
+        if (dedupedOddsSnapshots.length > 0) {
           const oddsPersist = await this.upsertOddsSnapshotBatchWithIsolation(
-            normalizedOddsSnapshots,
+            dedupedOddsSnapshots,
             'upsertMatches:odds_snapshots'
           );
           if (oddsPersist.failedRows.length > 0) {

@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "es2020",
     "downlevelIteration": true,
     "lib": [
       "dom",
@@ -20,9 +20,7 @@
     "jsx": "preserve",
     "baseUrl": ".",
     "paths": {
-      "@/*": [
-        "./src/*"
-      ]
+      "@/*": ["./src/*"]
     },
     "plugins": [
       {
@@ -32,13 +30,14 @@
   },
   "include": [
     "next-env.d.ts",
+    ".next/types/**/*.ts",
     ".next_dev/types/**/*.ts",
     "**/*.ts",
-    "**/*.tsx",
-    ".next/types/**/*.ts"
+    "**/*.tsx"
   ],
   "exclude": [
     "node_modules",
-    "scripts"
+    "scripts",
+    "src/tests"
   ]
 }

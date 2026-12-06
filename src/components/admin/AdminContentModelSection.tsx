@@ -113,6 +113,7 @@ export default function AdminContentModelSection() {
       const json = await res.json();
       if (!res.ok) throw new Error(cleanDisplayText(json?.error || 'Sync run failed.'));
       const oddsSummary = json?.oddsSummary;
+      const warnings: string[] = Array.isArray(oddsSummary?.warnings) ? oddsSummary.warnings : [];
       const summaryParts = [
         `Sync completed (${Number(json.recordsProcessed) || 0} records processed`,
         oddsSummary ? `, ${Number(oddsSummary.snapshotsUpserted) || 0} odds upserted` : '',
@@ -120,7 +121,10 @@ export default function AdminContentModelSection() {
           ? `, ${Number(oddsSummary.snapshotsSkipped)} skipped`
           : '',
         oddsSummary ? `, ${Number(oddsSummary.creditsUsedThisRun) || 0} credits used` : '',
-        oddsSummary ? `, ${Number(oddsSummary.freshFixturesCount) || 0} fresh fixtures)` : ')',
+        oddsSummary ? `, ${Number(oddsSummary.freshFixturesCount) || 0} fresh fixtures` : '',
+        oddsSummary?.newestOddsTimestamp ? `, newest odds ${oddsSummary.newestOddsTimestamp}` : '',
+        ')',
+        warnings.length > 0 ? ` — ${warnings[0]}` : '',
       ].join('');
       setSyncNotice({
         type: 'ok',
