@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getServerSupabaseConfig } from '@/lib/supabase/serverAuth';
 import { isDisposableEmail } from '@/lib/auth/disposableDomains';
+import { extractClientIp } from '@/lib/auth/botProtection';
+import { checkRateLimit } from '@/lib/auth/rateLimit';
 import {
   LOCAL_SESSION_COOKIE_NAME,
   LOCAL_SESSION_TTL_MS,
@@ -18,6 +20,17 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function POST(request: Request) {
+  const clientIp = extractClientIp(request);
+  const rl = checkRateLimit({
+    key: `auth_local:${clientIp}`,
+    limit: 15,
+    windowMs: 60_000,
+    message: 'Too many authentication attempts. Please wait a minute and retry.',
+  });
+  if (!rl.allowed && rl.errorResponse) {
+    return rl.errorResponse;
+  }
+
   const { isAuthConfigured } = getServerSupabaseConfig();
   if (isAuthConfigured || !isLocalAuthAllowed()) {
     return NextResponse.json(

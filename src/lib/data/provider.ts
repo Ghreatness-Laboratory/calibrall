@@ -16,11 +16,14 @@ import {
   evaluateCanonicalFootballSlate,
 } from '../prediction/canonicalHeadlinePick';
 import {
+  CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION,
   loadStoredFootballExplanation,
   loadStoredFootballPicksBatch,
   persistOrLoadImmutableFootballExplanation,
   type StoredFootballPickBundle,
 } from '../prediction/footballPickPersistence';
+import { generateFootballExplanation } from '../prediction/explanationGenerator';
+import { reconstructFootballEvalFromStoredBundle } from '../slips/candidateBuilder';
 import { computeRequestDateWindow } from '../utils/dateWindow';
 import { serverCache } from '../cache/serverCache';
 import { checkAndLogStartupEnv } from '../config/envAudit';
@@ -1074,6 +1077,9 @@ export class LiveFootballDataProvider implements FootballDataProvider {
 
   public bustCanonicalSlateCache(): void {
     this.canonicalSlateCache = null;
+    void serverCache.bust('eval_fixture:');
+    void serverCache.bust('fixture_factors:');
+    void serverCache.bust('predictions_today_');
   }
 
   /**
@@ -2078,6 +2084,12 @@ export function getFootballDataProvider(): LiveFootballDataProvider {
 }
 
 export async function getEvaluatedFixture(fixtureId: string) {
+  const cacheKey = `eval_fixture:${fixtureId}`;
+  const cached = await serverCache.get<any>(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   const provider = getFootballDataProvider();
   const fixture = await provider.getFixtureById(fixtureId);
   if (!fixture) return null;
@@ -2087,16 +2099,33 @@ export async function getEvaluatedFixture(fixtureId: string) {
   }
   const stats = fixture.serverStats || getFixtureStatistics(fixture);
   const context = buildFixtureContextFromStats(fixture, stats);
-  const rawEvaluated = evaluateFixtureMarkets(context);
+
+  let rawEvaluated = null;
+  if (fixture.writtenExplanation) {
+    rawEvaluated = reconstructFootballEvalFromStoredBundle(fixture, context, {
+      fixtureId: fixture.id,
+      writtenExplanation: fixture.writtenExplanation,
+      serverStats: fixture.serverStats,
+      isHidden: false,
+      voidedReason: null,
+      modelVersion: CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION,
+      recordedAt: fixture.writtenExplanation.recordedAt ?? null,
+    });
+  }
+  if (!rawEvaluated) {
+    rawEvaluated = evaluateFixtureMarkets(context);
+  }
+
   const writtenExplanation =
     fixture.writtenExplanation ||
-    persistOrLoadImmutableFootballExplanation(fixture, rawEvaluated, context);
+    generateFootballExplanation({ fixture, evaluation: rawEvaluated, context });
   const evaluated = applyCanonicalTopPick(rawEvaluated, writtenExplanation, fixture);
   fixture.writtenExplanation = writtenExplanation;
   if (evaluated.topPick) {
     evaluated.topPick.writtenExplanation = writtenExplanation;
   }
-  return {
+
+  const out = {
     fixture,
     context,
     predictions: evaluated.predictions,
@@ -2104,4 +2133,6 @@ export async function getEvaluatedFixture(fixtureId: string) {
     noRecommendationReason: evaluated.noRecommendationReason,
     writtenExplanation,
   };
+  await serverCache.set(cacheKey, out, 120);
+  return out;
 }

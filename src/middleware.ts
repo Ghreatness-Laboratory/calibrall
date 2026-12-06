@@ -11,12 +11,25 @@ import {
   isPublicPagePath,
 } from '@/lib/auth/routeAccess';
 import { resolveCallbackOrigin } from '@/lib/auth/redirectUtils';
+import { extractClientIp, shouldBlockApiCrawler } from '@/lib/auth/botProtection';
+import { checkRateLimit } from '@/lib/auth/rateLimit';
+import { LOCAL_SESSION_COOKIE_NAME } from '@/lib/auth/localSession';
 
 export interface MiddlewareDependencies {
   getSession?: (
     request: NextRequest,
     response: NextResponse
   ) => Promise<ServerAuthSession | null>;
+}
+
+function hasPotentialAuthCookie(request: NextRequest): boolean {
+  const cookies = request.cookies.getAll();
+  for (const c of cookies) {
+    if (c.name === LOCAL_SESSION_COOKIE_NAME || c.name.startsWith('sb-')) {
+      return true;
+    }
+  }
+  return Boolean(request.headers.get('authorization')?.startsWith('Bearer '));
 }
 
 function redirectWithRefreshedCookies(
@@ -54,8 +67,23 @@ export async function handleAuthMiddleware(
     return NextResponse.next();
   }
 
-  // API routes handle their own JSON 401/402/403/404/503 responses (never HTML redirects)
+  // Block known automated crawlers on API endpoints before any route CPU executes
   if (pathname.startsWith('/api/')) {
+    const botRes = shouldBlockApiCrawler(pathname, request);
+    if (botRes) return botRes;
+
+    // Rate limit unauthenticated/public/auth API endpoints by IP
+    if (pathname.startsWith('/api/auth/') || pathname.startsWith('/api/health')) {
+      const clientIp = extractClientIp(request);
+      const limit = pathname.startsWith('/api/auth/') ? 30 : 60;
+      const rl = checkRateLimit({
+        key: `mw_api:${pathname.startsWith('/api/auth/') ? 'auth' : 'health'}:${clientIp}`,
+        limit,
+        windowMs: 60_000,
+      });
+      if (!rl.allowed && rl.errorResponse) return rl.errorResponse;
+    }
+
     return NextResponse.next();
   }
 
@@ -66,6 +94,20 @@ export async function handleAuthMiddleware(
     authRes.headers.set('Pragma', 'no-cache');
     authRes.headers.set('Expires', '0');
     return authRes;
+  }
+
+  // Rate limit public marketing & auth entry pages by IP to curb scraper floods
+  if (isPublicPagePath(pathname) || pathname === '/pricing') {
+    if (!deps?.getSession) {
+      const clientIp = extractClientIp(request);
+      const isAuthEntry = isAuthEntryPath(pathname);
+      const rl = checkRateLimit({
+        key: `mw_page:${isAuthEntry ? 'auth' : 'public'}:${clientIp}`,
+        limit: isAuthEntry ? 45 : 90,
+        windowMs: 60_000,
+      });
+      if (!rl.allowed && rl.errorResponse) return rl.errorResponse;
+    }
   }
 
   const origin = resolveCallbackOrigin(request);
@@ -106,9 +148,12 @@ export async function handleAuthMiddleware(
     }),
   };
 
+  // Skip remote Supabase Auth lookup entirely when request carries no auth cookie/token
   const session = deps?.getSession
     ? await deps.getSession(request, responseHolder.response)
-    : await getMiddlewareAuthSession(request, responseHolder);
+    : hasPotentialAuthCookie(request)
+    ? await getMiddlewareAuthSession(request, responseHolder)
+    : null;
 
   // /admin and /admin/* routes strictly require role === 'admin'; non-admins and visitors get 404
   if (isAdminPagePath(pathname)) {

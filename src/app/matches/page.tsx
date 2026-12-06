@@ -28,6 +28,7 @@ import { Fixture, MarketPrediction } from '@/types';
 import Link from 'next/link';
 import { RotateCw, Info, Search, Calendar, X, AlertCircle, AlertTriangle, Layers } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
 type FootballMarketGroup = 'ALL' | 'results' | 'goals' | 'multi_goals' | 'goal_runs' | 'corners' | 'cards';
 type BasketballMarketFilter = BasketballMarketGroupFilter;
@@ -60,6 +61,7 @@ function MatchesPageInner() {
 
   useEffect(() => {
     const updateClock = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const now = new Date();
       setUtcTime(
         now.toLocaleTimeString([], {
@@ -71,7 +73,15 @@ function MatchesPageInner() {
     };
     updateClock();
     const id = setInterval(updateClock, 60000);
-    return () => clearInterval(id);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', updateClock);
+    }
+    return () => {
+      clearInterval(id);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', updateClock);
+      }
+    };
   }, []);
 
   // Debounce top search input (immediate clear when empty)
@@ -170,11 +180,13 @@ function MatchesPageInner() {
         params.set('day', selectedDay);
       }
 
-      const res = await fetch(`/api/v1/competitions?${params.toString()}`, { cache: 'no-store' });
-      if (!res.ok) {
+      const res = await cachedFetchJson<any>(`/api/v1/competitions?${params.toString()}`, {
+        ttlMs: 120_000,
+      });
+      if (!res.ok || !res.data) {
         throw new Error(`HTTP ${res.status}`);
       }
-      const json = await res.json();
+      const json = res.data;
       if (Array.isArray(json.groupedByCountry)) {
         setApiCompGroups(json.groupedByCountry);
       }

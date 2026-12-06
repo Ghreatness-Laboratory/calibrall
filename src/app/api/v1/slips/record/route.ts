@@ -1,10 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
-import {
-  ensureDailyRecordSlips,
-  getDailySlipRecordSummary,
-  settleDailyRecordSlips,
-} from '@/lib/slips/dailySlipRecord';
+import { serverCache } from '@/lib/cache/serverCache';
+import { getDailySlipRecordSummary } from '@/lib/slips/dailySlipRecord';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -15,18 +12,16 @@ export async function GET(request: Request) {
     return auth.errorResponse;
   }
 
-  try {
-    await settleDailyRecordSlips();
-    await ensureDailyRecordSlips();
-  } catch {
-    // Non-fatal: still return persisted records cleanly
+  const cacheKey = 'daily_slip_record_summary:v1';
+  let summary = await serverCache.get<Awaited<ReturnType<typeof getDailySlipRecordSummary>>>(cacheKey);
+  if (!summary) {
+    summary = await getDailySlipRecordSummary();
+    await serverCache.set(cacheKey, summary, 120);
   }
-
-  const summary = await getDailySlipRecordSummary();
 
   return NextResponse.json(summary, {
     headers: {
-      'Cache-Control': 'no-store, max-age=0',
+      'Cache-Control': 'private, no-store, max-age=0',
     },
   });
 }

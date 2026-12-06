@@ -15,6 +15,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
   TIER_RULES,
   ADMIN_OVERRIDE_RULE,
@@ -55,16 +56,18 @@ function PricingContent() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetFocusPlan, setSheetFocusPlan] = useState<'pro' | 'premium' | null>(null);
 
-  const loadPlanState = useCallback(async () => {
+  const loadPlanState = useCallback(async (bypassCache = false) => {
     if (!isAuthenticated) {
       setPlanState(null);
       return;
     }
     try {
-      const res = await fetch('/api/account/plan', { cache: 'no-store' });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && json?.quotes) {
-        setPlanState(json as PlanStateResponse);
+      const res = await cachedFetchJson<PlanStateResponse>('/api/account/plan', {
+        ttlMs: 30_000,
+        bypassCache,
+      });
+      if (res.ok && res.data?.quotes) {
+        setPlanState(res.data);
       }
     } catch {
       // silent fallback to session summary
@@ -112,7 +115,7 @@ function PricingContent() {
           return;
         }
         await refreshProfile();
-        await loadPlanState();
+        await loadPlanState(true);
         const planLabel = String(json.plan || 'pro').toLowerCase() === 'premium' ? 'Premium' : 'Pro';
         setVerifiedSuccess(
           `${planLabel} plan activated until ${formatShortDate(json.tierExpiresAt) || 'next cycle'}.`
@@ -196,7 +199,7 @@ function PricingContent() {
         return;
       }
       await refreshProfile();
-      await loadPlanState();
+      await loadPlanState(true);
       setPlanActionNotice(successMessage);
     } catch {
       setCheckoutError('Could not update plan settings right now.');
@@ -660,7 +663,7 @@ function PricingContent() {
         initialFocusPlan={sheetFocusPlan}
         onPlanUpdated={async () => {
           await refreshProfile();
-          await loadPlanState();
+          await loadPlanState(true);
         }}
       />
     </div>

@@ -551,9 +551,10 @@ async function main() {
   assert.equal(abstentionSlip.counts.cantAnalyse, 2);
 
   // TEST 6: Per-plan daily scan limits & public ledger isolation & anonymized admin telemetry
-  assert.equal(getSlipScannerTierPolicy('free', false).dailyScanLimit, 0);
-  assert.equal(getSlipScannerTierPolicy('pro', false).dailyScanLimit, 0);
-  assert.equal(getSlipScannerTierPolicy('premium', false).dailyScanLimit, 5);
+  assert.equal(getSlipScannerTierPolicy('free', false).dailyScanLimit, 3);
+  assert.equal(getSlipScannerTierPolicy('basic', false).dailyScanLimit, 10);
+  assert.equal(getSlipScannerTierPolicy('pro', false).dailyScanLimit, 30);
+  assert.equal(getSlipScannerTierPolicy('premium', false).dailyScanLimit, 100);
   assert.equal(getSlipScannerTierPolicy('free', true).dailyScanLimit, null);
 
   const db = getLocalDatabase();

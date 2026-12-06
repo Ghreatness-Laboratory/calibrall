@@ -175,19 +175,22 @@ function makePrediction(params: {
 async function runTests() {
   console.log('=== 1. TIER & POLICY CHECKS ===');
   const freePolicy = getSlipBuilderTierPolicy('free', false);
-  assert.equal(freePolicy.dailyBuildLimit, 1);
+  assert.equal(freePolicy.dailyBuildLimit, 3);
   assert.equal(freePolicy.maxTargetOdds, 3.0);
   assert.deepEqual(freePolicy.allowedStyles, ['safe']);
   assert.equal(freePolicy.bestPriceComparison, false);
 
+  const basicPolicy = getSlipBuilderTierPolicy('basic', false);
+  assert.equal(basicPolicy.dailyBuildLimit, 10);
+
   const proPolicy = getSlipBuilderTierPolicy('pro', false);
-  assert.equal(proPolicy.dailyBuildLimit, 5);
+  assert.equal(proPolicy.dailyBuildLimit, 30);
   assert.equal(proPolicy.maxTargetOdds, 100.0);
   assert.deepEqual(proPolicy.allowedStyles, ['safe', 'balanced']);
   assert.equal(proPolicy.bestPriceComparison, false);
 
   const premiumPolicy = getSlipBuilderTierPolicy('premium', false);
-  assert.equal(premiumPolicy.dailyBuildLimit, null);
+  assert.equal(premiumPolicy.dailyBuildLimit, 100);
   assert.equal(premiumPolicy.maxTargetOdds, 10000.0);
   assert.deepEqual(premiumPolicy.allowedStyles, ['safe', 'balanced', 'bold']);
   assert.equal(premiumPolicy.bestPriceComparison, true);

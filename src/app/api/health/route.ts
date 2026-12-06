@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { serverCache } from '@/lib/cache/serverCache';
+import { checkRateLimit } from '@/lib/auth/rateLimit';
+import { extractClientIp } from '@/lib/auth/botProtection';
 import {
   supabase,
   isSupabaseConfigured,
@@ -20,7 +22,28 @@ interface DependencyHealth {
   details?: Record<string, any>;
 }
 
-export async function GET() {
+export async function GET(request?: Request) {
+  if (request) {
+    const rl = checkRateLimit({
+      key: `health:ip:${extractClientIp(request)}`,
+      limit: 60,
+      windowMs: 60_000,
+    });
+    if (!rl.allowed && rl.errorResponse) {
+      return rl.errorResponse;
+    }
+  }
+
+  const cached = await serverCache.get<{ body: Record<string, any>; status: number }>('health_root:v1');
+  if (cached) {
+    return NextResponse.json(cached.body, {
+      status: cached.status,
+      headers: {
+        'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=60',
+      },
+    });
+  }
+
   const tStart = Date.now();
   const persistence = persistenceBackendInfo();
 
@@ -160,41 +183,47 @@ export async function GET() {
     overallStatus = 'DEGRADED';
   }
 
-  return NextResponse.json(
-    {
-      status: overallStatus,
-      timestamp: new Date().toISOString(),
-      responseTimeMs: Date.now() - tStart,
-      environment: process.env.NODE_ENV || 'production',
-      visitorExternalApiCalls: 0,
-      sports: {
-        football: {
-          operational: footballOperational,
-          api: footballDependency,
-          engine: 'Dixon Coles Poisson + NegBinomial',
-        },
-        basketball: {
-          enabled: BASKETBALL_SYNC_ENABLED,
-          operational: basketballOperational,
-          api: basketballDependency,
-          engine: 'Disabled until basketball module is built',
-        },
+  const body = {
+    status: overallStatus,
+    timestamp: new Date().toISOString(),
+    responseTimeMs: Date.now() - tStart,
+    environment: process.env.NODE_ENV || 'production',
+    visitorExternalApiCalls: 0,
+    sports: {
+      football: {
+        operational: footballOperational,
+        api: footballDependency,
+        engine: 'Dixon Coles Poisson + NegBinomial',
       },
-      infrastructure: {
-        oddsApi: oddsDependency,
-        redis: redisDependency,
-        database: databaseDependency,
-      },
-      revalidation: {
-        revalidateSecretConfigured: Boolean(process.env.REVALIDATE_SECRET?.trim()),
-        revalidationEndpoint: '/api/revalidate',
+      basketball: {
+        enabled: BASKETBALL_SYNC_ENABLED,
+        operational: basketballOperational,
+        api: basketballDependency,
+        engine: 'Disabled until basketball module is built',
       },
     },
-    {
-      status: overallStatus === 'UNHEALTHY' ? 503 : 200,
-      headers: {
-        'Cache-Control': 'no-store, no-cache, must-revalidate',
-      },
-    }
-  );
+    infrastructure: {
+      oddsApi: oddsDependency,
+      redis: redisDependency,
+      database: databaseDependency,
+    },
+    revalidation: {
+      revalidateSecretConfigured: Boolean(process.env.REVALIDATE_SECRET?.trim()),
+      revalidationEndpoint: '/api/revalidate',
+    },
+  };
+  const statusCode = overallStatus === 'UNHEALTHY' ? 503 : 200;
+  if (statusCode === 200) {
+    await serverCache.set('health_root:v1', { body, status: statusCode }, 120);
+  }
+
+  return NextResponse.json(body, {
+    status: statusCode,
+    headers: {
+      'Cache-Control':
+        statusCode === 200
+          ? 'public, s-maxage=120, stale-while-revalidate=60'
+          : 'no-store, max-age=0',
+    },
+  });
 }

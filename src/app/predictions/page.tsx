@@ -15,6 +15,7 @@ import {
   normalizeSelectedCompetitionIds,
 } from '@/lib/data/competitionSearch';
 import { DayFilterType } from '@/lib/utils/dateWindow';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
   AlertCircle,
   Info,
@@ -164,12 +165,10 @@ export default function PredictionsPage() {
     params.set('sport', sport);
     params.set('include_empty', 'true');
     if (selectedDay !== 'ALL') params.set('day', selectedDay);
-    fetch(`/api/v1/competitions?${params.toString()}`, { cache: 'no-store' })
+    cachedFetchJson<any>(`/api/v1/competitions?${params.toString()}`, { ttlMs: 120_000 })
       .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((json) => {
+        if (!res.ok || !res.data) throw new Error(`HTTP ${res.status}`);
+        const json = res.data;
         if (Array.isArray(json.groupedByCountry)) {
           setApiCompGroups(json.groupedByCountry);
         }

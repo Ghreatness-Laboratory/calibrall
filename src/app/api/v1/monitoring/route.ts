@@ -5,6 +5,7 @@ import { generateMissAnalysisReport, SettledPredictionRecord } from '@/lib/predi
 import { getTeamStyle } from '@/lib/prediction/situationalContext';
 import { matchesStore } from '@/lib/data/matchesStore';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
+import { serverCache } from '@/lib/cache/serverCache';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -13,6 +14,14 @@ export async function GET(request: Request) {
   const auth = await requireApiUser(request);
   if (!auth.authorized) {
     return auth.errorResponse;
+  }
+
+  const cacheKey = 'monitoring_summary:v1';
+  const cached = await serverCache.get<Record<string, any>>(cacheKey);
+  if (cached) {
+    return NextResponse.json(cached, {
+      headers: { 'Cache-Control': 'private, no-store, max-age=0' },
+    });
   }
 
   const report = marketMonitor.getReport(100, 0.40);
@@ -66,10 +75,15 @@ export async function GET(request: Request) {
 
   const missReport = generateMissAnalysisReport(settledRecords);
 
-  return NextResponse.json({
+  const payload = {
     report,
     familyRegistry: FAMILY_VALIDATION_REGISTRY,
     missReport,
     timestamp: new Date().toISOString(),
+  };
+  await serverCache.set(cacheKey, payload, 120);
+
+  return NextResponse.json(payload, {
+    headers: { 'Cache-Control': 'private, no-store, max-age=0' },
   });
 }

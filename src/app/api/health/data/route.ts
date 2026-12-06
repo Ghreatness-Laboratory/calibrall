@@ -4,11 +4,32 @@ import { getUnmatchedNames, getUnresolvedTeamsLog, CANONICAL_TEAMS } from '@/lib
 import { getMissingBadges } from '@/lib/data/sources/theSportsDb';
 import { isTeamNewsEnabled } from '@/lib/prediction/featureFlags';
 import { getBasketballDataStatus } from '@/lib/basketball/store';
+import { serverCache } from '@/lib/cache/serverCache';
+import { checkRateLimit } from '@/lib/auth/rateLimit';
+import { extractClientIp } from '@/lib/auth/botProtection';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export async function GET() {
+export async function GET(request?: Request) {
+  if (request) {
+    const rl = checkRateLimit({
+      key: `health_data:ip:${extractClientIp(request)}`,
+      limit: 60,
+      windowMs: 60_000,
+    });
+    if (!rl.allowed && rl.errorResponse) {
+      return rl.errorResponse;
+    }
+  }
+
+  const cached = await serverCache.get<Record<string, any>>('health_data:v1');
+  if (cached) {
+    return NextResponse.json(cached, {
+      headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=60' },
+    });
+  }
+
   const store = getMatchesStore();
   const allMatches = store.getAllMatches();
   const storeStats = store.getStats();
@@ -125,7 +146,7 @@ export async function GET() {
     },
   };
 
-  return NextResponse.json({
+  const payload = {
     status: 'healthy',
     timestamp: new Date().toISOString(),
     dataArchitecture: 'free_sources_only',
@@ -150,5 +171,10 @@ export async function GET() {
     },
     completenessDistribution,
     basketball: basketballDataStatus,
+  };
+  await serverCache.set('health_data:v1', payload, 120);
+
+  return NextResponse.json(payload, {
+    headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=60' },
   });
 }

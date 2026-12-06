@@ -1,9 +1,10 @@
-name: Scheduled Sync Pipeline (Every 30 Minutes)
+name: Scheduled Sync Pipeline (Every 2 Hours)
 
 on:
   schedule:
-    # Runs every 30 minutes across split <50s steps (fixtures -> results -> recompute -> settlement)
-    - cron: '*/30 * * * *'
+    # Runs every 2 hours directly inside GitHub Actions when Supabase secrets are set (0 Vercel CPU),
+    # or falls back to a single batched /api/v1/sync?step=all request (12/day vs 192/day).
+    - cron: '0 */2 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -14,51 +15,27 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Run sequential bounded sync steps
-        env:
-          APP_URL: ${{ secrets.CALIBRALL_APP_URL }}
-          SYNC_SECRET: ${{ secrets.SYNC_SECRET || secrets.CRON_SECRET }}
-        run: |
-          if [ -z "$APP_URL" ] || [ -z "$SYNC_SECRET" ]; then
-            echo "Error: CALIBRALL_APP_URL and SYNC_SECRET (or CRON_SECRET) secrets must be configured."
-            exit 1
-          fi
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-          BASE="${APP_URL%/}/api/v1/sync"
-          for STEP in fixtures results recompute settlement; do
-            MODE_PARAM=""
-            if [ "$STEP" = "fixtures" ]; then
-              MODE_PARAM="&mode=full"
-            fi
-            TARGET_URL="${BASE}?step=${STEP}&sport=all${MODE_PARAM}"
-            echo "=== Running step: ${STEP} ==="
-            HTTP_CODE=$(curl -sS --max-time 55 -o "/tmp/sync_${STEP}.json" -w "%{http_code}" \
-              -X POST "$TARGET_URL" \
-              -H "x-sync-secret: ${SYNC_SECRET}" \
-              -H "Content-Type: application/json")
-            echo "Step ${STEP} HTTP Status: ${HTTP_CODE}"
-            node -e '
-              const fs = require("fs");
-              const step = process.argv[1];
-              try {
-                const payload = JSON.parse(fs.readFileSync(`/tmp/sync_${step}.json`, "utf8"));
-                const r = payload.results || {};
-                const processed = payload.recordsProcessed ?? payload.stepState?.processedItems ?? 0;
-                const staleUpdated = r.staleResults?.updatedCount ?? 0;
-                const recentUpdated = r.recentResults?.upsertedCount ?? 0;
-                const reconciled = (r.staleReconciled?.updatedCount ?? 0) + (r.staleReconciledAfterCatchup?.updatedCount ?? 0);
-                const settledCount = r.football?.settledCount ?? 0;
-                const staleRemaining = r.football?.unsettledOver3hCount ?? r.staleResults?.remainingCount ?? null;
-                console.log(
-                  `[sync:${step}] status=${payload.status || "ok"} updatedFixtures=${processed}` +
-                  (step === "results" ? ` staleFixturesUpdated=${staleUpdated + reconciled} recentResultsUpserted=${recentUpdated} staleRemaining=${r.staleResults?.remainingCount ?? 0}` : "") +
-                  (step === "settlement" ? ` settledFootballPicks=${settledCount} unsettledOver3h=${staleRemaining ?? "n/a"}` : "")
-                );
-              } catch (e) {
-                console.log(`[sync:${step}] could not parse JSON summary: ${e.message}`);
-              }
-            ' "$STEP"
-            cat "/tmp/sync_${STEP}.json"
-            echo ""
-            test "$HTTP_CODE" -ge 200 -a "$HTTP_CODE" -lt 300
-          done
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Run batched scheduled sync
+        env:
+          CALIBRALL_APP_URL: ${{ secrets.CALIBRALL_APP_URL }}
+          SYNC_SECRET: ${{ secrets.SYNC_SECRET || secrets.CRON_SECRET }}
+          REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FOOTBALL_DATA_API_KEY: ${{ secrets.FOOTBALL_DATA_API_KEY }}
+          SPORTMONKS_API_TOKEN: ${{ secrets.SPORTMONKS_API_TOKEN }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: npx tsx scripts/run-scheduled-sync.ts

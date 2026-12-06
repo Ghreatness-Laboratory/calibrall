@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
+import { serverCache } from '@/lib/cache/serverCache';
 import {
   formatTargetOddsCeilingText,
   getMaxLegsForTargetOdds,
@@ -8,6 +10,7 @@ import {
   normalizeSlipRiskLevel,
   SLIP_BUILDER_GLOBAL_BOUNDS,
   SLIP_RISK_RULES,
+  type AccountTierId,
   type SlipRiskLevel,
 } from '@/lib/tiers';
 import {
@@ -39,9 +42,10 @@ export const revalidate = 0;
 export const maxDuration = 55;
 
 const ALLOWED_MARKET_KEYS = new Set<SlipMarketGroupKey>(SLIP_MARKET_OPTIONS.map((m) => m.key));
-const ROUTE_TIME_BUDGET_MS = 45_000;
-const CANDIDATE_BUDGET_MS = 25_000;
-const SEARCH_BUDGET_MS = 12_000;
+const ROUTE_TIME_BUDGET_MS = 18_000;
+const CANDIDATE_BUDGET_MS = 9_000;
+const SEARCH_BUDGET_MS = 3_500;
+const SLIP_BUILD_CACHE_TTL_SEC = 600;
 
 class SlipBuildTimeoutError extends Error {
   constructor(message = 'Slip build timed out') {
@@ -58,7 +62,7 @@ function formatLastUpdatedHHMM(isoString: string | null | undefined): string {
 }
 
 function buildQuotaSummary(params: {
-  effectiveTier: 'free' | 'pro' | 'premium';
+  effectiveTier: AccountTierId;
   isAdmin: boolean;
   buildsUsedToday: number;
 }) {
@@ -242,6 +246,40 @@ export async function POST(request: Request) {
     }
   }
 
+  const reqHash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ req, bestPriceComparison: policy.bestPriceComparison }), 'utf8')
+    .digest('hex');
+  const buildCacheKey = `slip_build_res:v1:${reqHash}`;
+  const cachedResponse = await serverCache.get<SlipBuildResponse>(buildCacheKey);
+  if (cachedResponse) {
+    let nextUsedToday = usedToday;
+    if (!isAdmin && Array.isArray(cachedResponse.slips) && cachedResponse.slips.length > 0) {
+      nextUsedToday = await incrementSlipBuildUsageToday(session.user.id, todayIso);
+    }
+    const { quota: updatedQuota } = buildQuotaSummary({
+      effectiveTier: session.effectiveTier,
+      isAdmin,
+      buildsUsedToday: nextUsedToday,
+    });
+    return NextResponse.json(
+      {
+        ...cachedResponse,
+        diagnostics: {
+          ...cachedResponse.diagnostics,
+          searchDurationMs: 0,
+          cacheHit: true,
+        },
+        quota: updatedQuota,
+        generatedAt: new Date(t0).toISOString(),
+      },
+      {
+        status: 200,
+        headers: { 'Cache-Control': 'no-store, max-age=0' },
+      }
+    );
+  }
+
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
   try {
@@ -336,7 +374,7 @@ export async function POST(request: Request) {
           calibrationRows: calibrationTable.byLegCount,
           allowClosestFallback: false,
           filterValidationRequest: { ...filterValidationRequest, riskLevel: rl },
-          timeBudgetMs: 450,
+          timeBudgetMs: 250,
         });
         return {
           riskLevel: rl,
@@ -486,6 +524,7 @@ export async function POST(request: Request) {
         canSuggestModelFair,
         latestOddsObservedAt: latestObservedIso,
         timedOut: Boolean(searchResult.timedOut),
+        cacheHit: false,
       },
       calibrationTableSummary: {
         generatedAt: calibrationTable.generatedAt,
@@ -497,21 +536,25 @@ export async function POST(request: Request) {
       generatedAt: new Date(nowMs).toISOString(),
     };
 
-    void logApiResponseTime({
-      route: '/api/v1/slips/build',
-      method: 'POST',
-      statusCode: 200,
-      durationMs: totalDurationMs,
-      rowCount: finalSlips.length,
-      sport: req.sport,
-      meta: {
-        targetOdds: req.targetOdds,
-        day: req.day,
-        riskLevel: req.riskLevel,
-        realPricedMatches: candOut.diagnostics.realPricedMatches ?? 0,
-        timedOut: Boolean(searchResult.timedOut),
-      },
-    }).catch(() => {});
+    await serverCache.set(buildCacheKey, response, SLIP_BUILD_CACHE_TTL_SEC);
+
+    if (totalDurationMs > 300) {
+      void logApiResponseTime({
+        route: '/api/v1/slips/build',
+        method: 'POST',
+        statusCode: 200,
+        durationMs: totalDurationMs,
+        rowCount: finalSlips.length,
+        sport: req.sport,
+        meta: {
+          targetOdds: req.targetOdds,
+          day: req.day,
+          riskLevel: req.riskLevel,
+          realPricedMatches: candOut.diagnostics.realPricedMatches ?? 0,
+          timedOut: Boolean(searchResult.timedOut),
+        },
+      }).catch(() => {});
+    }
 
     return NextResponse.json(response, {
       status: 200,

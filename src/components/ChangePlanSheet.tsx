@@ -20,6 +20,7 @@ import {
   getPaidRenewalBannerState,
 } from '@/lib/tiers';
 import type { CheckoutQuoteResult } from '@/lib/payments/paystackService';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
 export interface PlanStateResponse {
   isAdmin: boolean;
@@ -73,16 +74,18 @@ export default function ChangePlanSheet({
     setMounted(true);
   }, []);
 
-  const fetchPlanState = useCallback(async () => {
+  const fetchPlanState = useCallback(async (bypassCache = false) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/account/plan', { cache: 'no-store' });
-      const json = await res.json().catch(() => ({}));
+      const res = await cachedFetchJson<any>('/api/account/plan', {
+        ttlMs: 30_000,
+        bypassCache,
+      });
       if (!res.ok) {
-        throw new Error(json?.error || 'Unable to load current plan details.');
+        throw new Error(res.data?.error || 'Unable to load current plan details.');
       }
-      setPlanState(json as PlanStateResponse);
+      setPlanState(res.data as PlanStateResponse);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to load plan details right now.');
     } finally {
@@ -164,7 +167,7 @@ export default function ChangePlanSheet({
       if (!res.ok) {
         throw new Error(json?.error || 'Could not update your plan.');
       }
-      await fetchPlanState();
+      await fetchPlanState(true);
       if (onPlanUpdated) await onPlanUpdated();
       setSuccessMsg(successText);
     } catch (err: any) {

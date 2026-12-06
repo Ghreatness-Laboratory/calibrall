@@ -52,6 +52,74 @@ interface SavedFixturesPayload {
 }
 
 const SAVED_FIXTURES_PREFIX = 'calibrall_saved_fixtures_v1:';
+const LIVE_FIXTURES_CLIENT_TTL_MS = 30_000;
+const inFlightLiveFixtureRequests = new Map<
+  string,
+  Promise<{ status: number; ok: boolean; json: any; text: string; swSavedCopyHeader: boolean; swServerError?: string; swServerStatus: number }>
+>();
+const recentLiveFixtureResponses = new Map<
+  string,
+  { expiresAt: number; payload: { status: number; ok: boolean; json: any; text: string; swSavedCopyHeader: boolean; swServerError?: string; swServerStatus: number } }
+>();
+
+async function fetchFixturesDeduplicated(url: string, force: boolean) {
+  const now = Date.now();
+  if (!force) {
+    const cached = recentLiveFixtureResponses.get(url);
+    if (cached && cached.expiresAt > now) {
+      return cached.payload;
+    }
+    const existing = inFlightLiveFixtureRequests.get(url);
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const reqPromise = (async () => {
+    try {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      const text = await res.text();
+      let json: any = null;
+      try {
+        json = text ? JSON.parse(text) : null;
+      } catch {
+        json = null;
+      }
+      const swSavedCopyHeader =
+        res.headers.get('X-Calibrall-Saved-Copy') === 'true' ||
+        res.headers.get('X-Calibrall-Cached') === 'true';
+      const swServerError = res.headers.get('X-Calibrall-Server-Error') || undefined;
+      const swServerStatusRaw = Number(res.headers.get('X-Calibrall-Server-Status') || 0);
+      const swServerStatus = swServerStatusRaw > 0 ? swServerStatusRaw : res.status;
+
+      const payload = {
+        status: res.status,
+        ok: res.ok,
+        json,
+        text,
+        swSavedCopyHeader,
+        swServerError,
+        swServerStatus,
+      };
+      if (res.ok && json && Array.isArray(json.data)) {
+        if (recentLiveFixtureResponses.size > 40) {
+          const oldest = recentLiveFixtureResponses.keys().next().value;
+          if (oldest) recentLiveFixtureResponses.delete(oldest);
+        }
+        recentLiveFixtureResponses.set(url, {
+          expiresAt: Date.now() + LIVE_FIXTURES_CLIENT_TTL_MS,
+          payload,
+        });
+      }
+      return payload;
+    } finally {
+      inFlightLiveFixtureRequests.delete(url);
+    }
+  })();
+
+  inFlightLiveFixtureRequests.set(url, reqPromise);
+  return reqPromise;
+}
 
 function normalizeCompParam(competitionId?: string | string[]): string {
   if (!competitionId) return 'ALL';
@@ -187,6 +255,7 @@ export function useLiveFixtures(
   const evaluationsRef = useRef<Record<string, BasketballGameEvaluation>>({});
   const lastUpdatedRef = useRef<string>('');
   const pageRef = useRef<number>(1);
+  const lastFetchedAtRef = useRef<number>(0);
 
   const applySavedFallback = useCallback(
     (storageKey: string, failureReason: string, httpStatus: number | undefined, offlineFlag: boolean) => {
@@ -235,7 +304,7 @@ export function useLiveFixtures(
   );
 
   const fetchPage = useCallback(
-    async (targetPage: number, append: boolean) => {
+    async (targetPage: number, append: boolean, force = false) => {
       const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day, view);
       const browserOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
 
@@ -254,17 +323,12 @@ export function useLiveFixtures(
         if (day && day !== 'ALL') query.set('day', day);
         if (view) query.set('view', view);
 
-        const res = await fetch(`/api/v1/fixtures?${query.toString()}`, {
-          cache: 'no-store',
-        });
-
-        const text = await res.text();
-        let json: any = null;
-        try {
-          json = text ? JSON.parse(text) : null;
-        } catch {
-          json = null;
-        }
+        const res = await fetchFixturesDeduplicated(
+          `/api/v1/fixtures?${query.toString()}`,
+          force || append
+        );
+        const { json, text, swSavedCopyHeader, swServerError, swServerStatus } = res;
+        lastFetchedAtRef.current = Date.now();
 
         if (res.status === 401 || res.status === 403) {
           if (!append) {
@@ -302,13 +366,6 @@ export function useLiveFixtures(
           }
           return;
         }
-
-        const swSavedCopyHeader =
-          res.headers.get('X-Calibrall-Saved-Copy') === 'true' ||
-          res.headers.get('X-Calibrall-Cached') === 'true';
-        const swServerError = res.headers.get('X-Calibrall-Server-Error') || undefined;
-        const swServerStatusRaw = Number(res.headers.get('X-Calibrall-Server-Status') || 0);
-        const swServerStatus = swServerStatusRaw > 0 ? swServerStatusRaw : res.status;
 
         const incomingList: Fixture[] = json.data || [];
         const incomingEvals: Record<string, BasketballGameEvaluation> =
@@ -379,7 +436,7 @@ export function useLiveFixtures(
 
         if (swSavedCopyHeader && mergedFixtures.length > 0) {
           setIsSavedCopy(true);
-          setSavedCopyTimestamp(json.lastUpdated || res.headers.get('X-Calibrall-Cached-Time') || undefined);
+          setSavedCopyTimestamp(json.lastUpdated || undefined);
           setError(offlineFlag ? 'Offline' : swServerError || 'Server unavailable, showing saved copy');
         } else {
           setIsSavedCopy(false);
@@ -411,12 +468,16 @@ export function useLiveFixtures(
   );
 
   const load = useCallback(async () => {
-    await fetchPage(1, false);
+    await fetchPage(1, false, false);
+  }, [fetchPage]);
+
+  const forceRefetch = useCallback(async () => {
+    await fetchPage(1, false, true);
   }, [fetchPage]);
 
   const loadMore = useCallback(async () => {
     if (isLoadingMore || !hasMore) return;
-    await fetchPage(pageRef.current + 1, true);
+    await fetchPage(pageRef.current + 1, true, true);
   }, [fetchPage, hasMore, isLoadingMore]);
 
   useEffect(() => {
@@ -440,9 +501,46 @@ export function useLiveFixtures(
       setEvaluations({});
     }
     load();
-    // Poll DB-backed API every 120 seconds (0 external provider calls per visitor)
-    const timer = setInterval(load, 120000);
-    return () => clearInterval(timer);
+
+    // Poll DB-backed API every 120 seconds only while tab is visible (paused when hidden)
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const startPolling = () => {
+      if (timer || typeof document === 'undefined' || document.visibilityState === 'hidden') return;
+      timer = setInterval(() => {
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+          void load();
+        }
+      }, 120_000);
+    };
+    const stopPolling = () => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const handleVisibility = () => {
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState === 'hidden') {
+        stopPolling();
+      } else {
+        startPolling();
+        if (Date.now() - lastFetchedAtRef.current >= 120_000) {
+          void load();
+        }
+      }
+    };
+
+    startPolling();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+
+    return () => {
+      stopPolling();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
   }, [normalizedCompId, status, sport, day, view, load]);
 
   return {
@@ -470,7 +568,7 @@ export function useLiveFixtures(
     quotaHeaders,
     skippedLeagues,
     evaluations,
-    refetch: load,
+    refetch: forceRefetch,
     loadMore,
   };
 }

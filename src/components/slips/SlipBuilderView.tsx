@@ -29,6 +29,7 @@ import {
 } from '@/lib/tiers';
 import type { CountryCompetitionGroup } from '@/lib/data/competitionSearch';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
   getStoredSavedSlips,
   saveSlipToStorage,
@@ -170,25 +171,27 @@ export default function SlipBuilderView() {
 
   const loadInitialContext = useCallback(async () => {
     try {
-      const [quotaRes, compFootRes, compBbRes] = await Promise.all([
-        fetch('/api/v1/slips/build', { cache: 'no-store' }),
-        fetch(`/api/v1/competitions?sport=all&day=${day}`, { cache: 'no-store' }),
-        fetch(`/api/v1/competitions?sport=basketball&day=${day}`, { cache: 'no-store' }),
+      const [quotaRes, compAllRes] = await Promise.all([
+        cachedFetchJson<{ quota?: any }>('/api/v1/slips/build', { ttlMs: 15_000 }),
+        cachedFetchJson<{
+          data?: Array<{ id?: string; sport?: string; fixtureCount?: number }>;
+          groupedByCountry?: CountryCompetitionGroup[];
+        }>(`/api/v1/competitions?sport=all&day=${day}`, { ttlMs: 120_000 }),
       ]);
 
-      if (quotaRes.ok) {
-        const qJson = await quotaRes.json();
-        if (qJson?.quota) setQuota(qJson.quota);
+      if (quotaRes.ok && quotaRes.data?.quota) {
+        setQuota(quotaRes.data.quota);
       }
-      if (compFootRes.ok) {
-        const cJson = await compFootRes.json();
-        if (Array.isArray(cJson?.groupedByCountry)) {
-          setCompetitionGroups(cJson.groupedByCountry);
+      if (compAllRes.ok && compAllRes.data) {
+        if (Array.isArray(compAllRes.data.groupedByCountry)) {
+          setCompetitionGroups(compAllRes.data.groupedByCountry);
         }
-      }
-      if (compBbRes.ok) {
-        const bJson = await compBbRes.json();
-        setBasketballUpcomingCount(Number(bJson?.totalFixtures || 0));
+        if (Array.isArray(compAllRes.data.data)) {
+          const bbCount = compAllRes.data.data
+            .filter((c) => c.sport === 'basketball' || c.id === 'comp_nba')
+            .reduce((sum, c) => sum + (Number(c.fixtureCount) || 0), 0);
+          setBasketballUpcomingCount(bbCount);
+        }
       }
     } catch {
       // Non-fatal

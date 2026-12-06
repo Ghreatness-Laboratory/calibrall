@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import { checkRateLimit } from '@/lib/auth/rateLimit';
+import { serverCache } from '@/lib/cache/serverCache';
 import { getSlipScannerTierPolicy, SLIP_SCANNER_CONFIG } from '@/lib/tiers';
 import {
   extractBetSlipWithGeminiVision,
@@ -145,22 +147,51 @@ export async function POST(request: Request) {
       );
     }
 
-    const parsed = parseTextSlipLegs(rawText);
-    const legs = await matchAndMapSlipLegs(parsed.legs);
+    const textHash = crypto.createHash('sha256').update(rawText, 'utf8').digest('hex');
+    const textCacheKey = `slip_scan_text:v1:${textHash}`;
+    const cachedText = await serverCache.get<{
+      bookmakerName: string | null;
+      totalOddsRead: number | null;
+      totalOddsRecomputed: number | null;
+      stake: number | null;
+      containsBookingCodeNotice: boolean;
+      bookingCodeMessage: string | null;
+      legs: any[];
+    }>(textCacheKey);
+
+    let payloadData = cachedText;
+    const isCacheHit = Boolean(payloadData);
+    if (!payloadData) {
+      const parsed = parseTextSlipLegs(rawText);
+      const legs = await matchAndMapSlipLegs(parsed.legs);
+      payloadData = {
+        bookmakerName: parsed.bookmakerName,
+        totalOddsRead: parsed.totalOddsRead,
+        totalOddsRecomputed: computeRecomputedTotalOdds(legs),
+        stake: parsed.stake,
+        containsBookingCodeNotice: parsed.containsBookingCodeNotice,
+        bookingCodeMessage: parsed.bookingCodeMessage,
+        legs,
+      };
+      await serverCache.set(textCacheKey, payloadData, 600);
+    }
+
     const scansUsedToday =
-      legs.length > 0 ? await incrementSlipScanUsageToday(userId, dateIso) : scansUsedBefore;
+      !isCacheHit && payloadData.legs.length > 0
+        ? await incrementSlipScanUsageToday(userId, dateIso)
+        : scansUsedBefore;
 
     const result: SlipExtractionResult = {
       sourceMode: 'text',
-      bookmakerName: parsed.bookmakerName,
-      totalOddsRead: parsed.totalOddsRead,
-      totalOddsRecomputed: computeRecomputedTotalOdds(legs),
-      stake: parsed.stake,
-      containsBookingCodeNotice: parsed.containsBookingCodeNotice,
-      bookingCodeMessage: parsed.bookingCodeMessage,
-      cacheHit: false,
+      bookmakerName: payloadData.bookmakerName,
+      totalOddsRead: payloadData.totalOddsRead,
+      totalOddsRecomputed: payloadData.totalOddsRecomputed,
+      stake: payloadData.stake,
+      containsBookingCodeNotice: payloadData.containsBookingCodeNotice,
+      bookingCodeMessage: payloadData.bookingCodeMessage,
+      cacheHit: isCacheHit,
       scanDurationMs: Date.now() - startedAt,
-      legs,
+      legs: payloadData.legs,
       quota: buildQuotaStatus(policy, scansUsedToday),
       imageDiscarded: true,
     };
@@ -172,37 +203,57 @@ export async function POST(request: Request) {
 
   if (mode === 'manual') {
     const incomingLegs = Array.isArray(body?.legs) ? body.legs : [];
-    const rawLegs: RawExtractedLeg[] = incomingLegs.slice(0, 40).map((item: any) => ({
-      homeTeam: item?.homeTeam ? String(item.homeTeam).trim() : null,
-      awayTeam: item?.awayTeam ? String(item.awayTeam).trim() : null,
-      league: item?.league ? String(item.league).trim() : null,
-      kickoffDateTime: item?.kickoffDateTime ? String(item.kickoffDateTime).trim() : null,
-      rawMarketText: item?.rawMarketText ? String(item.rawMarketText).trim() : null,
-      selection: item?.selection ? String(item.selection).trim() : null,
-      line: item?.line !== undefined && item?.line !== null && Number.isFinite(Number(item.line)) ? Number(item.line) : null,
-      odds: item?.odds !== undefined && item?.odds !== null && Number.isFinite(Number(item.odds)) ? Number(item.odds) : null,
-      confidence: {
-        teams: makeFieldConfidence(1),
-        market: makeFieldConfidence(1),
-        selection: makeFieldConfidence(1),
-        line: makeFieldConfidence(1),
-        odds: makeFieldConfidence(item?.odds ? 1 : 0.6),
-        dateLeague: makeFieldConfidence(0.9),
-      },
-    }));
+    const manualHash = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(incomingLegs.slice(0, 40)), 'utf8')
+      .digest('hex');
+    const manualCacheKey = `slip_scan_manual:v1:${manualHash}`;
+    const cachedManual = await serverCache.get<{
+      totalOddsRecomputed: number | null;
+      legs: any[];
+    }>(manualCacheKey);
 
-    const legs = await matchAndMapSlipLegs(rawLegs);
+    let manualData = cachedManual;
+    const isManualCacheHit = Boolean(manualData);
+    if (!manualData) {
+      const rawLegs: RawExtractedLeg[] = incomingLegs.slice(0, 40).map((item: any) => ({
+        homeTeam: item?.homeTeam ? String(item.homeTeam).trim() : null,
+        awayTeam: item?.awayTeam ? String(item.awayTeam).trim() : null,
+        league: item?.league ? String(item.league).trim() : null,
+        kickoffDateTime: item?.kickoffDateTime ? String(item.kickoffDateTime).trim() : null,
+        rawMarketText: item?.rawMarketText ? String(item.rawMarketText).trim() : null,
+        selection: item?.selection ? String(item.selection).trim() : null,
+        line: item?.line !== undefined && item?.line !== null && Number.isFinite(Number(item.line)) ? Number(item.line) : null,
+        odds: item?.odds !== undefined && item?.odds !== null && Number.isFinite(Number(item.odds)) ? Number(item.odds) : null,
+        confidence: {
+          teams: makeFieldConfidence(1),
+          market: makeFieldConfidence(1),
+          selection: makeFieldConfidence(1),
+          line: makeFieldConfidence(1),
+          odds: makeFieldConfidence(item?.odds ? 1 : 0.6),
+          dateLeague: makeFieldConfidence(0.9),
+        },
+      }));
+
+      const legs = await matchAndMapSlipLegs(rawLegs);
+      manualData = {
+        totalOddsRecomputed: computeRecomputedTotalOdds(legs),
+        legs,
+      };
+      await serverCache.set(manualCacheKey, manualData, 600);
+    }
+
     const result: SlipExtractionResult = {
       sourceMode: 'manual',
       bookmakerName: null,
       totalOddsRead: null,
-      totalOddsRecomputed: computeRecomputedTotalOdds(legs),
+      totalOddsRecomputed: manualData.totalOddsRecomputed,
       stake: null,
       containsBookingCodeNotice: false,
       bookingCodeMessage: null,
-      cacheHit: false,
+      cacheHit: isManualCacheHit,
       scanDurationMs: Date.now() - startedAt,
-      legs,
+      legs: manualData.legs,
       quota: buildQuotaStatus(policy, scansUsedBefore),
       imageDiscarded: true,
     };
@@ -258,6 +309,41 @@ export async function POST(request: Request) {
       );
     }
 
+    const imgHash = crypto.createHash('sha256').update(imageBuffer).digest('hex');
+    const imgCacheKey = `slip_scan_img:v1:${normalizedMime}:${imgHash}`;
+    const cachedImg = await serverCache.get<{
+      bookmakerName: string | null;
+      totalOddsRead: number | null;
+      totalOddsRecomputed: number | null;
+      stake: number | null;
+      containsBookingCodeNotice: boolean;
+      bookingCodeMessage: string | null;
+      legs: any[];
+      geminiCallsToday: number;
+    }>(imgCacheKey);
+
+    if (cachedImg) {
+      const result: SlipExtractionResult = {
+        sourceMode: 'image',
+        bookmakerName: cachedImg.bookmakerName,
+        totalOddsRead: cachedImg.totalOddsRead,
+        totalOddsRecomputed: cachedImg.totalOddsRecomputed,
+        stake: cachedImg.stake,
+        containsBookingCodeNotice: cachedImg.containsBookingCodeNotice,
+        bookingCodeMessage: cachedImg.bookingCodeMessage,
+        cacheHit: true,
+        scanDurationMs: Date.now() - startedAt,
+        legs: cachedImg.legs,
+        quota: buildQuotaStatus(policy, scansUsedBefore),
+        imageDiscarded: true,
+        geminiCallsUsed: 0,
+        geminiCallsToday: cachedImg.geminiCallsToday,
+      };
+      return NextResponse.json(result, {
+        headers: { 'Cache-Control': 'no-store, max-age=0' },
+      });
+    }
+
     const visionOut = await extractBetSlipWithGeminiVision({
       imageBuffer,
       mimeType: normalizedMime,
@@ -282,16 +368,34 @@ export async function POST(request: Request) {
       ? await incrementSlipScanUsageToday(userId, dateIso)
       : scansUsedBefore;
 
+    const bookingCodeMessage = visionOut.containsBookingCodeOnly
+      ? 'Only a booking code was visible. Booking codes cannot be resolved because there is no bookmaker API. Upload the legs view or paste the legs.'
+      : null;
+    const totalOddsRecomputed = computeRecomputedTotalOdds(legs);
+
+    await serverCache.set(
+      imgCacheKey,
+      {
+        bookmakerName: visionOut.bookmakerName,
+        totalOddsRead: visionOut.totalOddsRead,
+        totalOddsRecomputed,
+        stake: visionOut.stake,
+        containsBookingCodeNotice: visionOut.containsBookingCodeOnly,
+        bookingCodeMessage,
+        legs,
+        geminiCallsToday: visionOut.geminiCallsToday,
+      },
+      600
+    );
+
     const result: SlipExtractionResult = {
       sourceMode: 'image',
       bookmakerName: visionOut.bookmakerName,
       totalOddsRead: visionOut.totalOddsRead,
-      totalOddsRecomputed: computeRecomputedTotalOdds(legs),
+      totalOddsRecomputed,
       stake: visionOut.stake,
       containsBookingCodeNotice: visionOut.containsBookingCodeOnly,
-      bookingCodeMessage: visionOut.containsBookingCodeOnly
-        ? 'Only a booking code was visible. Booking codes cannot be resolved because there is no bookmaker API. Upload the legs view or paste the legs.'
-        : null,
+      bookingCodeMessage,
       cacheHit: visionOut.cacheHit,
       scanDurationMs: Date.now() - startedAt,
       legs,

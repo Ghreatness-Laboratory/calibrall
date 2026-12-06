@@ -16,14 +16,6 @@ export async function GET(request: Request) {
   const startTime = Date.now();
   const auth = await requireApiUser(request);
   if (!auth.authorized) {
-    void logApiResponseTime({
-      route: '/api/v1/markets',
-      method: 'GET',
-      durationMs: Date.now() - startTime,
-      statusCode: auth.errorResponse.status,
-      rowCount: 0,
-      sport: 'football',
-    });
     return auth.errorResponse;
   }
 
@@ -71,14 +63,16 @@ export async function GET(request: Request) {
     });
 
     const durationMs = Date.now() - startTime;
-    void logApiResponseTime({
-      route: '/api/v1/markets',
-      method: 'GET',
-      durationMs,
-      statusCode: 200,
-      rowCount: payload.rows.length,
-      sport: 'football',
-    });
+    if (durationMs > 250) {
+      void logApiResponseTime({
+        route: '/api/v1/markets',
+        method: 'GET',
+        durationMs,
+        statusCode: 200,
+        rowCount: payload.rows.length,
+        sport: 'football',
+      });
+    }
 
     const res = NextResponse.json(payload);
     res.headers.set('Cache-Control', 'private, max-age=120');

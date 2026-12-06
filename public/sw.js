@@ -1,8 +1,8 @@
 // Calibrall Service Worker
-// Version: 1.0.13
+// Version: 1.0.14
 // Brand: Every call, on record.
 
-const CACHE_VERSION = 'calibrall-v1.0.13';
+const CACHE_VERSION = 'calibrall-v1.0.14';
 const PRECACHE_NAME = `calibrall-precache-${CACHE_VERSION}`;
 const STATIC_CACHE_NAME = `calibrall-static-${CACHE_VERSION}`;
 const DATA_CACHE_NAME = `calibrall-data-${CACHE_VERSION}`;
@@ -259,6 +259,24 @@ self.addEventListener('fetch', (event) => {
         const timeoutId = setTimeout(() => controller.abort(), 15000);
 
         try {
+          const preCached = await caches.match(request);
+          if (preCached) {
+            const cc = preCached.headers.get('cache-control') || '';
+            const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+            const dateHeader = preCached.headers.get('date');
+            const cachedAt = dateHeader ? Date.parse(dateHeader) : NaN;
+            const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 0;
+            if (
+              !cc.includes('no-store') &&
+              maxAgeSec > 0 &&
+              Number.isFinite(cachedAt) &&
+              Date.now() - cachedAt < maxAgeSec * 1000
+            ) {
+              clearTimeout(timeoutId);
+              return preCached;
+            }
+          }
+
           const networkResponse = await fetch(request, { signal: controller.signal });
           clearTimeout(timeoutId);
 
@@ -268,8 +286,11 @@ self.addEventListener('fetch', (event) => {
           }
 
           if (networkResponse && networkResponse.status === 200) {
-            const cache = await caches.open(DATA_CACHE_NAME);
-            cache.put(request, networkResponse.clone());
+            const cc = networkResponse.headers.get('cache-control') || '';
+            if (!cc.includes('no-store')) {
+              const cache = await caches.open(DATA_CACHE_NAME);
+              cache.put(request, networkResponse.clone());
+            }
             return networkResponse;
           }
 

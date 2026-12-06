@@ -19,6 +19,7 @@ import {
   normalizeSelectedCompetitionIds,
 } from '@/lib/data/competitionSearch';
 import { matchesDayFilter } from '@/lib/utils/dateWindow';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import { Search, Zap, TrendingUp, AlertCircle, Calendar, X } from 'lucide-react';
 
 export default function DashboardPage() {
@@ -48,14 +49,12 @@ export default function DashboardPage() {
 
   useEffect(() => {
     const dayParam = activeTab === 'today' ? 'today' : 'ALL';
-    fetch(`/api/v1/competitions?sport=${encodeURIComponent(sport)}&day=${dayParam}&include_empty=true`, {
-      cache: 'no-store',
+    cachedFetchJson<any>(`/api/v1/competitions?sport=${encodeURIComponent(sport)}&day=${dayParam}&include_empty=true`, {
+      ttlMs: 120_000,
     })
       .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((json) => {
+        if (!res.ok || !res.data) throw new Error(`HTTP ${res.status}`);
+        const json = res.data;
         if (Array.isArray(json.groupedByCountry)) {
           setApiCompGroups(json.groupedByCountry);
         }

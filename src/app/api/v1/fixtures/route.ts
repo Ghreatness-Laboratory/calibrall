@@ -40,41 +40,33 @@ export async function GET(request: Request) {
     meta?: Record<string, any>
   ) => {
     const durationMs = Math.max(0, Date.now() - t0);
-    await logApiResponseTime({
-      route: '/api/v1/fixtures',
-      method: 'GET',
-      statusCode,
-      durationMs,
-      rowCount,
-      sport,
-      meta: {
-        page,
-        limit,
-        day: day || 'ALL',
-        status: status || 'ALL',
-        competition: rawCompetitionId || 'ALL',
-        ...meta,
-      },
-    });
+    if (statusCode >= 400 || durationMs > 250) {
+      void logApiResponseTime({
+        route: '/api/v1/fixtures',
+        method: 'GET',
+        statusCode,
+        durationMs,
+        rowCount,
+        sport,
+        meta: {
+          page,
+          limit,
+          day: day || 'ALL',
+          status: status || 'ALL',
+          competition: rawCompetitionId || 'ALL',
+          ...meta,
+        },
+      }).catch(() => {});
+    }
     return NextResponse.json(
       { ...body, durationMs },
-      { status: statusCode, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      { status: statusCode, headers: { 'Cache-Control': 'private, no-store, max-age=0' } }
     );
   };
 
   try {
     const auth = await requireApiUser(request);
     if (!auth.authorized) {
-      const durationMs = Math.max(0, Date.now() - t0);
-      await logApiResponseTime({
-        route: '/api/v1/fixtures',
-        method: 'GET',
-        statusCode: auth.errorResponse.status,
-        durationMs,
-        rowCount: 0,
-        sport,
-        meta: { unauthorized: true },
-      });
       return auth.errorResponse;
     }
 

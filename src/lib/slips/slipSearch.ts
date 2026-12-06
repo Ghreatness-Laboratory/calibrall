@@ -553,12 +553,13 @@ export function searchSlipsWithStats(
   const nowIso = options.nowIso || new Date().toISOString();
   const nowMs = Date.parse(nowIso) || Date.now();
   const allowClosestFallback = options.allowClosestFallback !== false;
-  const searchDeadlineMs =
+  const effectiveBudgetMs =
     typeof options.timeBudgetMs === 'number' &&
     Number.isFinite(options.timeBudgetMs) &&
     options.timeBudgetMs > 0
-      ? Date.now() + options.timeBudgetMs
-      : Infinity;
+      ? Math.min(4_000, options.timeBudgetMs)
+      : 3_500;
+  const searchDeadlineMs = Date.now() + effectiveBudgetMs;
   let timedOut = false;
 
   const boldCandidates = buildBoldCandidatesPool(rawCandidates, minTier);

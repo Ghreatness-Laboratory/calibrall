@@ -15,6 +15,7 @@
  */
 import type { ConfidenceTier } from '@/types';
 import { persistenceBackendInfo, supabase } from '@/lib/supabase/client';
+import { serverCache } from '@/lib/cache/serverCache';
 import artifacts from './stackerArtifacts.json';
 import pooledRecal from './pooledRecalibration.json';
 
@@ -847,6 +848,12 @@ class ShadowLearningLoopStore {
    * the authoritative per-family promotion & automatic rollback summary.
    */
   public async loadSummaryFromDb(): Promise<ShadowComparisonSummary> {
+    const cacheKey = 'shadow_summary_db:v1';
+    const cached = await serverCache.get<ShadowComparisonSummary>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const backend = persistenceBackendInfo();
     if (!backend.isRemoteSupabase || !supabase) {
       return this.getSummary();
@@ -916,12 +923,14 @@ class ShadowLearningLoopStore {
       }
 
       const summary = hydrated.getSummary();
-      return {
+      const result: ShadowComparisonSummary = {
         ...summary,
         storageSource: 'supabase',
         estimatedMbPerMonth: ESTIMATED_SHADOW_MB_PER_MONTH,
         recentRows: data.slice(-10).reverse(),
       };
+      await serverCache.set(cacheKey, result, 120);
+      return result;
     } catch {
       return this.getSummary();
     }

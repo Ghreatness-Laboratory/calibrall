@@ -9,6 +9,7 @@ import {
 } from '@/lib/storage/userStorage';
 import { CANONICAL_COMPETITIONS } from '@/lib/data/canonicalCompetitions';
 import { useAuth, type AuthUserSummary } from '@/lib/context/AuthContext';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
   CheckCircle2,
   Contrast,
@@ -123,17 +124,19 @@ export default function AccountSettingsView() {
   const [payments, setPayments] = useState<UserPaymentReceipt[]>([]);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
 
-  const loadPlanHistory = React.useCallback(async () => {
+  const loadPlanHistory = React.useCallback(async (bypassCache = false) => {
     if (!user || isAdmin) {
       setPayments([]);
       return;
     }
     setPaymentsLoading(true);
     try {
-      const res = await fetch('/api/account/plan', { cache: 'no-store' });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && Array.isArray(json.payments)) {
-        setPayments(json.payments as UserPaymentReceipt[]);
+      const res = await cachedFetchJson<{ payments?: UserPaymentReceipt[] }>('/api/account/plan', {
+        ttlMs: 30_000,
+        bypassCache,
+      });
+      if (res.ok && Array.isArray(res.data?.payments)) {
+        setPayments(res.data!.payments);
       }
     } catch {
       // silent fallback
@@ -280,7 +283,7 @@ export default function AccountSettingsView() {
       });
       if (res.ok) {
         await refreshProfile();
-        await loadPlanHistory();
+        await loadPlanHistory(true);
         setPlanNotice(successMessage);
       }
     } finally {
@@ -795,7 +798,7 @@ export default function AccountSettingsView() {
         onClose={() => setChangePlanOpen(false)}
         onPlanUpdated={async () => {
           await refreshProfile();
-          await loadPlanHistory();
+          await loadPlanHistory(true);
         }}
       />
     </div>

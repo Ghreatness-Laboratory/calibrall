@@ -26,6 +26,7 @@ import {
 import { useAuth } from '@/lib/context/AuthContext';
 import { SLIP_SCANNER_CONFIG, getSlipScannerTierPolicy } from '@/lib/tiers';
 import { compressSlipImageClient } from '@/lib/slips/clientImageCompress';
+import { cachedFetchJson, bustClientFetchCache } from '@/lib/utils/clientFetchCache';
 import {
   classifySlipScanResponseError,
   classifySlipScanThrownError,
@@ -516,16 +517,14 @@ export default function SlipScannerClient() {
     if (!isAuthenticated) return;
     try {
       const [qRes, sRes] = await Promise.all([
-        fetch('/api/slip-scan', { cache: 'no-store' }),
-        fetch('/api/slip-scan/saved', { cache: 'no-store' }),
+        cachedFetchJson<{ quota?: any }>('/api/slip-scan', { ttlMs: 15_000 }),
+        cachedFetchJson<{ slips?: SavedScannedSlip[] }>('/api/slip-scan/saved', { ttlMs: 30_000 }),
       ]);
-      if (qRes.ok) {
-        const qJson = await qRes.json();
-        if (qJson?.quota) setQuota(qJson.quota);
+      if (qRes.ok && qRes.data?.quota) {
+        setQuota(qRes.data.quota);
       }
-      if (sRes.ok) {
-        const sJson = await sRes.json();
-        if (Array.isArray(sJson?.slips)) setSavedSlips(sJson.slips);
+      if (sRes.ok && Array.isArray(sRes.data?.slips)) {
+        setSavedSlips(sRes.data.slips);
       }
     } catch {
       // safe fallback
@@ -1119,6 +1118,7 @@ export default function SlipScannerClient() {
           return;
         }
         if (json?.slip) {
+          bustClientFetchCache('/api/slip-scan');
           setSavedSlips((prev) => [json.slip as SavedScannedSlip, ...prev]);
         }
       } catch {
@@ -1251,6 +1251,7 @@ export default function SlipScannerClient() {
       const res = await fetch('/api/slip-scan/saved', { method: 'DELETE' });
       const json = await res.json().catch(() => ({}));
       if (res.ok) {
+        bustClientFetchCache('/api/slip-scan');
         setSavedSlips([]);
         setDeleteSheetOpen(false);
         setNoticeMessage(json?.message || 'All saved slips deleted from your account.');

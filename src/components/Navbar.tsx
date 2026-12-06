@@ -66,6 +66,7 @@ export default function Navbar() {
   useEffect(() => {
     try {
       const updateTime = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         const d = new Date();
         setUtcTime(
           d.toLocaleTimeString([], {
@@ -77,7 +78,15 @@ export default function Navbar() {
       };
       updateTime();
       const interval = setInterval(updateTime, 60000);
-      return () => clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', updateTime);
+      }
+      return () => {
+        clearInterval(interval);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', updateTime);
+        }
+      };
     } catch {
       // safe fallback
     }

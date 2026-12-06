@@ -247,6 +247,7 @@ export interface SlipBuildDiagnostics {
   latestOddsObservedAt?: string | null;
   timedOut?: boolean;
   partialResults?: boolean;
+  cacheHit?: boolean;
 }
 
 export type SlipApiErrorCode =

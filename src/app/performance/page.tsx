@@ -17,6 +17,7 @@ import SlipRecordSection from '@/components/slips/SlipRecordSection';
 import DataStatusDiagnostics from '@/components/DataStatusDiagnostics';
 import { useSport } from '@/lib/context/SportContext';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -215,13 +216,11 @@ export default function PerformancePage() {
     if (dateFrom) params.set('dateFrom', dateFrom);
     if (dateTo) params.set('dateTo', dateTo);
 
-    fetch(`/api/v1/performance/summary?${params.toString()}`, { cache: 'no-store' })
+    cachedFetchJson<any>(`/api/v1/performance/summary?${params.toString()}`, { ttlMs: 120_000 })
       .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((json) => {
+        if (!res.ok || !res.data) throw new Error(`HTTP ${res.status}`);
         if (!active) return;
+        const json = res.data;
         if (isBasketball) {
           setBbData(json as BasketballResponsePayload);
         } else {

@@ -163,32 +163,42 @@ async function handleSync(request: Request) {
     );
   }
 
-  // Default / 'all' bounded pipeline (stamps under 50s without inline full-slate recomputation blocking fixtures)
+  // Default / 'all' bounded pipeline (stamps under 50s without separate per-step HTTP overhead)
   const stepOutcomes: Record<string, any> = {};
   const fixOut = await runSyncStep('fixtures', {
     sport: sportParam,
     mode,
     maxCalls,
-    timeBudgetMs: 24_000,
+    timeBudgetMs: 18_000,
   });
   stepOutcomes.fixtures = fixOut;
 
   const elapsedAfterFixtures = Date.now() - t0;
-  if (elapsedAfterFixtures < 28_000) {
+  if (elapsedAfterFixtures < 22_000) {
+    const resOut = await runSyncStep('results', {
+      sport: sportParam,
+      mode,
+      timeBudgetMs: Math.max(6_000, 32_000 - elapsedAfterFixtures),
+    });
+    stepOutcomes.results = resOut;
+  }
+
+  const elapsedAfterResults = Date.now() - t0;
+  if (elapsedAfterResults < 35_000) {
     const recOut = await runSyncStep('recompute', {
       sport: sportParam,
       mode,
-      timeBudgetMs: Math.max(10_000, 44_000 - elapsedAfterFixtures),
+      timeBudgetMs: Math.max(8_000, 44_000 - elapsedAfterResults),
     });
     stepOutcomes.recompute = recOut;
   }
 
   const elapsedAfterRecompute = Date.now() - t0;
-  if (elapsedAfterRecompute < 40_000) {
+  if (elapsedAfterRecompute < 44_000) {
     const setOut = await runSyncStep('settlement', {
       sport: sportParam,
       mode,
-      timeBudgetMs: Math.max(8_000, 48_000 - elapsedAfterRecompute),
+      timeBudgetMs: Math.max(5_000, 50_000 - elapsedAfterRecompute),
     });
     stepOutcomes.settlement = setOut;
   }

@@ -2675,7 +2675,7 @@ export async function recomputeTodaysPicks(adminSession: ServerAuthSession | nul
     };
   });
 
-  const slate = evaluateCanonicalFootballSlate(inputs, 0.30);
+  const slate = evaluateCanonicalFootballSlate(inputs, 0.30, { persistShadow: true });
   const pickRowsToPersist: Array<Record<string, any>> = [];
   for (const item of slate) {
     const isUpcoming = item.fixture.status === 'TIMED' || item.fixture.status === 'SCHEDULED';

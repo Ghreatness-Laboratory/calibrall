@@ -165,6 +165,22 @@ export function formatNaira(amountNgn: number): string {
   return `₦${safe.toLocaleString('en-US')}`;
 }
 
+export const SLIP_BUILDER_DAILY_LIMITS = {
+  free: 3,
+  basic: 10,
+  pro: 30,
+  premium: 100,
+  admin: null as number | null,
+} as const;
+
+export const SLIP_SCANNER_DAILY_LIMITS = {
+  free: 3,
+  basic: 10,
+  pro: 30,
+  premium: 100,
+  admin: null as number | null,
+} as const;
+
 export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
   free: {
     id: 'free',
@@ -182,24 +198,25 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     allMarketsAccess: true,
     scorelineMatrixAccess: false,
     apiWorkflowAccess: false,
-    slipBuilderDailyLimit: 1,
+    slipBuilderDailyLimit: SLIP_BUILDER_DAILY_LIMITS.free,
     slipBuilderMaxTargetOdds: 3.0,
     slipBuilderAllowedStyles: ['safe'],
     slipBuilderBestPriceComparison: false,
-    slipScannerEnabled: false,
-    slipScannerDailyLimit: 0,
+    slipScannerEnabled: true,
+    slipScannerDailyLimit: SLIP_SCANNER_DAILY_LIMITS.free,
     summary:
-      `Active for ${TRIAL_DAYS} days after email confirmation: fixtures, calibrated probabilities, public track record, 3 match summaries per day, and 1 slip build per day up to 3.0 odds.`,
+      `Active for ${TRIAL_DAYS} days after email confirmation: fixtures, calibrated probabilities, public track record, 3 match summaries per day, 3 slip builds per day up to 3.0 odds, and 3 slip scans per day.`,
     features: [
       `${TRIAL_DAYS}-day trial access upon email confirmation`,
       'Daily fixture probabilities & Record ledger',
       '3 full match summary lines per day',
-      '1 Slip Builder run per day (Safe risk, up to 3.0 odds)',
+      '3 Slip Builder runs per day (Safe risk, up to 3.0 odds)',
+      '3 Bet Slip Scanner runs per day',
       'Football & basketball coverage',
     ],
     limitations: [
       'Requires Pro or Premium after 7 days',
-      'Slip Builder capped at 1 build/day, 3.0 target odds, and Safe risk',
+      'Slip Builder capped at 3 builds/day, 3.0 target odds, and Safe risk',
       'Full written explanation locked behind paid plan',
       'Model drivers & 2 alternate picks hidden',
       'Poisson scoreline matrix restricted',
@@ -221,18 +238,19 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     allMarketsAccess: true,
     scorelineMatrixAccess: true,
     apiWorkflowAccess: false,
-    slipBuilderDailyLimit: 5,
+    slipBuilderDailyLimit: SLIP_BUILDER_DAILY_LIMITS.pro,
     slipBuilderMaxTargetOdds: 100.0,
     slipBuilderAllowedStyles: ['safe', 'balanced'],
     slipBuilderBestPriceComparison: false,
-    slipScannerEnabled: false,
-    slipScannerDailyLimit: 0,
+    slipScannerEnabled: true,
+    slipScannerDailyLimit: SLIP_SCANNER_DAILY_LIMITS.pro,
     summary:
-      'Unlimited match explanations, multi market comparisons, corners, disciplinary factors, and 5 Slip Builder runs per day.',
+      'Unlimited match explanations, multi market comparisons, corners, disciplinary factors, 30 Slip Builder runs per day, and 30 Bet Slip Scanner runs per day.',
     features: [
       'Unlimited daily match explanations',
       'Market board with probabilities and reasons for all markets',
-      '5 Slip Builder runs per day (Safe & Balanced risk, targets up to 100)',
+      '30 Slip Builder runs per day (Safe & Balanced risk, targets up to 100)',
+      '30 Bet Slip Scanner runs per day',
       'All football & basketball markets',
       'Multi goals ranges (full match, team and 1st half)',
       'Goal runs (2 or 3 consecutive goals, Experimental)',
@@ -240,7 +258,7 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
       'Referee & situational context factors',
     ],
     limitations: [
-      'Bold risk level, targets up to 10,000, unlimited slip builds & best available price comparison reserved for Premium',
+      'Bold risk level, targets up to 10,000, 100 daily slips & best available price comparison reserved for Premium',
     ],
   },
   premium: {
@@ -259,18 +277,18 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     allMarketsAccess: true,
     scorelineMatrixAccess: true,
     apiWorkflowAccess: true,
-    slipBuilderDailyLimit: null,
+    slipBuilderDailyLimit: SLIP_BUILDER_DAILY_LIMITS.premium,
     slipBuilderMaxTargetOdds: 10000.0,
     slipBuilderAllowedStyles: ['safe', 'balanced', 'bold'],
     slipBuilderBestPriceComparison: true,
     slipScannerEnabled: true,
-    slipScannerDailyLimit: 5,
+    slipScannerDailyLimit: SLIP_SCANNER_DAILY_LIMITS.premium,
     summary:
-      'Complete access to every statistical breakdown, calibration curve, unlimited Slip Builder up to 10,000 odds with Safe, Balanced & Bold risk and bookmaker price comparison, Bet Slip Scanner (5 scans/day), and API workflow.',
+      'Complete access to every statistical breakdown, calibration curve, Slip Builder up to 10,000 odds (100 runs/day) with Safe, Balanced & Bold risk and bookmaker price comparison, Bet Slip Scanner (100 scans/day), and API workflow.',
     features: [
       'Everything in Pro access',
-      'Unlimited Slip Builder runs (Safe, Balanced & Bold risk, targets up to 10,000)',
-      'Bet Slip Scanner (5 screenshot or text scans per day)',
+      '100 Slip Builder runs per day (Safe, Balanced & Bold risk, targets up to 10,000)',
+      'Bet Slip Scanner (100 screenshot or text scans per day)',
       'Best available price (line shopping across stored bookmakers)',
       'Full Poisson matrix & alternates',
       'Priority calibration audit access',
@@ -280,8 +298,8 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
 };
 
 export const SLIP_SCANNER_CONFIG = {
-  requiredTier: 'premium' as AccountTierId,
-  defaultDailyScanLimit: 5,
+  requiredTier: 'free' as AccountTierId,
+  defaultDailyScanLimit: SLIP_SCANNER_DAILY_LIMITS.free,
   adminUnlimited: true,
   maxImageBytesClient: 1_500_000,
   maxImageBytesServer: 2_500_000,
@@ -326,59 +344,99 @@ export const ADMIN_OVERRIDE_RULE = {
 };
 
 export function getSlipScannerTierPolicy(
-  tier: AccountTierId | string | undefined,
+  tier: AccountTierId | 'basic' | string | undefined,
   isAdmin: boolean = false
 ): SlipScannerTierPolicy {
-  const effectiveTier: AccountTierId = isAdmin
-    ? ADMIN_OVERRIDE_RULE.effectiveTier
-    : tier === 'premium' || tier === 'pro'
-    ? tier
-    : 'free';
+  const norm = String(tier || 'free').trim().toLowerCase();
+  if (isAdmin) {
+    return {
+      tier: ADMIN_OVERRIDE_RULE.effectiveTier,
+      isAdmin: true,
+      enabled: ADMIN_OVERRIDE_RULE.slipScannerEnabled,
+      requiredTier: SLIP_SCANNER_CONFIG.requiredTier,
+      dailyScanLimit: ADMIN_OVERRIDE_RULE.slipScannerDailyLimit,
+    };
+  }
+
+  if (norm === 'basic') {
+    return {
+      tier: 'free',
+      isAdmin: false,
+      enabled: true,
+      requiredTier: SLIP_SCANNER_CONFIG.requiredTier,
+      dailyScanLimit: SLIP_SCANNER_DAILY_LIMITS.basic,
+    };
+  }
+
+  const effectiveTier: AccountTierId =
+    norm === 'premium' ? 'premium' : norm === 'pro' ? 'pro' : 'free';
   const cfg = TIER_RULES[effectiveTier];
-  const enabled = isAdmin ? ADMIN_OVERRIDE_RULE.slipScannerEnabled : cfg.slipScannerEnabled;
-  const dailyScanLimit = isAdmin
-    ? ADMIN_OVERRIDE_RULE.slipScannerDailyLimit
-    : enabled
-    ? cfg.slipScannerDailyLimit
-    : 0;
 
   return {
     tier: effectiveTier,
-    isAdmin,
-    enabled,
+    isAdmin: false,
+    enabled: cfg.slipScannerEnabled,
     requiredTier: SLIP_SCANNER_CONFIG.requiredTier,
-    dailyScanLimit,
+    dailyScanLimit: cfg.slipScannerDailyLimit,
   };
 }
 
 export function getSlipBuilderTierPolicy(
-  tier: AccountTierId | string | undefined,
+  tier: AccountTierId | 'basic' | string | undefined,
   isAdmin: boolean = false
 ): SlipBuilderTierPolicy {
-  const effectiveTier: AccountTierId = isAdmin
-    ? ADMIN_OVERRIDE_RULE.effectiveTier
-    : tier === 'premium' || tier === 'pro'
-    ? tier
-    : 'free';
+  if (isAdmin) {
+    const allowedStyles = [...ADMIN_OVERRIDE_RULE.slipBuilderAllowedStyles];
+    return {
+      tier: ADMIN_OVERRIDE_RULE.effectiveTier,
+      isAdmin: true,
+      dailyBuildLimit: ADMIN_OVERRIDE_RULE.slipBuilderDailyLimit,
+      minTargetOdds: SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds,
+      maxTargetOdds: ADMIN_OVERRIDE_RULE.slipBuilderMaxTargetOdds,
+      minLegs: SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,
+      maxLegs: SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs,
+      allowedStyles,
+      balancedStyleAllowed: allowedStyles.includes('balanced'),
+      boldStyleAllowed: allowedStyles.includes('bold'),
+      bestPriceComparison: ADMIN_OVERRIDE_RULE.slipBuilderBestPriceComparison,
+    };
+  }
+
+  const norm = String(tier || 'free').trim().toLowerCase();
+  if (norm === 'basic') {
+    const allowedStyles: SlipRiskLevel[] = ['safe'];
+    return {
+      tier: 'free',
+      isAdmin: false,
+      dailyBuildLimit: SLIP_BUILDER_DAILY_LIMITS.basic,
+      minTargetOdds: SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds,
+      maxTargetOdds: 10.0,
+      minLegs: SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,
+      maxLegs: SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs,
+      allowedStyles,
+      balancedStyleAllowed: false,
+      boldStyleAllowed: false,
+      bestPriceComparison: false,
+    };
+  }
+
+  const effectiveTier: AccountTierId =
+    norm === 'premium' ? 'premium' : norm === 'pro' ? 'pro' : 'free';
   const cfg = TIER_RULES[effectiveTier];
-  const allowedStyles = isAdmin
-    ? [...ADMIN_OVERRIDE_RULE.slipBuilderAllowedStyles]
-    : [...cfg.slipBuilderAllowedStyles];
+  const allowedStyles = [...cfg.slipBuilderAllowedStyles];
 
   return {
     tier: effectiveTier,
-    isAdmin,
-    dailyBuildLimit: isAdmin ? ADMIN_OVERRIDE_RULE.slipBuilderDailyLimit : cfg.slipBuilderDailyLimit,
+    isAdmin: false,
+    dailyBuildLimit: cfg.slipBuilderDailyLimit,
     minTargetOdds: SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds,
-    maxTargetOdds: isAdmin ? ADMIN_OVERRIDE_RULE.slipBuilderMaxTargetOdds : cfg.slipBuilderMaxTargetOdds,
+    maxTargetOdds: cfg.slipBuilderMaxTargetOdds,
     minLegs: SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,
     maxLegs: SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs,
     allowedStyles,
     balancedStyleAllowed: allowedStyles.includes('balanced'),
     boldStyleAllowed: allowedStyles.includes('bold'),
-    bestPriceComparison: isAdmin
-      ? ADMIN_OVERRIDE_RULE.slipBuilderBestPriceComparison
-      : cfg.slipBuilderBestPriceComparison,
+    bestPriceComparison: cfg.slipBuilderBestPriceComparison,
   };
 }
 

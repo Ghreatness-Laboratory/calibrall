@@ -1,11 +1,32 @@
 import { NextResponse } from 'next/server';
 import { isSupabaseConfigured } from '@/lib/supabase/client';
 import { getFootballDataProvider } from '@/lib/data/provider';
+import { serverCache } from '@/lib/cache/serverCache';
+import { checkRateLimit } from '@/lib/auth/rateLimit';
+import { extractClientIp } from '@/lib/auth/botProtection';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-export async function GET() {
+export async function GET(request?: Request) {
+  if (request) {
+    const rl = checkRateLimit({
+      key: `health_v1:ip:${extractClientIp(request)}`,
+      limit: 60,
+      windowMs: 60_000,
+    });
+    if (!rl.allowed && rl.errorResponse) {
+      return rl.errorResponse;
+    }
+  }
+
+  const cached = await serverCache.get<Record<string, any>>('health_v1:v1');
+  if (cached) {
+    return NextResponse.json(cached, {
+      headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=60' },
+    });
+  }
+
   const isProd = process.env.NODE_ENV === 'production';
   const provider = getFootballDataProvider();
   const providerHealth = await provider.getHealth();
@@ -31,10 +52,10 @@ export async function GET() {
         },
         provider: providerHealth,
       },
-    }, { status: 503 });
+    }, { status: 503, headers: { 'Cache-Control': 'no-store, max-age=0' } });
   }
 
-  return NextResponse.json({
+  const payload = {
     status: 'healthy',
     timestamp: new Date().toISOString(),
     version: '1.0.0',
@@ -55,6 +76,12 @@ export async function GET() {
       },
       provider: providerHealth,
     },
+  };
+
+  await serverCache.set('health_v1:v1', payload, 120);
+
+  return NextResponse.json(payload, {
+    headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=60' },
   });
 }
 

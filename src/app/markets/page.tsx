@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import TeamCrest from '@/components/TeamCrest';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
   getMarketFinderCatalog,
   type MarketFinderFamily,
@@ -159,22 +160,22 @@ export default function MarketFinderPage() {
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const res = await fetch(`/api/v1/markets?${cacheKey}`, {
-        credentials: 'same-origin',
-      });
-      const json = await res.json();
-      if (!res.ok) {
+      const res = await cachedFetchJson<MarketFinderResponse | { error?: string }>(
+        `/api/v1/markets?${cacheKey}`,
+        { ttlMs: CLIENT_CACHE_TTL_MS }
+      );
+      if (!res.ok || !res.data || 'error' in res.data) {
         setErrorMessage(
-          cleanDisplayText(json?.error || 'Could not load market finder results.')
+          cleanDisplayText((res.data as any)?.error || 'Could not load market finder results.')
         );
         setIsLoading(false);
         return;
       }
       clientCacheRef.current.set(cacheKey, {
-        data: json as MarketFinderResponse,
+        data: res.data as MarketFinderResponse,
         expiresAt: Date.now() + CLIENT_CACHE_TTL_MS,
       });
-      setData(json as MarketFinderResponse);
+      setData(res.data as MarketFinderResponse);
     } catch {
       setErrorMessage('Network error while loading market finder results.');
     } finally {

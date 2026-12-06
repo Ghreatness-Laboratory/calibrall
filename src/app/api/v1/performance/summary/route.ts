@@ -5,6 +5,7 @@ import { queryFootballForwardRecord } from '@/lib/prediction/footballForwardReco
 import { resolveTierFromSession, FREE_DAILY_SUMMARY_LIMIT } from '@/lib/auth/tierAccess';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { serverCache } from '@/lib/cache/serverCache';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -40,17 +41,23 @@ export async function GET(request: Request) {
   const dateFrom = searchParams.get('dateFrom') || '';
   const dateTo = searchParams.get('dateTo') || '';
 
+  const cacheKey = `perf_summary:${sport}:${league}:${market}:${tierFilter}:${result}:${dateFrom}:${dateTo}:${page}:${pageSize}`;
+
   if (sport === 'basketball') {
-    const res = await queryBasketballForwardRecords({
-      league,
-      market,
-      tier: tierFilter,
-      result,
-      dateFrom,
-      dateTo,
-      page,
-      pageSize,
-    });
+    let res = await serverCache.get<Awaited<ReturnType<typeof queryBasketballForwardRecords>>>(cacheKey);
+    if (!res) {
+      res = await queryBasketballForwardRecords({
+        league,
+        market,
+        tier: tierFilter,
+        result,
+        dateFrom,
+        dateTo,
+        page,
+        pageSize,
+      });
+      await serverCache.set(cacheKey, res, 120);
+    }
 
     let summaryIdx = 0;
     const forwardPicks = res.items.map((row) => {
@@ -89,22 +96,26 @@ export async function GET(request: Request) {
       },
       {
         headers: {
-          'Cache-Control': 'no-store, max-age=0',
+          'Cache-Control': 'private, no-store, max-age=0',
         },
       }
     );
   }
 
-  const res = await queryFootballForwardRecord({
-    league,
-    market,
-    tier: tierFilter,
-    result,
-    dateFrom,
-    dateTo,
-    page,
-    pageSize,
-  });
+  let res = await serverCache.get<Awaited<ReturnType<typeof queryFootballForwardRecord>>>(cacheKey);
+  if (!res) {
+    res = await queryFootballForwardRecord({
+      league,
+      market,
+      tier: tierFilter,
+      result,
+      dateFrom,
+      dateTo,
+      page,
+      pageSize,
+    });
+    await serverCache.set(cacheKey, res, 120);
+  }
 
   return NextResponse.json(
     {
@@ -124,7 +135,7 @@ export async function GET(request: Request) {
     },
     {
       headers: {
-        'Cache-Control': 'no-store, max-age=0',
+        'Cache-Control': 'private, no-store, max-age=0',
       },
     }
   );

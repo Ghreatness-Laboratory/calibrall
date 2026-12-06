@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import { checkRateLimit } from '@/lib/auth/rateLimit';
+import { serverCache } from '@/lib/cache/serverCache';
 import { getSlipScannerTierPolicy } from '@/lib/tiers';
 import { analyzeConfirmedSlip } from '@/lib/slips/slipStage2Analyzer';
 import {
@@ -108,21 +110,55 @@ export async function POST(request: Request) {
     }
   }
 
+  const normBookmaker = typeof body?.bookmakerName === 'string' ? body.bookmakerName : null;
+  const normTotalOdds =
+    typeof body?.totalOddsRead === 'number' && Number.isFinite(body.totalOddsRead)
+      ? body.totalOddsRead
+      : null;
+  const normStake =
+    typeof body?.stake === 'number' && Number.isFinite(body.stake) ? body.stake : null;
+
+  const cacheHash = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        tier: policy.tier,
+        isAdmin: policy.isAdmin,
+        bookmakerName: normBookmaker,
+        totalOddsRead: normTotalOdds,
+        stake: normStake,
+        legs,
+      }),
+      'utf8'
+    )
+    .digest('hex');
+  const cacheKey = `slip_analyse:v1:${cacheHash}`;
+
   try {
+    const cachedAnalysis = await serverCache.get<Awaited<ReturnType<typeof analyzeConfirmedSlip>>>(cacheKey);
+    if (cachedAnalysis) {
+      return NextResponse.json(
+        {
+          ...cachedAnalysis,
+          cacheHit: true,
+          quota: buildQuotaStatus(policy, scansUsedBefore),
+        },
+        { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      );
+    }
+
     const analysis = await analyzeConfirmedSlip({
-      bookmakerName: typeof body?.bookmakerName === 'string' ? body.bookmakerName : null,
-      totalOddsRead:
-        typeof body?.totalOddsRead === 'number' && Number.isFinite(body.totalOddsRead)
-          ? body.totalOddsRead
-          : null,
-      stake:
-        typeof body?.stake === 'number' && Number.isFinite(body.stake) ? body.stake : null,
+      bookmakerName: normBookmaker,
+      totalOddsRead: normTotalOdds,
+      stake: normStake,
       legs,
       options: {
         userTier: policy.tier,
         isAdmin: policy.isAdmin,
       },
     });
+
+    await serverCache.set(cacheKey, analysis, 600);
 
     const scansUsedToday = scanAlreadyCharged
       ? scansUsedBefore

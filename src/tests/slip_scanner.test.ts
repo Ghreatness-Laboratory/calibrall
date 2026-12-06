@@ -193,13 +193,20 @@ async function main() {
   ];
 
   // 1. Tier access & quota policy assertions
-  assert.equal(SLIP_SCANNER_CONFIG.requiredTier, 'premium');
-  assert.equal(SLIP_SCANNER_CONFIG.defaultDailyScanLimit, 5);
-  assert.equal(getSlipScannerTierPolicy('free', false).enabled, false);
-  assert.equal(getSlipScannerTierPolicy('pro', false).enabled, false);
+  assert.equal(SLIP_SCANNER_CONFIG.requiredTier, 'free');
+  assert.equal(SLIP_SCANNER_CONFIG.defaultDailyScanLimit, 3);
+  const freePolicy = getSlipScannerTierPolicy('free', false);
+  assert.equal(freePolicy.enabled, true);
+  assert.equal(freePolicy.dailyScanLimit, 3);
+  const basicPolicy = getSlipScannerTierPolicy('basic', false);
+  assert.equal(basicPolicy.enabled, true);
+  assert.equal(basicPolicy.dailyScanLimit, 10);
+  const proPolicy = getSlipScannerTierPolicy('pro', false);
+  assert.equal(proPolicy.enabled, true);
+  assert.equal(proPolicy.dailyScanLimit, 30);
   const premPolicy = getSlipScannerTierPolicy('premium', false);
   assert.equal(premPolicy.enabled, true);
-  assert.equal(premPolicy.dailyScanLimit, 5);
+  assert.equal(premPolicy.dailyScanLimit, 100);
   const adminPolicy = getSlipScannerTierPolicy('free', true);
   assert.equal(adminPolicy.enabled, true);
   assert.equal(adminPolicy.dailyScanLimit, null);

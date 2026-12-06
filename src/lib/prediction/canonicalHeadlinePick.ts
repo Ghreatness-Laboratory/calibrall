@@ -261,14 +261,15 @@ export interface CanonicalSlateOutputItem extends SlatePickCandidate {
  */
 export function evaluateCanonicalFootballSlate(
   items: CanonicalSlateInputItem[],
-  maxFamilyShare: number = 0.30
+  maxFamilyShare: number = 0.30,
+  options?: { persistShadow?: boolean }
 ): CanonicalSlateOutputItem[] {
   const indexed = items.map((item, idx) => ({
     idx,
     fixture: item.fixture,
     context: item.context,
     lockedWrittenExplanation: item.lockedWrittenExplanation,
-    evaluation: evaluateFixtureMarkets(item.context),
+    evaluation: evaluateFixtureMarkets(item.context, undefined, undefined, options),
   }));
 
   // Deterministic ordering before slate-level diversity evaluation

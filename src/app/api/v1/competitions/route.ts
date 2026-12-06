@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCompetitionsFromDatabase } from '@/lib/data/canonicalCompetitions';
 import { getBasketballCompetitionsSummary } from '@/lib/basketball/readService';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
+import { serverCache } from '@/lib/cache/serverCache';
 import { Sport } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -25,26 +26,35 @@ export async function GET(request: NextRequest) {
   const includeEmptyParam = searchParams.get('include_empty');
   const includeEmpty = includeEmptyParam === null ? true : includeEmptyParam === 'true';
 
+  const cacheKey = `competitions:${sport}:${day || 'ALL'}:${includeEmpty}`;
+  const cached = await serverCache.get<Record<string, any>>(cacheKey);
+  if (cached) {
+    return NextResponse.json(cached, {
+      headers: {
+        'Cache-Control': 'private, max-age=120',
+      },
+    });
+  }
+
   if (sport === 'basketball') {
     const bb = await getBasketballCompetitionsSummary(day, { includeEmpty });
-    return NextResponse.json(
-      {
-        data: bb.competitions,
-        groupedByCountry: bb.groupedByCountry,
-        total: bb.total,
-        totalFixtures: bb.totalFixtures,
-        unmappedFixtures: bb.unmappedFixtures,
-        sport: 'basketball',
-        day: day || 'ALL',
-        source: 'database:bb_games',
-        timestamp: new Date().toISOString(),
+    const payload = {
+      data: bb.competitions,
+      groupedByCountry: bb.groupedByCountry,
+      total: bb.total,
+      totalFixtures: bb.totalFixtures,
+      unmappedFixtures: bb.unmappedFixtures,
+      sport: 'basketball',
+      day: day || 'ALL',
+      source: 'database:bb_games',
+      timestamp: new Date().toISOString(),
+    };
+    await serverCache.set(cacheKey, payload, 120);
+    return NextResponse.json(payload, {
+      headers: {
+        'Cache-Control': 'private, max-age=120',
       },
-      {
-        headers: {
-          'Cache-Control': 'no-store, max-age=0',
-        },
-      }
-    );
+    });
   }
 
   const { competitions, groupedByCountry, total, totalFixtures, unmappedFixtures } =
@@ -120,42 +130,42 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    return NextResponse.json(
-      {
-        data: mergedList,
-        groupedByCountry: mergedGrouped,
-        total: mergedList.length,
-        totalFixtures: adjustedTotalFixtures,
-        unmappedFixtures: mergedUnmapped,
-        sport,
-        day: day || 'ALL',
-        source: 'database:fixtures+bb_games',
-        timestamp: new Date().toISOString(),
-      },
-      {
-        headers: {
-          'Cache-Control': 'no-store, max-age=0',
-        },
-      }
-    );
-  }
-
-  return NextResponse.json(
-    {
-      data: competitions,
-      groupedByCountry,
-      total,
-      totalFixtures,
-      unmappedFixtures,
+    const payload = {
+      data: mergedList,
+      groupedByCountry: mergedGrouped,
+      total: mergedList.length,
+      totalFixtures: adjustedTotalFixtures,
+      unmappedFixtures: mergedUnmapped,
       sport,
       day: day || 'ALL',
-      source: 'database:fixtures',
+      source: 'database:fixtures+bb_games',
       timestamp: new Date().toISOString(),
-    },
-    {
+    };
+    await serverCache.set(cacheKey, payload, 120);
+
+    return NextResponse.json(payload, {
       headers: {
-        'Cache-Control': 'no-store, max-age=0',
+        'Cache-Control': 'private, max-age=120',
       },
-    }
-  );
+    });
+  }
+
+  const payload = {
+    data: competitions,
+    groupedByCountry,
+    total,
+    totalFixtures,
+    unmappedFixtures,
+    sport,
+    day: day || 'ALL',
+    source: 'database:fixtures',
+    timestamp: new Date().toISOString(),
+  };
+  await serverCache.set(cacheKey, payload, 120);
+
+  return NextResponse.json(payload, {
+    headers: {
+      'Cache-Control': 'private, max-age=120',
+    },
+  });
 }

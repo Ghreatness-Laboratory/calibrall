@@ -159,7 +159,8 @@ import {
 export function evaluateFixtureMarkets(
   context: FixtureContext, 
   maxRankedOptions: number = 8,
-  allowedOptionTypes?: SupportedOptionType[]
+  allowedOptionTypes?: SupportedOptionType[],
+  options?: { persistShadow?: boolean }
 ): EvaluatedFixtureResult {
   // Stale data guard & missing team strength hard guard (Fail-Closed)
   if (context.insufficientData || context.hasRealTeamStrength === false || context.noRecommendationReason?.startsWith('Data out of date') || context.noRecommendationReason?.startsWith('Insufficient data')) {
@@ -456,38 +457,40 @@ export function evaluateFixtureMarkets(
         rankedOptions = [];
       }
 
-      const logMarket = bestShadow?.marketCode ?? v25Result.topPick?.marketCode ?? '1X2_HOME';
-      const bestShadowPred = bestShadow
-        ? v25Result.predictions.find((p) => p.marketCode === bestShadow.marketCode) ?? null
-        : null;
-      const shadowRecord = {
-        fixtureId: context.fixtureId,
-        league: context.competitionCode || '',
-        recordedAt: new Date().toISOString(),
-        family: resolvePromotionFamily(logMarket),
-        servedBy: (shadowLearningLoop.isFamilyLive(logMarket) ? 'stacked' : 'v2.5') as 'stacked' | 'v2.5',
-        currentPick: v25Result.topPick
-          ? {
-              marketCode: v25Result.topPick.marketCode,
-              probability: v25Result.topPick.calibratedProbability ?? v25Result.topPick.modelProbability ?? 0.5,
-              tier: v25Result.topPick.confidenceTier ?? 'LOW',
-              marketProbability: v25Result.topPick.impliedProbability ?? null,
-              price: v25Result.topPick.marketOdds ?? null,
-            }
-          : null,
-        shadowPick: bestShadow
-          ? {
-              marketCode: bestShadow.marketCode,
-              probability: bestShadow.stacked.stackerProb,
-              tier: bestShadow.recommendedTier,
-              checksPassed: bestShadow.checksPassed,
-              marketProbability: bestShadowPred?.impliedProbability ?? null,
-              price: bestShadowPred?.marketOdds ?? null,
-            }
-          : null,
-      };
-      shadowLearningLoop.recordShadowPair(shadowRecord);
-      void shadowLearningLoop.persistShadowPairToDb(shadowRecord);
+      if (options?.persistShadow === true) {
+        const logMarket = bestShadow?.marketCode ?? v25Result.topPick?.marketCode ?? '1X2_HOME';
+        const bestShadowPred = bestShadow
+          ? v25Result.predictions.find((p) => p.marketCode === bestShadow.marketCode) ?? null
+          : null;
+        const shadowRecord = {
+          fixtureId: context.fixtureId,
+          league: context.competitionCode || '',
+          recordedAt: new Date().toISOString(),
+          family: resolvePromotionFamily(logMarket),
+          servedBy: (shadowLearningLoop.isFamilyLive(logMarket) ? 'stacked' : 'v2.5') as 'stacked' | 'v2.5',
+          currentPick: v25Result.topPick
+            ? {
+                marketCode: v25Result.topPick.marketCode,
+                probability: v25Result.topPick.calibratedProbability ?? v25Result.topPick.modelProbability ?? 0.5,
+                tier: v25Result.topPick.confidenceTier ?? 'LOW',
+                marketProbability: v25Result.topPick.impliedProbability ?? null,
+                price: v25Result.topPick.marketOdds ?? null,
+              }
+            : null,
+          shadowPick: bestShadow
+            ? {
+                marketCode: bestShadow.marketCode,
+                probability: bestShadow.stacked.stackerProb,
+                tier: bestShadow.recommendedTier,
+                checksPassed: bestShadow.checksPassed,
+                marketProbability: bestShadowPred?.impliedProbability ?? null,
+                price: bestShadowPred?.marketOdds ?? null,
+              }
+            : null,
+        };
+        shadowLearningLoop.recordShadowPair(shadowRecord);
+        void shadowLearningLoop.persistShadowPairToDb(shadowRecord);
+      }
     } catch {
       // Non-blocking fallback to v2.5 result
     }
