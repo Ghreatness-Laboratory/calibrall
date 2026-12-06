@@ -1,0 +1,109 @@
+{
+  "generatedAt": "2026-12-06T06:43:36.189Z",
+  "methodology": "Causal walk-forward pre-match football-data.co.uk backtest (train 2021-2023, OOS 2024-2026)",
+  "syntheticDcMargin": 1.045,
+  "provenStackerBeatsMarketFamilies": [],
+  "stackerOosComparison": {
+    "1X2": {
+      "n": 56877,
+      "brierMarket": 0.19825,
+      "brierModel": 0.20557,
+      "brierStacker": 0.19815,
+      "stackerGainOverMarket": 0.000099,
+      "gainCi95": [
+        -0.000009,
+        0.000208
+      ],
+      "provenBetterOos": false,
+      "weights": [
+        0.0653,
+        1.1054,
+        -0.0554
+      ]
+    },
+    "DC": {
+      "n": 56877,
+      "brierMarket": 0.19825,
+      "brierModel": 0.20557,
+      "brierStacker": 0.19815,
+      "stackerGainOverMarket": 0.000099,
+      "gainCi95": [
+        -0.000009,
+        0.000208
+      ],
+      "provenBetterOos": false,
+      "weights": [
+        -0.0653,
+        1.1054,
+        -0.0554
+      ]
+    },
+    "OU25": {
+      "n": 37916,
+      "brierMarket": 0.24141,
+      "brierModel": 0.24708,
+      "brierStacker": 0.24134,
+      "stackerGainOverMarket": 0.000073,
+      "gainCi95": [
+        -0.000015,
+        0.000162
+      ],
+      "provenBetterOos": false,
+      "weights": [
+        0,
+        1.1065,
+        -0.0377
+      ]
+    },
+    "AH": {
+      "n": 37658,
+      "brierMarket": 0.20544,
+      "brierModel": 0.21488,
+      "brierStacker": 0.20548,
+      "stackerGainOverMarket": -0.000045,
+      "gainCi95": [
+        -0.00008,
+        -0.00001
+      ],
+      "provenBetterOos": false,
+      "weights": [
+        0,
+        0.9908,
+        -0.0357
+      ]
+    }
+  },
+  "sameLeagueSameDayCorrelation": {
+    "favoritesPairs": {
+      "n": 42218,
+      "independentPredictedAvg": 0.5554,
+      "realisedAvg": 0.5556,
+      "empiricalMultiplier": 1.0003,
+      "residualCovMean": 0.00112,
+      "residualCovCi95": [
+        -0.00067,
+        0.00291
+      ]
+    },
+    "over25Pairs": {
+      "n": 42217,
+      "independentPredictedAvg": 0.27,
+      "realisedAvg": 0.2661,
+      "empiricalMultiplier": 0.9854,
+      "residualCovMean": 0.00128,
+      "residualCovCi95": [
+        -0.00103,
+        0.0036
+      ]
+    },
+    "under25Pairs": {
+      "n": 42217,
+      "independentPredictedAvg": 0.2352,
+      "realisedAvg": 0.2403,
+      "empiricalMultiplier": 1.0214,
+      "residualCovMean": 0.00128
+    },
+    "perPairDiscountMultiplier": 0.985,
+    "favoritePairDiscountMultiplier": 0.985
+  }
+}

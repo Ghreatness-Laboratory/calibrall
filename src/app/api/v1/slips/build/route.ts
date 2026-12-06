@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import {
+  formatTargetOddsCeilingText,
   getMaxLegsForTargetOdds,
   getSlipBuilderTierPolicy,
+  getTargetOddsCeilingPct,
   normalizeSlipRiskLevel,
   SLIP_BUILDER_GLOBAL_BOUNDS,
   SLIP_RISK_RULES,
+  type SlipRiskLevel,
 } from '@/lib/tiers';
 import {
   getSlipBuildUsageToday,
@@ -14,8 +17,10 @@ import {
 import { loadAndBuildSlipCandidates } from '@/lib/slips/candidateBuilder';
 import { searchSlipsWithStats } from '@/lib/slips/slipSearch';
 import { getSlipCalibrationTable } from '@/lib/slips/slipCalibration';
+import { recordBuiltSlip } from '@/lib/slips/dailySlipRecord';
 import { getProviderSyncState, recordProviderCall } from '@/lib/data/providerCallLogger';
 import { logApiResponseTime } from '@/lib/data/apiResponseLogger';
+import { cleanDisplayText } from '@/lib/utils/formatText';
 import {
   SLIP_MARKET_OPTIONS,
   type SlipApiErrorCode,
@@ -24,6 +29,7 @@ import {
   type SlipDayFilter,
   type SlipMarketGroupKey,
   type SlipMinTierFilter,
+  type SlipModeExpectationSummary,
   type SlipOddsBasis,
   type SlipSportFilter,
 } from '@/lib/slips/types';
@@ -114,7 +120,7 @@ function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
         SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,
         Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs, Math.round(rawMaxLegs))
       )
-    : getMaxLegsForTargetOdds(targetOdds);
+    : getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
 
   const minTier: SlipMinTierFilter = rawBody?.minTier === 'HIGH' ? 'HIGH' : 'MEDIUM';
   const oddsBasis: SlipOddsBasis = rawBody?.oddsBasis === 'model_fair' ? 'model_fair' : 'real';
@@ -258,6 +264,17 @@ export async function POST(request: Request) {
       const remainingBeforeRouteTimeout = Math.max(2_000, t0 + ROUTE_TIME_BUDGET_MS - searchStartMs - 1_500);
       const searchBudgetMs = Math.min(SEARCH_BUDGET_MS, remainingBeforeRouteTimeout);
 
+      const filterValidationRequest = {
+        day: req.day,
+        sport: req.sport,
+        competitionIds: req.competitionIds,
+        markets: req.markets,
+        oddsBasis: req.oddsBasis,
+        minTier: req.minTier,
+        riskLevel: req.riskLevel,
+        maxPriceAgeMinutes: req.maxPriceAgeMinutes,
+      };
+
       const searchResult = searchSlipsWithStats(candOut.candidates, {
         targetOdds: req.targetOdds,
         maxLegs: req.maxLegs,
@@ -268,30 +285,80 @@ export async function POST(request: Request) {
         nowIso: new Date(nowMs).toISOString(),
         calibrationRows: calibrationTable.byLegCount,
         allowClosestFallback: true,
-        filterValidationRequest: {
-          day: req.day,
-          sport: req.sport,
-          competitionIds: req.competitionIds,
-          markets: req.markets,
-          oddsBasis: req.oddsBasis,
-          minTier: req.minTier,
-          riskLevel: req.riskLevel,
-          maxPriceAgeMinutes: req.maxPriceAgeMinutes,
-        },
+        filterValidationRequest,
         timeBudgetMs: searchBudgetMs,
       });
 
-      return { nowMs, candOut, calibrationTable, searchStartMs, searchResult };
+      // Compute honest per-mode expectations across Safe, Balanced, and Risky
+      const ceilingPct = Math.round(getTargetOddsCeilingPct(req.targetOdds) * 10) / 10;
+      const ceilingText = cleanDisplayText(formatTargetOddsCeilingText(req.targetOdds));
+      const noFreshRealMode =
+        req.oddsBasis === 'real' && (candOut.diagnostics.realPricedMatches ?? 0) === 0;
+
+      const modeExpectations: SlipModeExpectationSummary[] = (
+        ['safe', 'balanced', 'bold'] as SlipRiskLevel[]
+      ).map((rl) => {
+        const rule = SLIP_RISK_RULES[rl];
+        const modeMaxLegs = getMaxLegsForTargetOdds(req.targetOdds, undefined, rl);
+        if (noFreshRealMode || candOut.candidates.length === 0) {
+          return {
+            riskLevel: rl,
+            label: rule.label,
+            minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
+            maxLegs: modeMaxLegs,
+            ceilingPct,
+            ceilingText,
+            predictedHitChancePct: null,
+            reachableInBand: false,
+          };
+        }
+        if (rl === req.riskLevel) {
+          return {
+            riskLevel: rl,
+            label: rule.label,
+            minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
+            maxLegs: req.maxLegs,
+            ceilingPct,
+            ceilingText,
+            predictedHitChancePct: searchResult.slips[0]?.estimatedHitChancePct ?? null,
+            reachableInBand:
+              searchResult.slips.length > 0 && !searchResult.usedClosestFallback,
+          };
+        }
+        const quickOut = searchSlipsWithStats(candOut.candidates, {
+          targetOdds: req.targetOdds,
+          maxLegs: modeMaxLegs,
+          style: rl,
+          riskLevel: rl,
+          minTier: req.minTier,
+          maxResults: 1,
+          nowIso: new Date(nowMs).toISOString(),
+          calibrationRows: calibrationTable.byLegCount,
+          allowClosestFallback: false,
+          filterValidationRequest: { ...filterValidationRequest, riskLevel: rl },
+          timeBudgetMs: 450,
+        });
+        return {
+          riskLevel: rl,
+          label: rule.label,
+          minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
+          maxLegs: modeMaxLegs,
+          ceilingPct,
+          ceilingText,
+          predictedHitChancePct: quickOut.slips[0]?.estimatedHitChancePct ?? null,
+          reachableInBand: quickOut.slips.length > 0,
+        };
+      });
+
+      return { nowMs, candOut, calibrationTable, searchStartMs, searchResult, modeExpectations };
     };
 
     const routeTimeoutPromise = new Promise<never>((_, reject) => {
       timeoutHandle = setTimeout(() => reject(new SlipBuildTimeoutError()), ROUTE_TIME_BUDGET_MS);
     });
 
-    const { nowMs, candOut, calibrationTable, searchStartMs, searchResult } = await Promise.race([
-      buildWork(),
-      routeTimeoutPromise,
-    ]);
+    const { nowMs, candOut, calibrationTable, searchStartMs, searchResult, modeExpectations } =
+      await Promise.race([buildWork(), routeTimeoutPromise]);
     if (timeoutHandle) clearTimeout(timeoutHandle);
 
     const totalDurationMs = Math.max(0, Date.now() - t0);
@@ -324,7 +391,9 @@ export async function POST(request: Request) {
 
     const latestObservedIso = await resolveLatestObservedAt(candOut.diagnostics.latestOddsObservedAt);
     const lastUpdatedHHMM = formatLastUpdatedHHMM(latestObservedIso);
-    const riskLabelLower = SLIP_RISK_RULES[req.riskLevel].label.toLowerCase();
+    const riskRule = SLIP_RISK_RULES[req.riskLevel];
+    const riskLabelLower = riskRule.label.toLowerCase();
+    const minProbPct = Math.round(riskRule.minCalibratedProbability * 100);
     const targetFormatted = req.targetOdds.toFixed(2);
     const dayText = req.day === 'tomorrow' ? 'tomorrow' : 'today';
 
@@ -337,12 +406,18 @@ export async function POST(request: Request) {
 
     if (req.oddsBasis === 'real' && (candOut.diagnostics.realPricedMatches ?? 0) === 0) {
       finalSlips = [];
-      emptyMessage = `No fresh odds for ${dayText} yet, last updated ${lastUpdatedHHMM}`;
+      emptyMessage = cleanDisplayText(
+        `No fresh live bookmaker prices stored for ${dayText} yet (last updated ${lastUpdatedHHMM}). No slip built without fresh prices.`
+      );
       errorCode = 'NO_FRESH_PRICES';
       emptyReasonCode = 'NO_REAL_PRICES';
       canSuggestModelFair = (candOut.diagnostics.modelFairAvailableMatches ?? 0) >= 2;
     } else if (finalSlips.length > 0 && searchResult.usedClosestFallback) {
-      noticeMessage = `No ${riskLabelLower} combination reaches ${targetFormatted} ${dayText}, here is the closest`;
+      const closestSlip = finalSlips[0];
+      noticeMessage = cleanDisplayText(
+        closestSlip.closestWarningText ||
+          `No ${riskLabelLower} combination (${minProbPct}%+ legs, max ${req.maxLegs} legs) reaches ${targetFormatted} ${dayText}. Closest available is shown without padding weak legs.`
+      );
       emptyMessage = noticeMessage;
       errorCode = 'NO_VALID_COMBINATION';
       emptyReasonCode = 'NO_COMBINATIONS_IN_BAND';
@@ -350,16 +425,32 @@ export async function POST(request: Request) {
       errorCode = 'NO_VALID_COMBINATION';
       if ((candOut.diagnostics.upcomingFixtures ?? 0) === 0) {
         emptyReasonCode = 'NO_UPCOMING_GAMES';
+        emptyMessage = cleanDisplayText(`No upcoming scheduled fixtures available ${dayText}.`);
       } else if ((candOut.diagnostics.qualifiedMatches ?? 0) === 0) {
         emptyReasonCode = 'NO_QUALIFIED_MATCHES';
-      } else if (searchResult.eligibleMatches < 2) {
+        emptyMessage = cleanDisplayText(`No matches passed pre kickoff quality gates ${dayText}.`);
+      } else if (searchResult.eligibleMatches < 1) {
         emptyReasonCode = 'FEWER_THAN_TWO_ELIGIBLE';
+        emptyMessage = cleanDisplayText(
+          `No legs met the ${riskRule.label} threshold (${minProbPct}%+ probability) ${dayText}. Weak legs are never padded.`
+        );
       } else {
         emptyReasonCode = 'NO_COMBINATIONS_IN_BAND';
+        emptyMessage = cleanDisplayText(
+          `No ${riskLabelLower} combination (${minProbPct}%+ legs, max ${req.maxLegs} legs) reaches ${targetFormatted} ${dayText}. Weak legs are never padded.`
+        );
       }
-      emptyMessage = `No ${riskLabelLower} combination reaches ${targetFormatted} ${dayText}`;
       canSuggestModelFair =
         req.oddsBasis === 'real' && (candOut.diagnostics.modelFairAvailableMatches ?? 0) >= 2;
+    }
+
+    // Track every built slip through settlement in the Slip record
+    if (finalSlips.length > 0 && errorCode !== 'NO_FRESH_PRICES') {
+      try {
+        await recordBuiltSlip(finalSlips[0], req.oddsBasis, new Date(nowMs));
+      } catch {
+        // Non-fatal: recording failure never blocks returning built slips
+      }
     }
 
     let nextUsedToday = usedToday;
@@ -374,6 +465,8 @@ export async function POST(request: Request) {
 
     const response: SlipBuildResponse = {
       slips: finalSlips,
+      bestByLegCount: errorCode === 'NO_FRESH_PRICES' ? undefined : searchResult.bestByLegCount,
+      modeExpectations,
       boldCandidates: searchResult.boldCandidates,
       emptyMessage,
       noticeMessage,

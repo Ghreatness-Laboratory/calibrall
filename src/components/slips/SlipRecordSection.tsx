@@ -53,7 +53,7 @@ export default function SlipRecordSection() {
             <span>Slip record</span>
           </h2>
           <p className="text-[11.5px] text-[var(--text-2)] leading-[1.45]">
-            Fixed daily pre kickoff slips (2.0, 3.0, and 4.0 targets, Safest). User built slips are excluded.
+            Tracks every built slip and daily pre kickoff snapshot through settlement with predicted vs realised hit rate.
           </p>
         </div>
 
@@ -68,7 +68,8 @@ export default function SlipRecordSection() {
 
       {loading ? (
         <div className="space-y-2 animate-pulse">
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
             <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
             <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
             <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
@@ -76,19 +77,19 @@ export default function SlipRecordSection() {
         </div>
       ) : summary ? (
         <>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3">
-              <div className="text-[10.5px] text-[var(--text-3)]">Daily slips</div>
+              <div className="text-[10.5px] text-[var(--text-3)]">Tracked slips</div>
               <div className="font-display text-[18px] font-bold text-[var(--text)] tabular-nums mt-0.5">
                 {summary.totalSlips}
               </div>
               <div className="text-[10.5px] text-[var(--text-2)] tabular-nums">
-                {summary.pendingSlips} pending
+                {summary.builtSlipsCount ?? 0} built · {summary.dailyPresetCount ?? 0} daily
               </div>
             </div>
 
             <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3">
-              <div className="text-[10.5px] text-[var(--text-3)]">Hit rate</div>
+              <div className="text-[10.5px] text-[var(--text-3)]">Realised hit rate</div>
               <div className="font-display text-[18px] font-bold text-[var(--accent)] tabular-nums mt-0.5">
                 {summary.hitRatePct !== null ? `${summary.hitRatePct.toFixed(1)}%` : 'Pending'}
               </div>
@@ -98,12 +99,31 @@ export default function SlipRecordSection() {
             </div>
 
             <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3">
-              <div className="text-[10.5px] text-[var(--text-3)]">Voided slips</div>
+              <div className="text-[10.5px] text-[var(--text-3)]">Predicted hit rate</div>
               <div className="font-display text-[18px] font-bold text-[var(--text)] tabular-nums mt-0.5">
-                {summary.voidSlips}
+                {(summary.settledPredictedAvgHitRatePct ?? summary.predictedAvgHitRatePct) !== null
+                  ? `${(
+                      summary.settledPredictedAvgHitRatePct ??
+                      summary.predictedAvgHitRatePct ??
+                      0
+                    ).toFixed(1)}%`
+                  : 'N/A'}
               </div>
-              <div className="text-[10.5px] text-[var(--text-2)]">
-                Void leg recalculates
+              <div className="text-[10.5px] text-[var(--text-2)] tabular-nums">
+                {summary.settledPredictedAvgHitRatePct !== null &&
+                summary.settledPredictedAvgHitRatePct !== undefined
+                  ? 'Settled avg'
+                  : 'All tracked avg'}
+              </div>
+            </div>
+
+            <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3">
+              <div className="text-[10.5px] text-[var(--text-3)]">Pending &amp; void</div>
+              <div className="font-display text-[18px] font-bold text-[var(--text)] tabular-nums mt-0.5">
+                {summary.pendingSlips}
+              </div>
+              <div className="text-[10.5px] text-[var(--text-2)] tabular-nums">
+                {summary.voidSlips} voided
               </div>
             </div>
           </div>
@@ -113,10 +133,46 @@ export default function SlipRecordSection() {
             <span className="leading-[1.45]">{cleanDisplayText(summary.smallSampleCaveat)}</span>
           </div>
 
+          {summary.realisedVsPredictedOverTime && summary.realisedVsPredictedOverTime.length > 0 && (
+            <div className="rounded-[14px] border border-[var(--line)] bg-[var(--surface-2)]/50 p-3 space-y-2">
+              <div className="text-[11.5px] font-bold text-[var(--text)]">
+                Realised vs predicted over time
+              </div>
+              <div className="divide-y divide-[var(--line)] text-[11px] tabular-nums">
+                {summary.realisedVsPredictedOverTime.slice(-10).map((pt) => (
+                  <div
+                    key={pt.date}
+                    className="py-1.5 flex items-center justify-between gap-2 flex-wrap"
+                  >
+                    <span className="font-semibold text-[var(--text)]">
+                      {pt.date.replace(/-/g, '/')} ({pt.settledSlips}/{pt.totalSlips} settled)
+                    </span>
+                    <div className="flex items-center gap-3 text-[var(--text-2)]">
+                      <span>Pred {pt.predictedHitRatePct.toFixed(1)}%</span>
+                      <span className="font-semibold text-[var(--accent)]">
+                        Real{' '}
+                        {pt.realisedHitRatePct !== null
+                          ? `${pt.realisedHitRatePct.toFixed(1)}%`
+                          : 'Pending'}
+                      </span>
+                      {pt.cumRealisedHitRatePct !== null && pt.cumPredictedHitRatePct !== null && (
+                        <span className="text-[10.5px] text-[var(--text-3)]">
+                          Cum {pt.cumRealisedHitRatePct.toFixed(1)}% vs{' '}
+                          {pt.cumPredictedHitRatePct.toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {summary.records.length > 0 && (
             <div className="divide-y divide-[var(--line)] border border-[var(--line)] rounded-[14px] overflow-hidden">
-              {summary.records.slice(0, 12).map((row) => {
+              {summary.records.slice(0, 15).map((row) => {
                 const isExpanded = expandedSlipId === row.id;
+                const sourceLabel = row.recordSource === 'built_slip' ? 'Built' : 'Daily';
                 return (
                   <div key={row.id} className="bg-[var(--surface-2)]/40">
                     <button
@@ -128,9 +184,14 @@ export default function SlipRecordSection() {
                         <div className="text-[12.5px] font-semibold text-[var(--text)] flex items-center gap-2 flex-wrap">
                           <span className="tabular-nums">{row.recordDate.replace(/-/g, '/')}</span>
                           <span>·</span>
+                          <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-[var(--surface)] border border-[var(--line)] text-[var(--text-2)]">
+                            {sourceLabel}
+                          </span>
                           <span className="tabular-nums">Target {row.targetOdds.toFixed(1)}</span>
                           <span>·</span>
-                          <span className="tabular-nums">{row.legsCount} legs</span>
+                          <span className="tabular-nums">
+                            {row.legsCount} {row.legsCount === 1 ? 'leg' : 'legs'}
+                          </span>
                         </div>
                         <div className="text-[11px] text-[var(--text-2)] tabular-nums mt-0.5">
                           Quoted {row.combinedOdds.toFixed(2)}
@@ -138,7 +199,10 @@ export default function SlipRecordSection() {
                             ? ` · Settled ${row.settledOdds.toFixed(2)} (${row.voidedLegsCount} void leg)`
                             : ''}
                           {' · '}
-                          Hit chance {(row.combinedProbability * 100).toFixed(1)}%
+                          Pred {(row.combinedProbability * 100).toFixed(1)}%
+                          {typeof row.totalMarginCostPct === 'number'
+                            ? ` · Margin ${row.totalMarginCostPct.toFixed(1)}%`
+                            : ''}
                         </div>
                       </div>
 
@@ -177,7 +241,11 @@ export default function SlipRecordSection() {
                               <div className="text-[10.5px] text-[var(--text-2)]">
                                 {leg.marketScope ? `${cleanDisplayText(leg.marketScope)} · ` : ''}
                                 {cleanDisplayText(leg.selection)} · {leg.decimalOdds.toFixed(2)} (
-                                {cleanDisplayText(leg.bookmakerName)})
+                                {cleanDisplayText(leg.bookmakerName)}) ·{' '}
+                                {(leg.calibratedProbability * 100).toFixed(1)}%
+                                {leg.probabilitySourceLabel
+                                  ? ` (${cleanDisplayText(leg.probabilitySourceLabel)})`
+                                  : ''}
                                 {leg.settledScore
                                   ? leg.settledScore === 'Awaiting goal data'
                                     ? ' · Awaiting goal data'
@@ -200,7 +268,7 @@ export default function SlipRecordSection() {
         </>
       ) : (
         <div className="text-[12px] text-[var(--text-2)] py-2">
-          Daily slip record will appear once the first pre kickoff snapshot is logged.
+          Slip record will appear once the first built slip or pre kickoff snapshot is logged.
         </div>
       )}
     </section>

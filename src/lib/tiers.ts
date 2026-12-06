@@ -16,6 +16,7 @@ export interface SlipRiskRuleConfig {
   id: SlipRiskLevel;
   label: string;
   minCalibratedProbability: number;
+  maxLegs: number;
   maxUnder60Legs: number;
   description: string;
 }
@@ -25,22 +26,25 @@ export const SLIP_RISK_RULES: Record<SlipRiskLevel, SlipRiskRuleConfig> = {
     id: 'safe',
     label: 'Safe',
     minCalibratedProbability: 0.70,
+    maxLegs: 4,
     maxUnder60Legs: 0,
-    description: 'Only legs with 70%+ calibrated probability',
+    description: 'Up to 4 legs, each 70%+ probability',
   },
   balanced: {
     id: 'balanced',
     label: 'Balanced',
     minCalibratedProbability: 0.60,
+    maxLegs: 6,
     maxUnder60Legs: 0,
-    description: 'Allows legs from 60% calibrated probability',
+    description: 'Up to 6 legs, each 60%+ probability',
   },
   bold: {
     id: 'bold',
-    label: 'Bold',
+    label: 'Risky',
     minCalibratedProbability: 0.50,
+    maxLegs: 10,
     maxUnder60Legs: 2,
-    description: 'Allows at most 2 legs between 50% and 60% probability',
+    description: 'Up to 10 legs, each 50%+ probability (at most 2 under 60%)',
   },
 };
 
@@ -52,7 +56,7 @@ export const BOLD_LEG_CONFIG = {
 
 export function normalizeSlipRiskLevel(styleOrRisk?: string | null): SlipRiskLevel {
   const s = String(styleOrRisk || '').trim().toLowerCase();
-  if (s === 'bold') return 'bold';
+  if (s === 'bold' || s === 'risky') return 'bold';
   if (s === 'balanced') return 'balanced';
   return 'safe';
 }
@@ -74,19 +78,35 @@ export interface SlipBuilderTierPolicy {
 export const SLIP_BUILDER_GLOBAL_BOUNDS = {
   minTargetOdds: 1.5,
   maxTargetOdds: 10000.0,
-  minLegs: 2,
+  minLegs: 1,
   maxLegs: 20,
   defaultMaxLegs: 8,
   targetToleranceRatio: 0.08,
   maxSameLeagueLegs: 2,
   maxPriceAgeMinutes: 180,
-  minLegOdds: 1.10,
+  minLegOdds: 1.03,
+  ultraShortOddsThreshold: 1.10,
   minCalibratedProbability: 0.50,
 } as const;
 
+export function getTargetOddsCeilingPct(targetOdds: number, assumedMargin: number = 1.045): number {
+  const t = Math.max(1.05, Number(targetOdds) || 2.0);
+  const raw = (1 / (t * Math.max(1.0, assumedMargin))) * 100;
+  return Math.max(0.01, Math.min(92, raw));
+}
+
+export function formatTargetOddsCeilingText(targetOdds: number): string {
+  const t = Math.max(1.05, Number(targetOdds) || 2.0);
+  const pct = getTargetOddsCeilingPct(t);
+  const targetLabel = t >= 100 ? Math.round(t).toLocaleString('en-US') : t.toFixed(2);
+  const pctText = pct >= 10 ? String(Math.round(pct)) : pct >= 1 ? pct.toFixed(1) : pct.toFixed(2);
+  return `a ${targetLabel} slip wins about ${pctText} percent of the time at best`;
+}
+
 export function getMaxLegsForTargetOdds(
   targetOdds: number,
-  eligibleMatchesCount?: number
+  eligibleMatchesCount?: number,
+  riskLevel?: SlipRiskLevel
 ): number {
   const t = Number(targetOdds) || 2.0;
   let scaled = 8;
@@ -98,6 +118,9 @@ export function getMaxLegsForTargetOdds(
     scaled = 15;
   } else {
     scaled = 20;
+  }
+  if (riskLevel && t < 50) {
+    scaled = Math.min(scaled, SLIP_RISK_RULES[riskLevel].maxLegs);
   }
   if (typeof eligibleMatchesCount === 'number' && Number.isFinite(eligibleMatchesCount)) {
     return Math.max(

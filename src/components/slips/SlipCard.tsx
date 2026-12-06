@@ -43,7 +43,7 @@ function formatLocalKickoff(iso: string): string {
 }
 
 function getRiskLabel(slip: BuiltSlip): string {
-  if (slip.riskLevel === 'bold' || slip.style === 'bold') return 'Bold';
+  if (slip.riskLevel === 'bold' || slip.style === 'bold') return 'Risky';
   if (slip.riskLevel === 'balanced' || slip.style === 'balanced') return 'Balanced';
   return 'Safe';
 }
@@ -84,13 +84,20 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
         leg.bookmakerName
       )}, ${cleanDisplayText(leg.priceAgeLabel)}) | Prob: ${(
         leg.calibratedProbability * 100
-      ).toFixed(1)}% | Tier: ${leg.confidenceTier === 'HIGH' ? 'High' : 'Medium'}${
-        isBoldLeg ? ' [Bold]' : ''
+      ).toFixed(1)}% (${cleanDisplayText(
+        leg.probabilitySourceLabel ||
+          (leg.oddsSourceType === 'real_bookmaker'
+            ? 'de margined market'
+            : 'model estimate, no market price')
+      )}) | Tier: ${leg.confidenceTier === 'HIGH' ? 'High' : 'Medium'}${
+        isBoldLeg ? ' [Risky]' : ''
       }${leg.isExperimental ? ' [Experimental]' : ''}${isWeakest ? ' [Weakest leg]' : ''}`
     );
     lines.push(`   Why: ${cleanDisplayText(leg.oneLineWhy)}`);
   });
   lines.push('');
+  if (slip.correlationBreakdownText) lines.push(cleanDisplayText(slip.correlationBreakdownText));
+  if (slip.marginBreakdownText) lines.push(cleanDisplayText(slip.marginBreakdownText));
   if (slip.winFrequencyNote) lines.push(slip.winFrequencyNote);
   lines.push(cleanDisplayText(slip.honestNotice));
   lines.push(cleanDisplayText(slip.responsibleFooter));
@@ -235,11 +242,16 @@ export default function SlipCard({
               {getRiskLabel(slip)}
             </span>
             <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)] tabular-nums">
-              {slip.legsCount} legs
+              {slip.legsCount} {slip.legsCount === 1 ? 'leg' : 'legs'}
             </span>
+            {slip.isBestForTarget && !slip.isClosestFallback && (
+              <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-bold bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)]">
+                Best for target
+              </span>
+            )}
             {slip.isClosestFallback && slip.closestLabel && (
               <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[var(--medium)]">
-                {slip.closestLabel}
+                {cleanDisplayText(slip.closestLabel)}
               </span>
             )}
           </div>
@@ -249,11 +261,16 @@ export default function SlipCard({
               {slip.estimatedHitChancePct.toFixed(slip.estimatedHitChancePct < 1 ? 2 : 1)}%
             </span>
             <span className="text-[var(--text-3)]">·</span>
-            <span>{slip.targetProximityLabel}</span>
+            <span>{cleanDisplayText(slip.targetProximityLabel)}</span>
           </div>
+          {slip.closestWarningText && (
+            <div className="text-[11px] font-semibold text-[var(--medium)]">
+              {cleanDisplayText(slip.closestWarningText)}
+            </div>
+          )}
           {slip.calibrationMessage && (
             <div className="text-[10.5px] text-[var(--text-3)]">
-              {slip.calibrationMessage}
+              {cleanDisplayText(slip.calibrationMessage)}
             </div>
           )}
         </div>
@@ -379,7 +396,7 @@ export default function SlipCard({
                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                   {isBoldLeg && (
                     <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)]">
-                      Bold
+                      Risky
                     </span>
                   )}
                   {leg.isExperimental && (
@@ -433,20 +450,36 @@ export default function SlipCard({
                       </span>
                       {' · '}
                       <span>{cleanDisplayText(leg.priceAgeLabel)}</span>
+                      {typeof leg.overround === 'number' && leg.overround > 0 && (
+                        <>
+                          {' · '}
+                          <span className="tabular-nums text-[var(--text-3)]">
+                            Book {(leg.overround * 100).toFixed(1)}%
+                          </span>
+                        </>
+                      )}
                     </>
                   ) : (
                     <span className="text-[var(--medium)] font-medium">
-                      Model fair odds, not a bookmaker price
+                      {cleanDisplayText(
+                        leg.probabilitySourceLabel || 'model estimate, no market price'
+                      )}
                     </span>
                   )}
                 </span>
 
-                {leg.oddsSourceType === 'real_bookmaker' && leg.marketEdge !== null && (
-                  <span className="tabular-nums text-[var(--text-3)]">
-                    Edge {leg.marketEdge >= 0 ? '+' : '\u2212'}
-                    {Math.abs(leg.marketEdge * 100).toFixed(1)}%
-                  </span>
-                )}
+                <span className="tabular-nums text-[var(--text-3)]">
+                  {leg.oddsSourceType === 'real_bookmaker'
+                    ? cleanDisplayText(leg.probabilitySourceLabel || 'de margined market')
+                    : 'No live bookmaker price'}
+                  {leg.oddsSourceType === 'real_bookmaker' && leg.marketEdge !== null && (
+                    <>
+                      {' · Edge '}
+                      {leg.marketEdge >= 0 ? '+' : '\u2212'}
+                      {Math.abs(leg.marketEdge * 100).toFixed(1)}%
+                    </>
+                  )}
+                </span>
               </div>
 
               {leg.teamNewsLowered && leg.teamNewsNote && (
@@ -465,17 +498,27 @@ export default function SlipCard({
         })}
       </div>
 
-      {/* Independence & Honest Disclaimer */}
+      {/* Correlation, Margin & Honest Breakdown */}
       <div className="rounded-[12px] p-3 bg-[var(--surface-2)] border border-[var(--line)] space-y-1.5 text-[11.5px]">
         <p className="font-semibold text-[var(--text)] leading-[1.45]">
           {cleanDisplayText(slip.honestNotice)}
         </p>
-        <p className="text-[var(--text-2)] leading-[1.45]">
+        {slip.correlationBreakdownText && (
+          <p className="text-[var(--text-2)] leading-[1.45] tabular-nums">
+            Hit chance math: {cleanDisplayText(slip.correlationBreakdownText)}
+          </p>
+        )}
+        {slip.marginBreakdownText && (
+          <p className="text-[var(--text-2)] leading-[1.45] tabular-nums">
+            Margin cost: {cleanDisplayText(slip.marginBreakdownText)}
+          </p>
+        )}
+        <p className="text-[var(--text-3)] leading-[1.45]">
           {cleanDisplayText(slip.independenceNote)}
         </p>
         {slip.penaltiesApplied && slip.penaltiesApplied.length > 0 && (
           <p className="text-[10.5px] text-[var(--text-3)] leading-[1.4]">
-            Adjustments: {slip.penaltiesApplied.join(' · ')}
+            Adjustments: {slip.penaltiesApplied.map((p) => cleanDisplayText(p)).join(' · ')}
           </p>
         )}
         <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-3)] pt-0.5">

@@ -1,0 +1,1259 @@
+{
+  "modelConfig": {
+    "generatedAt": "2026-12-06T06:43:36.189Z",
+    "methodology": "Causal walk-forward pre-match football-data.co.uk backtest (train 2021-2023, OOS 2024-2026)",
+    "syntheticDcMargin": 1.045,
+    "provenStackerBeatsMarketFamilies": [],
+    "stackerOosComparison": {
+      "1X2": {
+        "n": 56877,
+        "brierMarket": 0.19825,
+        "brierModel": 0.20557,
+        "brierStacker": 0.19815,
+        "stackerGainOverMarket": 0.000099,
+        "gainCi95": [
+          -0.000009,
+          0.000208
+        ],
+        "provenBetterOos": false,
+        "weights": [
+          0.0653,
+          1.1054,
+          -0.0554
+        ]
+      },
+      "DC": {
+        "n": 56877,
+        "brierMarket": 0.19825,
+        "brierModel": 0.20557,
+        "brierStacker": 0.19815,
+        "stackerGainOverMarket": 0.000099,
+        "gainCi95": [
+          -0.000009,
+          0.000208
+        ],
+        "provenBetterOos": false,
+        "weights": [
+          -0.0653,
+          1.1054,
+          -0.0554
+        ]
+      },
+      "OU25": {
+        "n": 37916,
+        "brierMarket": 0.24141,
+        "brierModel": 0.24708,
+        "brierStacker": 0.24134,
+        "stackerGainOverMarket": 0.000073,
+        "gainCi95": [
+          -0.000015,
+          0.000162
+        ],
+        "provenBetterOos": false,
+        "weights": [
+          0,
+          1.1065,
+          -0.0377
+        ]
+      },
+      "AH": {
+        "n": 37658,
+        "brierMarket": 0.20544,
+        "brierModel": 0.21488,
+        "brierStacker": 0.20548,
+        "stackerGainOverMarket": -0.000045,
+        "gainCi95": [
+          -0.00008,
+          -0.00001
+        ],
+        "provenBetterOos": false,
+        "weights": [
+          0,
+          0.9908,
+          -0.0357
+        ]
+      }
+    },
+    "sameLeagueSameDayCorrelation": {
+      "favoritesPairs": {
+        "n": 42218,
+        "independentPredictedAvg": 0.5554,
+        "realisedAvg": 0.5556,
+        "empiricalMultiplier": 1.0003,
+        "residualCovMean": 0.00112,
+        "residualCovCi95": [
+          -0.00067,
+          0.00291
+        ]
+      },
+      "over25Pairs": {
+        "n": 42217,
+        "independentPredictedAvg": 0.27,
+        "realisedAvg": 0.2661,
+        "empiricalMultiplier": 0.9854,
+        "residualCovMean": 0.00128,
+        "residualCovCi95": [
+          -0.00103,
+          0.0036
+        ]
+      },
+      "under25Pairs": {
+        "n": 42217,
+        "independentPredictedAvg": 0.2352,
+        "realisedAvg": 0.2403,
+        "empiricalMultiplier": 1.0214,
+        "residualCovMean": 0.00128
+      },
+      "perPairDiscountMultiplier": 0.985,
+      "favoritePairDiscountMultiplier": 0.985
+    }
+  },
+  "backtestSummary": {
+    "safe": {
+      "2": {
+        "baseline": {
+          "n": 634,
+          "predictedHitRatePct": 61.82,
+          "realisedHitRatePct": 47.48,
+          "hitRateCi95Pct": [
+            43.62,
+            51.37
+          ],
+          "flatStakeReturn": 0.9184,
+          "returnCi95": [
+            0.844,
+            0.9927
+          ],
+          "avgOdds": 1.962,
+          "avgLegs": 2.09
+        },
+        "stage1SearchBestPrice": {
+          "n": 643,
+          "predictedHitRatePct": 65.74,
+          "realisedHitRatePct": 46.03,
+          "hitRateCi95Pct": [
+            42.22,
+            49.9
+          ],
+          "flatStakeReturn": 0.9106,
+          "returnCi95": [
+            0.8385,
+            0.9826
+          ],
+          "avgOdds": 1.926,
+          "avgLegs": 1.6
+        },
+        "stage2DemarginedStacker": {
+          "n": 622,
+          "predictedHitRatePct": 47.99,
+          "realisedHitRatePct": 49.2,
+          "hitRateCi95Pct": [
+            45.28,
+            53.12
+          ],
+          "flatStakeReturn": 0.915,
+          "returnCi95": [
+            0.8418,
+            0.9882
+          ],
+          "avgOdds": 1.86,
+          "avgLegs": 2.7
+        },
+        "upgraded": {
+          "n": 622,
+          "predictedHitRatePct": 47.9,
+          "realisedHitRatePct": 48.23,
+          "hitRateCi95Pct": [
+            44.33,
+            52.16
+          ],
+          "flatStakeReturn": 0.8973,
+          "returnCi95": [
+            0.8242,
+            0.9705
+          ],
+          "avgOdds": 1.86,
+          "avgLegs": 2.7
+        },
+        "randomSameOdds": {
+          "n": 620,
+          "predictedHitRatePct": 43.48,
+          "realisedHitRatePct": 46.29,
+          "hitRateCi95Pct": [
+            42.4,
+            50.23
+          ],
+          "flatStakeReturn": 0.9257,
+          "returnCi95": [
+            0.847,
+            1.0044
+          ],
+          "avgOdds": 2.01,
+          "avgLegs": 3.07
+        },
+        "pairedDaysCount": 620,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 1.94,
+        "hitDeltaVsRandomCi95Pp": [
+          -3.39,
+          7.27
+        ],
+        "returnDeltaVsRandom": -0.0286,
+        "returnDeltaVsRandomCi95": [
+          -0.1314,
+          0.0743
+        ],
+        "beatsRandomReturn": false
+      },
+      "3": {
+        "baseline": {
+          "n": 603,
+          "predictedHitRatePct": 49.16,
+          "realisedHitRatePct": 30.18,
+          "hitRateCi95Pct": [
+            26.65,
+            33.96
+          ],
+          "flatStakeReturn": 0.8543,
+          "returnCi95": [
+            0.7511,
+            0.9576
+          ],
+          "avgOdds": 2.921,
+          "avgLegs": 2.7
+        },
+        "stage1SearchBestPrice": {
+          "n": 600,
+          "predictedHitRatePct": 49.34,
+          "realisedHitRatePct": 30,
+          "hitRateCi95Pct": [
+            26.47,
+            33.78
+          ],
+          "flatStakeReturn": 0.8375,
+          "returnCi95": [
+            0.7352,
+            0.9397
+          ],
+          "avgOdds": 2.904,
+          "avgLegs": 2.68
+        },
+        "stage2DemarginedStacker": {
+          "n": 510,
+          "predictedHitRatePct": 30.24,
+          "realisedHitRatePct": 27.45,
+          "hitRateCi95Pct": [
+            23.76,
+            31.48
+          ],
+          "flatStakeReturn": 0.7654,
+          "returnCi95": [
+            0.6573,
+            0.8735
+          ],
+          "avgOdds": 2.79,
+          "avgLegs": 4
+        },
+        "upgraded": {
+          "n": 511,
+          "predictedHitRatePct": 30.14,
+          "realisedHitRatePct": 29.94,
+          "hitRateCi95Pct": [
+            26.13,
+            34.05
+          ],
+          "flatStakeReturn": 0.8345,
+          "returnCi95": [
+            0.7237,
+            0.9454
+          ],
+          "avgOdds": 2.79,
+          "avgLegs": 4
+        },
+        "randomSameOdds": {
+          "n": 573,
+          "predictedHitRatePct": 28.77,
+          "realisedHitRatePct": 25.48,
+          "hitRateCi95Pct": [
+            22.08,
+            29.2
+          ],
+          "flatStakeReturn": 0.7369,
+          "returnCi95": [
+            0.6335,
+            0.8402
+          ],
+          "avgOdds": 2.915,
+          "avgLegs": 4
+        },
+        "pairedDaysCount": 503,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 4.57,
+        "hitDeltaVsRandomCi95Pp": [
+          -0.57,
+          9.72
+        ],
+        "returnDeltaVsRandom": 0.101,
+        "returnDeltaVsRandomCi95": [
+          -0.0453,
+          0.2473
+        ],
+        "beatsRandomReturn": false
+      },
+      "5": {
+        "baseline": {
+          "n": 549,
+          "predictedHitRatePct": 35.67,
+          "realisedHitRatePct": 17.12,
+          "hitRateCi95Pct": [
+            14.2,
+            20.5
+          ],
+          "flatStakeReturn": 0.7116,
+          "returnCi95": [
+            0.5737,
+            0.8494
+          ],
+          "avgOdds": 4.844,
+          "avgLegs": 3.89
+        },
+        "stage1SearchBestPrice": {
+          "n": 387,
+          "predictedHitRatePct": 41.07,
+          "realisedHitRatePct": 19.9,
+          "hitRateCi95Pct": [
+            16.22,
+            24.16
+          ],
+          "flatStakeReturn": 0.7927,
+          "returnCi95": [
+            0.6237,
+            0.9617
+          ],
+          "avgOdds": 4.821,
+          "avgLegs": 3.28
+        },
+        "stage2DemarginedStacker": {
+          "n": 0,
+          "predictedHitRatePct": 0,
+          "realisedHitRatePct": 0,
+          "hitRateCi95Pct": [
+            0,
+            0
+          ],
+          "flatStakeReturn": 0,
+          "returnCi95": [
+            0,
+            0
+          ],
+          "avgOdds": 0,
+          "avgLegs": 0
+        },
+        "upgraded": {
+          "n": 0,
+          "predictedHitRatePct": 0,
+          "realisedHitRatePct": 0,
+          "hitRateCi95Pct": [
+            0,
+            0
+          ],
+          "flatStakeReturn": 0,
+          "returnCi95": [
+            0,
+            0
+          ],
+          "avgOdds": 0,
+          "avgLegs": 0
+        },
+        "randomSameOdds": {
+          "n": 0,
+          "predictedHitRatePct": 0,
+          "realisedHitRatePct": 0,
+          "hitRateCi95Pct": [
+            0,
+            0
+          ],
+          "flatStakeReturn": 0,
+          "returnCi95": [
+            0,
+            0
+          ],
+          "avgOdds": 0,
+          "avgLegs": 0
+        },
+        "pairedDaysCount": 0,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 0,
+        "hitDeltaVsRandomCi95Pp": [
+          0,
+          0
+        ],
+        "returnDeltaVsRandom": 0,
+        "returnDeltaVsRandomCi95": [
+          0,
+          0
+        ],
+        "beatsRandomReturn": false
+      },
+      "10": {
+        "baseline": {
+          "n": 314,
+          "predictedHitRatePct": 27.86,
+          "realisedHitRatePct": 11.46,
+          "hitRateCi95Pct": [
+            8.4,
+            15.46
+          ],
+          "flatStakeReturn": 0.8805,
+          "returnCi95": [
+            0.5901,
+            1.1709
+          ],
+          "avgOdds": 9.685,
+          "avgLegs": 4.69
+        },
+        "stage1SearchBestPrice": {
+          "n": 155,
+          "predictedHitRatePct": 34.24,
+          "realisedHitRatePct": 14.84,
+          "hitRateCi95Pct": [
+            10.1,
+            21.28
+          ],
+          "flatStakeReturn": 1.0851,
+          "returnCi95": [
+            0.6317,
+            1.5386
+          ],
+          "avgOdds": 9.676,
+          "avgLegs": 3.92
+        },
+        "stage2DemarginedStacker": {
+          "n": 0,
+          "predictedHitRatePct": 0,
+          "realisedHitRatePct": 0,
+          "hitRateCi95Pct": [
+            0,
+            0
+          ],
+          "flatStakeReturn": 0,
+          "returnCi95": [
+            0,
+            0
+          ],
+          "avgOdds": 0,
+          "avgLegs": 0
+        },
+        "upgraded": {
+          "n": 0,
+          "predictedHitRatePct": 0,
+          "realisedHitRatePct": 0,
+          "hitRateCi95Pct": [
+            0,
+            0
+          ],
+          "flatStakeReturn": 0,
+          "returnCi95": [
+            0,
+            0
+          ],
+          "avgOdds": 0,
+          "avgLegs": 0
+        },
+        "randomSameOdds": {
+          "n": 0,
+          "predictedHitRatePct": 0,
+          "realisedHitRatePct": 0,
+          "hitRateCi95Pct": [
+            0,
+            0
+          ],
+          "flatStakeReturn": 0,
+          "returnCi95": [
+            0,
+            0
+          ],
+          "avgOdds": 0,
+          "avgLegs": 0
+        },
+        "pairedDaysCount": 0,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 0,
+        "hitDeltaVsRandomCi95Pp": [
+          0,
+          0
+        ],
+        "returnDeltaVsRandom": 0,
+        "returnDeltaVsRandomCi95": [
+          0,
+          0
+        ],
+        "beatsRandomReturn": false
+      }
+    },
+    "balanced": {
+      "2": {
+        "baseline": {
+          "n": 654,
+          "predictedHitRatePct": 60.89,
+          "realisedHitRatePct": 45.87,
+          "hitRateCi95Pct": [
+            42.09,
+            49.7
+          ],
+          "flatStakeReturn": 0.9207,
+          "returnCi95": [
+            0.8444,
+            0.9971
+          ],
+          "avgOdds": 2.049,
+          "avgLegs": 2.01
+        },
+        "stage1SearchBestPrice": {
+          "n": 677,
+          "predictedHitRatePct": 68.09,
+          "realisedHitRatePct": 48.45,
+          "hitRateCi95Pct": [
+            44.7,
+            52.21
+          ],
+          "flatStakeReturn": 0.9636,
+          "returnCi95": [
+            0.8944,
+            1.0328
+          ],
+          "avgOdds": 1.933,
+          "avgLegs": 1.13
+        },
+        "stage2DemarginedStacker": {
+          "n": 662,
+          "predictedHitRatePct": 49.32,
+          "realisedHitRatePct": 49.7,
+          "hitRateCi95Pct": [
+            45.9,
+            53.5
+          ],
+          "flatStakeReturn": 0.9247,
+          "returnCi95": [
+            0.8537,
+            0.9956
+          ],
+          "avgOdds": 1.86,
+          "avgLegs": 2.01
+        },
+        "upgraded": {
+          "n": 662,
+          "predictedHitRatePct": 49.27,
+          "realisedHitRatePct": 50.3,
+          "hitRateCi95Pct": [
+            46.5,
+            54.1
+          ],
+          "flatStakeReturn": 0.9361,
+          "returnCi95": [
+            0.8652,
+            1.0071
+          ],
+          "avgOdds": 1.86,
+          "avgLegs": 2.01
+        },
+        "randomSameOdds": {
+          "n": 663,
+          "predictedHitRatePct": 44.76,
+          "realisedHitRatePct": 46,
+          "hitRateCi95Pct": [
+            42.24,
+            49.81
+          ],
+          "flatStakeReturn": 0.9144,
+          "returnCi95": [
+            0.8388,
+            0.99
+          ],
+          "avgOdds": 1.992,
+          "avgLegs": 2.54
+        },
+        "pairedDaysCount": 662,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 4.23,
+        "hitDeltaVsRandomCi95Pp": [
+          -0.81,
+          9.27
+        ],
+        "returnDeltaVsRandom": 0.0203,
+        "returnDeltaVsRandomCi95": [
+          -0.0767,
+          0.1174
+        ],
+        "beatsRandomReturn": false
+      },
+      "3": {
+        "baseline": {
+          "n": 635,
+          "predictedHitRatePct": 50.22,
+          "realisedHitRatePct": 32.13,
+          "hitRateCi95Pct": [
+            28.61,
+            35.86
+          ],
+          "flatStakeReturn": 0.918,
+          "returnCi95": [
+            0.8137,
+            1.0222
+          ],
+          "avgOdds": 3.046,
+          "avgLegs": 2.2
+        },
+        "stage1SearchBestPrice": {
+          "n": 635,
+          "predictedHitRatePct": 51.5,
+          "realisedHitRatePct": 31.18,
+          "hitRateCi95Pct": [
+            27.7,
+            34.89
+          ],
+          "flatStakeReturn": 0.8744,
+          "returnCi95": [
+            0.7733,
+            0.9755
+          ],
+          "avgOdds": 2.917,
+          "avgLegs": 2.02
+        },
+        "stage2DemarginedStacker": {
+          "n": 616,
+          "predictedHitRatePct": 31.51,
+          "realisedHitRatePct": 33.6,
+          "hitRateCi95Pct": [
+            29.99,
+            37.43
+          ],
+          "flatStakeReturn": 0.9353,
+          "returnCi95": [
+            0.8314,
+            1.0392
+          ],
+          "avgOdds": 2.781,
+          "avgLegs": 3.03
+        },
+        "upgraded": {
+          "n": 616,
+          "predictedHitRatePct": 31.44,
+          "realisedHitRatePct": 32.47,
+          "hitRateCi95Pct": [
+            28.89,
+            36.26
+          ],
+          "flatStakeReturn": 0.9043,
+          "returnCi95": [
+            0.8012,
+            1.0074
+          ],
+          "avgOdds": 2.782,
+          "avgLegs": 3.03
+        },
+        "randomSameOdds": {
+          "n": 614,
+          "predictedHitRatePct": 27.89,
+          "realisedHitRatePct": 27.52,
+          "hitRateCi95Pct": [
+            24.14,
+            31.19
+          ],
+          "flatStakeReturn": 0.8211,
+          "returnCi95": [
+            0.7155,
+            0.9268
+          ],
+          "avgOdds": 2.995,
+          "avgLegs": 3.96
+        },
+        "pairedDaysCount": 614,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 4.89,
+        "hitDeltaVsRandomCi95Pp": [
+          -0.19,
+          9.96
+        ],
+        "returnDeltaVsRandom": 0.0815,
+        "returnDeltaVsRandomCi95": [
+          -0.0648,
+          0.2279
+        ],
+        "beatsRandomReturn": false
+      },
+      "5": {
+        "baseline": {
+          "n": 606,
+          "predictedHitRatePct": 37.49,
+          "realisedHitRatePct": 20.3,
+          "hitRateCi95Pct": [
+            17.29,
+            23.68
+          ],
+          "flatStakeReturn": 0.8788,
+          "returnCi95": [
+            0.7335,
+            1.0241
+          ],
+          "avgOdds": 5.071,
+          "avgLegs": 3.05
+        },
+        "stage1SearchBestPrice": {
+          "n": 606,
+          "predictedHitRatePct": 38.52,
+          "realisedHitRatePct": 21.62,
+          "hitRateCi95Pct": [
+            18.52,
+            25.07
+          ],
+          "flatStakeReturn": 0.8837,
+          "returnCi95": [
+            0.7424,
+            1.025
+          ],
+          "avgOdds": 4.833,
+          "avgLegs": 2.77
+        },
+        "stage2DemarginedStacker": {
+          "n": 573,
+          "predictedHitRatePct": 17.46,
+          "realisedHitRatePct": 19.02,
+          "hitRateCi95Pct": [
+            16.02,
+            22.44
+          ],
+          "flatStakeReturn": 0.8868,
+          "returnCi95": [
+            0.7364,
+            1.0372
+          ],
+          "avgOdds": 4.688,
+          "avgLegs": 4.51
+        },
+        "upgraded": {
+          "n": 572,
+          "predictedHitRatePct": 17.4,
+          "realisedHitRatePct": 19.06,
+          "hitRateCi95Pct": [
+            16.05,
+            22.48
+          ],
+          "flatStakeReturn": 0.8895,
+          "returnCi95": [
+            0.7387,
+            1.0403
+          ],
+          "avgOdds": 4.687,
+          "avgLegs": 4.5
+        },
+        "randomSameOdds": {
+          "n": 553,
+          "predictedHitRatePct": 15.73,
+          "realisedHitRatePct": 17.9,
+          "hitRateCi95Pct": [
+            14.93,
+            21.32
+          ],
+          "flatStakeReturn": 0.892,
+          "returnCi95": [
+            0.7324,
+            1.0515
+          ],
+          "avgOdds": 4.953,
+          "avgLegs": 5.38
+        },
+        "pairedDaysCount": 551,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 0.91,
+        "hitDeltaVsRandomCi95Pp": [
+          -3.58,
+          5.4
+        ],
+        "returnDeltaVsRandom": -0.0139,
+        "returnDeltaVsRandomCi95": [
+          -0.2319,
+          0.2041
+        ],
+        "beatsRandomReturn": false
+      },
+      "10": {
+        "baseline": {
+          "n": 562,
+          "predictedHitRatePct": 24.49,
+          "realisedHitRatePct": 11.39,
+          "hitRateCi95Pct": [
+            9.02,
+            14.28
+          ],
+          "flatStakeReturn": 0.8813,
+          "returnCi95": [
+            0.6616,
+            1.1011
+          ],
+          "avgOdds": 10.128,
+          "avgLegs": 4.15
+        },
+        "stage1SearchBestPrice": {
+          "n": 558,
+          "predictedHitRatePct": 25.51,
+          "realisedHitRatePct": 10.93,
+          "hitRateCi95Pct": [
+            8.61,
+            13.79
+          ],
+          "flatStakeReturn": 0.8252,
+          "returnCi95": [
+            0.6158,
+            1.0347
+          ],
+          "avgOdds": 9.62,
+          "avgLegs": 3.83
+        },
+        "stage2DemarginedStacker": {
+          "n": 73,
+          "predictedHitRatePct": 7.99,
+          "realisedHitRatePct": 5.48,
+          "hitRateCi95Pct": [
+            2.15,
+            13.26
+          ],
+          "flatStakeReturn": 0.521,
+          "returnCi95": [
+            0.0205,
+            1.0215
+          ],
+          "avgOdds": 9.435,
+          "avgLegs": 5.99
+        },
+        "upgraded": {
+          "n": 72,
+          "predictedHitRatePct": 7.93,
+          "realisedHitRatePct": 5.56,
+          "hitRateCi95Pct": [
+            2.18,
+            13.43
+          ],
+          "flatStakeReturn": 0.533,
+          "returnCi95": [
+            0.0211,
+            1.0448
+          ],
+          "avgOdds": 9.425,
+          "avgLegs": 5.99
+        },
+        "randomSameOdds": {
+          "n": 80,
+          "predictedHitRatePct": 7.67,
+          "realisedHitRatePct": 12.5,
+          "hitRateCi95Pct": [
+            6.93,
+            21.5
+          ],
+          "flatStakeReturn": 1.2216,
+          "returnCi95": [
+            0.5082,
+            1.9349
+          ],
+          "avgOdds": 9.716,
+          "avgLegs": 5.99
+        },
+        "pairedDaysCount": 7,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 0,
+        "hitDeltaVsRandomCi95Pp": [
+          -60.49,
+          60.49
+        ],
+        "returnDeltaVsRandom": 0.0216,
+        "returnDeltaVsRandomCi95": [
+          -5.9812,
+          6.0245
+        ],
+        "beatsRandomReturn": false
+      }
+    },
+    "bold": {
+      "2": {
+        "baseline": {
+          "n": 637,
+          "predictedHitRatePct": 60.15,
+          "realisedHitRatePct": 44.11,
+          "hitRateCi95Pct": [
+            40.3,
+            47.99
+          ],
+          "flatStakeReturn": 0.8834,
+          "returnCi95": [
+            0.8068,
+            0.96
+          ],
+          "avgOdds": 2.039,
+          "avgLegs": 2.08
+        },
+        "stage1SearchBestPrice": {
+          "n": 723,
+          "predictedHitRatePct": 65.83,
+          "realisedHitRatePct": 48.55,
+          "hitRateCi95Pct": [
+            44.92,
+            52.19
+          ],
+          "flatStakeReturn": 0.9697,
+          "returnCi95": [
+            0.9018,
+            1.0376
+          ],
+          "avgOdds": 1.948,
+          "avgLegs": 1.04
+        },
+        "stage2DemarginedStacker": {
+          "n": 702,
+          "predictedHitRatePct": 51.25,
+          "realisedHitRatePct": 46.87,
+          "hitRateCi95Pct": [
+            43.2,
+            50.56
+          ],
+          "flatStakeReturn": 0.9515,
+          "returnCi95": [
+            0.8866,
+            1.0163
+          ],
+          "avgOdds": 1.863,
+          "avgLegs": 1.03
+        },
+        "upgraded": {
+          "n": 702,
+          "predictedHitRatePct": 51.25,
+          "realisedHitRatePct": 46.87,
+          "hitRateCi95Pct": [
+            43.2,
+            50.56
+          ],
+          "flatStakeReturn": 0.9514,
+          "returnCi95": [
+            0.8866,
+            1.0163
+          ],
+          "avgOdds": 1.863,
+          "avgLegs": 1.03
+        },
+        "randomSameOdds": {
+          "n": 707,
+          "predictedHitRatePct": 46.42,
+          "realisedHitRatePct": 48.23,
+          "hitRateCi95Pct": [
+            44.57,
+            51.91
+          ],
+          "flatStakeReturn": 0.9558,
+          "returnCi95": [
+            0.8849,
+            1.0267
+          ],
+          "avgOdds": 1.971,
+          "avgLegs": 1.85
+        },
+        "pairedDaysCount": 702,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": -1.28,
+        "hitDeltaVsRandomCi95Pp": [
+          -6.38,
+          3.82
+        ],
+        "returnDeltaVsRandom": -0.0027,
+        "returnDeltaVsRandomCi95": [
+          -0.0964,
+          0.091
+        ],
+        "beatsRandomReturn": false
+      },
+      "3": {
+        "baseline": {
+          "n": 639,
+          "predictedHitRatePct": 49.01,
+          "realisedHitRatePct": 26.92,
+          "hitRateCi95Pct": [
+            23.62,
+            30.49
+          ],
+          "flatStakeReturn": 0.7865,
+          "returnCi95": [
+            0.6859,
+            0.8871
+          ],
+          "avgOdds": 3.036,
+          "avgLegs": 2.31
+        },
+        "stage1SearchBestPrice": {
+          "n": 640,
+          "predictedHitRatePct": 50.48,
+          "realisedHitRatePct": 30.78,
+          "hitRateCi95Pct": [
+            27.33,
+            34.46
+          ],
+          "flatStakeReturn": 0.8643,
+          "returnCi95": [
+            0.7632,
+            0.9654
+          ],
+          "avgOdds": 2.92,
+          "avgLegs": 1.85
+        },
+        "stage2DemarginedStacker": {
+          "n": 641,
+          "predictedHitRatePct": 30.9,
+          "realisedHitRatePct": 34.01,
+          "hitRateCi95Pct": [
+            30.45,
+            37.76
+          ],
+          "flatStakeReturn": 0.9022,
+          "returnCi95": [
+            0.8043,
+            1.0002
+          ],
+          "avgOdds": 2.867,
+          "avgLegs": 2.79
+        },
+        "upgraded": {
+          "n": 641,
+          "predictedHitRatePct": 30.83,
+          "realisedHitRatePct": 33.7,
+          "hitRateCi95Pct": [
+            30.14,
+            37.44
+          ],
+          "flatStakeReturn": 0.9065,
+          "returnCi95": [
+            0.8077,
+            1.0052
+          ],
+          "avgOdds": 2.871,
+          "avgLegs": 2.78
+        },
+        "randomSameOdds": {
+          "n": 673,
+          "predictedHitRatePct": 28.87,
+          "realisedHitRatePct": 31.8,
+          "hitRateCi95Pct": [
+            28.39,
+            35.41
+          ],
+          "flatStakeReturn": 0.9202,
+          "returnCi95": [
+            0.8177,
+            1.0226
+          ],
+          "avgOdds": 3.008,
+          "avgLegs": 2.8
+        },
+        "pairedDaysCount": 641,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 2.5,
+        "hitDeltaVsRandomCi95Pp": [
+          -2.57,
+          7.56
+        ],
+        "returnDeltaVsRandom": 0.0043,
+        "returnDeltaVsRandomCi95": [
+          -0.1375,
+          0.146
+        ],
+        "beatsRandomReturn": false
+      },
+      "5": {
+        "baseline": {
+          "n": 637,
+          "predictedHitRatePct": 36.54,
+          "realisedHitRatePct": 16.8,
+          "hitRateCi95Pct": [
+            14.1,
+            19.9
+          ],
+          "flatStakeReturn": 0.7501,
+          "returnCi95": [
+            0.6161,
+            0.8842
+          ],
+          "avgOdds": 5.05,
+          "avgLegs": 2.8
+        },
+        "stage1SearchBestPrice": {
+          "n": 637,
+          "predictedHitRatePct": 37.61,
+          "realisedHitRatePct": 18.05,
+          "hitRateCi95Pct": [
+            15.26,
+            21.23
+          ],
+          "flatStakeReturn": 0.8131,
+          "returnCi95": [
+            0.6751,
+            0.951
+          ],
+          "avgOdds": 4.871,
+          "avgLegs": 2.27
+        },
+        "stage2DemarginedStacker": {
+          "n": 612,
+          "predictedHitRatePct": 18.27,
+          "realisedHitRatePct": 20.75,
+          "hitRateCi95Pct": [
+            17.73,
+            24.14
+          ],
+          "flatStakeReturn": 0.8335,
+          "returnCi95": [
+            0.6988,
+            0.9683
+          ],
+          "avgOdds": 4.681,
+          "avgLegs": 3.59
+        },
+        "upgraded": {
+          "n": 612,
+          "predictedHitRatePct": 18.21,
+          "realisedHitRatePct": 22.22,
+          "hitRateCi95Pct": [
+            19.11,
+            25.68
+          ],
+          "flatStakeReturn": 0.8943,
+          "returnCi95": [
+            0.7558,
+            1.0328
+          ],
+          "avgOdds": 4.684,
+          "avgLegs": 3.59
+        },
+        "randomSameOdds": {
+          "n": 628,
+          "predictedHitRatePct": 16.41,
+          "realisedHitRatePct": 20.38,
+          "hitRateCi95Pct": [
+            17.42,
+            23.71
+          ],
+          "flatStakeReturn": 0.9015,
+          "returnCi95": [
+            0.7562,
+            1.0467
+          ],
+          "avgOdds": 4.991,
+          "avgLegs": 3.9
+        },
+        "pairedDaysCount": 612,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 1.47,
+        "hitDeltaVsRandomCi95Pp": [
+          -3.07,
+          6.01
+        ],
+        "returnDeltaVsRandom": -0.0228,
+        "returnDeltaVsRandomCi95": [
+          -0.2224,
+          0.1769
+        ],
+        "beatsRandomReturn": false
+      },
+      "10": {
+        "baseline": {
+          "n": 604,
+          "predictedHitRatePct": 23.5,
+          "realisedHitRatePct": 9.44,
+          "hitRateCi95Pct": [
+            7.36,
+            12.03
+          ],
+          "flatStakeReturn": 0.7915,
+          "returnCi95": [
+            0.5842,
+            0.9987
+          ],
+          "avgOdds": 10.082,
+          "avgLegs": 3.75
+        },
+        "stage1SearchBestPrice": {
+          "n": 604,
+          "predictedHitRatePct": 24.64,
+          "realisedHitRatePct": 8.77,
+          "hitRateCi95Pct": [
+            6.77,
+            11.3
+          ],
+          "flatStakeReturn": 0.7933,
+          "returnCi95": [
+            0.5861,
+            1.0005
+          ],
+          "avgOdds": 9.705,
+          "avgLegs": 3.12
+        },
+        "stage2DemarginedStacker": {
+          "n": 583,
+          "predictedHitRatePct": 8.3,
+          "realisedHitRatePct": 11.49,
+          "hitRateCi95Pct": [
+            9.15,
+            14.34
+          ],
+          "flatStakeReturn": 0.8778,
+          "returnCi95": [
+            0.6669,
+            1.0887
+          ],
+          "avgOdds": 9.704,
+          "avgLegs": 4.71
+        },
+        "upgraded": {
+          "n": 583,
+          "predictedHitRatePct": 8.26,
+          "realisedHitRatePct": 12.52,
+          "hitRateCi95Pct": [
+            10.08,
+            15.46
+          ],
+          "flatStakeReturn": 0.9387,
+          "returnCi95": [
+            0.724,
+            1.1534
+          ],
+          "avgOdds": 9.707,
+          "avgLegs": 4.7
+        },
+        "randomSameOdds": {
+          "n": 576,
+          "predictedHitRatePct": 7.57,
+          "realisedHitRatePct": 9.03,
+          "hitRateCi95Pct": [
+            6.95,
+            11.65
+          ],
+          "flatStakeReturn": 0.7341,
+          "returnCi95": [
+            0.5323,
+            0.9358
+          ],
+          "avgOdds": 9.964,
+          "avgLegs": 5.44
+        },
+        "pairedDaysCount": 565,
+        "beatsRandomHitRate": false,
+        "hitDeltaVsRandomPp": 3.36,
+        "hitDeltaVsRandomCi95Pp": [
+          -0.18,
+          6.91
+        ],
+        "returnDeltaVsRandom": 0.2077,
+        "returnDeltaVsRandomCi95": [
+          -0.0792,
+          0.4947
+        ],
+        "beatsRandomReturn": false
+      }
+    }
+  }
+}

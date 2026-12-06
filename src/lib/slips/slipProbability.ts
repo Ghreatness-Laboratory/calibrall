@@ -18,8 +18,13 @@ import type {
   SlipMinTierFilter,
 } from './types';
 
+import { SLIP_MODEL_CONFIG } from './slipModelConfig';
+
 export interface CalibratedSlipProbabilityResult {
   rawJointProbability: number;
+  correlationAdjustedProbability: number;
+  correlationMultiplier: number;
+  correlationBreakdownText: string;
   calibratedProbability: number;
   estimatedHitChancePct: number;
   calibrationFactor: number;
@@ -46,6 +51,68 @@ export function formatOddsNumber(val: number): string {
   return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
+  correlationMultiplier: number;
+  extraSameLeagueSameDayPairs: number;
+  extraHeavyFavoritePairs: number;
+  extraTotalOverPairs: number;
+} {
+  const corrCfg = SLIP_MODEL_CONFIG.sameLeagueSameDayCorrelation;
+  const pairMult = corrCfg?.perPairDiscountMultiplier ?? 0.985;
+  const favMult = corrCfg?.favoritePairDiscountMultiplier ?? 0.985;
+
+  const leagueDayAll = new Map<string, number>();
+  const leagueDayFav = new Map<string, number>();
+  const leagueDayOver = new Map<string, number>();
+
+  let extraSameLeagueSameDayPairs = 0;
+  let extraHeavyFavoritePairs = 0;
+  let extraTotalOverPairs = 0;
+
+  for (const l of legs) {
+    const dayKey = String(l.kickoffTime || '').slice(0, 10) || 'unknown';
+    const key = `${l.competitionId.toLowerCase()}::${dayKey}`;
+
+    const allCount = (leagueDayAll.get(key) || 0) + 1;
+    leagueDayAll.set(key, allCount);
+    if (allCount >= 2) extraSameLeagueSameDayPairs++;
+
+    if (l.calibratedProbability >= 0.65) {
+      const favCount = (leagueDayFav.get(key) || 0) + 1;
+      leagueDayFav.set(key, favCount);
+      if (favCount >= 2) extraHeavyFavoritePairs++;
+    }
+
+    if (
+      String(l.marketCode || '').toUpperCase().startsWith('TOTAL_GOALS_O') ||
+      l.marketGroup === 'btts'
+    ) {
+      const overCount = (leagueDayOver.get(key) || 0) + 1;
+      leagueDayOver.set(key, overCount);
+      if (overCount >= 2) extraTotalOverPairs++;
+    }
+  }
+
+  let mult = 1.0;
+  if (extraSameLeagueSameDayPairs > 0) {
+    mult *= Math.pow(pairMult, extraSameLeagueSameDayPairs);
+  }
+  if (extraHeavyFavoritePairs > 0) {
+    // Additional penalty specifically when stacking heavy favorites in the same league & slate
+    mult *= Math.pow(favMult, Math.max(0, extraHeavyFavoritePairs - 0) * 0.5);
+  }
+  if (extraTotalOverPairs > 0) {
+    mult *= Math.pow(0.992, extraTotalOverPairs);
+  }
+
+  return {
+    correlationMultiplier: roundProb(Math.max(0.75, Math.min(1.0, mult))),
+    extraSameLeagueSameDayPairs,
+    extraHeavyFavoritePairs,
+    extraTotalOverPairs,
+  };
+}
+
 export function computeCalibratedSlipProbabilityFromRows(
   legs: SlipCandidateLeg[],
   calibrationRows?: SlipCalibrationLegRow[]
@@ -55,15 +122,19 @@ export function computeCalibratedSlipProbabilityFromRows(
     Math.min(0.99, legs.reduce((acc, l) => acc * l.calibratedProbability, 1))
   );
 
+  const usesUpgradedProbs = legs.some((l) => Boolean(l.probabilitySource));
   const row = calibrationRows?.find((r) => r.legsCount === legs.length);
 
   let calibrationFactor = 1.0;
-  let calibrationStatus: SlipCalibrationStatus = 'uncalibrated_small_sample';
-  const calibrationSampleSize = row?.sampleSlips ?? 0;
-  let calibrationMessage: string | null =
-    'Not enough history to calibrate, using uncorrected estimate';
+  let calibrationStatus: SlipCalibrationStatus = usesUpgradedProbs
+    ? 'calibrated'
+    : 'uncalibrated_small_sample';
+  const calibrationSampleSize = usesUpgradedProbs ? 0 : (row?.sampleSlips ?? 0);
+  let calibrationMessage: string | null = usesUpgradedProbs
+    ? null
+    : 'Not enough history to calibrate, using uncorrected estimate';
 
-  if (row && row.status === 'calibrated') {
+  if (!usesUpgradedProbs && row && row.status === 'calibrated') {
     calibrationFactor = row.calibrationFactor;
     calibrationStatus = 'calibrated';
     calibrationMessage = cleanDisplayText(
@@ -73,11 +144,43 @@ export function computeCalibratedSlipProbabilityFromRows(
     );
   }
 
-  let adjusted = rawJointProbability * calibrationFactor;
+  const corrInfo = computeCorrelationAdjustment(legs);
+  const correlationMultiplier = corrInfo.correlationMultiplier;
+  const correlationAdjustedProbability = Math.max(
+    0.00001,
+    Math.min(0.99, roundProb(rawJointProbability * correlationMultiplier))
+  );
+
+  const rawPctText = (rawJointProbability * 100).toFixed(rawJointProbability * 100 < 1 ? 2 : 1);
+  const corrPctText = (correlationAdjustedProbability * 100).toFixed(
+    correlationAdjustedProbability * 100 < 1 ? 2 : 1
+  );
+  const correlationBreakdownText =
+    corrInfo.extraSameLeagueSameDayPairs > 0
+      ? cleanDisplayText(
+          `Product ${rawPctText}% · Correlation factor x${correlationMultiplier.toFixed(
+            3
+          )} (${corrInfo.extraSameLeagueSameDayPairs} same league day ${
+            corrInfo.extraSameLeagueSameDayPairs === 1 ? 'pair' : 'pairs'
+          }) → ${corrPctText}%`
+        )
+      : cleanDisplayText(
+          `Product ${rawPctText}% · Independent leagues (x1.000) → ${corrPctText}%`
+        );
+
+  let adjusted = rawJointProbability * calibrationFactor * correlationMultiplier;
   const penaltiesApplied: string[] = [];
 
   if (calibrationStatus === 'calibrated' && Math.abs(calibrationFactor - 1.0) >= 0.01) {
     penaltiesApplied.push(`Leg count calibration factor ${calibrationFactor.toFixed(2)}`);
+  }
+
+  if (corrInfo.extraSameLeagueSameDayPairs > 0) {
+    penaltiesApplied.push(
+      `Same league and day correlation adjustment x${correlationMultiplier.toFixed(3)} (${
+        corrInfo.extraSameLeagueSameDayPairs
+      } ${corrInfo.extraSameLeagueSameDayPairs === 1 ? 'pair' : 'pairs'})`
+    );
   }
 
   const teamNewsPendingCount = legs.filter(
@@ -101,21 +204,11 @@ export function computeCalibratedSlipProbabilityFromRows(
     penaltiesApplied.push(`Thin history or uncertainty penalty (${thinOrUncertainCount})`);
   }
 
-  const leagueDayCounts = new Map<string, number>();
-  let extraSameLeagueSameDay = 0;
-  for (const l of legs) {
-    const dayKey = String(l.kickoffTime || '').slice(0, 10) || 'unknown';
-    const key = `${l.competitionId.toLowerCase()}::${dayKey}`;
-    const count = (leagueDayCounts.get(key) || 0) + 1;
-    leagueDayCounts.set(key, count);
-    if (count >= 2) {
-      extraSameLeagueSameDay++;
-    }
-  }
-  if (extraSameLeagueSameDay > 0) {
-    const corrFactor = Math.max(0.80, Math.pow(0.96, extraSameLeagueSameDay));
-    adjusted *= corrFactor;
-    penaltiesApplied.push(`Same league and day correlation penalty (${extraSameLeagueSameDay})`);
+  const ultraShortCount = legs.filter(
+    (l) => l.isUltraShort || l.decimalOdds < SLIP_BUILDER_GLOBAL_BOUNDS.ultraShortOddsThreshold
+  ).length;
+  if (ultraShortCount > 0) {
+    penaltiesApplied.push(`Ultra short leg below 1.10 included (${ultraShortCount})`);
   }
 
   const calibratedProbability = Math.max(
@@ -126,6 +219,9 @@ export function computeCalibratedSlipProbabilityFromRows(
 
   return {
     rawJointProbability: roundProb(rawJointProbability),
+    correlationAdjustedProbability,
+    correlationMultiplier,
+    correlationBreakdownText,
     calibratedProbability,
     estimatedHitChancePct,
     calibrationFactor,
@@ -161,6 +257,8 @@ export function buildSlipObject(params: {
   nowIso: string;
   calibrationRows?: SlipCalibrationLegRow[];
   isClosestFallback?: boolean;
+  closestWarningText?: string | null;
+  isBestForTarget?: boolean;
   boldLegsAddedCount?: number;
   boldDeltaText?: string | null;
 }): BuiltSlip {
@@ -189,6 +287,46 @@ export function buildSlipObject(params: {
           (realLegs.reduce((s, l) => s + (l.marketEdge || 0), 0) / realLegs.length) * 10000
         ) / 10000
       : null;
+
+  const jointFairProbability = Math.max(
+    0.00001,
+    Math.min(
+      0.99,
+      roundProb(
+        sortedLegs.reduce((acc, l) => acc * (l.fairProbability ?? l.calibratedProbability), 1)
+      )
+    )
+  );
+  const impliedOddsProbability = Math.max(
+    0.00001,
+    Math.min(0.99, roundProb(1 / Math.max(1.01, combinedOdds)))
+  );
+  const rawMarginCostPct = (1 - jointFairProbability * combinedOdds) * 100;
+  const totalMarginCostPct = Math.round(rawMarginCostPct * 10) / 10;
+
+  const overrounds = sortedLegs
+    .map((l) => l.overround)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+  const totalOverroundAvg =
+    overrounds.length > 0
+      ? Math.round((overrounds.reduce((s, x) => s + x, 0) / overrounds.length) * 10000) / 10000
+      : null;
+
+  const fairPctText = (jointFairProbability * 100).toFixed(jointFairProbability * 100 < 1 ? 2 : 1);
+  const impliedPctText = (impliedOddsProbability * 100).toFixed(
+    impliedOddsProbability * 100 < 1 ? 2 : 1
+  );
+  const signedMarginText =
+    totalMarginCostPct >= 0
+      ? `${totalMarginCostPct.toFixed(1)}%`
+      : `\u2212${Math.abs(totalMarginCostPct).toFixed(1)}%`;
+  const marginBreakdownText = !includesModelFairOdds
+    ? cleanDisplayText(
+        `Joint fair ${fairPctText}% vs 1 divided by odds ${impliedPctText}% (total margin cost ${signedMarginText})`
+      )
+    : cleanDisplayText(
+        `Joint model estimate ${fairPctText}% vs 1 divided by odds ${impliedPctText}% (no live bookmaker margin)`
+      );
 
   const prox = formatTargetProximity(combinedOdds, params.targetOdds);
   const isClosestFallback = Boolean(params.isClosestFallback);
@@ -228,8 +366,17 @@ export function buildSlipObject(params: {
     legsCount: sortedLegs.length,
     combinedOdds,
     rawJointProbability: cal.rawJointProbability,
+    correlationAdjustedProbability: cal.correlationAdjustedProbability,
+    correlationMultiplier: cal.correlationMultiplier,
+    correlationBreakdownText: cal.correlationBreakdownText,
     combinedProbability: cal.calibratedProbability,
     estimatedHitChancePct: cal.estimatedHitChancePct,
+    jointFairProbability,
+    impliedOddsProbability,
+    totalMarginCostPct,
+    totalOverroundAvg,
+    marginBreakdownText,
+    isBestForTarget: params.isBestForTarget,
     calibrationFactor: cal.calibrationFactor,
     calibrationStatus: cal.calibrationStatus,
     calibrationSampleSize: cal.calibrationSampleSize,
@@ -240,6 +387,7 @@ export function buildSlipObject(params: {
     targetProximityLabel: closestLabel || prox.label,
     isClosestFallback,
     closestLabel,
+    closestWarningText: params.closestWarningText ?? null,
     winFrequencyNote,
     lotteryWarning,
     bookmakerCapNote,
@@ -247,17 +395,24 @@ export function buildSlipObject(params: {
     boldDeltaText: params.boldDeltaText ?? null,
     includesModelFairOdds,
     modelFairWarning: includesModelFairOdds
-      ? 'Includes model-fair odds, not bookmaker prices'
+      ? 'Includes model estimates with no live bookmaker prices'
       : null,
     averageMarketEdge,
     weakestLegMatchId: weakestLeg.matchId,
     weakestLegMarketCode: weakestLeg.marketCode,
-    independenceNote:
-      'Combined hit chance starts from joint match probabilities and applies walk forward leg count, team news, thin history, and same league day adjustments.',
+    independenceNote: cleanDisplayText(
+      `Combined hit chance starts from joint product (${(cal.rawJointProbability * 100).toFixed(
+        1
+      )}%), adjusts for same league day correlation (x${cal.correlationMultiplier.toFixed(
+        3
+      )} to ${(cal.correlationAdjustedProbability * 100).toFixed(
+        1
+      )}%), then applies team news and thin history checks.`
+    ),
     honestNotice: cleanDisplayText(
       `No slip is safe. At combined odds of ${combinedOdds.toFixed(
         2
-      )}, implied market chance is about ${fairChancePct.toFixed(1)}%.`
+      )}, 1 divided by odds implies ${fairChancePct.toFixed(1)}%.`
     ),
     responsibleFooter: '18+ · Gamble responsibly',
     createdAt: params.nowIso,
@@ -287,7 +442,7 @@ export function validateSlipAgainstFilters(
   const riskCfg = SLIP_RISK_RULES[risk];
 
   if (slip.legs.length < SLIP_BUILDER_GLOBAL_BOUNDS.minLegs) {
-    reasons.push('Fewer than 2 legs');
+    reasons.push(`Fewer than ${SLIP_BUILDER_GLOBAL_BOUNDS.minLegs} leg`);
   }
   if (
     typeof options?.maxLegsAllowed === 'number' &&
@@ -476,7 +631,7 @@ export function removeBoldLegsFromSlip(
   calibrationRows?: SlipCalibrationLegRow[]
 ): BuiltSlip {
   const remaining = slip.legs.filter((l) => !l.isAddedBoldLeg);
-  if (remaining.length === slip.legs.length || remaining.length < 2) {
+  if (remaining.length === slip.legs.length || remaining.length < SLIP_BUILDER_GLOBAL_BOUNDS.minLegs) {
     return slip;
   }
 

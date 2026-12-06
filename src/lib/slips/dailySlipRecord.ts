@@ -1,11 +1,13 @@
+import { createHash } from 'node:crypto';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { settleGoalRunMarket } from '@/lib/prediction/settlementEngine';
 import { loadAndBuildSlipCandidates } from './candidateBuilder';
 import { searchSlips } from './slipSearch';
 import {
   getDailySlipsForDate,
-  listDailySlipRecordRows,
+  listAllSlipRecordRows,
   loadSettlementScoresForMatchIds,
+  saveBuiltSlipRecordRow,
   saveDailySlipRecordRows,
   SettlementMatchScore,
   updateDailySlipSettlement,
@@ -14,6 +16,7 @@ import type {
   BuiltSlip,
   DailySlipLegRecord,
   DailySlipRecordRow,
+  SlipCalibrationOverTimePoint,
   SlipOddsBasis,
   SlipRecordSummary,
 } from './types';
@@ -127,7 +130,6 @@ export function settleSingleLeg(
     const diff = (isHome ? h - a : a - h) + line;
     if (Math.abs(diff) < 1e-6) return { legStatus: 'PUSH', settledScore: scoreLabel };
     if (Math.abs(diff - 0.25) < 1e-6 || Math.abs(diff + 0.25) < 1e-6) {
-      // Quarter line half win/half loss handled cleanly as won/lost/push approximation on integer scores
       return { legStatus: diff > 0 ? 'WON' : 'LOST', settledScore: scoreLabel };
     }
     return { legStatus: diff > 0 ? 'WON' : 'LOST', settledScore: scoreLabel };
@@ -281,7 +283,8 @@ function builtSlipToRecordRow(
   recordDate: string,
   targetOdds: number,
   oddsBasis: SlipOddsBasis,
-  createdAt: string
+  createdAt: string,
+  recordSource: 'daily_preset' | 'built_slip' = 'daily_preset'
 ): DailySlipRecordRow {
   const legs: DailySlipLegRecord[] = slip.legs.map((l) => ({
     matchId: l.matchId,
@@ -301,6 +304,7 @@ function builtSlipToRecordRow(
     bookmakerName: l.bookmakerName,
     priceAgeLabel: l.priceAgeLabel,
     calibratedProbability: l.calibratedProbability,
+    probabilitySourceLabel: l.probabilitySourceLabel,
     confidenceTier: l.confidenceTier,
     isExperimental: l.isExperimental,
     oneLineWhy: l.oneLineWhy,
@@ -315,14 +319,26 @@ function builtSlipToRecordRow(
     ? new Date(firstKickoffMs).toISOString()
     : createdAt;
 
+  let id = `dailyslip_${recordDate}_${targetOdds.toFixed(1)}`;
+  if (recordSource === 'built_slip') {
+    const sig = `${slip.style}|${oddsBasis}|${targetOdds.toFixed(2)}|${legs
+      .map((l) => `${l.matchId}:${l.marketCode}`)
+      .join(',')}`;
+    const hash12 = createHash('sha256').update(sig).digest('hex').slice(0, 12);
+    id = `builtslip_${recordDate}_${hash12}`;
+  }
+
   return {
-    id: `dailyslip_${recordDate}_${targetOdds.toFixed(1)}`,
+    id,
+    recordSource,
     recordDate,
     targetOdds,
-    style: 'safest',
+    style: slip.style,
     oddsBasis,
     combinedOdds: slip.combinedOdds,
     combinedProbability: slip.combinedProbability,
+    rawJointProbability: slip.rawJointProbability,
+    totalMarginCostPct: slip.totalMarginCostPct,
     settledOdds: null,
     status: 'PENDING',
     legsCount: legs.length,
@@ -333,6 +349,31 @@ function builtSlipToRecordRow(
     firstKickoffUtc,
     settledAt: null,
   };
+}
+
+/**
+ * Records any slip built via the Slip Builder so every built slip is tracked through settlement.
+ */
+export async function recordBuiltSlip(
+  slip: BuiltSlip,
+  oddsBasis: SlipOddsBasis,
+  now: Date = new Date()
+): Promise<DailySlipRecordRow | null> {
+  if (!slip || !Array.isArray(slip.legs) || slip.legs.length === 0) {
+    return null;
+  }
+  const nowIso = now.toISOString();
+  const recordDate = nowIso.slice(0, 10);
+  const row = builtSlipToRecordRow(
+    slip,
+    recordDate,
+    slip.targetOdds,
+    oddsBasis,
+    nowIso,
+    'built_slip'
+  );
+  const saved = await saveBuiltSlipRecordRow(row);
+  return saved ? row : null;
 }
 
 /**
@@ -366,7 +407,7 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
     return {
       createdCount: 0,
       existingCount: 0,
-      skippedReason: 'Fewer than 2 real-priced qualified legs on today slate',
+      skippedReason: 'Fewer than 2 real priced qualified legs on today slate',
     };
   }
 
@@ -388,7 +429,7 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
         ...top.legs.map((l) => Date.parse(l.kickoffTime)).filter((ms) => Number.isFinite(ms))
       );
       if (Number.isFinite(firstKickoffMs) && nowMs < firstKickoffMs) {
-        toSave.push(builtSlipToRecordRow(top, dateIso, targetOdds, 'real', nowIso));
+        toSave.push(builtSlipToRecordRow(top, dateIso, targetOdds, 'real', nowIso, 'daily_preset'));
       }
     }
   }
@@ -406,13 +447,14 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
 }
 
 /**
- * Settles all PENDING daily record slips once matches finish, recalculating odds when a leg voids/pushes.
+ * Settles all PENDING slips (both built slips and daily presets) once matches finish,
+ * recalculating odds when a leg voids/pushes.
  */
 export async function settleDailyRecordSlips(now: Date = new Date()): Promise<{
   checkedCount: number;
   settledCount: number;
 }> {
-  const rows = await listDailySlipRecordRows(120);
+  const rows = await listAllSlipRecordRows(160);
   const pendingRows = rows.filter((r) => r.status === 'PENDING');
   if (pendingRows.length === 0) {
     return { checkedCount: 0, settledCount: 0 };
@@ -453,6 +495,7 @@ export async function settleDailyRecordSlips(now: Date = new Date()): Promise<{
     if (anyChanged || summary.status !== row.status) {
       await updateDailySlipSettlement({
         id: row.id,
+        recordSource: row.recordSource ?? 'daily_preset',
         status: summary.status,
         settledOdds: summary.settledOdds,
         activeLegsCount: summary.activeLegsCount,
@@ -467,41 +510,127 @@ export async function settleDailyRecordSlips(now: Date = new Date()): Promise<{
   return { checkedCount: pendingRows.length, settledCount };
 }
 
+function round1(v: number): number {
+  return Math.round(v * 10) / 10;
+}
+
 export async function getDailySlipRecordSummary(): Promise<SlipRecordSummary> {
-  const records = await listDailySlipRecordRows(90);
+  const records = await listAllSlipRecordRows(150);
   let wonSlips = 0;
   let lostSlips = 0;
   let voidSlips = 0;
   let pendingSlips = 0;
+  let builtSlipsCount = 0;
+  let dailyPresetCount = 0;
+  let predSumAll = 0;
+  let predSumSettled = 0;
 
   for (const r of records) {
-    if (r.status === 'WON') wonSlips++;
-    else if (r.status === 'LOST') lostSlips++;
-    else if (r.status === 'VOID') voidSlips++;
-    else pendingSlips++;
+    if (r.recordSource === 'built_slip') builtSlipsCount++;
+    else dailyPresetCount++;
+    predSumAll += Number(r.combinedProbability) || 0;
+
+    if (r.status === 'WON') {
+      wonSlips++;
+      predSumSettled += Number(r.combinedProbability) || 0;
+    } else if (r.status === 'LOST') {
+      lostSlips++;
+      predSumSettled += Number(r.combinedProbability) || 0;
+    } else if (r.status === 'VOID') {
+      voidSlips++;
+    } else {
+      pendingSlips++;
+    }
   }
 
   const settledDecisions = wonSlips + lostSlips;
   const hitRatePct =
-    settledDecisions > 0 ? Math.round((wonSlips / settledDecisions) * 1000) / 10 : null;
+    settledDecisions > 0 ? round1((wonSlips / settledDecisions) * 100) : null;
+  const predictedAvgHitRatePct =
+    records.length > 0 ? round1((predSumAll / records.length) * 100) : null;
+  const settledPredictedAvgHitRatePct =
+    settledDecisions > 0 ? round1((predSumSettled / settledDecisions) * 100) : null;
+
+  // Build chronological realised vs predicted calibration series over time
+  const byDate = new Map<string, DailySlipRecordRow[]>();
+  for (const r of records) {
+    const dk = String(r.recordDate || r.createdAt || '').slice(0, 10) || 'unknown';
+    let list = byDate.get(dk);
+    if (!list) {
+      list = [];
+      byDate.set(dk, list);
+    }
+    list.push(r);
+  }
+  const sortedDates = Array.from(byDate.keys()).sort((a, b) => a.localeCompare(b));
+  const realisedVsPredictedOverTime: SlipCalibrationOverTimePoint[] = [];
+  let cumTotal = 0;
+  let cumPredAll = 0;
+  let cumSettled = 0;
+  let cumWon = 0;
+  let cumPredSettled = 0;
+
+  for (const date of sortedDates) {
+    const dayRows = byDate.get(date) || [];
+    let dayPredSum = 0;
+    let daySettled = 0;
+    let dayWon = 0;
+    for (const r of dayRows) {
+      const p = Number(r.combinedProbability) || 0;
+      dayPredSum += p;
+      cumTotal++;
+      cumPredAll += p;
+      if (r.status === 'WON' || r.status === 'LOST') {
+        daySettled++;
+        cumSettled++;
+        cumPredSettled += p;
+        if (r.status === 'WON') {
+          dayWon++;
+          cumWon++;
+        }
+      }
+    }
+
+    realisedVsPredictedOverTime.push({
+      date,
+      totalSlips: dayRows.length,
+      settledSlips: daySettled,
+      wonSlips: dayWon,
+      predictedHitRatePct: round1((dayPredSum / Math.max(1, dayRows.length)) * 100),
+      realisedHitRatePct: daySettled > 0 ? round1((dayWon / daySettled) * 100) : null,
+      cumPredictedHitRatePct:
+        cumSettled > 0
+          ? round1((cumPredSettled / cumSettled) * 100)
+          : round1((cumPredAll / Math.max(1, cumTotal)) * 100),
+      cumRealisedHitRatePct: cumSettled > 0 ? round1((cumWon / cumSettled) * 100) : null,
+    });
+  }
+
   const isSmallSample = settledDecisions < SMALL_SAMPLE_SLIP_THRESHOLD;
 
   const smallSampleCaveat = cleanDisplayText(
-    settledDecisions === 0
-      ? `No settled daily record slips yet. Public daily slips lock before first kickoff (2.0, 3.0, and 4.0 targets, Safest) and exclude user builds.`
+    records.length === 0
+      ? 'No tracked slips yet. Every built slip and daily pre kickoff snapshot is recorded with its predicted hit chance and tracked through settlement.'
+      : settledDecisions === 0
+      ? `Tracking ${records.length} pending ${records.length === 1 ? 'slip' : 'slips'} (${builtSlipsCount} built, ${dailyPresetCount} daily preset). Realised vs predicted accuracy updates once matches finish.`
       : isSmallSample
-      ? `Small sample note (${settledDecisions} settled slips out of ${SMALL_SAMPLE_SLIP_THRESHOLD} minimum): early slip hit rates carry wide variance and should not be extrapolated.`
-      : `Public daily record across ${settledDecisions} settled slips (fixed pre kickoff snapshots; user built slips excluded).`
+      ? `Small sample note (${settledDecisions} settled slips out of ${SMALL_SAMPLE_SLIP_THRESHOLD} minimum): early realised (${hitRatePct?.toFixed(1)}%) vs predicted (${settledPredictedAvgHitRatePct?.toFixed(1)}%) hit rates carry wide variance.`
+      : `Slip calibration across ${settledDecisions} settled slips (${builtSlipsCount} built, ${dailyPresetCount} daily preset): realised ${hitRatePct?.toFixed(1)}% vs predicted ${settledPredictedAvgHitRatePct?.toFixed(1)}%.`
   );
 
   return {
     totalSlips: records.length,
+    builtSlipsCount,
+    dailyPresetCount,
     settledSlips: settledDecisions + voidSlips,
     wonSlips,
     lostSlips,
     voidSlips,
     pendingSlips,
     hitRatePct,
+    predictedAvgHitRatePct,
+    settledPredictedAvgHitRatePct,
+    realisedVsPredictedOverTime,
     smallSampleThreshold: SMALL_SAMPLE_SLIP_THRESHOLD,
     isSmallSample,
     smallSampleCaveat,
@@ -509,3 +638,4 @@ export async function getDailySlipRecordSummary(): Promise<SlipRecordSummary> {
     generatedAt: new Date().toISOString(),
   };
 }
+

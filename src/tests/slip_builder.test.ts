@@ -23,7 +23,13 @@ import {
 } from '../lib/slips/slipSearch';
 import { getSlipCalibrationTable } from '../lib/slips/slipCalibration';
 import { computeCalibratedSlipProbabilityFromRows } from '../lib/slips/slipProbability';
-import { computeSlipSettlementFromLegs, settleSingleLeg } from '../lib/slips/dailySlipRecord';
+import {
+  computeSlipSettlementFromLegs,
+  getDailySlipRecordSummary,
+  recordBuiltSlip,
+  settleSingleLeg,
+} from '../lib/slips/dailySlipRecord';
+import { getLocalDatabase } from '../lib/supabase/client';
 import type {
   Competition,
   Fixture,
@@ -329,7 +335,7 @@ async function runTests() {
         }),
       ],
       snaps: [
-        { match_id: 'm_liv_avl', bookmaker: 'Unibet', market_code: '1X2_HOME', selection: 'Home Win', decimal_odds: 1.38, observed_at: obs14MinAgo, snapshot_type: 'live_pre_kickoff' as const, source: 'the-odds-api' },
+        { match_id: 'm_liv_avl', bookmaker: 'Unibet', market_code: '1X2_HOME', selection: 'Home Win', decimal_odds: 1.36, observed_at: obs14MinAgo, snapshot_type: 'live_pre_kickoff' as const, source: 'the-odds-api' },
         { match_id: 'm_liv_avl', bookmaker: 'Pinnacle', market_code: 'BTTS_YES', selection: 'BTTS Yes', decimal_odds: 1.85, observed_at: obs14MinAgo, snapshot_type: 'live_pre_kickoff' as const, source: 'the-odds-api' },
       ],
     },
@@ -360,7 +366,7 @@ async function runTests() {
         }),
       ],
       snaps: [
-        { match_id: 'm_rma_val', bookmaker: 'Bet365', market_code: '1X2_HOME', selection: 'Home Win', decimal_odds: 1.42, observed_at: obs28MinAgo, snapshot_type: 'live_pre_kickoff' as const, source: 'the-odds-api' },
+        { match_id: 'm_rma_val', bookmaker: 'Bet365', market_code: '1X2_HOME', selection: 'Home Win', decimal_odds: 1.36, observed_at: obs28MinAgo, snapshot_type: 'live_pre_kickoff' as const, source: 'the-odds-api' },
         { match_id: 'm_rma_val', bookmaker: 'Pinnacle', market_code: 'TOTAL_GOALS_O25', selection: 'Over 2.5 Goals', decimal_odds: 1.92, observed_at: obs28MinAgo, snapshot_type: 'live_pre_kickoff' as const, source: 'the-odds-api' },
       ],
     },
@@ -376,13 +382,13 @@ async function runTests() {
           marketCategory: 'total_goals',
           marketName: 'Total goals',
           selection: 'Over 2.5 Goals',
-          calibratedProbability: 0.71,
+          calibratedProbability: 0.74,
           confidenceTier: 'HIGH',
           line: 2.5,
         }),
       ],
       snaps: [
-        { match_id: 'm_bay_bvb', bookmaker: 'Unibet', market_code: 'TOTAL_GOALS_O25', selection: 'Over 2.5 Goals', decimal_odds: 1.52, observed_at: obs14MinAgo, snapshot_type: 'live_pre_kickoff' as const, source: 'the-odds-api' },
+        { match_id: 'm_bay_bvb', bookmaker: 'Unibet', market_code: 'TOTAL_GOALS_O25', selection: 'Over 2.5 Goals', decimal_odds: 1.36, observed_at: obs14MinAgo, snapshot_type: 'live_pre_kickoff' as const, source: 'the-odds-api' },
       ],
     },
     {
@@ -400,9 +406,20 @@ async function runTests() {
           calibratedProbability: 0.65,
           confidenceTier: 'MEDIUM',
         }),
+        makePrediction({
+          marketCode: 'TOTAL_GOALS_O15',
+          optionType: 'over_under_goals',
+          marketCategory: 'total_goals',
+          marketName: 'Total goals',
+          selection: 'Over 1.5 Goals',
+          calibratedProbability: 0.77,
+          confidenceTier: 'HIGH',
+          line: 1.5,
+        }),
       ],
       snaps: [
         { match_id: 'm_int_rom', bookmaker: 'Pinnacle', market_code: '1X2_HOME', selection: 'Home Win', decimal_odds: 1.75, observed_at: obs28MinAgo, snapshot_type: 'live_pre_kickoff' as const, source: 'the-odds-api' },
+        { match_id: 'm_int_rom', bookmaker: 'Pinnacle', market_code: 'TOTAL_GOALS_O15', selection: 'Over 1.5 Goals', decimal_odds: 1.25, observed_at: obs28MinAgo, snapshot_type: 'live_pre_kickoff' as const, source: 'the-odds-api' },
       ],
     },
     {
@@ -566,14 +583,50 @@ async function runTests() {
     assertCleanText(s.independenceNote, 'independenceNote');
   }
 
-  // Compare Safe vs Balanced when higher-probability modest-edge picks compete against higher-edge value picks
+  // Compare Safe vs Balanced when higher-probability modest-edge picks (70.5% @ 1.43/1.44 -> 2.06) compete against higher-edge 68-69% value picks (1.54/1.52 -> 2.34)
   const divergenceSlate: SlipCandidateLeg[] = [
-    ...candBuild.candidates.map((c) => ({
-      ...c,
-      impliedProbability: 1 / c.decimalOdds,
-      marketEdge: Math.min(c.marketEdge ?? 0, 0.03),
-      expectedValue: c.calibratedProbability * c.decimalOdds - 1,
-    })),
+    {
+      ...candBuild.candidates[0],
+      matchId: 'm_safe_a',
+      matchLabel: 'Arsenal vs Wolves',
+      homeTeamId: 'th_sa',
+      awayTeamId: 'ta_sa',
+      competitionId: 'comp_pl',
+      competitionCode: 'PL',
+      competitionName: 'Premier League',
+      marketCode: 'TOTAL_GOALS_O15',
+      marketGroup: 'total_goals',
+      selection: 'Over 1.5 Goals',
+      decimalOdds: 1.43,
+      calibratedProbability: 0.71,
+      fairProbability: 0.71,
+      impliedProbability: 1 / 1.43,
+      marketEdge: 0.71 - 1 / 1.43,
+      expectedValue: 0.71 * 1.43 - 1,
+      teamNewsLowered: false,
+      teamNewsNote: null,
+    },
+    {
+      ...candBuild.candidates[0],
+      matchId: 'm_safe_b',
+      matchLabel: 'Bayern vs Mainz',
+      homeTeamId: 'th_sb',
+      awayTeamId: 'ta_sb',
+      competitionId: 'comp_bl1',
+      competitionCode: 'BL1',
+      competitionName: 'Bundesliga',
+      marketCode: 'TOTAL_GOALS_O15',
+      marketGroup: 'total_goals',
+      selection: 'Over 1.5 Goals',
+      decimalOdds: 1.44,
+      calibratedProbability: 0.705,
+      fairProbability: 0.705,
+      impliedProbability: 1 / 1.44,
+      marketEdge: 0.705 - 1 / 1.44,
+      expectedValue: 0.705 * 1.44 - 1,
+      teamNewsLowered: false,
+      teamNewsNote: null,
+    },
     {
       ...candBuild.candidates[0],
       matchId: 'm_value_a',
@@ -587,10 +640,13 @@ async function runTests() {
       marketGroup: 'total_goals',
       selection: 'Over 2.5 Goals',
       decimalOdds: 1.54,
-      calibratedProbability: 0.68,
+      calibratedProbability: 0.69,
+      fairProbability: 0.69,
       impliedProbability: 1 / 1.54,
-      marketEdge: 0.68 - 1 / 1.54,
-      expectedValue: 0.68 * 1.54 - 1,
+      marketEdge: 0.69 - 1 / 1.54,
+      expectedValue: 0.69 * 1.54 - 1,
+      teamNewsLowered: false,
+      teamNewsNote: null,
     },
     {
       ...candBuild.candidates[0],
@@ -605,10 +661,13 @@ async function runTests() {
       marketGroup: 'btts',
       selection: 'BTTS Yes',
       decimalOdds: 1.52,
-      calibratedProbability: 0.67,
+      calibratedProbability: 0.68,
+      fairProbability: 0.68,
       impliedProbability: 1 / 1.52,
-      marketEdge: 0.67 - 1 / 1.52,
-      expectedValue: 0.67 * 1.52 - 1,
+      marketEdge: 0.68 - 1 / 1.52,
+      expectedValue: 0.68 * 1.52 - 1,
+      teamNewsLowered: false,
+      teamNewsNote: null,
     },
   ];
 
@@ -1033,10 +1092,10 @@ async function runTests() {
     'Bold mode must fail validation when >2 legs are under 60%'
   );
 
-  // When >=2 eligible matches exist and every pair exceeds upperBound * 1.15, closest fallback must still return a slip
+  // When >=2 eligible matches exist and every pair exceeds upperBound * 1.15 (while singles stay outside band), closest fallback returns lowest-overshoot 2-leg slip
   const highFloorLegs = [
-    makePoolLeg({ matchId: 'hf_1', competitionId: 'comp_pl', decimalOdds: 1.80, calibratedProbability: 0.72 }),
-    makePoolLeg({ matchId: 'hf_2', competitionId: 'comp_sa', decimalOdds: 1.85, calibratedProbability: 0.71 }),
+    makePoolLeg({ matchId: 'hf_1', competitionId: 'comp_pl', decimalOdds: 1.60, calibratedProbability: 0.72 }),
+    makePoolLeg({ matchId: 'hf_2', competitionId: 'comp_sa', decimalOdds: 1.65, calibratedProbability: 0.71 }),
   ];
   const overshootClosest = searchSlipsWithStats(highFloorLegs, {
     targetOdds: 2.0,
@@ -1121,6 +1180,93 @@ async function runTests() {
   assert.ok(cal12.calibratedProbability < cal12.rawJointProbability, 'Penalties reduce joint probability');
   assert.ok(cal12.penaltiesApplied.length >= 3, 'Applies team news, thin history, and same-league penalties');
   console.log(`Bold-leg toggle: "${withBold.boldDeltaText}" | Cal12 penalties: ${cal12.penaltiesApplied.join(', ')}`);
+
+  console.log('\n=== 8. UPGRADED EFFICIENCY INVARIANTS (1-4 LEGS, MARGIN, CORRELATION, RECORDING) ===');
+  // 8a. Best 1, 2, 3, and 4 leg combinations for target 2.00 + fewest legs marked best
+  const multiLegPool: SlipCandidateLeg[] = [
+    makePoolLeg({ matchId: 'ml_1a', competitionId: 'comp_pl', decimalOdds: 1.96, calibratedProbability: 0.70, fairProbability: 0.50, overround: 1.03, probabilitySource: 'demargined_market', probabilitySourceLabel: 'de margined market' }),
+    makePoolLeg({ matchId: 'ml_2a', competitionId: 'comp_pd', decimalOdds: 1.42, calibratedProbability: 0.74, fairProbability: 0.68, overround: 1.03, probabilitySource: 'demargined_market', probabilitySourceLabel: 'de margined market' }),
+    makePoolLeg({ matchId: 'ml_2b', competitionId: 'comp_bl1', decimalOdds: 1.42, calibratedProbability: 0.73, fairProbability: 0.68, overround: 1.03, probabilitySource: 'demargined_market', probabilitySourceLabel: 'de margined market' }),
+    makePoolLeg({ matchId: 'ml_3a', competitionId: 'comp_sa', decimalOdds: 1.26, calibratedProbability: 0.76, fairProbability: 0.76, overround: 1.04, probabilitySource: 'demargined_market', probabilitySourceLabel: 'de margined market' }),
+    makePoolLeg({ matchId: 'ml_3b', competitionId: 'comp_fl1', decimalOdds: 1.26, calibratedProbability: 0.76, fairProbability: 0.76, overround: 1.04, probabilitySource: 'demargined_market', probabilitySourceLabel: 'de margined market' }),
+    makePoolLeg({ matchId: 'ml_3c', competitionId: 'comp_ded', decimalOdds: 1.26, calibratedProbability: 0.76, fairProbability: 0.76, overround: 1.04, probabilitySource: 'demargined_market', probabilitySourceLabel: 'de margined market' }),
+    makePoolLeg({ matchId: 'ml_4a', competitionId: 'comp_ppl', decimalOdds: 1.19, calibratedProbability: 0.80, fairProbability: 0.80, overround: 1.04, probabilitySource: 'demargined_market', probabilitySourceLabel: 'de margined market' }),
+    makePoolLeg({ matchId: 'ml_4b', competitionId: 'comp_elc', decimalOdds: 1.19, calibratedProbability: 0.80, fairProbability: 0.80, overround: 1.04, probabilitySource: 'demargined_market', probabilitySourceLabel: 'de margined market' }),
+    makePoolLeg({ matchId: 'ml_4c', competitionId: 'comp_bra', decimalOdds: 1.19, calibratedProbability: 0.80, fairProbability: 0.80, overround: 1.04, probabilitySource: 'demargined_market', probabilitySourceLabel: 'de margined market' }),
+    makePoolLeg({ matchId: 'ml_4d', competitionId: 'comp_tur', decimalOdds: 1.19, calibratedProbability: 0.80, fairProbability: 0.80, overround: 1.04, probabilitySource: 'demargined_market', probabilitySourceLabel: 'de margined market' }),
+  ];
+  const legOptionsOut = searchSlipsWithStats(multiLegPool, {
+    targetOdds: 2.0,
+    maxLegs: 4,
+    riskLevel: 'safe',
+    nowIso: filterNowIso,
+  });
+  assert.ok(legOptionsOut.bestByLegCount && legOptionsOut.bestByLegCount.length === 4, 'bestByLegCount returns 1..4 options');
+  for (const k of [1, 2, 3, 4] as const) {
+    const opt = legOptionsOut.bestByLegCount.find((o) => o.legsCount === k);
+    assert.ok(opt && opt.slip !== null, `Leg count ${k} option populated when reachable`);
+  }
+  assert.equal(
+    legOptionsOut.bestByLegCount.filter((o) => o.isBest).length,
+    1,
+    'Exactly one option marked isBest'
+  );
+  const topSlip = legOptionsOut.slips[0];
+  assert.equal(topSlip.calibrationFactor, 1, 'Upgraded probability legs do not double-shrink via legacy calibration table');
+  assert.ok(topSlip.totalMarginCostPct > 0, 'Margin cost reported vs joint fair probability');
+  assert.ok(topSlip.correlationBreakdownText.length > 0 && topSlip.marginBreakdownText.length > 0);
+  assertCleanText(topSlip.correlationBreakdownText, 'correlationBreakdownText');
+  assertCleanText(topSlip.marginBreakdownText, 'marginBreakdownText');
+
+  // 8b. Ultra-short (<1.10) leg penalty avoids padding 1.05 when clean 2-leg exists at better prob/margin
+  const ultraPool: SlipCandidateLeg[] = [
+    makePoolLeg({ matchId: 'us_1', competitionId: 'comp_pl', decimalOdds: 1.42, calibratedProbability: 0.72, overround: 1.02 }),
+    makePoolLeg({ matchId: 'us_2', competitionId: 'comp_pd', decimalOdds: 1.42, calibratedProbability: 0.72, overround: 1.02 }),
+    makePoolLeg({ matchId: 'us_3_tiny', competitionId: 'comp_sa', decimalOdds: 1.05, calibratedProbability: 0.88, isUltraShort: true, overround: 1.09 }),
+  ];
+  const ultraRes = searchSlips(ultraPool, { targetOdds: 2.0, maxLegs: 4, riskLevel: 'safe', nowIso: filterNowIso });
+  assert.equal(ultraRes[0].legsCount, 2, 'Prefers clean 2-leg slip without <1.10 filler');
+
+  // 8c. Model estimate probability source label when no market price exists
+  const modelOnlyPool = buildSlipCandidatesFromEvaluatedSlates({
+    input: {
+      day: 'today',
+      sport: 'football',
+      competitionIds: [],
+      markets: [],
+      oddsBasis: 'model_fair',
+      bestPriceComparison: true,
+      maxPriceAgeMinutes: 180,
+      nowMs,
+    },
+    footballEntries: entries.map((e) => ({ ...e, snapshots: [] })),
+    basketballEntries: [],
+    flaggedFixtureIds: new Set(),
+    skipDayFilter: true,
+  });
+  assert.ok(
+    modelOnlyPool.candidates.length > 0 &&
+      modelOnlyPool.candidates.every((c) => c.probabilitySourceLabel === 'model estimate, no market price'),
+    'Model fair legs labeled "model estimate, no market price"'
+  );
+
+  // 8d. Built slip recording & summary verification (with cleanup so live DB isn't polluted)
+  const testDate = '2099-12-31';
+  const recorded = await recordBuiltSlip(
+    { ...topSlip, targetOdds: 2.0 },
+    'real',
+    new Date(`${testDate}T12:00:00Z`)
+  );
+  assert.ok(recorded && recorded.id.startsWith(`builtslip_${testDate}_`), 'Built slip saved to built_slip_records');
+  const summaryAfterRec = await getDailySlipRecordSummary();
+  assert.ok(
+    summaryAfterRec.records.some((r) => r.id === recorded.id),
+    'Recorded built slip appears in getDailySlipRecordSummary'
+  );
+  const localDb = getLocalDatabase();
+  if (localDb && recorded) {
+    localDb.prepare('DELETE FROM built_slip_records WHERE id = ?').run(recorded.id);
+  }
 
   console.log('\nALL SLIP BUILDER TESTS PASSED!');
 }

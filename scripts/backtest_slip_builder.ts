@@ -762,23 +762,33 @@ async function main() {
     return clip(ind * multiplier);
   }
 
+  type BuilderVariant =
+    | 'baseline'
+    | 'stage1_search_bestprice'
+    | 'stage2_demargined_stacker'
+    | 'upgraded'
+    | 'random';
+
   function runBuilderForDay(
     dayLegs: LegEval[],
     targetOdds: number,
     mode: ModeKey,
-    variant: 'baseline' | 'upgraded' | 'random',
+    variant: BuilderVariant,
     rng: () => number
   ): SlipSimResult | null {
     const spec = MODE_SPEC[mode];
     const lo = targetOdds * 0.92;
     const hi = targetOdds * 1.08;
     const logT = Math.log(targetOdds);
+    const useDemarginedProb =
+      variant === 'stage2_demargined_stacker' ||
+      variant === 'upgraded' ||
+      variant === 'random';
+    const useCorrelation = variant === 'upgraded';
+    const legProb = (l: LegEval) => (useDemarginedProb ? l.stackerProb : l.modelProb);
 
     const eligible = dayLegs.filter((l) => {
-      if (variant === 'baseline') {
-        return l.modelProb >= spec.minProb && l.bestOdds >= 1.03;
-      }
-      return l.stackerProb >= spec.minProb && l.bestOdds >= 1.03;
+      return legProb(l) >= spec.minProb && l.bestOdds >= 1.03;
     });
 
     if (eligible.length === 0) return null;
@@ -834,7 +844,7 @@ async function main() {
       const byP = [...arr].sort((a, b) =>
         variant === 'baseline'
           ? b.modelProb - a.modelProb
-          : b.stackerProb - a.stackerProb || a.overround - b.overround
+          : legProb(b) - legProb(a) || a.overround - b.overround
       );
       highProbSet.push(byP[0]);
       const byO = [...arr].sort((a, b) => b.bestOdds - a.bestOdds || a.overround - b.overround);
@@ -846,7 +856,7 @@ async function main() {
     highProbSet.sort((a, b) =>
       variant === 'baseline'
         ? b.modelProb - a.modelProb
-        : b.stackerProb - a.stackerProb || a.overround - b.overround
+        : legProb(b) - legProb(a) || a.overround - b.overround
     );
     higherOddsSet.sort((a, b) => b.bestOdds - a.bestOdds || a.overround - b.overround);
     const poolSet = new Set<LegEval>();
@@ -867,7 +877,7 @@ async function main() {
       score: number;
     }
 
-    const scoreState = (legs: LegEval[], odds: number, _indProb: number): number => {
+    const scoreState = (legs: LegEval[], odds: number): number => {
       const gap = Math.abs(Math.log(odds) - logT);
       if (variant === 'baseline') {
         const edgeSum = legs.reduce((s, l) => s + (l.modelProb - 1 / l.bestOdds), 0);
@@ -876,9 +886,31 @@ async function main() {
           ? Math.log(rawMdl) - 0.035 * (legs.length - 2) - gap * 0.65
           : edgeSum * 8 + Math.log(rawMdl) * 0.35 - 0.018 * (legs.length - 2) - gap * 0.55;
       }
-      // Upgraded efficiency score: maximize correlated joint prob, penalize ultra-short (<1.10) unless net beneficial after margin,
-      // prefer fewer legs and lower overround.
-      const corrP = computeCorrAdjustedProb(legs, true);
+      let indProb = 1;
+      for (const l of legs) indProb *= legProb(l);
+      const corrP = useCorrelation
+        ? (() => {
+            if (legs.length <= 1) return indProb;
+            const byLeague = new Map<string, LegEval[]>();
+            for (const l of legs) {
+              const arr = byLeague.get(l.competitionCode) || [];
+              arr.push(l);
+              byLeague.set(l.competitionCode, arr);
+            }
+            let mult = 1;
+            for (const lgLegs of byLeague.values()) {
+              if (lgLegs.length >= 2) {
+                const o25Count = lgLegs.filter((x) => x.marketCode === 'TOTAL_GOALS_O25').length;
+                const pairs = (lgLegs.length * (lgLegs.length - 1)) / 2;
+                const o25Pairs = (o25Count * (o25Count - 1)) / 2;
+                const otherPairs = Math.max(0, pairs - o25Pairs);
+                mult *= Math.pow(0.985, Math.min(3, o25Pairs)) * Math.pow(0.995, Math.min(3, otherPairs));
+              }
+            }
+            return clip(indProb * mult);
+          })()
+        : clip(indProb);
+
       const ultraShortCount = legs.filter((l) => l.bestOdds < 1.1).length;
       const totalOverroundExcess = legs.reduce((s, l) => s + Math.max(0, l.overround - 1), 0);
       return (
@@ -930,13 +962,13 @@ async function main() {
     for (let i = 0; i < pool.length; i++) {
       const leg = pool[i];
       if (leg.bestOdds > hi * 1.12) continue;
-      const prob = variant === 'baseline' ? leg.modelProb : leg.stackerProb;
+      const prob = legProb(leg);
       const st: BeamState = {
         legs: [leg],
         lastIdx: i,
         odds: leg.bestOdds,
         indProb: prob,
-        score: scoreState([leg], leg.bestOdds, prob),
+        score: scoreState([leg], leg.bestOdds),
       };
       if (1 >= minLegsAllowed && leg.bestOdds >= lo && leg.bestOdds <= hi) {
         hits.push(st);
@@ -956,7 +988,7 @@ async function main() {
           if (usedMatchIds.has(leg.matchId)) continue;
           const nextOdds = node.odds * leg.bestOdds;
           if (nextOdds > hi * 1.12) continue;
-          const prob = variant === 'baseline' ? leg.modelProb : leg.stackerProb;
+          const prob = legProb(leg);
           const nextLegs = [...node.legs, leg];
           const nextInd = node.indProb * prob;
           const st: BeamState = {
@@ -964,7 +996,7 @@ async function main() {
             lastIdx: j,
             odds: nextOdds,
             indProb: nextInd,
-            score: scoreState(nextLegs, nextOdds, nextInd),
+            score: scoreState(nextLegs, nextOdds),
           };
           if (nextOdds >= lo && nextOdds <= hi) {
             hits.push(st);
@@ -982,10 +1014,8 @@ async function main() {
     hits.sort((a, b) => b.score - a.score);
     const best = hits[0];
     const ret = best.legs.reduce((a, x) => a * x.payoutFactor, 1);
-    const predProb =
-      variant === 'baseline'
-        ? best.legs.reduce((p, l) => p * l.modelProb, 1)
-        : computeCorrAdjustedProb(best.legs, true);
+    const rawInd = best.legs.reduce((p, l) => p * legProb(l), 1);
+    const predProb = useCorrelation ? computeCorrAdjustedProb(best.legs, true) : clip(rawInd);
     return {
       predictedProb: predProb,
       actualWin: ret > 1.0 ? 1 : 0,
@@ -1002,6 +1032,8 @@ async function main() {
     backtestSummary[mode] = {};
     for (const target of TARGETS) {
       const baseRes: SlipSimResult[] = [];
+      const stage1Res: SlipSimResult[] = [];
+      const stage2Res: SlipSimResult[] = [];
       const upgRes: SlipSimResult[] = [];
       const randRes: SlipSimResult[] = [];
       const pairedUpgWins: number[] = [];
@@ -1012,9 +1044,13 @@ async function main() {
       for (const date of oosDates) {
         const dayLegs = oosEvalsByDate.get(date)!;
         const b = runBuilderForDay(dayLegs, target, mode, 'baseline', rng);
+        const s1 = runBuilderForDay(dayLegs, target, mode, 'stage1_search_bestprice', rng);
+        const s2 = runBuilderForDay(dayLegs, target, mode, 'stage2_demargined_stacker', rng);
         const u = runBuilderForDay(dayLegs, target, mode, 'upgraded', rng);
         const r = runBuilderForDay(dayLegs, target, mode, 'random', rng);
         if (b) baseRes.push(b);
+        if (s1) stage1Res.push(s1);
+        if (s2) stage2Res.push(s2);
         if (u) upgRes.push(u);
         if (r) randRes.push(r);
         if (u && r) {
@@ -1056,6 +1092,8 @@ async function main() {
       };
 
       const baseStat = summarize(baseRes);
+      const stage1Stat = summarize(stage1Res);
+      const stage2Stat = summarize(stage2Res);
       const upgStat = summarize(upgRes);
       const randStat = summarize(randRes);
       const winDiffCi = meanCi95(pairedUpgWins.map((w, i) => w - pairedRandWins[i]));
@@ -1063,6 +1101,8 @@ async function main() {
 
       backtestSummary[mode][String(target)] = {
         baseline: baseStat,
+        stage1SearchBestPrice: stage1Stat,
+        stage2DemarginedStacker: stage2Stat,
         upgraded: upgStat,
         randomSameOdds: randStat,
         pairedDaysCount: pairedUpgWins.length,
@@ -1119,15 +1159,17 @@ async function main() {
   console.log(JSON.stringify(familyOosComparison, null, 2));
   console.log('\n=== SAME-LEAGUE SAME-DAY CORRELATION ===');
   console.log(JSON.stringify(modelConfig.sameLeagueSameDayCorrelation, null, 2));
-  console.log('\n=== BACKTEST SUMMARY (SAFE, BALANCED, RISKY) ===');
+  console.log('\n=== BACKTEST STEPWISE ABLATION (SAFE, BALANCED, RISKY) ===');
   for (const mode of ['safe', 'balanced', 'bold'] as ModeKey[]) {
     console.log(`\n-- MODE: ${mode.toUpperCase()} --`);
     for (const t of TARGETS) {
       const row = backtestSummary[mode][String(t)];
       console.log(
-        `Target ${t}: Base(N=${row.baseline.n}, legs=${row.baseline.avgLegs}, pred=${row.baseline.predictedHitRatePct}%, real=${row.baseline.realisedHitRatePct}%, ret=${row.baseline.flatStakeReturn}) | ` +
-          `Upgraded(N=${row.upgraded.n}, legs=${row.upgraded.avgLegs}, pred=${row.upgraded.predictedHitRatePct}%, real=${row.upgraded.realisedHitRatePct}% [${row.upgraded.hitRateCi95Pct[0]}-${row.upgraded.hitRateCi95Pct[1]}], ret=${row.upgraded.flatStakeReturn}) | ` +
-          `Rand(N=${row.randomSameOdds.n}, legs=${row.randomSameOdds.avgLegs}, real=${row.randomSameOdds.realisedHitRatePct}%, ret=${row.randomSameOdds.flatStakeReturn}, deltaHit=${row.hitDeltaVsRandomPp}pp CI[${row.hitDeltaVsRandomCi95Pp[0]},${row.hitDeltaVsRandomCi95Pp[1]}], beats=${row.beatsRandomHitRate})`
+        `Target ${t}: Base(N=${row.baseline.n}, pred=${row.baseline.predictedHitRatePct}%, real=${row.baseline.realisedHitRatePct}%, ret=${row.baseline.flatStakeReturn}) -> ` +
+          `S1+Search(N=${row.stage1SearchBestPrice.n}, pred=${row.stage1SearchBestPrice.predictedHitRatePct}%, real=${row.stage1SearchBestPrice.realisedHitRatePct}%, ret=${row.stage1SearchBestPrice.flatStakeReturn}) -> ` +
+          `S2+Demarg(N=${row.stage2DemarginedStacker.n}, pred=${row.stage2DemarginedStacker.predictedHitRatePct}%, real=${row.stage2DemarginedStacker.realisedHitRatePct}%, ret=${row.stage2DemarginedStacker.flatStakeReturn}) -> ` +
+          `S3+Corr(N=${row.upgraded.n}, legs=${row.upgraded.avgLegs}, pred=${row.upgraded.predictedHitRatePct}%, real=${row.upgraded.realisedHitRatePct}% [${row.upgraded.hitRateCi95Pct[0]}-${row.upgraded.hitRateCi95Pct[1]}], ret=${row.upgraded.flatStakeReturn} [${row.upgraded.returnCi95[0]}-${row.upgraded.returnCi95[1]}]) | ` +
+          `Rand(N=${row.randomSameOdds.n}, real=${row.randomSameOdds.realisedHitRatePct}%, ret=${row.randomSameOdds.flatStakeReturn}, deltaHit=${row.hitDeltaVsRandomPp}pp CI[${row.hitDeltaVsRandomCi95Pp[0]},${row.hitDeltaVsRandomCi95Pp[1]}], beats=${row.beatsRandomHitRate})`
       );
     }
   }

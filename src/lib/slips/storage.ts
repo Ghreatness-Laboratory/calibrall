@@ -138,10 +138,14 @@ export async function incrementSlipBuildUsageToday(userId: string, dateIso: stri
   return nextCount;
 }
 
-function mapDailySlipRow(raw: any): DailySlipRecordRow {
+function mapDailySlipRow(
+  raw: any,
+  recordSource: 'daily_preset' | 'built_slip' = 'daily_preset'
+): DailySlipRecordRow {
   const legs = safeJsonParse<DailySlipLegRecord[]>(raw.legs_json, []);
   return {
     id: String(raw.id),
+    recordSource,
     recordDate: String(raw.record_date || raw.slip_date || ''),
     targetOdds: Number(raw.target_odds),
     style:
@@ -151,6 +155,14 @@ function mapDailySlipRow(raw: any): DailySlipRecordRow {
     oddsBasis: raw.odds_basis === 'model_fair' ? 'model_fair' : 'real',
     combinedOdds: Number(raw.combined_odds),
     combinedProbability: Number(raw.combined_probability),
+    rawJointProbability:
+      raw.raw_joint_probability !== null && raw.raw_joint_probability !== undefined
+        ? Number(raw.raw_joint_probability)
+        : null,
+    totalMarginCostPct:
+      raw.total_margin_cost_pct !== null && raw.total_margin_cost_pct !== undefined
+        ? Number(raw.total_margin_cost_pct)
+        : null,
     settledOdds:
       raw.settled_odds !== null && raw.settled_odds !== undefined ? Number(raw.settled_odds) : null,
     status:
@@ -158,8 +170,14 @@ function mapDailySlipRow(raw: any): DailySlipRecordRow {
         ? raw.status
         : 'PENDING',
     legsCount: Number(raw.legs_count || legs.length),
-    activeLegsCount: Number(raw.active_legs_count ?? legs.filter((l) => l.legStatus !== 'VOID' && l.legStatus !== 'PUSH').length),
-    voidedLegsCount: Number(raw.voided_legs_count ?? legs.filter((l) => l.legStatus === 'VOID' || l.legStatus === 'PUSH').length),
+    activeLegsCount: Number(
+      raw.active_legs_count ??
+        legs.filter((l) => l.legStatus !== 'VOID' && l.legStatus !== 'PUSH').length
+    ),
+    voidedLegsCount: Number(
+      raw.voided_legs_count ??
+        legs.filter((l) => l.legStatus === 'VOID' || l.legStatus === 'PUSH').length
+    ),
     legs,
     createdAt: String(raw.created_at),
     firstKickoffUtc: String(raw.first_kickoff_utc),
@@ -175,10 +193,10 @@ export async function getDailySlipsForDate(dateIso: string): Promise<DailySlipRe
       const { data, error } = await serviceClient
         .from('daily_slip_sets')
         .select('*')
-        .eq('record_date', dateIso)
+        .eq('slip_date', dateIso)
         .order('target_odds', { ascending: true });
       if (!error && Array.isArray(data)) {
-        return data.map(mapDailySlipRow);
+        return data.map((r) => mapDailySlipRow(r, 'daily_preset'));
       }
       return [];
     }
@@ -187,9 +205,11 @@ export async function getDailySlipsForDate(dateIso: string): Promise<DailySlipRe
       const db = getLocalDatabase();
       if (db) {
         const rows = db
-          .prepare('SELECT * FROM daily_slip_sets WHERE record_date = ? ORDER BY target_odds ASC')
+          .prepare(
+            'SELECT * FROM daily_slip_sets WHERE COALESCE(record_date, slip_date) = ? ORDER BY target_odds ASC'
+          )
           .all(dateIso);
-        return (rows || []).map(mapDailySlipRow);
+        return (rows || []).map((r: any) => mapDailySlipRow(r, 'daily_preset'));
       }
     }
   } catch {
@@ -207,11 +227,11 @@ export async function listDailySlipRecordRows(limit: number = 90): Promise<Daily
       const { data, error } = await serviceClient
         .from('daily_slip_sets')
         .select('*')
-        .order('record_date', { ascending: false })
+        .order('slip_date', { ascending: false })
         .order('target_odds', { ascending: true })
         .limit(safeLimit);
       if (!error && Array.isArray(data)) {
-        return data.map(mapDailySlipRow);
+        return data.map((r) => mapDailySlipRow(r, 'daily_preset'));
       }
       return [];
     }
@@ -221,10 +241,10 @@ export async function listDailySlipRecordRows(limit: number = 90): Promise<Daily
       if (db) {
         const rows = db
           .prepare(
-            'SELECT * FROM daily_slip_sets ORDER BY record_date DESC, target_odds ASC LIMIT ?'
+            'SELECT * FROM daily_slip_sets ORDER BY COALESCE(record_date, slip_date) DESC, target_odds ASC LIMIT ?'
           )
           .all(safeLimit);
-        return (rows || []).map(mapDailySlipRow);
+        return (rows || []).map((r: any) => mapDailySlipRow(r, 'daily_preset'));
       }
     }
   } catch {
@@ -233,35 +253,93 @@ export async function listDailySlipRecordRows(limit: number = 90): Promise<Daily
   return [];
 }
 
+export async function listBuiltSlipRecordRows(limit: number = 120): Promise<DailySlipRecordRow[]> {
+  const safeLimit = Math.max(1, Math.min(300, limit));
+  try {
+    const backend = persistenceBackendInfo();
+    const serviceClient = getSupabaseServiceClient();
+    if (backend.isRemoteSupabase && serviceClient) {
+      const { data, error } = await serviceClient
+        .from('built_slip_records')
+        .select('*')
+        .order('record_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(safeLimit);
+      if (!error && Array.isArray(data)) {
+        return data.map((r) => mapDailySlipRow(r, 'built_slip'));
+      }
+      return [];
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        const rows = db
+          .prepare(
+            'SELECT * FROM built_slip_records ORDER BY record_date DESC, created_at DESC LIMIT ?'
+          )
+          .all(safeLimit);
+        return (rows || []).map((r: any) => mapDailySlipRow(r, 'built_slip'));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export async function listAllSlipRecordRows(limit: number = 150): Promise<DailySlipRecordRow[]> {
+  const [dailyRows, builtRows] = await Promise.all([
+    listDailySlipRecordRows(limit),
+    listBuiltSlipRecordRows(limit),
+  ]);
+  const combined = [...builtRows, ...dailyRows];
+  combined.sort((a, b) => {
+    const dateCmp = String(b.recordDate || '').localeCompare(String(a.recordDate || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+  return combined.slice(0, limit);
+}
+
 export async function saveDailySlipRecordRows(rows: DailySlipRecordRow[]): Promise<number> {
   if (!rows || rows.length === 0) return 0;
   try {
-    const payload = rows.map((r) => ({
+    const payload = rows.map((r, idx) => ({
       id: r.id,
       slip_date: r.recordDate,
-      record_date: r.recordDate,
+      sport_scope: 'all',
       target_odds: r.targetOdds,
+      rank_index: idx + 1,
       style: r.style,
-      odds_basis: r.oddsBasis,
-      combined_odds: r.combinedOdds,
-      combined_probability: r.combinedProbability,
-      settled_odds: r.settledOdds,
       status: r.status,
+      combined_odds: r.combinedOdds,
+      settled_odds: r.settledOdds,
+      combined_probability: r.combinedProbability,
+      raw_joint_probability: r.rawJointProbability ?? null,
+      total_margin_cost_pct: r.totalMarginCostPct ?? null,
       legs_count: r.legsCount,
-      active_legs_count: r.activeLegsCount,
-      voided_legs_count: r.voidedLegsCount,
+      includes_model_fair: r.oddsBasis === 'model_fair' ? 1 : 0,
+      first_kickoff_utc: r.firstKickoffUtc,
       legs_json: JSON.stringify(r.legs),
       created_at: r.createdAt,
-      first_kickoff_utc: r.firstKickoffUtc,
       settled_at: r.settledAt,
+      record_date: r.recordDate,
+      odds_basis: r.oddsBasis,
+      active_legs_count: r.activeLegsCount,
+      voided_legs_count: r.voidedLegsCount,
     }));
 
     const backend = persistenceBackendInfo();
     const serviceClient = getSupabaseServiceClient();
     if (backend.isRemoteSupabase && serviceClient) {
+      const supaPayload = payload.map((p) => ({
+        ...p,
+        includes_model_fair: p.includes_model_fair === 1,
+      }));
       const { error } = await serviceClient
         .from('daily_slip_sets')
-        .upsert(payload, { onConflict: 'id' });
+        .upsert(supaPayload, { onConflict: 'id' });
       if (!error) return payload.length;
     }
 
@@ -270,31 +348,39 @@ export async function saveDailySlipRecordRows(rows: DailySlipRecordRow[]): Promi
       if (db) {
         const stmt = db.prepare(`
           INSERT OR IGNORE INTO daily_slip_sets (
-            id, record_date, target_odds, style, odds_basis, combined_odds,
-            combined_probability, settled_odds, status, legs_count, active_legs_count,
-            voided_legs_count, legs_json, created_at, first_kickoff_utc, settled_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, slip_date, sport_scope, target_odds, rank_index, style, status,
+            combined_odds, settled_odds, combined_probability, raw_joint_probability,
+            total_margin_cost_pct, legs_count, includes_model_fair, first_kickoff_utc,
+            legs_json, created_at, settled_at, record_date, odds_basis,
+            active_legs_count, voided_legs_count
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         db.exec('BEGIN');
         try {
           for (const p of payload) {
             stmt.run(
               p.id,
-              p.record_date,
+              p.slip_date,
+              p.sport_scope,
               p.target_odds,
+              p.rank_index,
               p.style,
-              p.odds_basis,
-              p.combined_odds,
-              p.combined_probability,
-              p.settled_odds,
               p.status,
+              p.combined_odds,
+              p.settled_odds,
+              p.combined_probability,
+              p.raw_joint_probability,
+              p.total_margin_cost_pct,
               p.legs_count,
-              p.active_legs_count,
-              p.voided_legs_count,
+              p.includes_model_fair,
+              p.first_kickoff_utc,
               p.legs_json,
               p.created_at,
-              p.first_kickoff_utc,
-              p.settled_at
+              p.settled_at,
+              p.record_date,
+              p.odds_basis,
+              p.active_legs_count,
+              p.voided_legs_count
             );
           }
           db.exec('COMMIT');
@@ -311,8 +397,86 @@ export async function saveDailySlipRecordRows(rows: DailySlipRecordRow[]): Promi
   return 0;
 }
 
+export async function saveBuiltSlipRecordRow(row: DailySlipRecordRow): Promise<boolean> {
+  try {
+    const payload = {
+      id: row.id,
+      record_date: row.recordDate,
+      target_odds: row.targetOdds,
+      style: row.style,
+      odds_basis: row.oddsBasis,
+      combined_odds: row.combinedOdds,
+      combined_probability: row.combinedProbability,
+      raw_joint_probability: row.rawJointProbability ?? null,
+      total_margin_cost_pct: row.totalMarginCostPct ?? null,
+      settled_odds: row.settledOdds,
+      status: row.status,
+      legs_count: row.legsCount,
+      active_legs_count: row.activeLegsCount,
+      voided_legs_count: row.voidedLegsCount,
+      legs_json: JSON.stringify(row.legs),
+      created_at: row.createdAt,
+      first_kickoff_utc: row.firstKickoffUtc,
+      settled_at: row.settledAt,
+    };
+
+    const backend = persistenceBackendInfo();
+    const serviceClient = getSupabaseServiceClient();
+    if (backend.isRemoteSupabase && serviceClient) {
+      const { error } = await serviceClient
+        .from('built_slip_records')
+        .upsert(payload, { onConflict: 'id' });
+      return !error;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        db.prepare(`
+          INSERT INTO built_slip_records (
+            id, record_date, target_odds, style, odds_basis, combined_odds,
+            combined_probability, raw_joint_probability, total_margin_cost_pct,
+            settled_odds, status, legs_count, active_legs_count, voided_legs_count,
+            legs_json, created_at, first_kickoff_utc, settled_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            combined_odds = excluded.combined_odds,
+            combined_probability = excluded.combined_probability,
+            raw_joint_probability = excluded.raw_joint_probability,
+            total_margin_cost_pct = excluded.total_margin_cost_pct,
+            legs_json = excluded.legs_json
+        `).run(
+          payload.id,
+          payload.record_date,
+          payload.target_odds,
+          payload.style,
+          payload.odds_basis,
+          payload.combined_odds,
+          payload.combined_probability,
+          payload.raw_joint_probability,
+          payload.total_margin_cost_pct,
+          payload.settled_odds,
+          payload.status,
+          payload.legs_count,
+          payload.active_legs_count,
+          payload.voided_legs_count,
+          payload.legs_json,
+          payload.created_at,
+          payload.first_kickoff_utc,
+          payload.settled_at
+        );
+        return true;
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  return false;
+}
+
 export async function updateDailySlipSettlement(params: {
   id: string;
+  recordSource?: 'daily_preset' | 'built_slip';
   status: 'PENDING' | 'WON' | 'LOST' | 'VOID';
   settledOdds: number | null;
   activeLegsCount: number;
@@ -324,27 +488,27 @@ export async function updateDailySlipSettlement(params: {
     const backend = persistenceBackendInfo();
     const serviceClient = getSupabaseServiceClient();
     const legsJson = JSON.stringify(params.legs);
+    const patch = {
+      status: params.status,
+      settled_odds: params.settledOdds,
+      active_legs_count: params.activeLegsCount,
+      voided_legs_count: params.voidedLegsCount,
+      legs_json: legsJson,
+      settled_at: params.settledAt,
+    };
 
     if (backend.isRemoteSupabase && serviceClient) {
-      await serviceClient
-        .from('daily_slip_sets')
-        .update({
-          status: params.status,
-          settled_odds: params.settledOdds,
-          active_legs_count: params.activeLegsCount,
-          voided_legs_count: params.voidedLegsCount,
-          legs_json: legsJson,
-          settled_at: params.settledAt,
-        })
-        .eq('id', params.id);
+      const table = params.recordSource === 'built_slip' ? 'built_slip_records' : 'daily_slip_sets';
+      await serviceClient.from(table).update(patch).eq('id', params.id);
       return;
     }
 
     if (!isProductionRuntime()) {
       const db = getLocalDatabase();
       if (db) {
+        const table = params.recordSource === 'built_slip' ? 'built_slip_records' : 'daily_slip_sets';
         db.prepare(
-          `UPDATE daily_slip_sets
+          `UPDATE ${table}
            SET status = ?, settled_odds = ?, active_legs_count = ?, voided_legs_count = ?, legs_json = ?, settled_at = ?
            WHERE id = ?`
         ).run(

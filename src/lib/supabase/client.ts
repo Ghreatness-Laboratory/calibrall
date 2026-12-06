@@ -829,6 +829,26 @@ export function getLocalDatabase(): any {
           settled_at TEXT,
           UNIQUE(slip_date, target_odds, rank_index)
         );
+        CREATE TABLE IF NOT EXISTS built_slip_records (
+          id TEXT PRIMARY KEY,
+          record_date TEXT NOT NULL,
+          target_odds REAL NOT NULL,
+          style TEXT NOT NULL,
+          odds_basis TEXT NOT NULL DEFAULT 'real',
+          combined_odds REAL NOT NULL,
+          combined_probability REAL NOT NULL,
+          raw_joint_probability REAL,
+          total_margin_cost_pct REAL,
+          settled_odds REAL,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          legs_count INTEGER NOT NULL,
+          active_legs_count INTEGER NOT NULL DEFAULT 0,
+          voided_legs_count INTEGER NOT NULL DEFAULT 0,
+          legs_json TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          first_kickoff_utc TEXT,
+          settled_at TEXT
+        );
         CREATE TABLE IF NOT EXISTS slip_build_usage (
           id TEXT PRIMARY KEY,
           user_id TEXT NOT NULL,
@@ -903,6 +923,8 @@ export function getLocalDatabase(): any {
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_explanation_issues_fixture ON explanation_issues(fixture_id);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_daily_slip_sets_date ON daily_slip_sets(slip_date DESC, target_odds ASC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_daily_slip_sets_status ON daily_slip_sets(status);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_built_slip_records_date ON built_slip_records(record_date DESC, created_at DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_built_slip_records_status ON built_slip_records(status);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_slip_build_usage_user_date ON slip_build_usage(user_id, usage_date);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_slip_scan_usage_user_date ON slip_scan_usage(user_id, usage_date);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_scanned_slips_user_created ON scanned_slips(user_id, created_at DESC);'); } catch (_) {}
@@ -915,6 +937,8 @@ export function getLocalDatabase(): any {
       try { db.exec("ALTER TABLE daily_slip_sets ADD COLUMN odds_basis TEXT NOT NULL DEFAULT 'real';"); } catch (_) {}
       try { db.exec('ALTER TABLE daily_slip_sets ADD COLUMN active_legs_count INTEGER NOT NULL DEFAULT 0;'); } catch (_) {}
       try { db.exec('ALTER TABLE daily_slip_sets ADD COLUMN voided_legs_count INTEGER NOT NULL DEFAULT 0;'); } catch (_) {}
+      try { db.exec('ALTER TABLE daily_slip_sets ADD COLUMN raw_joint_probability REAL;'); } catch (_) {}
+      try { db.exec('ALTER TABLE daily_slip_sets ADD COLUMN total_margin_cost_pct REAL;'); } catch (_) {}
 
       // Ensure columns exist on older tables
       try { db.exec('ALTER TABLE profiles ADD COLUMN pending_tier TEXT;'); } catch (_) {}

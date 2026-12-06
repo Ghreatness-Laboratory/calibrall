@@ -18,6 +18,7 @@ import {
 import { useSport } from '@/lib/context/SportContext';
 import { useAuth } from '@/lib/context/AuthContext';
 import {
+  formatTargetOddsCeilingText,
   getMaxLegsForTargetOdds,
   getSlipBuilderTierPolicy,
   SLIP_BUILDER_GLOBAL_BOUNDS,
@@ -38,6 +39,7 @@ import {
   SLIP_MARKET_OPTIONS,
   SlipBuildResponse,
   SlipDayFilter,
+  SlipLegCountOption,
   SlipMarketGroupKey,
   SlipMinTierFilter,
   SlipOddsBasis,
@@ -47,7 +49,7 @@ import SlipCard from './SlipCard';
 import SlipFiltersSheet from './SlipFiltersSheet';
 
 const TARGET_CHIPS = [2, 3, 4, 5, 10, 20, 50, 100, 500, 1000, 10000] as const;
-const MAX_LEGS_PRESETS = [2, 3, 4, 5, 6, 8, 10, 15, 20] as const;
+const MAX_LEGS_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20] as const;
 
 function parseTargetInput(raw: string): number {
   const cleaned = raw.replace(/,/g, '').replace(/\s+/g, '').trim();
@@ -110,12 +112,13 @@ export default function SlipBuilderView() {
   });
 
   const [result, setResult] = useState<SlipBuildResponse | null>(null);
+  const [selectedLegOption, setSelectedLegOption] = useState<1 | 2 | 3 | 4 | null>(null);
   const [isBuilding, setIsBuilding] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savedSlipIds, setSavedSlipIds] = useState<Set<string>>(new Set());
 
   const effectiveMaxLegs =
-    maxLegsOverride ?? getMaxLegsForTargetOdds(targetOdds);
+    maxLegsOverride ?? getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
 
   useEffect(() => {
     const saved = getStoredSavedSlips();
@@ -250,8 +253,10 @@ export default function SlipBuilderView() {
       return;
     }
 
-    const requestMaxLegs = maxLegsOverride ?? getMaxLegsForTargetOdds(parsedTarget);
+    const requestMaxLegs =
+      maxLegsOverride ?? getMaxLegsForTargetOdds(parsedTarget, undefined, riskLevel);
 
+    setSelectedLegOption(null);
     setIsFormCollapsed(true);
     setIsBuilding(true);
     scrollResultsIntoView();
@@ -342,6 +347,9 @@ export default function SlipBuilderView() {
       return {
         ...prev,
         slips: prev.slips.map((s) => (s.slipId === updatedSlip.slipId ? updatedSlip : s)),
+        bestByLegCount: prev.bestByLegCount?.map((opt) =>
+          opt.slip && opt.slip.slipId === updatedSlip.slipId ? { ...opt, slip: updatedSlip } : opt
+        ),
       };
     });
   };
@@ -442,7 +450,7 @@ export default function SlipBuilderView() {
       },
       {
         key: 'basis',
-        label: `Prices: ${ob === 'model_fair' ? 'Include model-fair odds' : 'Real prices only'}`,
+        label: `Prices: ${ob === 'model_fair' ? 'Include model fair odds' : 'Real prices only'}`,
       },
       {
         key: 'legs',
@@ -706,8 +714,48 @@ export default function SlipBuilderView() {
             </div>
           </div>
 
-          <div className="text-[11px] text-[var(--text-3)] px-0.5">
-            {SLIP_RISK_RULES[riskLevel].description}. Minimum leg floor: 50% probability and 1.10 odds.
+          <div className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-2.5 space-y-1.5">
+            <div className="text-[11px] text-[var(--text-2)] leading-[1.4]">
+              <span className="font-semibold text-[var(--text)]">
+                {SLIP_RISK_RULES[riskLevel].label}:
+              </span>{' '}
+              {cleanDisplayText(SLIP_RISK_RULES[riskLevel].description)}.{' '}
+              <span className="text-[var(--text-3)]">
+                Honest ceiling: {cleanDisplayText(formatTargetOddsCeilingText(targetOdds))}.
+              </span>
+            </div>
+
+            {result?.modeExpectations && result.modeExpectations.length > 0 && (
+              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                {result.modeExpectations.map((m) => (
+                  <div
+                    key={m.riskLevel}
+                    className={`rounded-[8px] px-2 py-1 border text-[10.5px] ${
+                      m.riskLevel === riskLevel
+                        ? 'bg-[var(--surface)] border-[var(--accent)]/45 text-[var(--text)]'
+                        : 'bg-[var(--bg)]/50 border-[var(--line)] text-[var(--text-2)]'
+                    }`}
+                  >
+                    <div className="font-semibold flex items-center justify-between gap-1">
+                      <span>{m.label}</span>
+                      <span className="tabular-nums text-[var(--text-3)]">
+                        {m.minLegProbPct}%+
+                      </span>
+                    </div>
+                    <div className="tabular-nums text-[10px] text-[var(--text-2)]">
+                      {m.predictedHitChancePct !== null
+                        ? `Pred ${m.predictedHitChancePct.toFixed(1)}%`
+                        : 'No band match'}{' '}
+                      &middot; max {m.maxLegs}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="text-[10.5px] text-[var(--text-3)]">
+              Hard leg floor: 50% probability and 1.03 odds (under 1.10 penalised unless margin helps).
+            </div>
           </div>
 
           {/* Options toggle + Leagues & markets sheet trigger */}
@@ -832,7 +880,7 @@ export default function SlipBuilderView() {
                       : 'text-[var(--text-2)] hover:text-[var(--text)]'
                   }`}
                 >
-                  Include model-fair odds
+                  Include model fair odds
                 </button>
               </div>
             </div>
@@ -948,9 +996,81 @@ export default function SlipBuilderView() {
                 </div>
               )}
 
-              {result.slips.map((slip) => (
+              {result.bestByLegCount && result.bestByLegCount.length > 0 && (
+                <div className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[12px] font-bold text-[var(--text)]">
+                      Best 1, 2, 3 and 4 leg combinations for target {formatOddsNumber(result.request.targetOdds)}
+                    </span>
+                    {selectedLegOption !== null && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLegOption(null)}
+                        className="text-[11px] font-semibold text-[var(--accent)] hover:underline"
+                      >
+                        Show all ranked slips
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {result.bestByLegCount.map((opt: SlipLegCountOption) => {
+                      const active = selectedLegOption === opt.legsCount;
+                      const avail = Boolean(opt.slip);
+                      return (
+                        <button
+                          key={opt.legsCount}
+                          type="button"
+                          disabled={!avail}
+                          onClick={() => avail && setSelectedLegOption(opt.legsCount)}
+                          className={`rounded-[10px] p-2 text-left border transition-colors ${
+                            active
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text)]'
+                              : opt.isBest && avail
+                              ? 'bg-[var(--surface-2)] border-[var(--accent)]/60 text-[var(--text)]'
+                              : avail
+                              ? 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:bg-[var(--bg)]'
+                              : 'bg-[var(--bg)]/40 border-[var(--line)] text-[var(--text-3)] opacity-75'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[11.5px] font-bold">
+                              {opt.legsCount} {opt.legsCount === 1 ? 'leg' : 'legs'}
+                            </span>
+                            {opt.isBest && (
+                              <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-[var(--accent-fill)] text-[var(--accent-ink)]">
+                                Best
+                              </span>
+                            )}
+                          </div>
+                          {opt.slip ? (
+                            <div className="mt-1 space-y-0.5 tabular-nums">
+                              <div className="text-[13px] font-bold text-[var(--text)]">
+                                {formatOddsNumber(opt.slip.combinedOdds)} odds
+                              </div>
+                              <div className="text-[10.5px] text-[var(--accent)] font-semibold">
+                                Hit {opt.slip.estimatedHitChancePct.toFixed(1)}%
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="mt-1 text-[10px] leading-[1.3] text-[var(--text-3)]">
+                              {cleanDisplayText(opt.reasonIfUnavailable || 'Unavailable')}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {(selectedLegOption !== null
+                ? result.bestByLegCount
+                    ?.filter((o) => o.legsCount === selectedLegOption && o.slip)
+                    .map((o) => o.slip as BuiltSlip) ?? result.slips
+                : result.slips
+              ).map((slip) => (
                 <SlipCard
-                  key={slip.slipId}
+                  key={`${slip.slipId}_${slip.legsCount}`}
                   slip={slip}
                   bestPriceComparison={result.quota.bestPriceComparison}
                   isSaved={savedSlipIds.has(slip.slipId)}
@@ -992,7 +1112,7 @@ export default function SlipBuilderView() {
                     className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold whitespace-nowrap touch-press"
                   >
                     <Sparkles className="w-4 h-4 shrink-0" />
-                    <span>Include model-fair odds</span>
+                    <span>Include model fair odds</span>
                   </button>
                 </div>
               )}
@@ -1014,7 +1134,7 @@ export default function SlipBuilderView() {
               <span>Strict pre match quality gates</span>
             </div>
             <p className="text-[12px] leading-[1.5] text-[var(--text-2)]">
-              Slip builder uses stored pre kickoff bookmaker prices (no older than 3 hours), allows 1 leg per match, scales legs from 2 to 20 by target odds, excludes abstained picks and flagged explanations, and caps accumulators above 50 odds with a lottery warning. Bookmakers cap legs and winnings on big accumulators.
+              Slip builder maximizes joint hit probability from fresh stored pre kickoff prices (max 3 hours old), selects the best available bookmaker price, uses de margined market probabilities, applies same league day correlation discounts, and never pads weak legs.
             </p>
           </div>
         )}

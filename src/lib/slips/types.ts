@@ -47,6 +47,11 @@ export interface SlipBookmakerQuote {
   isConsensus: boolean;
 }
 
+export type SlipProbabilitySourceType =
+  | 'demargined_market'
+  | 'demargined_plus_stacker'
+  | 'model_estimate';
+
 export interface SlipCandidateLeg {
   matchId: string;
   sport: 'football' | 'basketball';
@@ -72,6 +77,11 @@ export interface SlipCandidateLeg {
   priceAgeMinutes: number | null;
   priceAgeLabel: string;
   calibratedProbability: number;
+  modelProbability?: number;
+  fairProbability?: number | null;
+  overround?: number | null;
+  probabilitySource?: SlipProbabilitySourceType;
+  probabilitySourceLabel?: string;
   impliedProbability: number | null;
   marketEdge: number | null;
   expectedValue: number | null;
@@ -80,6 +90,7 @@ export interface SlipCandidateLeg {
   isExperimental?: boolean;
   isBold?: boolean;
   isAddedBoldLeg?: boolean;
+  isUltraShort?: boolean;
   sampleMatchesCount?: number;
   isThinHistory?: boolean;
   highUncertainty?: boolean;
@@ -123,6 +134,24 @@ export interface SlipCalibrationTable {
   byLegAndBand: SlipCalibrationBandRow[];
 }
 
+export interface SlipLegCountOption {
+  legsCount: 1 | 2 | 3 | 4;
+  slip: BuiltSlip | null;
+  isBest: boolean;
+  reasonIfUnavailable?: string;
+}
+
+export interface SlipModeExpectationSummary {
+  riskLevel: SlipRiskLevel;
+  label: string;
+  minLegProbPct: number;
+  maxLegs: number;
+  ceilingPct: number;
+  ceilingText: string;
+  predictedHitChancePct: number | null;
+  reachableInBand: boolean;
+}
+
 export interface BuiltSlip {
   slipId: string;
   rank: number;
@@ -133,8 +162,17 @@ export interface BuiltSlip {
   legsCount: number;
   combinedOdds: number;
   rawJointProbability: number;
+  correlationAdjustedProbability: number;
+  correlationMultiplier: number;
+  correlationBreakdownText: string;
   combinedProbability: number;
   estimatedHitChancePct: number;
+  jointFairProbability: number;
+  impliedOddsProbability: number;
+  totalMarginCostPct: number;
+  totalOverroundAvg: number | null;
+  marginBreakdownText: string;
+  isBestForTarget?: boolean;
   calibrationFactor: number;
   calibrationStatus: SlipCalibrationStatus;
   calibrationSampleSize: number;
@@ -145,6 +183,7 @@ export interface BuiltSlip {
   targetProximityLabel: string;
   isClosestFallback: boolean;
   closestLabel: string | null;
+  closestWarningText?: string | null;
   winFrequencyNote: string | null;
   lotteryWarning: string | null;
   bookmakerCapNote: string | null;
@@ -222,6 +261,8 @@ export type SlipApiErrorCode =
 
 export interface SlipBuildResponse {
   slips: BuiltSlip[];
+  bestByLegCount?: SlipLegCountOption[];
+  modeExpectations?: SlipModeExpectationSummary[];
   boldCandidates?: SlipCandidateLeg[];
   emptyMessage: string | null;
   noticeMessage?: string | null;
@@ -265,6 +306,7 @@ export interface DailySlipLegRecord {
   bookmakerName: string;
   priceAgeLabel: string;
   calibratedProbability: number;
+  probabilitySourceLabel?: string;
   confidenceTier: 'HIGH' | 'MEDIUM';
   isExperimental?: boolean;
   oneLineWhy: string;
@@ -274,12 +316,15 @@ export interface DailySlipLegRecord {
 
 export interface DailySlipRecordRow {
   id: string;
+  recordSource?: 'daily_preset' | 'built_slip';
   recordDate: string;
   targetOdds: number;
   style: SlipBuildStyle;
   oddsBasis: SlipOddsBasis;
   combinedOdds: number;
   combinedProbability: number;
+  rawJointProbability?: number | null;
+  totalMarginCostPct?: number | null;
   settledOdds: number | null;
   status: 'PENDING' | 'WON' | 'LOST' | 'VOID';
   legsCount: number;
@@ -291,14 +336,30 @@ export interface DailySlipRecordRow {
   settledAt: string | null;
 }
 
+export interface SlipCalibrationOverTimePoint {
+  date: string;
+  totalSlips: number;
+  settledSlips: number;
+  wonSlips: number;
+  predictedHitRatePct: number;
+  realisedHitRatePct: number | null;
+  cumPredictedHitRatePct: number | null;
+  cumRealisedHitRatePct: number | null;
+}
+
 export interface SlipRecordSummary {
   totalSlips: number;
+  builtSlipsCount?: number;
+  dailyPresetCount?: number;
   settledSlips: number;
   wonSlips: number;
   lostSlips: number;
   voidSlips: number;
   pendingSlips: number;
   hitRatePct: number | null;
+  predictedAvgHitRatePct: number | null;
+  settledPredictedAvgHitRatePct?: number | null;
+  realisedVsPredictedOverTime?: SlipCalibrationOverTimePoint[];
   smallSampleThreshold: number;
   isSmallSample: boolean;
   smallSampleCaveat: string;
