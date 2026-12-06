@@ -596,7 +596,7 @@ function MatchesPageInner() {
           </span>
         </div>
 
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="space-y-0.5 min-w-0">
             <h1 className="font-display text-[26px] font-bold leading-[1.15] text-[var(--text)] tracking-[-0.02em]">
               {activeTab === 'results' ? 'Results' : 'Fixtures'}
@@ -614,7 +614,15 @@ function MatchesPageInner() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <Link
+              href="/markets"
+              className="min-h-[44px] px-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent)]/50 hover:text-[var(--accent)] flex items-center gap-1.5 transition-colors touch-press whitespace-nowrap"
+            >
+              <Search className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={2} />
+              <span>Market finder</span>
+            </Link>
+
             <Link
               href="/slips"
               className="min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]/80 flex items-center gap-1.5 transition-colors touch-press whitespace-nowrap"

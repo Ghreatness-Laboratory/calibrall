@@ -161,6 +161,73 @@ export function clearStoredSavedSlips(): void {
   } catch {}
 }
 
+export interface StoredManualSlipLeg {
+  matchId: string;
+  sport: 'football' | 'basketball';
+  homeTeamName: string;
+  awayTeamName: string;
+  matchLabel: string;
+  competitionName: string;
+  kickoffTime: string;
+  marketCode: string;
+  marketName: string;
+  selection: string;
+  calibratedProbability: number;
+  confidenceTier: 'HIGH' | 'MEDIUM' | 'LOW';
+  decimalOdds: number | null;
+  bookmakerName: string | null;
+  priceAgeLabel: string | null;
+  oneLineWhy?: string;
+  addedAt: string;
+}
+
+const MANUAL_SLIP_LEGS_KEY = 'calibrall_manual_slip_legs_v1';
+
+export function getStoredManualSlipLegs(): StoredManualSlipLeg[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(MANUAL_SLIP_LEGS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addManualSlipLeg(leg: StoredManualSlipLeg): StoredManualSlipLeg[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const existing = getStoredManualSlipLegs().filter(
+      (item) => !(item.matchId === leg.matchId && item.marketCode === leg.marketCode)
+    );
+    const updated = [leg, ...existing].slice(0, 20);
+    localStorage.setItem(MANUAL_SLIP_LEGS_KEY, JSON.stringify(updated));
+    return updated;
+  } catch {
+    return [];
+  }
+}
+
+export function removeManualSlipLeg(matchId: string, marketCode: string): StoredManualSlipLeg[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const updated = getStoredManualSlipLegs().filter(
+      (item) => !(item.matchId === matchId && item.marketCode === marketCode)
+    );
+    localStorage.setItem(MANUAL_SLIP_LEGS_KEY, JSON.stringify(updated));
+    return updated;
+  } catch {
+    return [];
+  }
+}
+
+export function clearManualSlipLegs(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(MANUAL_SLIP_LEGS_KEY, JSON.stringify([]));
+  } catch {}
+}
+
 /**
  * Purges all cached user data on logout or account deletion:
  * - localStorage & sessionStorage entries (saved fixtures, cached slates, legacy demo keys, preferences)

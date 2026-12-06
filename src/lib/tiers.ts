@@ -382,6 +382,86 @@ export function getSlipBuilderTierPolicy(
   };
 }
 
+export type MarketFinderTierId = AccountTierId | 'basic';
+
+export interface MarketFinderTierPolicy {
+  tier: MarketFinderTierId;
+  isAdmin: boolean;
+  maxPerLeague: number | null;
+  showOneLineWhy: boolean;
+  showScorecard: boolean;
+  showAlternatives: boolean;
+  showPrices: boolean;
+  showBestOdds: boolean;
+}
+
+export function getMarketFinderTierPolicy(
+  tier: MarketFinderTierId | string | undefined | null,
+  isAdmin: boolean = false
+): MarketFinderTierPolicy {
+  if (isAdmin) {
+    return {
+      tier: 'premium',
+      isAdmin: true,
+      maxPerLeague: null,
+      showOneLineWhy: true,
+      showScorecard: true,
+      showAlternatives: true,
+      showPrices: true,
+      showBestOdds: true,
+    };
+  }
+
+  const normalized = String(tier || 'free').trim().toLowerCase();
+  if (normalized === 'premium') {
+    return {
+      tier: 'premium',
+      isAdmin: false,
+      maxPerLeague: null,
+      showOneLineWhy: true,
+      showScorecard: true,
+      showAlternatives: true,
+      showPrices: true,
+      showBestOdds: true,
+    };
+  }
+  if (normalized === 'pro') {
+    return {
+      tier: 'pro',
+      isAdmin: false,
+      maxPerLeague: null,
+      showOneLineWhy: true,
+      showScorecard: true,
+      showAlternatives: true,
+      showPrices: false,
+      showBestOdds: false,
+    };
+  }
+  if (normalized === 'basic') {
+    return {
+      tier: 'basic',
+      isAdmin: false,
+      maxPerLeague: null,
+      showOneLineWhy: true,
+      showScorecard: false,
+      showAlternatives: false,
+      showPrices: false,
+      showBestOdds: false,
+    };
+  }
+
+  return {
+    tier: 'free',
+    isAdmin: false,
+    maxPerLeague: 2,
+    showOneLineWhy: false,
+    showScorecard: false,
+    showAlternatives: false,
+    showPrices: false,
+    showBestOdds: false,
+  };
+}
+
 export function formatMonthlyPrice(tierId: AccountTierId): string {
   if (tierId === 'free') return TIER_RULES.free.billingLabel;
   return `${formatNaira(TIER_RULES[tierId].monthlyPriceNgn)}/month`;

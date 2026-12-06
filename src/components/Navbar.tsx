@@ -114,7 +114,7 @@ export default function Navbar() {
   const navLinks = [
     { label: 'Fixtures', href: '/fixtures', matchPrefixes: ['/fixtures', '/matches'] },
     { label: 'Analysis', href: '/predictions', matchPrefixes: ['/predictions', '/picks', '/slips', '/slip-scan'] },
-    { label: 'Markets', href: '/markets', matchPrefixes: ['/markets'] },
+    { label: 'Market finder', href: '/markets', matchPrefixes: ['/markets'] },
     { label: 'Record', href: '/performance', matchPrefixes: ['/performance', '/record'] },
     { label: 'Watchlist', href: '/saved', matchPrefixes: ['/saved'] },
     { label: 'Creators', href: '/creators', matchPrefixes: ['/creators'] },

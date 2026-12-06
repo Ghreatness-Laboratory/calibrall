@@ -14,6 +14,8 @@ import {
   ChevronDown,
   Loader2,
   Pencil,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { useSport } from '@/lib/context/SportContext';
 import { useAuth } from '@/lib/context/AuthContext';
@@ -32,6 +34,10 @@ import {
   saveSlipToStorage,
   removeSavedSlipFromStorage,
   StoredSavedSlip,
+  getStoredManualSlipLegs,
+  removeManualSlipLeg,
+  clearManualSlipLegs,
+  StoredManualSlipLeg,
 } from '@/lib/storage/userStorage';
 import { formatOddsNumber } from '@/lib/slips/slipProbability';
 import {
@@ -116,6 +122,7 @@ export default function SlipBuilderView() {
   const [isBuilding, setIsBuilding] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savedSlipIds, setSavedSlipIds] = useState<Set<string>>(new Set());
+  const [manualLegs, setManualLegs] = useState<StoredManualSlipLeg[]>([]);
 
   const effectiveMaxLegs =
     maxLegsOverride ?? getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
@@ -123,6 +130,13 @@ export default function SlipBuilderView() {
   useEffect(() => {
     const saved = getStoredSavedSlips();
     setSavedSlipIds(new Set(saved.map((s) => s.slipId)));
+    setManualLegs(getStoredManualSlipLegs());
+
+    const syncManual = () => {
+      setManualLegs(getStoredManualSlipLegs());
+    };
+    window.addEventListener('focus', syncManual);
+    window.addEventListener('storage', syncManual);
 
     if (typeof window !== 'undefined') {
       const rawParam = new URLSearchParams(window.location.search).get('targetOdds');
@@ -147,6 +161,11 @@ export default function SlipBuilderView() {
         }
       }
     }
+
+    return () => {
+      window.removeEventListener('focus', syncManual);
+      window.removeEventListener('storage', syncManual);
+    };
   }, []);
 
   const loadInitialContext = useCallback(async () => {
@@ -521,6 +540,105 @@ export default function SlipBuilderView() {
           <ArrowRight className="w-3.5 h-3.5" />
         </Link>
       </div>
+
+      {/* Manual legs sent from Market finder */}
+      {manualLegs.length > 0 && (
+        <section
+          aria-label="Manual legs"
+          className="bg-[var(--surface)] border border-[var(--accent)]/40 rounded-[18px] p-3.5 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <span className="text-[13px] font-bold text-[var(--text)]">
+                  Manual legs ({manualLegs.length})
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] font-semibold">
+                  From Market finder
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--text-2)] tabular-nums">
+                {(() => {
+                  const jointProb = manualLegs.reduce(
+                    (acc, l) => acc * Math.max(0.01, Math.min(0.99, l.calibratedProbability)),
+                    1
+                  );
+                  const priced = manualLegs.filter(
+                    (l) => typeof l.decimalOdds === 'number' && Number.isFinite(l.decimalOdds) && (l.decimalOdds ?? 0) > 1
+                  );
+                  const combinedPricedOdds =
+                    priced.length === manualLegs.length
+                      ? priced.reduce((acc, l) => acc * (l.decimalOdds || 1), 1)
+                      : null;
+                  return combinedPricedOdds !== null
+                    ? `Combined stored odds ${formatOddsNumber(combinedPricedOdds)} · Joint hit ${(jointProb * 100).toFixed(1)}%`
+                    : `Joint model hit ${(jointProb * 100).toFixed(1)}% (${priced.length} of ${manualLegs.length} priced)`;
+                })()}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                href="/markets"
+                className="min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[11.5px] font-semibold text-[var(--text)] hover:bg-[var(--bg)] inline-flex items-center whitespace-nowrap"
+              >
+                Add more
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  clearManualSlipLegs();
+                  setManualLegs([]);
+                }}
+                className="min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[11.5px] font-semibold text-[var(--text-2)] hover:text-[var(--danger)] inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            {manualLegs.map((leg) => (
+              <div
+                key={`${leg.matchId}_${leg.marketCode}`}
+                className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-2.5 flex items-start justify-between gap-2.5"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <Link
+                    href={`/matches/${leg.matchId}`}
+                    className="text-[12.5px] font-semibold text-[var(--text)] hover:text-[var(--accent)] truncate block"
+                  >
+                    {cleanDisplayText(leg.matchLabel)}
+                  </Link>
+                  <div className="text-[11.5px] text-[var(--accent)] font-semibold">
+                    {cleanDisplayText(leg.selection)} · {(leg.calibratedProbability * 100).toFixed(1)}%
+                    {typeof leg.decimalOdds === 'number' && Number.isFinite(leg.decimalOdds)
+                      ? ` · ${leg.decimalOdds.toFixed(2)} (${cleanDisplayText(leg.bookmakerName || 'Bookmaker')})`
+                      : ' · probability only'}
+                  </div>
+                  <div className="text-[10.5px] text-[var(--text-3)] truncate">
+                    {cleanDisplayText(leg.competitionName)}
+                    {leg.priceAgeLabel ? ` · ${cleanDisplayText(leg.priceAgeLabel)}` : ''}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  aria-label={`Remove ${cleanDisplayText(leg.matchLabel)}`}
+                  onClick={() => {
+                    const updated = removeManualSlipLeg(leg.matchId, leg.marketCode);
+                    setManualLegs(updated);
+                  }}
+                  className="min-w-[36px] min-h-[36px] rounded-[9px] border border-[var(--line)] bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--danger)] flex items-center justify-center shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Collapsed Sticky One-Line Summary Bar OR Form */}
       {isFormCollapsed ? (

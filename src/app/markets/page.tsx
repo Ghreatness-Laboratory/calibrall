@@ -1,595 +1,845 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Link from 'next/link';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
-import { useSport } from '@/lib/context/SportContext';
-import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
-import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
-import { ArrowUpRight, Clock, Info } from 'lucide-react';
-import { SupportedOptionType, Fixture } from '@/types';
-import { formatOdds } from '@/lib/prediction/marketCatalog';
-import { cleanDisplayText } from '@/lib/utils/formatText';
-import type { BasketballMarketCategory } from '@/lib/basketball/markets';
-import type { BasketballPickCandidate } from '@/lib/basketball/picker';
+import { useRouter } from 'next/navigation';
 import {
-  isDisabledRecommendationMarket,
-  UNDER_BOOKINGS_BOARD_MESSAGE,
-} from '@/lib/markets';
+  Bookmark,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Info,
+  Layers,
+  Lock,
+  Plus,
+  Search,
+  ShieldCheck,
+} from 'lucide-react';
+import TeamCrest from '@/components/TeamCrest';
+import { cleanDisplayText } from '@/lib/utils/formatText';
+import {
+  getMarketFinderCatalog,
+  type MarketFinderFamily,
+} from '@/lib/markets/marketFinderCatalog';
+import type {
+  MarketFinderDay,
+  MarketFinderMinTier,
+  MarketFinderResponse,
+  MarketFinderRow,
+  MarketFinderSort,
+} from '@/lib/markets/marketFinderService';
+import {
+  addManualSlipLeg,
+  getStoredManualSlipLegs,
+  getStoredSavedFixtures,
+  toggleStoredSavedFixture,
+} from '@/lib/storage/userStorage';
 
-const FOOTBALL_MARKET_OPTIONS: {
-  code: string;
+const CLIENT_CACHE_TTL_MS = 120_000;
+
+function formatKickoffDisplay(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return 'Scheduled';
+  const d = new Date(ts);
+  const now = new Date();
+  const isToday =
+    d.getUTCFullYear() === now.getUTCFullYear() &&
+    d.getUTCMonth() === now.getUTCMonth() &&
+    d.getUTCDate() === now.getUTCDate();
+  const tomorrow = new Date(now.getTime() + 86_400_000);
+  const isTomorrow =
+    d.getUTCFullYear() === tomorrow.getUTCFullYear() &&
+    d.getUTCMonth() === tomorrow.getUTCMonth() &&
+    d.getUTCDate() === tomorrow.getUTCDate();
+  const timeStr = d.toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  if (isToday) return cleanDisplayText(`Today ${timeStr}`);
+  if (isTomorrow) return cleanDisplayText(`Tomorrow ${timeStr}`);
+  const dayStr = d.toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+  return cleanDisplayText(`${dayStr}, ${timeStr}`);
+}
+
+function tierBadgeStyle(tier: 'HIGH' | 'MEDIUM' | 'LOW'): {
   label: string;
-  optionType: SupportedOptionType;
-  category: string;
-  period: string;
-  disabledRecommendation?: boolean;
-}[] = [
-  { code: '1X2_HOME', label: '1. Win: Home victory (1)', optionType: 'win', category: 'match_result', period: 'Regular time' },
-  { code: '1X2_AWAY', label: '1. Win: Away victory (2)', optionType: 'win', category: 'match_result', period: 'Regular time' },
-  { code: '1X2_DRAW', label: '2. Draw: Regular time draw', optionType: 'draw', category: 'match_result', period: 'Regular time' },
-  { code: 'DC_1X', label: '3. Double chance: Home or draw (1X)', optionType: 'double_chance', category: 'double_chance', period: 'Regular time' },
-  { code: 'DC_X2', label: '3. Double chance: Away or draw (X2)', optionType: 'double_chance', category: 'double_chance', period: 'Regular time' },
-  { code: 'DC_12', label: '3. Double chance: Home or away (no draw)', optionType: 'double_chance', category: 'double_chance', period: 'Regular time' },
-  { code: 'TOTAL_GOALS_O25', label: '4. Match goals: Over 2.5', optionType: 'over_under_goals', category: 'total_goals', period: 'Regular time' },
-  { code: 'TOTAL_GOALS_U25', label: '4. Match goals: Under 2.5', optionType: 'over_under_goals', category: 'total_goals', period: 'Regular time' },
-  { code: 'TOTAL_GOALS_O20_PUSH', label: '4. Match goals: Over 2.0 (push at 2)', optionType: 'over_under_goals', category: 'total_goals', period: 'Regular time' },
-  { code: 'ANY_TEAM_2PLUS_YES', label: '4. Any team to score 2+ goals: Yes', optionType: 'over_under_goals', category: 'total_goals', period: 'Regular time' },
-  { code: 'ANY_TEAM_2PLUS_NO', label: '4. Any team to score 2+ goals: No', optionType: 'over_under_goals', category: 'total_goals', period: 'Regular time' },
-  { code: 'ANY_TEAM_3PLUS_YES', label: '4. Any team to score 3+ goals: Yes', optionType: 'over_under_goals', category: 'total_goals', period: 'Regular time' },
-  { code: 'ANY_TEAM_3PLUS_NO', label: '4. Any team to score 3+ goals: No', optionType: 'over_under_goals', category: 'total_goals', period: 'Regular time' },
-  { code: 'BTTS_YES', label: '5. Both teams to score (Yes)', optionType: 'both_teams_to_score', category: 'btts', period: 'Regular time' },
-  { code: 'BTTS_NO', label: '5. Both teams to score (No)', optionType: 'both_teams_to_score', category: 'btts', period: 'Regular time' },
-  { code: 'COMBO_BTTS_YES_O25', label: '5. Over 2.5 goals and BTTS (Yes)', optionType: 'both_teams_to_score', category: 'combos', period: 'Regular time' },
-  { code: 'COMBO_BTTS_NO_U25', label: '5. Under 2.5 goals and BTTS (No)', optionType: 'both_teams_to_score', category: 'combos', period: 'Regular time' },
-  { code: 'CORNERS_O75', label: '6. Match corners: Over 7.5', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_O85', label: '6. Match corners: Over 8.5', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_O95', label: '6. Match corners: Over 9.5', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_O105', label: '6. Match corners: Over 10.5', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_O115', label: '6. Match corners: Over 11.5', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_U75', label: '6. Match corners: Under 7.5', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_U85', label: '6. Match corners: Under 8.5', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_U95', label: '6. Match corners: Under 9.5', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_U105', label: '6. Match corners: Under 10.5', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_U115', label: '6. Match corners: Under 11.5', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_1X2_HOME', label: '6. Corners 1X2: Home most corners', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_1X2_DRAW', label: '6. Corners 1X2: Equal corners (Draw)', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CORNERS_1X2_AWAY', label: '6. Corners 1X2: Away most corners', optionType: 'corners', category: 'total_corners', period: 'Regular time' },
-  { code: 'CARDS_O25', label: '7. Match cards: Over 2.5', optionType: 'bookings', category: 'bookings', period: 'Regular time' },
-  { code: 'CARDS_O35', label: '7. Match cards: Over 3.5', optionType: 'bookings', category: 'bookings', period: 'Regular time' },
-  { code: 'CARDS_O45', label: '7. Match cards: Over 4.5', optionType: 'bookings', category: 'bookings', period: 'Regular time' },
-  { code: 'CARDS_O55', label: '7. Match cards: Over 5.5', optionType: 'bookings', category: 'bookings', period: 'Regular time' },
-  { code: 'CARDS_UNDER', label: '7. Match cards: Under cards', optionType: 'bookings', category: 'bookings', period: 'Regular time', disabledRecommendation: true },
-  { code: 'HSH_1ST', label: '8. Highest scoring half: 1st half', optionType: 'highest_scoring_half', category: 'half_time', period: 'Full time' },
-  { code: 'HSH_2ND', label: '8. Highest scoring half: 2nd half', optionType: 'highest_scoring_half', category: 'half_time', period: 'Full time' },
-  { code: 'HSH_EQUAL', label: '8. Highest scoring half: Equal', optionType: 'highest_scoring_half', category: 'half_time', period: 'Full time' },
-  { code: 'GIBH_YES', label: '8. Goal in both halves: Yes', optionType: 'first_half_goals', category: 'half_time', period: 'Full time' },
-  { code: 'GIBH_NO', label: '8. Goal in both halves: No', optionType: 'first_half_goals', category: 'half_time', period: 'Full time' },
-  { code: 'FH_GOALS_O05', label: '9. 1st half match goals: Over 0.5', optionType: 'first_half_goals', category: 'half_time', period: '1st half' },
-  { code: 'FH_GOALS_O15', label: '9. 1st half match goals: Over 1.5', optionType: 'first_half_goals', category: 'half_time', period: '1st half' },
-  { code: 'FH_GB_0', label: '9. 1st half goal bounds: 0 goals', optionType: 'first_half_goals', category: 'half_time', period: '1st half' },
-  { code: 'FH_GB_1', label: '9. 1st half goal bounds: 1 goal', optionType: 'first_half_goals', category: 'half_time', period: '1st half' },
-  { code: 'FH_GB_2', label: '9. 1st half goal bounds: 2 goals', optionType: 'first_half_goals', category: 'half_time', period: '1st half' },
-  { code: 'FH_GB_3PLUS', label: '9. 1st half goal bounds: 3+ goals', optionType: 'first_half_goals', category: 'half_time', period: '1st half' },
-  { code: 'FH_GB_1_2', label: '9. 1st half goal bounds: 1 to 2 goals', optionType: 'first_half_goals', category: 'half_time', period: '1st half' },
-  { code: 'FH_GB_1_3', label: '9. 1st half goal bounds: 1 to 3 goals', optionType: 'first_half_goals', category: 'half_time', period: '1st half' },
-  { code: 'FH_GB_2_3', label: '9. 1st half goal bounds: 2 to 3 goals', optionType: 'first_half_goals', category: 'half_time', period: '1st half' },
-  { code: '2H_RESULT_HOME', label: '10. 2nd half result: Home win', optionType: 'second_half_result', category: 'half_time', period: '2nd half' },
-  { code: '2H_RESULT_DRAW', label: '10. 2nd half result: Draw', optionType: 'second_half_result', category: 'half_time', period: '2nd half' },
-  { code: '2H_RESULT_AWAY', label: '10. 2nd half result: Away win', optionType: 'second_half_result', category: 'half_time', period: '2nd half' },
-  { code: '2H_DC_1X', label: '10. 2nd half double chance: Home or draw', optionType: 'second_half_result', category: 'half_time', period: '2nd half' },
-  { code: '2H_DC_X2', label: '10. 2nd half double chance: Away or draw', optionType: 'second_half_result', category: 'half_time', period: '2nd half' },
-  { code: '2H_DC_12', label: '10. 2nd half double chance: Home or away', optionType: 'second_half_result', category: 'half_time', period: '2nd half' },
-  { code: 'MULTI_GOALS_1_3', label: '11. Match multi goals: 1 to 3', optionType: 'multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'MULTI_GOALS_2_4', label: '11. Match multi goals: 2 to 4', optionType: 'multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'MULTI_GOALS_2_3', label: '11. Match multi goals: 2 to 3', optionType: 'multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'MULTI_GOALS_3_5', label: '11. Match multi goals: 3 to 5', optionType: 'multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'TEAM_MULTI_GOALS_HOME_0_1', label: '11. Home multi goals: 0 to 1', optionType: 'team_multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'TEAM_MULTI_GOALS_HOME_1_2', label: '11. Home multi goals: 1 to 2', optionType: 'team_multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'TEAM_MULTI_GOALS_HOME_1_3', label: '11. Home multi goals: 1 to 3', optionType: 'team_multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'TEAM_MULTI_GOALS_HOME_2_3', label: '11. Home multi goals: 2 to 3', optionType: 'team_multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'TEAM_MULTI_GOALS_AWAY_0_1', label: '11. Away multi goals: 0 to 1', optionType: 'team_multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'TEAM_MULTI_GOALS_AWAY_1_2', label: '11. Away multi goals: 1 to 2', optionType: 'team_multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'TEAM_MULTI_GOALS_AWAY_1_3', label: '11. Away multi goals: 1 to 3', optionType: 'team_multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'TEAM_MULTI_GOALS_AWAY_2_3', label: '11. Away multi goals: 2 to 3', optionType: 'team_multi_goals', category: 'multi_goals', period: 'Regular time' },
-  { code: 'FH_MULTI_GOALS_0_1', label: '11. 1st half multi goals: 0 to 1', optionType: 'first_half_multi_goals', category: 'multi_goals', period: '1st half' },
-  { code: 'FH_MULTI_GOALS_1_2', label: '11. 1st half multi goals: 1 to 2', optionType: 'first_half_multi_goals', category: 'multi_goals', period: '1st half' },
-  { code: 'GOAL_RUN_2_YES', label: '12. Any team scores 2 goals in a row: Yes', optionType: 'goal_runs', category: 'goal_runs', period: 'Regular time' },
-  { code: 'GOAL_RUN_2_NO', label: '12. Any team scores 2 goals in a row: No', optionType: 'goal_runs', category: 'goal_runs', period: 'Regular time' },
-  { code: 'GOAL_RUN_3_YES', label: '12. Any team scores 3 goals in a row: Yes', optionType: 'goal_runs', category: 'goal_runs', period: 'Regular time' },
-  { code: 'GOAL_RUN_3_NO', label: '12. Any team scores 3 goals in a row: No', optionType: 'goal_runs', category: 'goal_runs', period: 'Regular time' },
-];
-
-const BASKETBALL_MARKET_OPTIONS: {
-  code: BasketballMarketCategory;
-  label: string;
-  optionType: string;
-  category: BasketballMarketCategory;
-  period: string;
-}[] = [
-  { code: 'game_total', label: '1. Game Total Over/Under', optionType: 'game_total', category: 'game_total', period: 'Full game (incl. OT)' },
-  { code: 'home_total', label: '2. Home Team Total Over/Under', optionType: 'home_total', category: 'home_total', period: 'Full game (incl. OT)' },
-  { code: 'away_total', label: '3. Away Team Total Over/Under', optionType: 'away_total', category: 'away_total', period: 'Full game (incl. OT)' },
-  { code: 'h1_game_total', label: '4. 1st Half Game Total Over/Under', optionType: 'h1_game_total', category: 'h1_game_total', period: '1st half (no OT)' },
-  { code: 'h1_team_total', label: '5. 1st Half Team Totals Over/Under', optionType: 'h1_team_total', category: 'h1_team_total', period: '1st half (no OT)' },
-];
-
-export default function MarketExplorerPage() {
-  const { sport, isSwitching } = useSport();
-  const isBasketball = sport === 'basketball';
-
-  const [selectedOptionType, setSelectedOptionType] = useState<string>('ALL');
-  const [selectedFootballLine, setSelectedFootballLine] = useState<string>('TOTAL_GOALS_O25');
-  const [selectedBasketballCat, setSelectedBasketballCat] = useState<BasketballMarketCategory>('game_total');
-  const [basketballLeagueFilter, setBasketballLeagueFilter] = useState<'ALL' | 'NBA' | 'NCAAB' | 'EUROLEAGUE'>('ALL');
-
-  const { fixtures, evaluations, lastUpdated, error, isOffline, isSavedCopy } = useLiveFixtures(
-    isBasketball ? basketballLeagueFilter : undefined,
-    'ALL',
-    sport
-  );
-
-  const marketOptions = isBasketball ? BASKETBALL_MARKET_OPTIONS : FOOTBALL_MARKET_OPTIONS;
-  const selectedMarketLine = isBasketball ? selectedBasketballCat : selectedFootballLine;
-
-  const filteredOptions = useMemo(() => {
-    if (isBasketball) {
-      if (selectedOptionType === 'ALL') return BASKETBALL_MARKET_OPTIONS;
-      if (selectedOptionType === 'game_total') {
-        return BASKETBALL_MARKET_OPTIONS.filter((o) => o.category === 'game_total');
-      }
-      if (selectedOptionType === 'team_total') {
-        return BASKETBALL_MARKET_OPTIONS.filter((o) => o.category === 'home_total' || o.category === 'away_total');
-      }
-      if (selectedOptionType === 'h1_total') {
-        return BASKETBALL_MARKET_OPTIONS.filter((o) => o.category === 'h1_game_total' || o.category === 'h1_team_total');
-      }
-      return BASKETBALL_MARKET_OPTIONS.filter((o) => o.category === selectedOptionType);
-    }
-    if (selectedOptionType === 'ALL') return FOOTBALL_MARKET_OPTIONS;
-    if (selectedOptionType === 'multi_goals') {
-      return FOOTBALL_MARKET_OPTIONS.filter(
-        (o) =>
-          o.optionType === 'multi_goals' ||
-          o.optionType === 'team_multi_goals' ||
-          o.optionType === 'first_half_multi_goals'
-      );
-    }
-    return FOOTBALL_MARKET_OPTIONS.filter((o) => o.optionType === selectedOptionType);
-  }, [isBasketball, selectedOptionType]);
-
-  const comparisons = useMemo(() => {
-    if (isBasketball) {
-      const list: {
-        fixtureId: string;
-        fixture: Fixture;
-        pick: BasketballPickCandidate | null;
-        needsHistory: boolean;
-        abstentionReason: string | null;
-        prob: number;
-      }[] = [];
-
-      fixtures
-        .filter((f) => {
-          const gameLeague = f.basketballStats?.league || f.competition?.code;
-          if (basketballLeagueFilter !== 'ALL' && gameLeague !== basketballLeagueFilter) return false;
-          return f.status !== 'FINISHED' && f.status !== 'POSTPONED' && f.status !== 'CANCELED';
-        })
-        .forEach((fixture) => {
-          const ev = evaluations?.[fixture.id];
-          if (!ev || ev.needsHistory || fixture.basketballStats?.needsHistory) {
-            list.push({
-              fixtureId: fixture.id,
-              fixture,
-              pick: null,
-              needsHistory: true,
-              abstentionReason: ev?.abstentionReason || fixture.basketballStats?.abstentionReason || 'Needs history',
-              prob: 0,
-            });
-            return;
-          }
-          const matchedPicks = ev.picks.filter((p) => p.marketCategory === selectedBasketballCat);
-          if (matchedPicks.length === 0) {
-            list.push({
-              fixtureId: fixture.id,
-              fixture,
-              pick: null,
-              needsHistory: true,
-              abstentionReason: 'Needs history',
-              prob: 0,
-            });
-            return;
-          }
-          matchedPicks.sort((a, b) => b.calibratedProbability - a.calibratedProbability);
-          const best = matchedPicks[0];
-          list.push({
-            fixtureId: fixture.id,
-            fixture,
-            pick: best,
-            needsHistory: false,
-            abstentionReason: null,
-            prob: best.calibratedProbability,
-          });
-        });
-
-      return list.sort((a, b) => {
-        if (a.needsHistory !== b.needsHistory) return a.needsHistory ? 1 : -1;
-        return b.prob - a.prob;
-      });
-    }
-
-    if (selectedFootballLine === 'CARDS_UNDER') {
-      return [];
-    }
-
-    const list: {
-      fixtureId: string;
-      fixture: Fixture;
-      prediction: ReturnType<typeof evaluateFixtureMarkets>['predictions'][number];
-    }[] = [];
-
-    fixtures
-      .filter((f) => f.status !== 'FINISHED' && f.sport !== 'basketball')
-      .forEach((fixture) => {
-        const stats = getFixtureStatistics(fixture);
-        const evalResult = evaluateFixtureMarkets(buildFixtureContextFromStats(fixture, stats));
-        const matchedPred = evalResult.predictions.find(
-          (p) => p.marketCode === selectedFootballLine && !isDisabledRecommendationMarket(p)
-        );
-        if (matchedPred) {
-          list.push({
-            fixtureId: fixture.id,
-            fixture,
-            prediction: matchedPred,
-          });
-        }
-      });
-
-    return list.sort(
-      (a, b) =>
-        (b.prediction.calibratedProbability ?? b.prediction.modelProbability) -
-        (a.prediction.calibratedProbability ?? a.prediction.modelProbability)
-    );
-  }, [fixtures, evaluations, isBasketball, basketballLeagueFilter, selectedBasketballCat, selectedFootballLine]);
-
-  const activeOption =
-    marketOptions.find((o) => o.code === selectedMarketLine) || marketOptions[0];
-  const isDisabledFootballMarket =
-    !isBasketball && Boolean((activeOption as { disabledRecommendation?: boolean } | undefined)?.disabledRecommendation);
-
-  const footballOptionTabs = [
-    { id: 'ALL', label: 'All market types' },
-    { id: 'win', label: '1. Win' },
-    { id: 'draw', label: '2. Draw' },
-    { id: 'double_chance', label: '3. Double chance' },
-    { id: 'over_under_goals', label: '4. Over or under' },
-    { id: 'both_teams_to_score', label: '5. BTTS' },
-    { id: 'corners', label: '6. Corners' },
-    { id: 'bookings', label: '7. Cards' },
-    { id: 'highest_scoring_half', label: '8. Highest half' },
-    { id: 'first_half_goals', label: '9. 1st half goals' },
-    { id: 'second_half_result', label: '10. 2nd half result' },
-    { id: 'multi_goals', label: 'Multi goals' },
-    { id: 'goal_runs', label: 'Goal runs' },
-  ];
-
-  const basketballOptionTabs = [
-    { id: 'ALL', label: 'All' },
-    { id: 'game_total', label: 'Game total' },
-    { id: 'team_total', label: 'Team total' },
-    { id: 'h1_total', label: '1st half' },
-  ];
-
-  const optionFilterTabs = isBasketball ? basketballOptionTabs : footballOptionTabs;
-
-  if (isSwitching) {
-    return (
-      <div className="space-y-4 py-3 animate-pulse">
-        <div className="h-7 w-52 bg-[var(--surface)] rounded-[8px]" />
-        <div className="h-28 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-      </div>
-    );
+  classes: string;
+} {
+  if (tier === 'HIGH') {
+    return {
+      label: 'High',
+      classes: 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40',
+    };
   }
+  if (tier === 'MEDIUM') {
+    return {
+      label: 'Medium',
+      classes: 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/40',
+    };
+  }
+  return {
+    label: 'Low',
+    classes: 'bg-[var(--surface-2)] text-[var(--text-2)] border-[var(--line)]',
+  };
+}
+
+export default function MarketFinderPage() {
+  const router = useRouter();
+  const fallbackCatalog = useMemo(() => getMarketFinderCatalog(), []);
+
+  const [familyId, setFamilyId] = useState<string>('goals');
+  const [marketCode, setMarketCode] = useState<string>('TOTAL_GOALS_O15');
+  const [day, setDay] = useState<MarketFinderDay>('today');
+  const [league, setLeague] = useState<string>('ALL');
+  const [minTier, setMinTier] = useState<MarketFinderMinTier>('MEDIUM');
+  const [sort, setSort] = useState<MarketFinderSort>('confidence');
+
+  const [data, setData] = useState<MarketFinderResponse | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [showExcluded, setShowExcluded] = useState<boolean>(false);
+  const [expandedScorecards, setExpandedScorecards] = useState<Record<string, boolean>>({});
+  const [savedFixtureIds, setSavedFixtureIds] = useState<Set<string>>(new Set());
+  const [addedSlipKeys, setAddedSlipKeys] = useState<Set<string>>(new Set());
+
+  const clientCacheRef = useRef<
+    Map<string, { data: MarketFinderResponse; expiresAt: number }>
+  >(new Map());
+
+  useEffect(() => {
+    setSavedFixtureIds(new Set(getStoredSavedFixtures()));
+    const legs = getStoredManualSlipLegs();
+    setAddedSlipKeys(new Set(legs.map((l) => `${l.matchId}::${l.marketCode}`)));
+  }, []);
+
+  const catalog: MarketFinderFamily[] = data?.catalog || fallbackCatalog;
+
+  const activeFamily = useMemo(() => {
+    return (
+      catalog.find((f) => f.id === familyId) ||
+      catalog[0] ||
+      fallbackCatalog[0]
+    );
+  }, [catalog, fallbackCatalog, familyId]);
+
+  const activeVariants = activeFamily?.variants || [];
+
+  const handleFamilyChange = (nextFamilyId: string) => {
+    const nextFamily =
+      catalog.find((f) => f.id === nextFamilyId) || fallbackCatalog[0];
+    setFamilyId(nextFamily.id);
+    setMarketCode(nextFamily.defaultMarketCode || nextFamily.variants[0]?.marketCode || 'TOTAL_GOALS_O15');
+    setShowExcluded(false);
+  };
+
+  const fetchMarketFinder = useCallback(async () => {
+    const qs = new URLSearchParams({
+      family: familyId,
+      market: marketCode,
+      day,
+      league,
+      minTier,
+      sort,
+    });
+    const cacheKey = qs.toString();
+    const cached = clientCacheRef.current.get(cacheKey);
+    const now = Date.now();
+    if (cached && cached.expiresAt > now) {
+      setData(cached.data);
+      setIsLoading(false);
+      setErrorMessage(null);
+      return;
+    }
+
+    setIsLoading(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetch(`/api/v1/markets?${cacheKey}`, {
+        credentials: 'same-origin',
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setErrorMessage(
+          cleanDisplayText(json?.error || 'Could not load market finder results.')
+        );
+        setIsLoading(false);
+        return;
+      }
+      clientCacheRef.current.set(cacheKey, {
+        data: json as MarketFinderResponse,
+        expiresAt: Date.now() + CLIENT_CACHE_TTL_MS,
+      });
+      setData(json as MarketFinderResponse);
+    } catch {
+      setErrorMessage('Network error while loading market finder results.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [familyId, marketCode, day, league, minTier, sort]);
+
+  useEffect(() => {
+    fetchMarketFinder();
+  }, [fetchMarketFinder]);
+
+  const handleToggleSave = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    fixtureId: string
+  ) => {
+    e.stopPropagation();
+    const isNowSaved = toggleStoredSavedFixture(fixtureId);
+    setSavedFixtureIds((prev) => {
+      const next = new Set(prev);
+      if (isNowSaved) next.add(fixtureId);
+      else next.delete(fixtureId);
+      return next;
+    });
+  };
+
+  const handleAddToSlip = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    row: MarketFinderRow
+  ) => {
+    e.stopPropagation();
+    addManualSlipLeg({
+      matchId: row.fixtureId,
+      sport: 'football',
+      homeTeamName: row.homeTeamName,
+      awayTeamName: row.awayTeamName,
+      matchLabel: `${row.homeTeamName} vs ${row.awayTeamName}`,
+      competitionName: row.competitionName,
+      kickoffTime: row.kickoffTime,
+      marketCode: row.marketCode,
+      marketName: row.marketName,
+      selection: row.selectionPlain,
+      calibratedProbability: row.calibratedProbability,
+      confidenceTier: row.tier,
+      decimalOdds: row.primaryPrice ? row.primaryPrice.decimalOdds : null,
+      bookmakerName: row.primaryPrice ? row.primaryPrice.bookmaker : null,
+      priceAgeLabel: row.primaryPrice ? row.primaryPrice.ageLabel : null,
+      oneLineWhy: row.oneLineWhy,
+      addedAt: new Date().toISOString(),
+    });
+    setAddedSlipKeys((prev) => {
+      const next = new Set(prev);
+      next.add(`${row.fixtureId}::${row.marketCode}`);
+      return next;
+    });
+  };
+
+  const handleToggleScorecard = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    fixtureId: string
+  ) => {
+    e.stopPropagation();
+    setExpandedScorecards((prev) => ({
+      ...prev,
+      [fixtureId]: !prev[fixtureId],
+    }));
+  };
+
+  const manualLegCount = addedSlipKeys.size;
+  const rows = data?.rows || [];
+  const excluded = data?.excluded || [];
 
   return (
-    <div className="space-y-4 py-1">
+    <div className="space-y-4 py-1 max-w-4xl mx-auto">
       {/* Header */}
-      <div className="space-y-1 pb-2 border-b border-[var(--line)]">
-        <h1 className="font-display text-[26px] font-bold leading-[1.15] text-[var(--text)] tracking-[-0.02em]">
-          {isBasketball ? 'Basketball cross-match totals' : 'Cross-match market explorer'}
-        </h1>
-        <p className="text-[12.5px] text-[var(--text-2)] leading-[1.5]">
-          {isBasketball
-            ? 'Compare calibrated game total, team total, and 1st half total probabilities across NBA, NCAAB, and EuroLeague.'
-            : 'Compare model probability, pricing, and calibration status for specific option lines across European fixtures.'}
-        </p>
-      </div>
-
-      {(isSavedCopy || error) && (
-        <div className="p-3 rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] text-[12px] flex items-center gap-2">
-          <Info className="w-4 h-4 shrink-0" />
-          <span>
-            {isSavedCopy
-              ? `Showing saved copy${lastUpdated ? ` from ${lastUpdated}` : ''}${error ? ` (${error})` : ''}.`
-              : isOffline
-              ? 'You appear to be offline and no saved copy is available.'
-              : error || 'Unable to load fixtures.'}
-          </span>
-        </div>
-      )}
-
-      {isBasketball && (
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
-          {(['ALL', 'NBA', 'NCAAB', 'EUROLEAGUE'] as const).map((lg) => (
-            <button
-              key={lg}
-              type="button"
-              onClick={() => setBasketballLeagueFilter(lg)}
-              className={`min-h-[44px] px-4 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border ${
-                basketballLeagueFilter === lg
-                  ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
-                  : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-              }`}
-            >
-              {lg === 'ALL' ? 'All' : lg === 'EUROLEAGUE' ? 'EuroLeague' : lg}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Market Selector Card */}
-      <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
-          {optionFilterTabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => {
-                setSelectedOptionType(tab.id);
-                if (tab.id !== 'ALL') {
-                  if (isBasketball) {
-                    const mappedCat: BasketballMarketCategory =
-                      tab.id === 'team_total'
-                        ? 'home_total'
-                        : tab.id === 'h1_total'
-                        ? 'h1_game_total'
-                        : 'game_total';
-                    setSelectedBasketballCat(mappedCat);
-                  } else {
-                    const firstMatch = FOOTBALL_MARKET_OPTIONS.find((o) => o.optionType === tab.id);
-                    if (firstMatch) setSelectedFootballLine(firstMatch.code);
-                  }
-                }
-              }}
-              type="button"
-              className={`min-h-[44px] px-3.5 rounded-full text-[12px] whitespace-nowrap transition-colors touch-press shrink-0 border ${
-                selectedOptionType === tab.id
-                  ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
-                  : 'bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text)] border-[var(--line)]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="pt-2.5 border-t border-[var(--line)]">
-          <div className="text-[11.5px] font-medium text-[var(--text-2)] mb-2">
-            Target market ({filteredOptions.length} available)
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {filteredOptions.map((opt) => (
-              <button
-                key={opt.code}
-                onClick={() => {
-                  if (isBasketball) {
-                    setSelectedBasketballCat(opt.code as BasketballMarketCategory);
-                  } else {
-                    setSelectedFootballLine(opt.code);
-                  }
-                }}
-                type="button"
-                className={`min-h-[44px] px-3 rounded-[12px] text-[12px] transition-colors font-medium touch-press border ${
-                  selectedMarketLine === opt.code
-                    ? 'bg-[var(--accent-fill)] text-[var(--accent-ink)] border-transparent font-bold'
-                    : 'bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[var(--text-2)] hover:text-[var(--text)] border-[var(--line)]'
-                }`}
-              >
-                {cleanDisplayText(opt.label)}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Comparisons Table */}
-      <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] overflow-hidden">
-        <div className="p-4 bg-[var(--surface-2)] border-b border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12px]">
-          <div>
-            <h2 className="font-display font-semibold text-[var(--text)] flex items-center gap-2 text-[14px]">
-              <span>Cross-match comparison:</span>
-              <span className="text-[var(--accent)]">{cleanDisplayText(activeOption?.label)}</span>
-            </h2>
-            <div className="text-[var(--text-2)] text-[11px] mt-0.5 flex items-center gap-2">
-              <span className="flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>Period: {cleanDisplayText(activeOption?.period)}</span>
-              </span>
-              <span>·</span>
-              <span>
-                {isDisabledFootballMarket
-                  ? 'Not recommended'
-                  : 'Ranked by calibrated probability'}
-              </span>
+      <header className="space-y-2 pt-1">
+        <div className="flex items-start justify-between gap-2.5 flex-wrap">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="font-display text-[24px] sm:text-[26px] font-bold leading-[1.15] text-[var(--text)] tracking-[-0.02em] flex items-center gap-2">
+                <Search className="w-5 h-5 text-[var(--accent)] shrink-0" />
+                <span>Market finder</span>
+              </h1>
+              {data?.evidence && (
+                <span
+                  className={`px-2.5 py-1 rounded-[9px] border text-[11px] font-semibold ${
+                    data.evidence.hasMarketPriceBenchmark
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35'
+                      : 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35'
+                  }`}
+                >
+                  {cleanDisplayText(data.evidence.badge)}
+                </span>
+              )}
             </div>
-          </div>
-          <span className="text-[var(--text-2)] text-[11.5px] tabular-nums">
-            {isDisabledFootballMarket
-              ? '—'
-              : `${comparisons.length} ${isBasketball ? 'games' : 'fixtures'}`}
-          </span>
-        </div>
-
-        {isDisabledFootballMarket ? (
-          <div className="p-6 text-center space-y-1.5">
-            <div className="font-display text-[14px] font-semibold text-[var(--text)]">
-              Under bookings (cards)
-            </div>
-            <p className="text-[12.5px] text-[var(--text-2)]">
-              {cleanDisplayText(UNDER_BOOKINGS_BOARD_MESSAGE)}
+            <p className="text-[12.5px] text-[var(--text-2)] leading-[1.45]">
+              {data?.evidence
+                ? cleanDisplayText(data.evidence.detail)
+                : 'Pick one market and see every upcoming game where stored model evidence qualifies, ranked best first.'}
             </p>
           </div>
-        ) : comparisons.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-[12px]">
-              <thead className="bg-[var(--surface)] text-[var(--text-2)] text-[11px] font-medium border-b border-[var(--line)]">
-                <tr>
-                  <th className="py-3 px-3.5">Matchup</th>
-                  <th className="py-3 px-3.5">Selection</th>
-                  <th className="py-3 px-3.5">Probability</th>
-                  <th className="py-3 px-3.5">Price / Source</th>
-                  <th className="py-3 px-3.5">Status</th>
-                  <th className="py-3 px-3.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--line)]">
-                {isBasketball
-                  ? (comparisons as Array<{
-                      fixtureId: string;
-                      fixture: Fixture;
-                      pick: BasketballPickCandidate | null;
-                      needsHistory: boolean;
-                      abstentionReason: string | null;
-                      prob: number;
-                    }>).map(({ fixture, pick, needsHistory, abstentionReason }) => (
-                      <tr key={fixture.id} className="hover:bg-[var(--surface-2)]/50 transition-colors">
-                        <td className="py-3 px-3.5">
-                          <div className="font-medium text-[var(--text)]">
-                            {cleanDisplayText(fixture.homeTeam.name)} vs {cleanDisplayText(fixture.awayTeam.name)}
-                          </div>
-                          <div className="text-[11px] text-[var(--text-2)]">
-                            {fixture.basketballStats?.league || fixture.competition.code}
-                            {fixture.basketballStats?.neutral ? ' · Neutral' : ''}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3.5 text-[var(--text)] font-medium">
-                          {needsHistory || !pick ? (
-                            <span className="text-[var(--medium)]">Needs history</span>
-                          ) : (
-                            <div>
-                              <div>{cleanDisplayText(pick.selection)}</div>
-                              {pick.marketScope && (
-                                <div className="text-[10.5px] text-[var(--text-3)] font-normal">
-                                  {cleanDisplayText(pick.marketScope)}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-3.5 font-display font-bold text-[var(--accent)] tabular-nums">
-                          {needsHistory || !pick ? '—' : `${(pick.calibratedProbability * 100).toFixed(1)}%`}
-                        </td>
-                        <td className="py-3 px-3.5 text-[var(--text)] tabular-nums text-[11.5px]">
-                          {needsHistory || !pick
-                            ? cleanDisplayText(abstentionReason || 'Needs history')
-                            : pick.isModelLine
-                            ? 'Model line'
-                            : `${pick.priceSource} @${pick.marketOdds?.toFixed(2)}`}
-                        </td>
-                        <td className="py-3 px-3.5 text-[11px]">
-                          {needsHistory || !pick ? (
-                            <span className="text-[var(--medium)]">Abstained</span>
-                          ) : (
-                            <span className={pick.tier === 'HIGH' ? 'text-[var(--accent)] font-semibold' : 'text-[var(--text-2)]'}>
-                              {pick.tier === 'HIGH' ? 'High' : pick.tier === 'MEDIUM' ? 'Medium' : 'Low'}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3.5 text-right">
-                          <Link
-                            href={`/matches/${fixture.id}`}
-                            className="inline-flex items-center gap-1 text-[11.5px] text-[var(--accent)] hover:underline font-semibold touch-press"
-                          >
-                            <span>Analyze</span>
-                            <ArrowUpRight className="w-3.5 h-3.5" />
-                          </Link>
-                        </td>
-                      </tr>
-                    ))
-                  : (comparisons as Array<{
-                      fixtureId: string;
-                      fixture: Fixture;
-                      prediction: ReturnType<typeof evaluateFixtureMarkets>['predictions'][number];
-                    }>).map(({ fixture, prediction }) => (
-                      <tr key={fixture.id} className="hover:bg-[var(--surface-2)]/50 transition-colors">
-                        <td className="py-3 px-3.5">
-                          <div className="font-medium text-[var(--text)]">
-                            {fixture.homeTeam.shortName || fixture.homeTeam.name} vs {fixture.awayTeam.shortName || fixture.awayTeam.name}
-                          </div>
-                          <div className="text-[11px] text-[var(--text-2)]">{fixture.competition.name}</div>
-                        </td>
-                        <td className="py-3 px-3.5 text-[var(--text)] font-medium">
-                          <div>{cleanDisplayText(prediction.selection)}</div>
-                          {prediction.marketScope && (
-                            <div className="text-[10.5px] text-[var(--text-3)] font-normal">
-                              {cleanDisplayText(prediction.marketScope)}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-3.5 font-display font-bold text-[var(--accent)] tabular-nums">
-                          {((prediction.calibratedProbability ?? prediction.modelProbability) * 100).toFixed(1)}%
-                        </td>
-                        <td className="py-3 px-3.5 text-[var(--text)] tabular-nums text-[11.5px]">
-                          {prediction.marketOdds
-                            ? `@${formatOdds(prediction.marketOdds)}`
-                            : prediction.priceSource
-                            ? cleanDisplayText(prediction.priceSource)
-                            : '—'}
-                        </td>
-                        <td className="py-3 px-3.5 text-[11px]">
-                          <span
-                            className={
-                              prediction.experimentalLabel || prediction.optionType === 'goal_runs' || prediction.isSpeculative
-                                ? 'text-[var(--medium)] font-semibold'
-                                : !prediction.isValidated
-                                ? 'text-[var(--text-3)]'
-                                : prediction.confidenceTier === 'HIGH'
-                                ? 'text-[var(--accent)] font-semibold'
-                                : 'text-[var(--text-2)]'
-                            }
-                          >
-                            {prediction.experimentalLabel || prediction.optionType === 'goal_runs'
-                              ? 'Experimental'
-                              : prediction.isSpeculative
-                              ? 'Speculative'
-                              : !prediction.isValidated
-                              ? 'Unvalidated'
-                              : prediction.confidenceTier === 'HIGH'
-                              ? 'High'
-                              : prediction.confidenceTier === 'MEDIUM'
-                              ? 'Medium'
-                              : 'Low'}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3.5 text-right">
-                          <Link
-                            href={`/matches/${fixture.id}`}
-                            className="inline-flex items-center gap-1 text-[11.5px] text-[var(--accent)] hover:underline font-semibold touch-press"
-                          >
-                            <span>Analyze</span>
-                            <ArrowUpRight className="w-3.5 h-3.5" />
-                          </Link>
-                        </td>
-                      </tr>
-                    ))}
-              </tbody>
-            </table>
+
+          <Link
+            href="/slips"
+            className="min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]/80 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Layers className="w-4 h-4 shrink-0" />
+            <span>
+              Slip builder{manualLegCount > 0 ? ` (${manualLegCount})` : ''}
+            </span>
+          </Link>
+        </div>
+      </header>
+
+      {/* Filter Controls */}
+      <section
+        aria-label="Market finder filters"
+        className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 space-y-3"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {/* 1. Market Family */}
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="mf-family"
+              className="block text-[11px] font-semibold text-[var(--text-2)]"
+            >
+              Market family
+            </label>
+            <select
+              id="mf-family"
+              value={familyId}
+              onChange={(e) => handleFamilyChange(e.target.value)}
+              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+            >
+              {catalog.map((fam) => (
+                <option key={fam.id} value={fam.id}>
+                  {cleanDisplayText(fam.label)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 2. Line or Variant */}
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="mf-variant"
+              className="block text-[11px] font-semibold text-[var(--text-2)]"
+            >
+              Line or variant
+            </label>
+            <select
+              id="mf-variant"
+              value={marketCode}
+              onChange={(e) => {
+                setMarketCode(e.target.value);
+                setShowExcluded(false);
+              }}
+              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+            >
+              {activeVariants.map((variant) => (
+                <option key={variant.marketCode} value={variant.marketCode}>
+                  {cleanDisplayText(variant.label)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 3. Day */}
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="mf-day"
+              className="block text-[11px] font-semibold text-[var(--text-2)]"
+            >
+              Day
+            </label>
+            <select
+              id="mf-day"
+              value={day}
+              onChange={(e) => {
+                setDay(e.target.value as MarketFinderDay);
+                setLeague('ALL');
+                setShowExcluded(false);
+              }}
+              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+            >
+              <option value="today">Today</option>
+              <option value="tomorrow">Tomorrow</option>
+              <option value="next7">Next 7 days</option>
+            </select>
+          </div>
+
+          {/* 4. League */}
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="mf-league"
+              className="block text-[11px] font-semibold text-[var(--text-2)]"
+            >
+              League
+            </label>
+            <select
+              id="mf-league"
+              value={league}
+              onChange={(e) => setLeague(e.target.value)}
+              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+            >
+              <option value="ALL">All leagues</option>
+              {(data?.availableLeagues || []).map((lg) => (
+                <option key={lg.id} value={lg.id}>
+                  {cleanDisplayText(`${lg.name} (${lg.fixtureCount})`)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 5. Minimum Tier */}
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="mf-min-tier"
+              className="block text-[11px] font-semibold text-[var(--text-2)]"
+            >
+              Minimum tier
+            </label>
+            <select
+              id="mf-min-tier"
+              value={minTier}
+              onChange={(e) => setMinTier(e.target.value as MarketFinderMinTier)}
+              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+            >
+              <option value="HIGH">High only</option>
+              <option value="MEDIUM">Medium and above</option>
+              <option value="LOW">Low and above</option>
+            </select>
+          </div>
+
+          {/* 6. Sort */}
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="mf-sort"
+              className="block text-[11px] font-semibold text-[var(--text-2)]"
+            >
+              Sort
+            </label>
+            <select
+              id="mf-sort"
+              value={sort}
+              onChange={(e) => setSort(e.target.value as MarketFinderSort)}
+              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+            >
+              <option value="confidence">Confidence and checks</option>
+              <option value="probability">Highest probability</option>
+              <option value="kickoff">Earliest kickoff</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      {/* Error State */}
+      {errorMessage && (
+        <div className="rounded-[16px] p-3.5 bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[12.5px] text-[var(--text)] flex items-center justify-between gap-2">
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            onClick={fetchMarketFinder}
+            className="min-h-[38px] px-3 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] font-semibold text-[var(--accent)] shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Summary & Excluded Toggle */}
+      {!isLoading && data && (
+        <div className="space-y-2.5">
+          <div className="rounded-[14px] bg-[var(--surface)] border border-[var(--line)] px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[12.5px] font-semibold text-[var(--text)] tabular-nums">
+              {cleanDisplayText(data.summaryLine)}
+            </span>
+
+            {excluded.length > 0 && (
+              <button
+                type="button"
+                aria-expanded={showExcluded}
+                onClick={() => setShowExcluded((prev) => !prev)}
+                className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[12px] font-semibold text-[var(--text)] hover:bg-[var(--bg)] inline-flex items-center gap-1.5 shrink-0"
+              >
+                <span>Show excluded ({excluded.length})</span>
+                <ChevronDown
+                  className={`w-4 h-4 transition-transform ${
+                    showExcluded ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            )}
+          </div>
+
+          {showExcluded && excluded.length > 0 && (
+            <div
+              aria-label="Excluded fixtures"
+              className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-3 space-y-2 max-h-80 overflow-y-auto"
+            >
+              <div className="text-[11.5px] font-bold text-[var(--text-2)]">
+                Why fixtures were left out
+              </div>
+              <div className="space-y-1.5">
+                {excluded.map((item) => (
+                  <div
+                    key={item.fixtureId}
+                    className="rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] px-3 py-2 space-y-0.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[var(--text)]">
+                      <span className="truncate">
+                        {cleanDisplayText(`${item.homeTeamName} vs ${item.awayTeamName}`)}
+                      </span>
+                      <span className="text-[10.5px] text-[var(--text-3)] shrink-0">
+                        {cleanDisplayText(item.competitionName)}
+                      </span>
+                    </div>
+                    <div className="text-[11.5px] text-[var(--text-2)] leading-[1.4]">
+                      {cleanDisplayText(item.reason)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {data.sameMarketRepetitionNote && (
+            <div className="rounded-[14px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
+              <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+              <span className="leading-[1.45]">
+                {cleanDisplayText(data.sameMarketRepetitionNote)}
+              </span>
+            </div>
+          )}
+
+          {data.counts.hiddenByTierCap > 0 && (
+            <div className="rounded-[14px] p-3 bg-[var(--surface)] border border-[var(--line)] flex items-center justify-between gap-3 flex-wrap text-[12px]">
+              <span className="text-[var(--text-2)] flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-[var(--medium)] shrink-0" />
+                <span>
+                  Free plan shows up to {data.tierPolicy.maxPerLeague} qualifying games per league.{' '}
+                  {data.counts.hiddenByTierCap} additional qualifying{' '}
+                  {data.counts.hiddenByTierCap === 1 ? 'game is' : 'games are'} hidden.
+                </span>
+              </span>
+              <Link
+                href="/pricing"
+                className="min-h-[38px] px-3 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold inline-flex items-center shrink-0"
+              >
+                Upgrade plan
+              </Link>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Results List */}
+      <section aria-label="Qualifying games" className="space-y-3 pb-6">
+        {isLoading ? (
+          <div className="space-y-3" aria-busy="true" aria-label="Loading market finder results">
+            {[1, 2, 3].map((idx) => (
+              <div
+                key={idx}
+                className="rounded-[18px] bg-[var(--surface)] border border-[var(--line)] p-4 space-y-3 animate-pulse"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-3.5 w-36 rounded bg-[var(--surface-2)]" />
+                  <div className="h-5 w-16 rounded-full bg-[var(--surface-2)]" />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="w-7 h-7 rounded-full bg-[var(--surface-2)]" />
+                  <div className="h-4 w-48 rounded bg-[var(--surface-2)]" />
+                </div>
+                <div className="h-10 rounded-[10px] bg-[var(--surface-2)]" />
+                <div className="flex gap-2">
+                  <div className="h-11 flex-1 rounded-[11px] bg-[var(--surface-2)]" />
+                  <div className="h-11 flex-1 rounded-[11px] bg-[var(--surface-2)]" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-6 text-center space-y-2.5">
+            <div className="w-10 h-10 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] mx-auto flex items-center justify-center text-[var(--text-2)]">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
+              No qualifying games
+            </h2>
+            <p className="text-[12.5px] text-[var(--text-2)] max-w-md mx-auto leading-[1.5]">
+              {cleanDisplayText(
+                data?.emptyMessage ||
+                  'No game qualifies for this market today. The model abstains when evidence is weak.'
+              )}
+            </p>
           </div>
         ) : (
-          <div className="p-8 text-center text-[12.5px] text-[var(--text-2)]">
-            No fixtures found matching this line.
-          </div>
+          rows.map((row) => {
+            const tierMeta = tierBadgeStyle(row.tier);
+            const isSaved = savedFixtureIds.has(row.fixtureId);
+            const slipKey = `${row.fixtureId}::${row.marketCode}`;
+            const isAdded = addedSlipKeys.has(slipKey);
+            const scorecardOpen = Boolean(expandedScorecards[row.fixtureId]);
+
+            return (
+              <article
+                key={`${row.fixtureId}_${row.marketCode}`}
+                onClick={(e) => {
+                  const target = e.target as HTMLElement;
+                  if (target.closest('button, a')) return;
+                  router.push(`/matches/${row.fixtureId}`);
+                }}
+                className="rounded-[18px] bg-[var(--surface)] border border-[var(--line)] hover:border-[var(--accent)]/50 p-3.5 sm:p-4 space-y-3 transition-colors cursor-pointer"
+              >
+                {/* Top Meta Bar */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0 text-[11.5px] text-[var(--text-2)]">
+                    <span className="font-semibold text-[var(--text)] truncate">
+                      {cleanDisplayText(row.competitionName)}
+                    </span>
+                    <span aria-hidden="true">&middot;</span>
+                    <span className="tabular-nums whitespace-nowrap">
+                      {formatKickoffDisplay(row.kickoffTime)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {row.checksPassed !== null && (
+                      <span className="px-2 py-0.5 rounded-[8px] bg-[var(--surface-2)] border border-[var(--line)] text-[11px] font-semibold text-[var(--text-2)] tabular-nums">
+                        {row.checksPassed} of {row.totalChecks} checks
+                      </span>
+                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded-[8px] border text-[11px] font-bold ${tierMeta.classes}`}
+                    >
+                      {tierMeta.label}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Teams + Crests */}
+                <Link
+                  href={`/matches/${row.fixtureId}`}
+                  className="flex items-center justify-between gap-2 group"
+                >
+                  <div className="min-w-0 space-y-1.5 flex-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <TeamCrest
+                        crestUrl={row.homeCrestUrl}
+                        teamName={row.homeTeamName}
+                        teamAbbr={row.homeTeamAbbr}
+                        canonicalTeamId={row.homeTeamId}
+                        size={24}
+                      />
+                      <span className="text-[14px] font-bold text-[var(--text)] group-hover:text-[var(--accent)] truncate">
+                        {cleanDisplayText(row.homeTeamName)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <TeamCrest
+                        crestUrl={row.awayCrestUrl}
+                        teamName={row.awayTeamName}
+                        teamAbbr={row.awayTeamAbbr}
+                        canonicalTeamId={row.awayTeamId}
+                        size={24}
+                      />
+                      <span className="text-[14px] font-bold text-[var(--text)] group-hover:text-[var(--accent)] truncate">
+                        {cleanDisplayText(row.awayTeamName)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <ChevronRight className="w-4 h-4 text-[var(--text-3)] group-hover:text-[var(--accent)] shrink-0" />
+                </Link>
+
+                {/* Plain Pick, Probability + Interval, Price */}
+                <div className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-3 space-y-2">
+                  <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                    <span className="text-[13.5px] font-bold text-[var(--text)]">
+                      {cleanDisplayText(row.selectionPlain)}
+                    </span>
+                    <span className="text-[13px] font-bold text-[var(--accent)] tabular-nums">
+                      {(row.calibratedProbability * 100).toFixed(1)}%{' '}
+                      <span className="text-[11px] font-medium text-[var(--text-2)]">
+                        ({Math.round(row.uncertaintyLow * 100)}% to{' '}
+                        {Math.round(row.uncertaintyHigh * 100)}%)
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 flex-wrap text-[11.5px]">
+                    {row.priceStatus === 'priced' && row.primaryPrice ? (
+                      <span className="font-semibold text-[var(--text)] tabular-nums">
+                        @{row.primaryPrice.decimalOdds.toFixed(2)} &middot;{' '}
+                        {cleanDisplayText(row.primaryPrice.bookmaker)} &middot;{' '}
+                        {cleanDisplayText(row.primaryPrice.ageLabel)}
+                      </span>
+                    ) : row.priceStatus === 'tier_locked' ? (
+                      <span className="text-[var(--medium)] font-medium inline-flex items-center gap-1">
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span>Premium plan shows live bookmaker prices</span>
+                      </span>
+                    ) : (
+                      <span className="text-[var(--text-2)] font-medium">
+                        probability only, no market price
+                      </span>
+                    )}
+
+                    {row.bestOdds && row.bestOdds.length > 1 && (
+                      <span className="text-[11px] text-[var(--text-2)] tabular-nums">
+                        Best across {row.bestOdds.length} books:{' '}
+                        {row.bestOdds[0].decimalOdds.toFixed(2)}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Best odds breakdown for Premium/Admin */}
+                  {row.bestOdds && row.bestOdds.length > 1 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {row.bestOdds.slice(0, 3).map((q) => (
+                        <span
+                          key={`${row.fixtureId}_${q.bookmaker}`}
+                          className="px-2 py-0.5 rounded-[7px] bg-[var(--surface)] border border-[var(--line)] text-[10.5px] font-medium text-[var(--text-2)] tabular-nums"
+                        >
+                          {cleanDisplayText(q.bookmaker)} {q.decimalOdds.toFixed(2)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Short why line (Basic and above) */}
+                {row.oneLineWhy ? (
+                  <p className="text-[12px] text-[var(--text-2)] leading-[1.45]">
+                    {cleanDisplayText(row.oneLineWhy)}
+                  </p>
+                ) : (
+                  <p className="text-[11.5px] text-[var(--text-3)]">
+                    Upgrade to Basic for the model reasoning summary and Pro for scorecard checks.
+                  </p>
+                )}
+
+                {/* Pro+ Scorecard and Alternatives */}
+                {row.scorecardChecks && row.scorecardChecks.length > 0 && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={(e) => handleToggleScorecard(e, row.fixtureId)}
+                      aria-expanded={scorecardOpen}
+                      className="min-h-[38px] px-2.5 rounded-[9px] bg-[var(--surface-2)] border border-[var(--line)] text-[11.5px] font-semibold text-[var(--text)] inline-flex items-center gap-1.5"
+                    >
+                      <span>
+                        Scorecard details ({row.checksPassed} of {row.totalChecks})
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          scorecardOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {scorecardOpen && (
+                      <div className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-2.5 space-y-1.5">
+                        {row.scorecardChecks.map((chk) => (
+                          <div
+                            key={chk.id}
+                            className="flex items-start justify-between gap-2 text-[11.5px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[var(--text)]">
+                                {cleanDisplayText(chk.label)}
+                              </div>
+                              <div className="text-[var(--text-2)] text-[11px]">
+                                {cleanDisplayText(chk.reason)}
+                              </div>
+                            </div>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                                chk.passed
+                                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                  : 'bg-[var(--surface)] text-[var(--text-3)]'
+                              }`}
+                            >
+                              {chk.passed ? 'Pass' : 'Skip'}
+                            </span>
+                          </div>
+                        ))}
+
+                        {row.alternatives && row.alternatives.length > 0 && (
+                          <div className="pt-1.5 border-t border-[var(--line)] space-y-1">
+                            <div className="text-[11px] font-bold text-[var(--text-2)]">
+                              Other recommended markets on this game
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {row.alternatives.map((alt) => (
+                                <span
+                                  key={alt.marketCode}
+                                  className="px-2 py-0.5 rounded-[7px] bg-[var(--surface)] border border-[var(--line)] text-[11px] text-[var(--text)] tabular-nums"
+                                >
+                                  {cleanDisplayText(alt.selection)} ·{' '}
+                                  {(alt.probability * 100).toFixed(0)}%
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Action Buttons */}
+                <div className="flex items-center gap-2 pt-0.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={(e) => handleToggleSave(e, row.fixtureId)}
+                    className={`min-h-[44px] px-3.5 rounded-[11px] border text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 touch-press ${
+                      isSaved
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                        : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:bg-[var(--bg)]'
+                    }`}
+                  >
+                    <Bookmark
+                      className="w-4 h-4 shrink-0"
+                      fill={isSaved ? 'currentColor' : 'none'}
+                    />
+                    <span>{isSaved ? 'Saved' : 'Save'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => handleAddToSlip(e, row)}
+                    className={`flex-1 min-h-[44px] px-3.5 rounded-[11px] border text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 touch-press whitespace-nowrap ${
+                      isAdded
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                        : 'bg-[var(--accent-fill)] border-transparent text-[var(--accent-ink)] hover:opacity-95'
+                    }`}
+                  >
+                    {isAdded ? (
+                      <>
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>Added to slip</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-4 h-4 shrink-0" />
+                        <span>Add to slip</span>
+                      </>
+                    )}
+                  </button>
+
+                  {isAdded && (
+                    <Link
+                      href="/slips"
+                      onClick={(e) => e.stopPropagation()}
+                      className="min-h-[44px] px-3 rounded-[11px] border border-[var(--line)] bg-[var(--surface-2)] text-[12px] font-semibold text-[var(--text)] inline-flex items-center justify-center whitespace-nowrap"
+                    >
+                      Open slip
+                    </Link>
+                  )}
+                </div>
+              </article>
+            );
+          })
         )}
-      </div>
+      </section>
     </div>
   );
 }

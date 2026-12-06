@@ -4,7 +4,12 @@
 
 import { WrittenMatchExplanation } from '@/types';
 import { cleanDisplayText } from '@/lib/utils/formatText';
-import { FREE_DAILY_SUMMARY_LIMIT } from '@/lib/tiers';
+import {
+  FREE_DAILY_SUMMARY_LIMIT,
+  getMarketFinderTierPolicy,
+  type MarketFinderTierId,
+  type MarketFinderTierPolicy,
+} from '@/lib/tiers';
 import {
   getServerAuthSession,
   type ServerAuthSession,
@@ -19,6 +24,23 @@ export function resolveTierFromSession(
 ): ResolvedUserTier {
   if (!session) return 'free';
   return session.effectiveTier;
+}
+
+export function resolveMarketFinderPolicyFromSession(
+  session: ServerAuthSession | null | undefined
+): MarketFinderTierPolicy {
+  if (!session) {
+    return getMarketFinderTierPolicy('free', false);
+  }
+  if (session.isAdmin) {
+    return getMarketFinderTierPolicy('premium', true);
+  }
+  const rawStored = String(
+    session.profile?.storedTier || session.profile?.tier || ''
+  ).toLowerCase();
+  const effective: MarketFinderTierId =
+    !session.isExpired && rawStored === 'basic' ? 'basic' : session.effectiveTier;
+  return getMarketFinderTierPolicy(effective, false);
 }
 
 export async function resolveRequestTier(request: Request): Promise<ResolvedUserTier> {
