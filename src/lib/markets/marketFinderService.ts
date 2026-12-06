@@ -1,6 +1,7 @@
 import type { ConfidenceTier, Fixture, MarketBoardEntry, MarketCategory, SupportedOptionType } from '@/types';
 import { matchesStore, type StoredOddsSnapshot } from '@/lib/data/matchesStore';
 import { mapDbRowToFixture } from '@/lib/data/fixturesDatabase';
+import { getTeamLogoResolutionMap } from '@/lib/data/teamLogosService';
 import {
   getFixtureCanonicalCompetitionId,
   CANONICAL_COMPETITIONS_CATALOG,
@@ -206,8 +207,14 @@ export function getMarketFinderDayBounds(
   };
 }
 
-function normalizeSnapCode(rawCode: string): string {
+function formatAhCodeSuffix(line: number): string {
+  const prefix = line >= 0 ? `P${line}` : `M${Math.abs(line)}`;
+  return prefix.replace('.', '_');
+}
+
+export function canonicalizeMarketCode(rawCode: string, selection?: string | null): string {
   const u = String(rawCode || '').trim().toUpperCase();
+  if (!u) return '';
   if (u === 'HOME_WIN' || u === 'MATCH_RESULT_HOME') return '1X2_HOME';
   if (u === 'DRAW' || u === 'MATCH_RESULT_DRAW') return '1X2_DRAW';
   if (u === 'AWAY_WIN' || u === 'MATCH_RESULT_AWAY') return '1X2_AWAY';
@@ -217,6 +224,26 @@ function normalizeSnapCode(rawCode: string): string {
   if (u === 'UNDER_25') return 'TOTAL_GOALS_U25';
   if (u === 'OVER_35') return 'TOTAL_GOALS_O35';
   if (u === 'UNDER_35') return 'TOTAL_GOALS_U35';
+  if (u.startsWith('TOTAL_CORNERS_')) {
+    return `CORNERS_${u.slice('TOTAL_CORNERS_'.length)}`;
+  }
+  const ahNumericMatch = u.match(/^AH_(HOME|AWAY)_([+-]?\d+(?:\.\d+)?)$/);
+  if (ahNumericMatch) {
+    const line = Number(ahNumericMatch[2]);
+    if (Number.isFinite(line)) {
+      return `AH_${ahNumericMatch[1]}_${formatAhCodeSuffix(line)}`;
+    }
+  }
+  if (u === 'ASIAN_HANDICAP_HOME' || u === 'ASIAN_HANDICAP_AWAY') {
+    const side = u.endsWith('_HOME') ? 'HOME' : 'AWAY';
+    const selMatch = String(selection || '').trim().match(/([+-]?\d+(?:\.\d+)?)\s*$/);
+    if (selMatch) {
+      const line = Number(selMatch[1]);
+      if (Number.isFinite(line)) {
+        return `AH_${side}_${formatAhCodeSuffix(line)}`;
+      }
+    }
+  }
   return u;
 }
 
@@ -261,8 +288,19 @@ function getFallbackVerifiedPrice(
     case 'BTTS_NO':
       price = vo.bttsNo;
       break;
-    default:
-      price = undefined;
+    default: {
+      const ahMatch = marketCode.match(/^AH_(HOME|AWAY)_([PM])(\d+(?:_\d+)?)$/);
+      if (ahMatch) {
+        const sign = ahMatch[2] === 'M' ? -1 : 1;
+        const mag = Number(ahMatch[3].replace('_', '.'));
+        const line = sign * mag;
+        const map = ahMatch[1] === 'HOME' ? vo.asianHandicapHome : vo.asianHandicapAway;
+        if (map && typeof map === 'object') {
+          price = map[String(line)] ?? map[line.toFixed(1)] ?? map[line.toFixed(2)];
+        }
+      }
+      break;
+    }
   }
   if (!price || !Number.isFinite(price) || price <= 1.01) return null;
   return {
@@ -281,11 +319,11 @@ function extractFreshQuotes(params: {
   maxPriceAgeMinutes: number;
 }): MarketFinderBookmakerPrice[] {
   const { fixture, marketCode, snapshots, kickoffMs, nowMs, maxPriceAgeMinutes } = params;
-  const target = normalizeSnapCode(marketCode);
+  const target = canonicalizeMarketCode(marketCode);
   const byBk = new Map<string, MarketFinderBookmakerPrice>();
 
   for (const snap of snapshots) {
-    if (normalizeSnapCode(snap.market_code) !== target) continue;
+    if (canonicalizeMarketCode(snap.market_code, snap.selection) !== target) continue;
     const odds = Number(snap.decimal_odds);
     if (!Number.isFinite(odds) || odds <= 1.01) continue;
     if (!isPriceFresh(snap.observed_at, kickoffMs, nowMs, maxPriceAgeMinutes)) continue;
@@ -338,15 +376,16 @@ function resolveStoredBoardEntry(
 ): MarketBoardEntry | null {
   const expl = bundle.writtenExplanation;
   if (!expl) return null;
-  const target = variant.marketCode.toUpperCase();
+  const target = canonicalizeMarketCode(variant.marketCode);
   const fromBoard = expl.marketBoard?.find(
-    (entry) => String(entry.marketCode || '').trim().toUpperCase() === target
+    (entry) => canonicalizeMarketCode(entry.marketCode, entry.selection) === target
   );
   if (fromBoard) return fromBoard;
 
   const storedTop = expl.reasoning?.topPick;
   if (
-    expl.activePickMarketCode?.toUpperCase() === target &&
+    expl.activePickMarketCode &&
+    canonicalizeMarketCode(expl.activePickMarketCode, expl.activePickSelection) === target &&
     typeof expl.activePickProbability === 'number'
   ) {
     return {
@@ -367,7 +406,7 @@ function resolveStoredBoardEntry(
   }
 
   const fromAlt = expl.alternates?.find(
-    (alt) => String(alt.marketCode || '').trim().toUpperCase() === target
+    (alt) => canonicalizeMarketCode(alt.marketCode, alt.selection) === target
   );
   if (fromAlt && typeof fromAlt.probability === 'number') {
     return {
@@ -480,6 +519,7 @@ function buildHumanExclusionReason(params: {
   effectiveTier?: ConfidenceTier | 'ABSTAIN';
   minTier: MarketFinderMinTier;
   gateStatusText?: string;
+  isDataFresh?: boolean;
 }): string {
   const {
     boardEntry,
@@ -492,6 +532,7 @@ function buildHumanExclusionReason(params: {
     effectiveTier,
     minTier,
     gateStatusText,
+    isDataFresh,
   } = params;
 
   if (isFlagged || bundle?.isHidden || bundle?.voidedReason) {
@@ -527,6 +568,9 @@ function buildHumanExclusionReason(params: {
   }
   if (gateStatusText) {
     return cleanDisplayText(gateStatusText);
+  }
+  if (isDataFresh === false) {
+    return 'Excluded due to stale or insufficient match data';
   }
   if (scorecardTier === 'ABSTAIN' && typeof checksPassed === 'number') {
     return cleanDisplayText(`Abstained on scorecard (${checksPassed} of 7 checks passed)`);
@@ -851,6 +895,7 @@ export function evaluateMarketFinderSlate(params: {
           checksPassed: scorecard.checksPassed,
           scorecardTier: scorecard.recommendedTier,
           minTier,
+          isDataFresh,
         }),
       });
       continue;
@@ -920,7 +965,8 @@ export function evaluateMarketFinderSlate(params: {
     const alts: MarketFinderAlternativeRow[] = (expl.marketBoard || [])
       .filter(
         (m) =>
-          m.marketCode.toUpperCase() !== selectedVariant.marketCode.toUpperCase() &&
+          canonicalizeMarketCode(m.marketCode, m.selection) !==
+            canonicalizeMarketCode(selectedVariant.marketCode) &&
           Boolean(m.recommended) &&
           Number.isFinite(Number(m.calibratedProbability)) &&
           !isDisabledRecommendationMarket(m)
@@ -928,7 +974,7 @@ export function evaluateMarketFinderSlate(params: {
       .sort((a, b) => Number(b.calibratedProbability || 0) - Number(a.calibratedProbability || 0))
       .slice(0, 3)
       .map((m) => ({
-        marketCode: m.marketCode,
+        marketCode: canonicalizeMarketCode(m.marketCode, m.selection),
         marketName: cleanDisplayText(m.marketName),
         selection: cleanDisplayText(m.selection),
         probability: Number(m.calibratedProbability),
@@ -1165,9 +1211,12 @@ async function loadUpcomingWindowFootballFixtures(
       throw new Error(`Database error loading Market Finder fixtures: ${error.message}`);
     }
 
+    const rows = data || [];
+    const logoResolutionMap =
+      rows.length > 0 ? await getTeamLogoResolutionMap().catch(() => undefined) : undefined;
     const out: Fixture[] = [];
-    for (const row of data || []) {
-      const mapped = mapDbRowToFixture(row);
+    for (const row of rows) {
+      const mapped = mapDbRowToFixture(row, undefined, logoResolutionMap);
       if (!mapped || mapped.sport === 'basketball') continue;
       if (NON_UPCOMING_STATUSES.has(String(mapped.status || '').toUpperCase())) continue;
       const kMs = Date.parse(mapped.kickoffTime);
@@ -1193,9 +1242,11 @@ async function loadUpcomingWindowFootballFixtures(
              LIMIT 250`
           )
           .all(bounds.startIso, bounds.endIso, nowIso) as any[];
+        const logoResolutionMap =
+          rows.length > 0 ? await getTeamLogoResolutionMap().catch(() => undefined) : undefined;
         const out: Fixture[] = [];
         for (const row of rows) {
-          const mapped = mapDbRowToFixture(row);
+          const mapped = mapDbRowToFixture(row, undefined, logoResolutionMap);
           if (!mapped || mapped.sport === 'basketball') continue;
           if (NON_UPCOMING_STATUSES.has(String(mapped.status || '').toUpperCase())) continue;
           out.push(mapped);

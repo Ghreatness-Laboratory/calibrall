@@ -8,7 +8,10 @@ import {
   getMarketFinderCatalog,
   isHiddenOrUnsupportedMarketCode,
 } from '@/lib/markets/marketFinderCatalog';
-import { evaluateMarketFinderSlate } from '@/lib/markets/marketFinderService';
+import {
+  canonicalizeMarketCode,
+  evaluateMarketFinderSlate,
+} from '@/lib/markets/marketFinderService';
 
 function assertCleanText(val: unknown, label: string) {
   if (typeof val !== 'string') return;
@@ -88,12 +91,20 @@ function makeBundle(
   };
 }
 
-function makeQuote(fixtureId: string, marketCode: string, bookmaker: string, decimalOdds: number, minutesAgo: number, nowMs: number): StoredOddsSnapshot {
+function makeQuote(
+  fixtureId: string,
+  marketCode: string,
+  bookmaker: string,
+  decimalOdds: number,
+  minutesAgo: number,
+  nowMs: number,
+  selection = 'OVER_1.5'
+): StoredOddsSnapshot {
   return {
-    id: `${fixtureId}_${bookmaker}`,
+    id: `${fixtureId}_${bookmaker}_${marketCode}`,
     match_id: fixtureId,
     market_code: marketCode,
-    selection: 'OVER_1.5',
+    selection,
     bookmaker,
     decimal_odds: decimalOdds,
     observed_at: new Date(nowMs - minutesAgo * 60_000).toISOString(),
@@ -136,6 +147,13 @@ function run() {
   assert.equal(isHiddenOrUnsupportedMarketCode('OFFSIDES_O35'), true);
   assert.equal(isHiddenOrUnsupportedMarketCode('TACKLES_O25'), true);
   assert.equal(isHiddenOrUnsupportedMarketCode('TOTAL_GOALS_O15'), false);
+
+  // Canonical alias checks
+  assert.equal(canonicalizeMarketCode('TOTAL_CORNERS_O95'), 'CORNERS_O95');
+  assert.equal(canonicalizeMarketCode('AH_HOME_-0.5'), 'AH_HOME_M0_5');
+  assert.equal(canonicalizeMarketCode('AH_HOME_0'), 'AH_HOME_P0');
+  assert.equal(canonicalizeMarketCode('ASIAN_HANDICAP_HOME', 'Arsenal -0.5'), 'AH_HOME_M0_5');
+  assert.equal(canonicalizeMarketCode('ASIAN_HANDICAP_AWAY', '+0.25'), 'AH_AWAY_P0_25');
 
   for (const fam of catalog) {
     assertCleanText(fam.label, `family ${fam.id} label`);
@@ -228,7 +246,7 @@ function run() {
   });
   assert.equal(basicRes.rows.length, 4);
   assert.equal(basicRes.counts.hiddenByTierCap, 0);
-  assert.equal(basicRes.rows[0].fixtureId, 'fix_4'); // 0.82 highest prob
+  assert.equal(basicRes.rows[0].fixtureId, 'fix_4'); // 0.92 highest prob
   for (const r of basicRes.rows) {
     assert.ok(r.oneLineWhy && r.oneLineWhy.length > 10);
     assert.equal(r.scorecardChecks, undefined);
@@ -296,6 +314,153 @@ function run() {
     'No game qualifies for this market today. The model abstains when evidence is weak.'
   );
   assert.equal(emptyRes.excluded.length, 6);
+
+  // 4. Legacy TOTAL_CORNERS_O95, AH_HOME_-0.5 + ASIAN_HANDICAP_HOME snapshot, GIBH_YES, DC_1X, and stale-data exclusion
+  const aliasFixtures: Fixture[] = [
+    makeFixture('fix_uk', 'comp_pl', 'PL', 'Premier League', 'Arsenal', 'West Ham', k1),
+    makeFixture('fix_eu', 'comp_fl1', 'FL1', 'Ligue 1', 'Lyon', 'Nice', k2),
+    { ...makeFixture('fix_stale', 'comp_pl', 'PL', 'Premier League', 'Wolves', 'Palace', k3), insufficientData: true },
+  ];
+  const aliasBundles = new Map<string, StoredFootballPickBundle>([
+    [
+      'fix_uk',
+      makeBundle('fix_uk', [
+        makeBoardEntry({
+          marketCode: 'TOTAL_CORNERS_O95',
+          marketName: 'Total corners Over 9.5',
+          marketCategory: 'total_corners',
+          optionType: 'corners',
+          selection: 'Over 9.5 corners',
+          line: 9.5,
+          calibratedProbability: 0.68,
+          confidenceTier: 'MEDIUM',
+        }),
+        makeBoardEntry({
+          marketCode: 'AH_HOME_-0.5',
+          marketName: 'Asian handicap',
+          marketCategory: 'handicap',
+          optionType: 'asian_handicap',
+          selection: 'Arsenal minus 0.5',
+          line: -0.5,
+          calibratedProbability: 0.72,
+          confidenceTier: 'HIGH',
+        }),
+        makeBoardEntry({
+          marketCode: 'GIBH_YES',
+          marketName: 'Goal in both halves',
+          marketCategory: 'half_time',
+          optionType: 'first_half_goals',
+          selection: 'Goal in both halves Yes',
+          calibratedProbability: 0.71,
+          confidenceTier: 'MEDIUM',
+        }),
+        makeBoardEntry({
+          marketCode: 'DC_1X',
+          marketName: 'Double chance',
+          marketCategory: 'double_chance',
+          optionType: 'double_chance',
+          selection: 'Arsenal or draw (1X)',
+          calibratedProbability: 0.88,
+          confidenceTier: 'HIGH',
+        }),
+      ]),
+    ],
+    [
+      'fix_eu',
+      makeBundle('fix_eu', [
+        makeBoardEntry({
+          marketCode: 'TOTAL_CORNERS_O95',
+          marketName: 'Total corners Over 9.5',
+          marketCategory: 'total_corners',
+          optionType: 'corners',
+          selection: 'Over 9.5 corners',
+          line: 9.5,
+          calibratedProbability: 0.69,
+          confidenceTier: 'MEDIUM',
+        }),
+        makeBoardEntry({
+          marketCode: 'GIBH_YES',
+          marketName: 'Goal in both halves',
+          marketCategory: 'half_time',
+          optionType: 'first_half_goals',
+          selection: 'Goal in both halves Yes',
+          calibratedProbability: 0.70,
+          confidenceTier: 'MEDIUM',
+        }),
+      ]),
+    ],
+    [
+      'fix_stale',
+      makeBundle('fix_stale', [
+        makeBoardEntry({
+          marketCode: 'DC_1X',
+          marketName: 'Double chance',
+          marketCategory: 'double_chance',
+          optionType: 'double_chance',
+          selection: 'Wolves or draw (1X)',
+          calibratedProbability: 0.76,
+          confidenceTier: 'MEDIUM',
+        }),
+      ]),
+    ],
+  ]);
+  const aliasQuotes: Record<string, StoredOddsSnapshot[]> = {
+    fix_uk: [
+      makeQuote('fix_uk', 'ASIAN_HANDICAP_HOME', 'Pinnacle', 1.88, 15, nowMs, 'Arsenal -0.5'),
+    ],
+  };
+
+  const cornersRes = evaluateMarketFinderSlate({
+    fixtures: aliasFixtures,
+    pickBundles: aliasBundles,
+    quotesByMatch: aliasQuotes,
+    flaggedFixtureIds: new Set(),
+    query: { family: 'corners', market: 'CORNERS_O95', day: 'today', minTier: 'MEDIUM', sort: 'confidence' },
+    tierPolicy: getMarketFinderTierPolicy('premium', false),
+    nowMs,
+  });
+  assert.equal(cornersRes.rows.length, 1);
+  assert.equal(cornersRes.rows[0].fixtureId, 'fix_uk');
+  assert.equal(cornersRes.excluded.length, 2);
+
+  const ahRes = evaluateMarketFinderSlate({
+    fixtures: aliasFixtures,
+    pickBundles: aliasBundles,
+    quotesByMatch: aliasQuotes,
+    flaggedFixtureIds: new Set(),
+    query: { family: 'handicaps', market: 'AH_HOME_M0_5', day: 'today', minTier: 'MEDIUM', sort: 'confidence' },
+    tierPolicy: getMarketFinderTierPolicy('premium', false),
+    nowMs,
+  });
+  assert.equal(ahRes.rows.length, 1);
+  assert.equal(ahRes.rows[0].priceStatus, 'priced');
+  assert.equal(ahRes.rows[0].primaryPrice?.decimalOdds, 1.88);
+
+  const gibhRes = evaluateMarketFinderSlate({
+    fixtures: aliasFixtures,
+    pickBundles: aliasBundles,
+    quotesByMatch: aliasQuotes,
+    flaggedFixtureIds: new Set(),
+    query: { family: 'goal_in_both_halves', market: 'GIBH_YES', day: 'today', minTier: 'MEDIUM', sort: 'confidence' },
+    tierPolicy: getMarketFinderTierPolicy('premium', false),
+    nowMs,
+  });
+  assert.equal(gibhRes.rows.length, 2);
+
+  const dcRes = evaluateMarketFinderSlate({
+    fixtures: aliasFixtures,
+    pickBundles: aliasBundles,
+    quotesByMatch: aliasQuotes,
+    flaggedFixtureIds: new Set(),
+    query: { family: 'double_chance', market: 'DC_1X', day: 'today', minTier: 'MEDIUM', sort: 'confidence' },
+    tierPolicy: getMarketFinderTierPolicy('premium', false),
+    nowMs,
+  });
+  assert.equal(dcRes.rows.length, 1);
+  assert.equal(dcRes.rows[0].fixtureId, 'fix_uk');
+  const staleEx = dcRes.excluded.find((e) => e.fixtureId === 'fix_stale');
+  assert.equal(staleEx?.reason, 'Excluded due to stale or insufficient match data');
+  assertCleanText(staleEx?.reason, 'stale exclusion reason');
 
   console.log('market_finder.test.ts PASSED (all assertions green)');
 }

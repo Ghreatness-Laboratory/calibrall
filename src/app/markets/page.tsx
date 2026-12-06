@@ -306,7 +306,7 @@ export default function MarketFinderPage() {
               id="mf-family"
               value={familyId}
               onChange={(e) => handleFamilyChange(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+              className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               {catalog.map((fam) => (
                 <option key={fam.id} value={fam.id}>
@@ -331,7 +331,7 @@ export default function MarketFinderPage() {
                 setMarketCode(e.target.value);
                 setShowExcluded(false);
               }}
-              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+              className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               {activeVariants.map((variant) => (
                 <option key={variant.marketCode} value={variant.marketCode}>
@@ -357,7 +357,7 @@ export default function MarketFinderPage() {
                 setLeague('ALL');
                 setShowExcluded(false);
               }}
-              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+              className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               <option value="today">Today</option>
               <option value="tomorrow">Tomorrow</option>
@@ -377,7 +377,7 @@ export default function MarketFinderPage() {
               id="mf-league"
               value={league}
               onChange={(e) => setLeague(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+              className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               <option value="ALL">All leagues</option>
               {(data?.availableLeagues || []).map((lg) => (
@@ -400,7 +400,7 @@ export default function MarketFinderPage() {
               id="mf-min-tier"
               value={minTier}
               onChange={(e) => setMinTier(e.target.value as MarketFinderMinTier)}
-              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+              className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               <option value="HIGH">High only</option>
               <option value="MEDIUM">Medium and above</option>
@@ -420,7 +420,7 @@ export default function MarketFinderPage() {
               id="mf-sort"
               value={sort}
               onChange={(e) => setSort(e.target.value as MarketFinderSort)}
-              className="w-full min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+              className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               <option value="confidence">Confidence and checks</option>
               <option value="probability">Highest probability</option>
