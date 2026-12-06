@@ -22,10 +22,7 @@ export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
     const family = url.searchParams.get('family') || undefined;
-    const rawMarket =
-      url.searchParams.get('market') ||
-      url.searchParams.get('marketCode') ||
-      undefined;
+    const rawMarket = url.searchParams.get('market') || undefined;
     if (rawMarket && isHiddenOrUnsupportedMarketCode(rawMarket)) {
       void logApiResponseTime({
         route: '/api/v1/markets',
