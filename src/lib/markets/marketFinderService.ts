@@ -218,14 +218,26 @@ export function canonicalizeMarketCode(rawCode: string, selection?: string | nul
   if (u === 'HOME_WIN' || u === 'MATCH_RESULT_HOME') return '1X2_HOME';
   if (u === 'DRAW' || u === 'MATCH_RESULT_DRAW') return '1X2_DRAW';
   if (u === 'AWAY_WIN' || u === 'MATCH_RESULT_AWAY') return '1X2_AWAY';
-  if (u === 'OVER_15') return 'TOTAL_GOALS_O15';
-  if (u === 'UNDER_15') return 'TOTAL_GOALS_U15';
-  if (u === 'OVER_25') return 'TOTAL_GOALS_O25';
-  if (u === 'UNDER_25') return 'TOTAL_GOALS_U25';
-  if (u === 'OVER_35') return 'TOTAL_GOALS_O35';
-  if (u === 'UNDER_35') return 'TOTAL_GOALS_U35';
+  if (u === 'DOUBLE_CHANCE_1X' || u === 'DOUBLECHANCE_1X') return 'DC_1X';
+  if (u === 'DOUBLE_CHANCE_X2' || u === 'DOUBLECHANCE_X2') return 'DC_X2';
+  if (u === 'DOUBLE_CHANCE_12' || u === 'DOUBLECHANCE_12') return 'DC_12';
+  if (u === 'OVER_05' || u === 'GOALS_O05') return 'TOTAL_GOALS_O05';
+  if (u === 'UNDER_05' || u === 'GOALS_U05') return 'TOTAL_GOALS_U05';
+  if (u === 'OVER_15' || u === 'GOALS_O15') return 'TOTAL_GOALS_O15';
+  if (u === 'UNDER_15' || u === 'GOALS_U15') return 'TOTAL_GOALS_U15';
+  if (u === 'OVER_25' || u === 'GOALS_O25') return 'TOTAL_GOALS_O25';
+  if (u === 'UNDER_25' || u === 'GOALS_U25') return 'TOTAL_GOALS_U25';
+  if (u === 'OVER_35' || u === 'GOALS_O35') return 'TOTAL_GOALS_O35';
+  if (u === 'UNDER_35' || u === 'GOALS_U35') return 'TOTAL_GOALS_U35';
+  if (u === 'OVER_45' || u === 'GOALS_O45') return 'TOTAL_GOALS_O45';
+  if (u === 'UNDER_45' || u === 'GOALS_U45') return 'TOTAL_GOALS_U45';
   if (u.startsWith('TOTAL_CORNERS_')) {
     return `CORNERS_${u.slice('TOTAL_CORNERS_'.length)}`;
+  }
+  const cornersVerbose = u.match(/^CORNERS_(OVER|UNDER)_(\d+(?:\.\d+)?)$/);
+  if (cornersVerbose) {
+    const dir = cornersVerbose[1] === 'OVER' ? 'O' : 'U';
+    return `CORNERS_${dir}${cornersVerbose[2].replace('.', '')}`;
   }
   const ahNumericMatch = u.match(/^AH_(HOME|AWAY)_([+-]?\d+(?:\.\d+)?)$/);
   if (ahNumericMatch) {
@@ -784,8 +796,22 @@ export function evaluateMarketFinderSlate(params: {
       continue;
     }
 
-    // Check board recommendation & experimental speculative blocks
-    if (boardEntry.recommended === false) {
+    // Check stored board validation / data availability / policy exclusions
+    // Note: Do NOT blindly reject boardEntry.recommended === false when reasonNotRecommended is only
+    // 'below the confidence threshold' (single-pick selector ladder collapse or 70% top-pick cutoff),
+    // or for allowed goal_runs / speculative multi_goals entries — evaluate via evidence gates + scorecard below.
+    const boardReasonLower = String(boardEntry.reasonNotRecommended || '').trim().toLowerCase();
+    const isSpeculativeAllowedByGate =
+      gate.isAllowed && gate.tierMode === 'SPECULATIVE_ONLY';
+    const isGoalRunsVariant = selectedVariant.optionType === 'goal_runs';
+
+    const blockedByBoardPolicy =
+      boardReasonLower === 'no data for this market' ||
+      (boardReasonLower === 'not enough history' && !isGoalRunsVariant) ||
+      (boardReasonLower === 'disabled by policy' && !isSpeculativeAllowedByGate) ||
+      (boardEntry.isValidated === false && !isSpeculativeAllowedByGate);
+
+    if (blockedByBoardPolicy) {
       excluded.push({
         fixtureId: fixture.id,
         homeTeamName: homeClean,
@@ -804,6 +830,28 @@ export function evaluateMarketFinderSlate(params: {
       continue;
     }
 
+    // Multi-goals tightness gate (max band width 3, or width 4 above 80%)
+    const calProbRaw = Number(boardEntry.calibratedProbability);
+    if (selectedVariant.familyId === 'multi_goals') {
+      const mgMatch = selectedVariant.marketCode.match(/(\d+)_(\d+)$/);
+      if (mgMatch) {
+        const span = Number(mgMatch[2]) - Number(mgMatch[1]) + 1;
+        if (span >= 5 || (span === 4 && calProbRaw <= 0.8)) {
+          excluded.push({
+            fixtureId: fixture.id,
+            homeTeamName: homeClean,
+            awayTeamName: awayClean,
+            competitionName: compName,
+            kickoffTime: fixture.kickoffTime,
+            reason: cleanDisplayText(
+              `Multi goals band width ${span} below tightness requirement`
+            ),
+          });
+          continue;
+        }
+      }
+    }
+
     const snapshots = params.quotesByMatch[fixture.id] || [];
     const freshQuotes = extractFreshQuotes({
       fixture,
@@ -817,8 +865,29 @@ export function evaluateMarketFinderSlate(params: {
 
     const calProb = Math.max(
       0.01,
-      Math.min(0.99, Number(boardEntry.calibratedProbability))
+      Math.min(0.99, calProbRaw)
     );
+    const minProbFloor =
+      selectedVariant.familyId === 'multi_goals'
+        ? 0.48
+        : selectedVariant.optionType === 'goal_runs'
+        ? 0.58
+        : primaryQuote
+        ? 0.45
+        : 0.55;
+    if (calProb < minProbFloor) {
+      excluded.push({
+        fixtureId: fixture.id,
+        homeTeamName: homeClean,
+        awayTeamName: awayClean,
+        competitionName: compName,
+        kickoffTime: fixture.kickoffTime,
+        reason: cleanDisplayText(
+          `Calibrated probability ${(calProb * 100).toFixed(1)}% below ${(minProbFloor * 100).toFixed(0)}% market floor`
+        ),
+      });
+      continue;
+    }
     const baseline = getMarketBaseline(
       selectedVariant.marketCode,
       compCode,
@@ -879,24 +948,31 @@ export function evaluateMarketFinderSlate(params: {
       boardEntry.selection || selectedVariant.label
     );
 
-    if (scorecard.recommendedTier === 'ABSTAIN') {
+    if (!isDataFresh || scorecard.recommendedTier === 'ABSTAIN' || scorecard.liftOverBase <= 0) {
       excluded.push({
         fixtureId: fixture.id,
         homeTeamName: homeClean,
         awayTeamName: awayClean,
         competitionName: compName,
         kickoffTime: fixture.kickoffTime,
-        reason: buildHumanExclusionReason({
-          boardEntry,
-          bundle,
-          isFlagged: false,
-          compCode,
-          variant: selectedVariant,
-          checksPassed: scorecard.checksPassed,
-          scorecardTier: scorecard.recommendedTier,
-          minTier,
-          isDataFresh,
-        }),
+        reason:
+          !isDataFresh
+            ? 'Excluded due to stale or insufficient match data'
+            : scorecard.liftOverBase <= 0
+            ? cleanDisplayText(
+                `No positive lift vs ${(baseline.baseRate * 100).toFixed(1)}% league base rate (${scorecard.checksPassed} of 7 checks)`
+              )
+            : buildHumanExclusionReason({
+                boardEntry,
+                bundle,
+                isFlagged: false,
+                compCode,
+                variant: selectedVariant,
+                checksPassed: scorecard.checksPassed,
+                scorecardTier: scorecard.recommendedTier,
+                minTier,
+                isDataFresh,
+              }),
       });
       continue;
     }
@@ -1055,15 +1131,15 @@ export function evaluateMarketFinderSlate(params: {
 
   // Same-market / favourite repetition notice (computed on full qualifying slate before tier cap)
   let sameMarketRepetitionNote: string | null = null;
-  if (qualifyingTotal >= 4) {
+  if (qualifyingTotal >= 3) {
     const heavyFavs = qualifyingFull.filter((x) => x.row.calibratedProbability >= 0.65).length;
     if (heavyFavs / qualifyingTotal >= 0.6) {
       sameMarketRepetitionNote = cleanDisplayText(
-        `${heavyFavs} of ${qualifyingTotal} qualifying fixtures are heavy favourites clustering in this market (${selectedVariant.label}). Diversify across uncorrelated leagues or markets when combining legs.`
+        `${heavyFavs} of ${qualifyingTotal} qualifying fixtures are heavy favourites clustering in ${selectedVariant.label}. Avoid stacking correlated favourites from one script.`
       );
-    } else if (qualifyingTotal >= 6) {
+    } else if (qualifyingTotal >= 4) {
       sameMarketRepetitionNote = cleanDisplayText(
-        `All ${qualifyingTotal} games share the same market (${selectedVariant.label}), so outcomes cluster in similar match scripts.`
+        `All ${qualifyingTotal} qualifying picks share one market (${selectedVariant.label}), where favourites tend to cluster across similar match scripts.`
       );
     }
   }
@@ -1195,6 +1271,8 @@ async function loadUpcomingWindowFootballFixtures(
   const nowIso = new Date(nowMs).toISOString();
   const isRemote = persistenceBackendInfo().isRemoteSupabase;
 
+  const rowLimit = day === 'next7' ? 500 : 250;
+
   if (isSupabaseConfigured && supabase && isRemote) {
     const { data, error } = await supabase
       .from('fixtures')
@@ -1205,7 +1283,7 @@ async function loadUpcomingWindowFootballFixtures(
       .gt('kickoff_time', nowIso)
       .in('status', ['TIMED', 'SCHEDULED'])
       .order('kickoff_time', { ascending: true })
-      .limit(250);
+      .limit(rowLimit);
 
     if (error) {
       throw new Error(`Database error loading Market Finder fixtures: ${error.message}`);
@@ -1239,9 +1317,9 @@ async function loadUpcomingWindowFootballFixtures(
                AND kickoff_time > ?
                AND status IN ('TIMED', 'SCHEDULED')
              ORDER BY kickoff_time ASC
-             LIMIT 250`
+             LIMIT ?`
           )
-          .all(bounds.startIso, bounds.endIso, nowIso) as any[];
+          .all(bounds.startIso, bounds.endIso, nowIso, rowLimit) as any[];
         const logoResolutionMap =
           rows.length > 0 ? await getTeamLogoResolutionMap().catch(() => undefined) : undefined;
         const out: Fixture[] = [];
@@ -1262,6 +1340,79 @@ async function loadUpcomingWindowFootballFixtures(
 }
 
 const MARKET_FINDER_CACHE_TTL_SEC = 120;
+
+interface CachedRawMarketFinderSlate {
+  fixtures: Fixture[];
+  pickBundlesEntries: Array<[string, StoredFootballPickBundle]>;
+  quotesByMatch: Record<string, StoredOddsSnapshot[]>;
+  flaggedFixtureIdsArray: string[];
+  loadedAtMs: number;
+}
+
+const inFlightRawSlates = new Map<string, Promise<CachedRawMarketFinderSlate>>();
+
+async function loadCachedRawMarketFinderSlate(
+  day: MarketFinderDay,
+  nowMs: number
+): Promise<{
+  fixtures: Fixture[];
+  pickBundles: Map<string, StoredFootballPickBundle>;
+  quotesByMatch: Record<string, StoredOddsSnapshot[]>;
+  flaggedFixtureIds: Set<string>;
+}> {
+  const slateCacheKey = `market_finder:raw_slate:v1:${day}`;
+  const cachedSlate = await serverCache.get<CachedRawMarketFinderSlate>(slateCacheKey);
+  if (cachedSlate) {
+    return {
+      fixtures: cachedSlate.fixtures,
+      pickBundles: new Map(cachedSlate.pickBundlesEntries),
+      quotesByMatch: cachedSlate.quotesByMatch,
+      flaggedFixtureIds: new Set(cachedSlate.flaggedFixtureIdsArray),
+    };
+  }
+
+  let pending = inFlightRawSlates.get(day);
+  if (!pending) {
+    pending = (async () => {
+      const upcomingFixtures = await loadUpcomingWindowFootballFixtures(day, nowMs);
+      const fixtureIds = upcomingFixtures.map((f) => f.id);
+      const [pickBundles, quotesByMatch, flaggedFixtureIds] =
+        fixtureIds.length > 0
+          ? await Promise.all([
+              loadStoredFootballPicksBatch(fixtureIds),
+              matchesStore.getBookmakerQuotesForMatches(fixtureIds),
+              getFlaggedExplanationFixtureIds(),
+            ])
+          : [
+              new Map<string, StoredFootballPickBundle>(),
+              {} as Record<string, StoredOddsSnapshot[]>,
+              new Set<string>(),
+            ];
+      const packed: CachedRawMarketFinderSlate = {
+        fixtures: upcomingFixtures,
+        pickBundlesEntries: Array.from(pickBundles.entries()),
+        quotesByMatch,
+        flaggedFixtureIdsArray: Array.from(flaggedFixtureIds),
+        loadedAtMs: nowMs,
+      };
+      if (upcomingFixtures.length > 0) {
+        await serverCache.set(slateCacheKey, packed, MARKET_FINDER_CACHE_TTL_SEC);
+      }
+      return packed;
+    })().finally(() => {
+      inFlightRawSlates.delete(day);
+    });
+    inFlightRawSlates.set(day, pending);
+  }
+
+  const resolved = await pending;
+  return {
+    fixtures: resolved.fixtures,
+    pickBundles: new Map(resolved.pickBundlesEntries),
+    quotesByMatch: resolved.quotesByMatch,
+    flaggedFixtureIds: new Set(resolved.flaggedFixtureIdsArray),
+  };
+}
 
 export async function queryMarketFinder(params: {
   query: MarketFinderQuery;
@@ -1293,9 +1444,10 @@ export async function queryMarketFinder(params: {
     params.query.family
   );
 
+  // Per-tier & per-query response cache — never shared across tiers or admin roles
   const cacheKey = [
     'market_finder',
-    'v1',
+    'v2',
     family.id,
     variant.marketCode,
     day,
@@ -1311,27 +1463,13 @@ export async function queryMarketFinder(params: {
     return cached;
   }
 
-  const upcomingFixtures = await loadUpcomingWindowFootballFixtures(day, nowMs);
-  const fixtureIds = upcomingFixtures.map((f) => f.id);
-
-  const [pickBundles, quotesByMatch, flaggedFixtureIds] =
-    fixtureIds.length > 0
-      ? await Promise.all([
-          loadStoredFootballPicksBatch(fixtureIds),
-          matchesStore.getBookmakerQuotesForMatches(fixtureIds),
-          getFlaggedExplanationFixtureIds(),
-        ])
-      : [
-          new Map<string, StoredFootballPickBundle>(),
-          {} as Record<string, StoredOddsSnapshot[]>,
-          new Set<string>(),
-        ];
+  const slate = await loadCachedRawMarketFinderSlate(day, nowMs);
 
   const response = evaluateMarketFinderSlate({
-    fixtures: upcomingFixtures,
-    pickBundles,
-    quotesByMatch,
-    flaggedFixtureIds,
+    fixtures: slate.fixtures,
+    pickBundles: slate.pickBundles,
+    quotesByMatch: slate.quotesByMatch,
+    flaggedFixtureIds: slate.flaggedFixtureIds,
     query: {
       family: family.id,
       market: variant.marketCode,
@@ -1344,7 +1482,7 @@ export async function queryMarketFinder(params: {
     nowMs,
   });
 
-  if (upcomingFixtures.length > 0) {
+  if (slate.fixtures.length > 0) {
     await serverCache.set(cacheKey, response, MARKET_FINDER_CACHE_TTL_SEC);
   }
 
