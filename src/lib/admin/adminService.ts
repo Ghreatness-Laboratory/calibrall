@@ -2299,6 +2299,31 @@ export async function triggerAdminSync(
   const jobStatus = errorMessage ? 'FAILED' : 'COMPLETED';
   const serviceClient = getRemoteServiceClient();
 
+  const oddsStep = results.step?.results?.theOddsApi ?? null;
+  let snapshotsUpserted = Number(oddsStep?.snapshotsUpserted || 0);
+  let snapshotsSkipped = Number(oddsStep?.snapshotsSkipped || 0);
+  let creditsUsedThisRun = Number(oddsStep?.creditsSpentThisRun || 0);
+  let creditsToday = Number(oddsStep?.creditsToday || 0);
+  let newestOddsTimestamp: string | null = oddsStep?.newestOddsTimestamp ?? null;
+  let freshFixturesCount = Number(oddsStep?.freshFixturesCount || 0);
+
+  if (newestOddsTimestamp === null || !oddsStep) {
+    try {
+      const { getOddsSnapshotsFreshnessSummary, getTheOddsApiCreditsUsedToday } = await import('@/lib/data/providerCallLogger');
+      const [fresh, usage] = await Promise.all([
+        getOddsSnapshotsFreshnessSummary(3),
+        getTheOddsApiCreditsUsedToday(),
+      ]);
+      newestOddsTimestamp = fresh.newestOddsTimestamp;
+      freshFixturesCount = fresh.freshFixturesCount;
+      if (!oddsStep) {
+        creditsToday = usage.total;
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
   try {
     if (serviceClient) {
       await serviceClient.from('provider_sync_jobs').insert({
@@ -2341,7 +2366,20 @@ export async function triggerAdminSync(
     entityType: 'sync',
     entityId: jobId,
     beforeState: null,
-    afterState: { sport, mode, step, status: jobStatus, recordsProcessed, results },
+    afterState: {
+      sport,
+      mode,
+      step,
+      status: jobStatus,
+      recordsProcessed,
+      snapshotsUpserted,
+      snapshotsSkipped,
+      creditsUsedThisRun,
+      creditsToday,
+      newestOddsTimestamp,
+      freshFixturesCount,
+      results,
+    },
     note: errorMessage || `Admin sync step "${step}" completed (${sport}, ${mode})`,
   });
 
@@ -2357,6 +2395,15 @@ export async function triggerAdminSync(
     step,
     stepState,
     recordsProcessed,
+    oddsSummary: {
+      snapshotsUpserted,
+      snapshotsSkipped,
+      creditsUsedThisRun,
+      creditsToday,
+      newestOddsTimestamp,
+      freshFixturesCount,
+      warnings: Array.isArray(oddsStep?.snapshotWarnings) ? oddsStep.snapshotWarnings : [],
+    },
     results,
     auditLog,
   };

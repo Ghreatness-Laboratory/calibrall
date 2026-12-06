@@ -111,14 +111,24 @@ export default function AdminContentModelSection() {
         body: JSON.stringify({ sport: syncSport, mode: syncMode }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || 'Sync run failed.');
+      if (!res.ok) throw new Error(cleanDisplayText(json?.error || 'Sync run failed.'));
+      const oddsSummary = json?.oddsSummary;
+      const summaryParts = [
+        `Sync completed (${Number(json.recordsProcessed) || 0} records processed`,
+        oddsSummary ? `, ${Number(oddsSummary.snapshotsUpserted) || 0} odds upserted` : '',
+        oddsSummary && Number(oddsSummary.snapshotsSkipped) > 0
+          ? `, ${Number(oddsSummary.snapshotsSkipped)} skipped`
+          : '',
+        oddsSummary ? `, ${Number(oddsSummary.creditsUsedThisRun) || 0} credits used` : '',
+        oddsSummary ? `, ${Number(oddsSummary.freshFixturesCount) || 0} fresh fixtures)` : ')',
+      ].join('');
       setSyncNotice({
         type: 'ok',
-        text: `Sync completed (${json.recordsProcessed || 0} records processed).`,
+        text: cleanDisplayText(summaryParts),
       });
       await Promise.all([loadPicks(), loadBackfillStatus()]);
     } catch (err: any) {
-      setSyncNotice({ type: 'err', text: err?.message || 'Sync run failed.' });
+      setSyncNotice({ type: 'err', text: cleanDisplayText(err?.message || 'Sync run failed.') });
     } finally {
       setSyncing(false);
     }

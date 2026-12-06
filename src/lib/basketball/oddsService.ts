@@ -15,6 +15,8 @@ import {
   loggedProviderFetch,
   getProviderSyncState,
   upsertProviderSyncState,
+  getTheOddsApiCreditsUsedToday,
+  SHARED_DAILY_ODDS_CAP,
 } from '@/lib/data/providerCallLogger';
 import { BasketballLeague, BasketballMarketCategory } from './markets';
 import { resolveBasketballTeam, normalizeBasketballAlias } from './canonicalTeams';
@@ -61,39 +63,8 @@ function estimateCallCreditCost(
 }
 
 export async function getBasketballOddsCreditsUsedToday(): Promise<number> {
-  const todayPrefix = new Date().toISOString().slice(0, 10);
-  if (!isSupabaseConfigured || !supabase) return 0;
-
-  try {
-    const { data, error } = await fetchAllRows<any>((from, to) =>
-      supabase
-        .from('provider_call_logs')
-        .select('id, provider, league_code, endpoint, quota_headers_json')
-        .eq('provider', 'the-odds-api')
-        .gte('timestamp', `${todayPrefix}T00:00:00.000Z`)
-        .order('timestamp', { ascending: false })
-        .range(from, to)
-    );
-
-    if (error || !Array.isArray(data)) return 0;
-
-    let sum = 0;
-    for (const row of data) {
-      const code = String(row.league_code || '').toUpperCase();
-      if (!BASKETBALL_LEAGUE_LOG_CODES.has(code)) continue;
-      let headers: Record<string, string> = {};
-      try {
-        headers = row.quota_headers_json ? JSON.parse(row.quota_headers_json) : {};
-      } catch {
-        headers = {};
-      }
-      const isPerEvent = String(row.endpoint || '').includes('/events/');
-      sum += estimateCallCreditCost(headers, isPerEvent ? 2 : 1);
-    }
-    return sum;
-  } catch {
-    return 0;
-  }
+  const usage = await getTheOddsApiCreditsUsedToday();
+  return usage.basketball;
 }
 
 export async function getSharedMonthlyQuotaRemaining(): Promise<number | null> {
@@ -400,8 +371,16 @@ export async function syncBasketballOdds(params: {
     };
   }
 
-  const creditsUsedBefore = await getBasketballOddsCreditsUsedToday();
-  let dailyRemaining = Math.max(0, BB_DAILY_ODDS_CREDIT_CAP - creditsUsedBefore);
+  const usageToday = await getTheOddsApiCreditsUsedToday();
+  const creditsUsedBefore = usageToday.basketball;
+  const totalUsedBefore = usageToday.total;
+  let dailyRemaining = Math.max(
+    0,
+    Math.min(
+      BB_DAILY_ODDS_CREDIT_CAP - creditsUsedBefore,
+      SHARED_DAILY_ODDS_CAP - totalUsedBefore
+    )
+  );
   let monthlyRemaining = await getSharedMonthlyQuotaRemaining();
 
   if (dailyRemaining < 1) {
@@ -415,7 +394,9 @@ export async function syncBasketballOdds(params: {
       quotesUpserted: 0,
       leaguesQueried: [],
       perEventGamesQueried: 0,
-      notes: [`Basketball daily Odds API credit cap reached (${creditsUsedBefore}/${BB_DAILY_ODDS_CREDIT_CAP}).`],
+      notes: [
+        `Daily Odds API credit cap reached (basketball=${creditsUsedBefore}/${BB_DAILY_ODDS_CREDIT_CAP}, shared=${totalUsedBefore}/${SHARED_DAILY_ODDS_CAP}).`,
+      ],
     };
   }
 

@@ -303,16 +303,32 @@ export async function recomputeBasketballSlateAndPicks(
         }
       }
 
-      oddsResult = await syncBasketballOdds({
-        upcomingGames,
-        teamLookup,
-        highTierGameIds: highTierIds,
-        syncMode: mode,
-      });
+      // Apply the same 135-minute freshness guard used for football so 30m scheduled recomputes
+      // never waste Odds API credits refreshing already-fresh basketball odds.
+      const STALE_BB_ODDS_MINUTES = 135;
+      const nowMs = Date.now();
+      let newestBbOddsMs = 0;
+      for (const qList of Object.values(slate.quotesByGameId || {})) {
+        for (const q of qList || []) {
+          const ms = q.observed_at ? Date.parse(q.observed_at) : NaN;
+          if (Number.isFinite(ms) && ms > newestBbOddsMs) newestBbOddsMs = ms;
+        }
+      }
+      const bbOddsFresh =
+        newestBbOddsMs > 0 && (nowMs - newestBbOddsMs) / 60_000 < STALE_BB_ODDS_MINUTES;
 
-      if (oddsResult.quotesUpserted > 0) {
-        await bustBasketballSlateCache();
-        slate = await buildEvaluatedBasketballSlate(true);
+      if (!bbOddsFresh) {
+        oddsResult = await syncBasketballOdds({
+          upcomingGames,
+          teamLookup,
+          highTierGameIds: highTierIds,
+          syncMode: mode,
+        });
+
+        if (oddsResult.quotesUpserted > 0) {
+          await bustBasketballSlateCache();
+          slate = await buildEvaluatedBasketballSlate(true);
+        }
       }
     }
 

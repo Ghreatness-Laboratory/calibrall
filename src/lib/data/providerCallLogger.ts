@@ -2,7 +2,14 @@
 // Captures every external provider call (HTTP status, truncated body, quota headers, timestamp),
 // persists last-known-good sync state in Supabase/SQLite, and exposes the last 20 calls for /api/admin/provider-check.
 
-import { supabase, isSupabaseConfigured, isProductionRuntime } from '@/lib/supabase/client';
+import {
+  supabase,
+  isSupabaseConfigured,
+  isProductionRuntime,
+  getLocalDatabase,
+  persistenceBackendInfo,
+} from '@/lib/supabase/client';
+import { fetchAllRows } from '@/lib/supabase/pagination';
 import { serverCache } from '@/lib/cache/serverCache';
 import {
   ProviderId,
@@ -10,6 +17,9 @@ import {
   PROVIDER_BUDGETS,
   FIXTURE_STALE_LIMIT_MINUTES,
 } from './providerBudget';
+
+export const SHARED_DAILY_ODDS_CAP = PROVIDER_BUDGETS['the-odds-api'].dailyQuotaLimit ?? 16;
+const BASKETBALL_LEAGUE_LOG_CODES = new Set(['BB_NBA', 'BB_NCAAB', 'BB_EUROLEAGUE']);
 
 export interface ProviderCallLogEntry {
   id: string;
@@ -341,6 +351,186 @@ export async function getProviderCallCountToday(providerFilter?: string): Promis
     l.timestamp.startsWith(todayPrefix) &&
     (!providerFilter || l.provider === providerFilter)
   ).length;
+}
+
+function parseOddsApiCreditCost(
+  headers: Record<string, string>,
+  endpoint: string,
+  leagueCode: string
+): number {
+  const rawLast = headers['x-requests-last'];
+  if (rawLast !== undefined) {
+    const parsed = Number(rawLast);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  if (BASKETBALL_LEAGUE_LOG_CODES.has(leagueCode)) {
+    return endpoint.includes('/events/') ? 2 : 1;
+  }
+  return 2;
+}
+
+/**
+ * Computes today's shared The Odds API credit spend across Football + Basketball
+ * using full paginated log reads (never truncated at 200 recent calls).
+ */
+export async function getTheOddsApiCreditsUsedToday(): Promise<{
+  total: number;
+  football: number;
+  basketball: number;
+  callsTotal: number;
+}> {
+  const todayPrefix = new Date().toISOString().slice(0, 10);
+  let football = 0;
+  let basketball = 0;
+  let callsTotal = 0;
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await fetchAllRows<any>((from, to) =>
+        supabase
+          .from('provider_call_logs')
+          .select('id, provider, league_code, sync_mode, endpoint, quota_headers_json, timestamp')
+          .eq('provider', 'the-odds-api')
+          .gte('timestamp', `${todayPrefix}T00:00:00.000Z`)
+          .order('timestamp', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
+
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          if (String(row.sync_mode || '') === 'health_probe') continue;
+          let headers: Record<string, string> = {};
+          try {
+            headers = row.quota_headers_json ? JSON.parse(row.quota_headers_json) : {};
+          } catch {
+            headers = {};
+          }
+          const code = String(row.league_code || '').toUpperCase();
+          const endpoint = String(row.endpoint || '');
+          const cost = parseOddsApiCreditCost(headers, endpoint, code);
+          callsTotal++;
+          if (BASKETBALL_LEAGUE_LOG_CODES.has(code)) {
+            basketball += cost;
+          } else {
+            football += cost;
+          }
+        }
+        return {
+          total: football + basketball,
+          football,
+          basketball,
+          callsTotal,
+        };
+      }
+    } catch {
+      // Fallback to in-memory log buffer
+    }
+  }
+
+  for (const l of getMemoryLogs()) {
+    if (l.provider !== 'the-odds-api') continue;
+    if (!l.timestamp.startsWith(todayPrefix)) continue;
+    if (l.syncMode === 'health_probe') continue;
+    const code = String(l.leagueCode || '').toUpperCase();
+    const cost = parseOddsApiCreditCost(l.quotaHeaders || {}, l.endpoint || '', code);
+    callsTotal++;
+    if (BASKETBALL_LEAGUE_LOG_CODES.has(code)) {
+      basketball += cost;
+    } else {
+      football += cost;
+    }
+  }
+
+  return {
+    total: football + basketball,
+    football,
+    basketball,
+    callsTotal,
+  };
+}
+
+export async function getOddsSnapshotsFreshnessSummary(freshHours = 3): Promise<{
+  newestOddsTimestamp: string | null;
+  freshFixturesCount: number;
+  freshSnapshotsCount: number;
+}> {
+  const cutoffIso = new Date(Date.now() - Math.max(1, freshHours) * 3600_000).toISOString();
+  const isRemote = persistenceBackendInfo().isRemoteSupabase;
+
+  if (isSupabaseConfigured && supabase) {
+    if (!isRemote && !isProductionRuntime()) {
+      try {
+        const db = getLocalDatabase();
+        if (db) {
+          const maxRow = db
+            .prepare(`SELECT MAX(observed_at) AS newest FROM odds_snapshots WHERE observed_at IS NOT NULL`)
+            .get() as { newest?: string | null } | undefined;
+          const freshRow = db
+            .prepare(
+              `SELECT COUNT(DISTINCT match_id) AS fixturesCount, COUNT(*) AS snapshotsCount FROM odds_snapshots WHERE observed_at IS NOT NULL AND observed_at >= ?`
+            )
+            .get(cutoffIso) as { fixturesCount?: number; snapshotsCount?: number } | undefined;
+          return {
+            newestOddsTimestamp: maxRow?.newest ? String(maxRow.newest) : null,
+            freshFixturesCount: Number(freshRow?.fixturesCount) || 0,
+            freshSnapshotsCount: Number(freshRow?.snapshotsCount) || 0,
+          };
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    try {
+      const [latestRes, freshRowsRes] = await Promise.all([
+        supabase
+          .from('odds_snapshots')
+          .select('observed_at')
+          .not('observed_at', 'is', null)
+          .order('observed_at', { ascending: false })
+          .limit(1),
+        fetchAllRows<{ match_id: string }>((from, to) =>
+          supabase
+            .from('odds_snapshots')
+            .select('match_id')
+            .gte('observed_at', cutoffIso)
+            .order('observed_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to)
+        ),
+      ]);
+
+      const newestOddsTimestamp =
+        !latestRes.error && Array.isArray(latestRes.data) && latestRes.data[0]?.observed_at
+          ? String(latestRes.data[0].observed_at)
+          : null;
+      const freshMatchIds = new Set<string>();
+      const freshRows = freshRowsRes.data || [];
+      for (const r of freshRows) {
+        if (r?.match_id) freshMatchIds.add(String(r.match_id));
+      }
+      return {
+        newestOddsTimestamp,
+        freshFixturesCount: freshMatchIds.size,
+        freshSnapshotsCount: freshRows.length,
+      };
+    } catch {
+      return {
+        newestOddsTimestamp: null,
+        freshFixturesCount: 0,
+        freshSnapshotsCount: 0,
+      };
+    }
+  }
+
+  return {
+    newestOddsTimestamp: null,
+    freshFixturesCount: 0,
+    freshSnapshotsCount: 0,
+  };
 }
 
 export async function upsertProviderSyncState(
