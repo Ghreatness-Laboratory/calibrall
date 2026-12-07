@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { settleGoalRunMarket } from '@/lib/prediction/settlementEngine';
+import { loadStoredFootballPicksBatch } from '@/lib/prediction/footballPickPersistence';
 import { loadAndBuildSlipCandidates } from './candidateBuilder';
 import { searchSlips } from './slipSearch';
 import {
@@ -306,7 +307,12 @@ function builtSlipToRecordRow(
     calibratedProbability: l.calibratedProbability,
     probabilitySourceLabel: l.probabilitySourceLabel,
     confidenceTier: l.confidenceTier,
+    isTopPick: l.isTopPick,
+    isAlternate: l.isAlternate,
+    alternateReason: l.alternateReason ?? null,
+    isSpeculative: l.isSpeculative,
     isExperimental: l.isExperimental,
+    passedBacktest: l.passedBacktest,
     oneLineWhy: l.oneLineWhy,
     legStatus: 'PENDING',
     settledScore: null,
@@ -377,7 +383,7 @@ export async function recordBuiltSlip(
 }
 
 /**
- * Generates and stores the fixed public daily slip set (targets 2.0, 3.0, 4.0, Safest)
+ * Generates and stores the fixed public daily slip set (targets 2.0, 3.0, 4.0, Lower risk)
  * once per UTC day before the first kickoff on the day's slate.
  * Strictly real bookmaker prices only (never invents odds or relaxes gates).
  */
@@ -516,6 +522,54 @@ function round1(v: number): number {
 
 export async function getDailySlipRecordSummary(): Promise<SlipRecordSummary> {
   const records = await listAllSlipRecordRows(150);
+
+  // Flag pending/upcoming legs whose underlying Fixtures pick changed after the slip was saved/built.
+  const pendingFootballIds = Array.from(
+    new Set(
+      records
+        .filter((r) => r.status === 'PENDING')
+        .flatMap((r) => r.legs)
+        .filter((l) => l.sport !== 'basketball' && l.legStatus === 'PENDING')
+        .map((l) => l.matchId)
+    )
+  );
+  if (pendingFootballIds.length > 0) {
+    try {
+      const currentBundles = await loadStoredFootballPicksBatch(pendingFootballIds);
+      for (const r of records) {
+        if (r.status !== 'PENDING') continue;
+        for (const leg of r.legs) {
+          if (leg.sport === 'basketball' || leg.legStatus !== 'PENDING') continue;
+          const b = currentBundles.get(leg.matchId);
+          const expl = b?.writtenExplanation;
+          if (!expl) continue;
+          const board = Array.isArray(expl.marketBoard) ? expl.marketBoard : [];
+          const currentBoardMatch = board.find((e) => e.marketCode === leg.marketCode);
+          const headCode = expl.activePickMarketCode || expl.reasoning?.topPick?.marketCode;
+          const headSel = expl.reasoning?.topPick?.selection || null;
+          const headProb =
+            typeof expl.reasoning?.topPick?.calibratedProbability === 'number'
+              ? expl.reasoning.topPick.calibratedProbability
+              : null;
+          if (
+            b.isHidden ||
+            b.voidedReason ||
+            expl.reasoning?.status === 'abstain' ||
+            expl.reasoning?.status === 'thin_history' ||
+            (leg.isTopPick !== false && headCode && headCode !== leg.marketCode) ||
+            (currentBoardMatch && !currentBoardMatch.recommended && !leg.isSpeculative)
+          ) {
+            leg.pickUpdated = true;
+            leg.fixturesCurrentSelection = headSel ? cleanDisplayText(headSel) : 'Fixtures pick updated';
+            leg.fixturesCurrentProb = headProb;
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: pick-update annotations are best-effort
+    }
+  }
+
   let wonSlips = 0;
   let lostSlips = 0;
   let voidSlips = 0;

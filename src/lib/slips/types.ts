@@ -85,9 +85,25 @@ export interface SlipCandidateLeg {
   impliedProbability: number | null;
   marketEdge: number | null;
   expectedValue: number | null;
-  confidenceTier: 'HIGH' | 'MEDIUM';
+  confidenceTier: 'HIGH' | 'MEDIUM' | 'LOW';
   isTopPick?: boolean;
+  isAlternate?: boolean;
+  alternateReason?: string | null;
+  isRecommendedByFixtures?: boolean;
+  isSpeculative?: boolean;
   isExperimental?: boolean;
+  passedBacktest?: boolean;
+  scorecardChecksPassed?: number | null;
+  scorecardTotalChecks?: number | null;
+  rankingScore?: number | null;
+  fixturesPickRef?: {
+    marketCode: string;
+    marketName: string;
+    selection: string;
+    line: number | null;
+    calibratedProbability: number;
+    confidenceTier: 'HIGH' | 'MEDIUM' | 'LOW';
+  } | null;
   isBold?: boolean;
   isAddedBoldLeg?: boolean;
   isUltraShort?: boolean;
@@ -189,6 +205,7 @@ export interface BuiltSlip {
   bookmakerCapNote: string | null;
   boldLegsAddedCount?: number;
   boldDeltaText?: string | null;
+  bandTradeoffText?: string | null;
   includesModelFairOdds: boolean;
   modelFairWarning: string | null;
   averageMarketEdge: number | null;
@@ -263,6 +280,7 @@ export type SlipApiErrorCode =
 export interface SlipBuildResponse {
   slips: BuiltSlip[];
   bestByLegCount?: SlipLegCountOption[];
+  bandTradeoffText?: string | null;
   modeExpectations?: SlipModeExpectationSummary[];
   boldCandidates?: SlipCandidateLeg[];
   emptyMessage: string | null;
@@ -308,8 +326,16 @@ export interface DailySlipLegRecord {
   priceAgeLabel: string;
   calibratedProbability: number;
   probabilitySourceLabel?: string;
-  confidenceTier: 'HIGH' | 'MEDIUM';
+  confidenceTier: 'HIGH' | 'MEDIUM' | 'LOW';
+  isTopPick?: boolean;
+  isAlternate?: boolean;
+  alternateReason?: string | null;
+  isSpeculative?: boolean;
   isExperimental?: boolean;
+  passedBacktest?: boolean;
+  pickUpdated?: boolean;
+  fixturesCurrentSelection?: string | null;
+  fixturesCurrentProb?: number | null;
   oneLineWhy: string;
   legStatus: 'PENDING' | 'WON' | 'LOST' | 'VOID' | 'PUSH';
   settledScore?: string | null;

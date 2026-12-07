@@ -399,7 +399,9 @@ export default function SlipBuilderView() {
         matchLabel: l.matchLabel,
         competitionName: l.competitionName,
         kickoffTime: l.kickoffTime,
+        marketCode: l.marketCode,
         marketName: l.marketName,
+        line: l.line ?? null,
         selection: l.selection,
         decimalOdds: l.decimalOdds,
         oddsSourceType: l.oddsSourceType,
@@ -407,6 +409,12 @@ export default function SlipBuilderView() {
         priceAgeLabel: l.priceAgeLabel,
         calibratedProbability: l.calibratedProbability,
         confidenceTier: l.confidenceTier,
+        isTopPick: l.isTopPick,
+        isAlternate: l.isAlternate,
+        alternateReason: l.alternateReason ?? null,
+        isSpeculative: l.isSpeculative,
+        isExperimental: l.isExperimental,
+        passedBacktest: l.passedBacktest,
         oneLineWhy: l.oneLineWhy,
       })),
     };
@@ -464,7 +472,7 @@ export default function SlipBuilderView() {
       },
       {
         key: 'risk',
-        label: `Risk: ${SLIP_RISK_RULES[rl]?.label ?? 'Safe'}`,
+        label: `Risk: ${SLIP_RISK_RULES[rl]?.label ?? 'Lower risk'}`,
       },
       {
         key: 'tier',
@@ -875,7 +883,7 @@ export default function SlipBuilderView() {
             )}
 
             <div className="text-[10.5px] text-[var(--text-3)]">
-              Hard leg floor: 50% probability and 1.03 odds (under 1.10 penalised unless margin helps).
+              Lower risk and Balanced use 72%+ recommended Medium or High picks; Risky unlocks 50%+ Low tier, Speculative and Goal runs.
             </div>
           </div>
 
@@ -1114,6 +1122,15 @@ export default function SlipBuilderView() {
                 <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
                   <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
                   <span>{result.diagnostics.maxReachableMessage}</span>
+                </div>
+              )}
+
+              {result.bandTradeoffText && (
+                <div className="rounded-[12px] px-3 py-2 bg-[var(--surface)] border border-[var(--line)] flex items-center justify-between gap-2 flex-wrap text-[12px]">
+                  <span className="font-semibold text-[var(--text-2)]">Leg trade off</span>
+                  <span className="font-bold text-[var(--accent)] tabular-nums">
+                    {cleanDisplayText(result.bandTradeoffText)}
+                  </span>
                 </div>
               )}
 

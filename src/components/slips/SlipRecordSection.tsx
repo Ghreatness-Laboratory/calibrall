@@ -229,11 +229,36 @@ export default function SlipRecordSection() {
                         {row.legs.map((leg, i) => (
                           <div
                             key={`${row.id}_${i}`}
-                            className="flex items-center justify-between gap-2 text-[11.5px] py-1"
+                            className="flex items-start justify-between gap-2 text-[11.5px] py-1.5"
                           >
-                            <div className="min-w-0">
-                              <div className="font-medium text-[var(--text)] truncate flex items-center gap-1.5">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="font-medium text-[var(--text)] flex items-center gap-1.5 flex-wrap">
                                 <span className="truncate">{cleanDisplayText(leg.matchLabel)}</span>
+                                {leg.isAlternate && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] shrink-0">
+                                    Alternate
+                                  </span>
+                                )}
+                                {leg.pickUpdated && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] shrink-0">
+                                    Pick updated
+                                  </span>
+                                )}
+                                {leg.confidenceTier === 'LOW' && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] shrink-0">
+                                    Low tier
+                                  </span>
+                                )}
+                                {leg.isSpeculative && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] shrink-0">
+                                    Speculative
+                                  </span>
+                                )}
+                                {leg.passedBacktest === false && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] shrink-0">
+                                    Unvalidated market
+                                  </span>
+                                )}
                                 {leg.isExperimental && (
                                   <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] shrink-0">
                                     Experimental
@@ -254,6 +279,26 @@ export default function SlipRecordSection() {
                                     : ` · FT ${leg.settledScore}`
                                   : ''}
                               </div>
+                              {leg.isAlternate && leg.alternateReason && (
+                                <div className="text-[10px] text-[var(--medium)]">
+                                  {cleanDisplayText(leg.alternateReason)}
+                                </div>
+                              )}
+                              {leg.pickUpdated && leg.fixturesCurrentSelection && (
+                                <div className="text-[10px] text-[var(--medium)]">
+                                  Fixtures now shows {cleanDisplayText(leg.fixturesCurrentSelection)}
+                                  {typeof leg.fixturesCurrentProb === 'number'
+                                    ? ` (${(leg.fixturesCurrentProb * 100).toFixed(1)}%)`
+                                    : ''}
+                                </div>
+                              )}
+                              <Link
+                                href={`/matches/${leg.matchId}`}
+                                className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--accent)] hover:underline"
+                              >
+                                <span>See analysis</span>
+                                <ArrowRight className="w-3 h-3" />
+                              </Link>
                             </div>
                             <span className="text-[10.5px] font-bold text-[var(--text-2)] shrink-0">
                               {leg.legStatus}

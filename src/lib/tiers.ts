@@ -24,19 +24,19 @@ export interface SlipRiskRuleConfig {
 export const SLIP_RISK_RULES: Record<SlipRiskLevel, SlipRiskRuleConfig> = {
   safe: {
     id: 'safe',
-    label: 'Safe',
-    minCalibratedProbability: 0.70,
+    label: 'Lower risk',
+    minCalibratedProbability: 0.72,
     maxLegs: 4,
     maxUnder60Legs: 0,
-    description: 'Up to 4 legs, each 70%+ probability',
+    description: 'Up to 4 legs, each 72%+ probability',
   },
   balanced: {
     id: 'balanced',
     label: 'Balanced',
-    minCalibratedProbability: 0.60,
+    minCalibratedProbability: 0.72,
     maxLegs: 6,
     maxUnder60Legs: 0,
-    description: 'Up to 6 legs, each 60%+ probability',
+    description: 'Up to 6 legs, each 72%+ probability',
   },
   bold: {
     id: 'bold',
@@ -44,7 +44,7 @@ export const SLIP_RISK_RULES: Record<SlipRiskLevel, SlipRiskRuleConfig> = {
     minCalibratedProbability: 0.50,
     maxLegs: 10,
     maxUnder60Legs: 2,
-    description: 'Up to 10 legs, each 50%+ probability (at most 2 under 60%)',
+    description: 'Up to 10 legs, each 50%+ probability (incl. Low tier, Speculative & Goal runs)',
   },
 };
 
@@ -210,13 +210,13 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
       `${TRIAL_DAYS}-day trial access upon email confirmation`,
       'Daily fixture probabilities & Record ledger',
       '3 full match summary lines per day',
-      '3 Slip Builder runs per day (Safe risk, up to 3.0 odds)',
+      '3 Slip Builder runs per day (Lower risk, up to 3.0 odds)',
       '3 Bet Slip Scanner runs per day',
       'Football & basketball coverage',
     ],
     limitations: [
       'Requires Pro or Premium after 7 days',
-      'Slip Builder capped at 3 builds/day, 3.0 target odds, and Safe risk',
+      'Slip Builder capped at 3 builds/day, 3.0 target odds, and Lower risk',
       'Full written explanation locked behind paid plan',
       'Model drivers & 2 alternate picks hidden',
       'Poisson scoreline matrix restricted',
@@ -249,7 +249,7 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     features: [
       'Unlimited daily match explanations',
       'Market board with probabilities and reasons for all markets',
-      '30 Slip Builder runs per day (Safe & Balanced risk, targets up to 100)',
+      '30 Slip Builder runs per day (Lower & Balanced risk, targets up to 100)',
       '30 Bet Slip Scanner runs per day',
       'All football & basketball markets',
       'Multi goals ranges (full match, team and 1st half)',
@@ -258,7 +258,7 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
       'Referee & situational context factors',
     ],
     limitations: [
-      'Bold risk level, targets up to 10,000, 100 daily slips & best available price comparison reserved for Premium',
+      'Risky level, targets up to 10,000, 100 daily slips & best available price comparison reserved for Premium',
     ],
   },
   premium: {
@@ -284,10 +284,10 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
     slipScannerEnabled: true,
     slipScannerDailyLimit: SLIP_SCANNER_DAILY_LIMITS.premium,
     summary:
-      'Complete access to every statistical breakdown, calibration curve, Slip Builder up to 10,000 odds (100 runs/day) with Safe, Balanced & Bold risk and bookmaker price comparison, Bet Slip Scanner (100 scans/day), and API workflow.',
+      'Complete access to every statistical breakdown, calibration curve, Slip Builder up to 10,000 odds (100 runs/day) with Lower risk, Balanced & Risky levels and bookmaker price comparison, Bet Slip Scanner (100 scans/day), and API workflow.',
     features: [
       'Everything in Pro access',
-      '100 Slip Builder runs per day (Safe, Balanced & Bold risk, targets up to 10,000)',
+      '100 Slip Builder runs per day (Lower risk, Balanced & Risky, targets up to 10,000)',
       'Bet Slip Scanner (100 screenshot or text scans per day)',
       'Best available price (line shopping across stored bookmakers)',
       'Full Poisson matrix & alternates',

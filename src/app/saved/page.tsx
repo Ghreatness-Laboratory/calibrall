@@ -21,6 +21,12 @@ import {
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { Bookmark, ArrowRight, Trash2, Layers, Copy, Check } from 'lucide-react';
 
+function getSavedRiskLabel(style: StoredSavedSlip['style'] | string): string {
+  if (style === 'balanced') return 'Balanced';
+  if (style === 'bold') return 'Risky';
+  return 'Lower risk';
+}
+
 export default function SavedMatchesPage() {
   const { sport } = useSport();
   const [savedIds, setSavedIds] = useState<string[]>([]);
@@ -67,6 +73,27 @@ export default function SavedMatchesPage() {
     return syncSlateExplanations(canonical);
   }, [fixtures, savedIds, sport]);
 
+  const currentFixturesById = useMemo(() => {
+    const map = new Map<
+      string,
+      { marketCode: string | null; selection: string | null; status: string | null }
+    >();
+    for (const fixture of fixtures) {
+      const expl = fixture.writtenExplanation;
+      const ev = evaluations?.[fixture.id];
+      const top = expl?.reasoning?.topPick;
+      const headCode = expl?.activePickMarketCode || top?.marketCode || ev?.topPick?.marketCode || null;
+      const headSel = top?.selection || ev?.topPick?.selection || null;
+      const status =
+        expl?.reasoning?.status ||
+        (ev?.needsHistory ? 'thin_history' : ev?.abstentionReason ? 'abstain' : null);
+      if (headCode || headSel || status) {
+        map.set(fixture.id, { marketCode: headCode, selection: headSel, status });
+      }
+    }
+    return map;
+  }, [fixtures, evaluations]);
+
   const handleClearAll = () => {
     clearStoredSavedFixtures();
     clearStoredSavedSlips();
@@ -76,7 +103,7 @@ export default function SavedMatchesPage() {
 
   const handleCopySlip = async (slip: StoredSavedSlip) => {
     const lines = [
-      `Calibrall Saved Slip (${slip.style === 'balanced' ? 'Balanced' : 'Safest'})`,
+      `Calibrall Saved Slip (${getSavedRiskLabel(slip.style)})`,
       `Combined odds: ${slip.combinedOdds.toFixed(2)} | Estimated hit chance: ${slip.estimatedHitChancePct.toFixed(
         1
       )}%`,
@@ -163,7 +190,7 @@ export default function SavedMatchesPage() {
                 <div className="flex items-start justify-between gap-2 pb-2 border-b border-[var(--line)]">
                   <div>
                     <div className="text-[13px] font-bold text-[var(--text)]">
-                      {slip.legs.length} legs · {slip.style === 'balanced' ? 'Balanced' : 'Safest'}
+                      {slip.legs.length} legs · {getSavedRiskLabel(slip.style)}
                     </div>
                     <div className="text-[11.5px] text-[var(--accent)] font-semibold tabular-nums">
                       Estimated hit chance {slip.estimatedHitChancePct.toFixed(1)}%
@@ -178,24 +205,59 @@ export default function SavedMatchesPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  {slip.legs.map((leg, idx) => (
-                    <div
-                      key={`${slip.slipId}_leg_${idx}`}
-                      className="rounded-[10px] bg-[var(--surface-2)]/70 border border-[var(--line)] px-3 py-2 flex items-center justify-between gap-2 text-[12px]"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[var(--text)] truncate">
-                          {cleanDisplayText(leg.matchLabel)}
+                  {slip.legs.map((leg, idx) => {
+                    const liveHead = currentFixturesById.get(leg.matchId);
+                    const pickUpdated = Boolean(
+                      liveHead &&
+                        (liveHead.status === 'abstain' ||
+                          liveHead.status === 'thin_history' ||
+                          (leg.isTopPick !== false &&
+                            ((leg.marketCode && liveHead.marketCode && liveHead.marketCode !== leg.marketCode) ||
+                              (liveHead.selection &&
+                                cleanDisplayText(liveHead.selection).toLowerCase() !==
+                                  cleanDisplayText(leg.selection).toLowerCase()))))
+                    );
+                    return (
+                      <div
+                        key={`${slip.slipId}_leg_${idx}`}
+                        className="rounded-[10px] bg-[var(--surface-2)]/70 border border-[var(--line)] px-3 py-2 flex items-start justify-between gap-2 text-[12px]"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="font-semibold text-[var(--text)] flex items-center gap-1.5 flex-wrap">
+                            <span className="truncate">{cleanDisplayText(leg.matchLabel)}</span>
+                            {leg.isAlternate && (
+                              <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] shrink-0">
+                                Alternate
+                              </span>
+                            )}
+                            {pickUpdated && (
+                              <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] shrink-0">
+                                Pick updated
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[var(--text-2)] truncate">
+                            {cleanDisplayText(leg.selection)} · {cleanDisplayText(leg.bookmakerName)}
+                          </div>
+                          {pickUpdated && liveHead?.selection && (
+                            <div className="text-[10.5px] text-[var(--medium)]">
+                              Fixtures now shows {cleanDisplayText(liveHead.selection)}
+                            </div>
+                          )}
+                          <Link
+                            href={`/matches/${leg.matchId}`}
+                            className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--accent)] hover:underline"
+                          >
+                            <span>See analysis</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </Link>
                         </div>
-                        <div className="text-[11px] text-[var(--text-2)] truncate">
-                          {cleanDisplayText(leg.selection)} · {cleanDisplayText(leg.bookmakerName)}
-                        </div>
+                        <span className="font-bold text-[var(--text)] tabular-nums shrink-0">
+                          {leg.decimalOdds.toFixed(2)}
+                        </span>
                       </div>
-                      <span className="font-bold text-[var(--text)] tabular-nums shrink-0">
-                        {leg.decimalOdds.toFixed(2)}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <p className="text-[11px] text-[var(--text-2)]">

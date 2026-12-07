@@ -106,14 +106,22 @@ export interface StoredSavedSlip {
     matchLabel: string;
     competitionName: string;
     kickoffTime: string;
+    marketCode?: string;
     marketName: string;
     selection: string;
+    line?: number | null;
     decimalOdds: number;
     oddsSourceType: 'real_bookmaker' | 'model_fair';
     bookmakerName: string;
     priceAgeLabel: string;
     calibratedProbability: number;
-    confidenceTier: 'HIGH' | 'MEDIUM';
+    confidenceTier: 'HIGH' | 'MEDIUM' | 'LOW';
+    isTopPick?: boolean;
+    isAlternate?: boolean;
+    alternateReason?: string | null;
+    isSpeculative?: boolean;
+    isExperimental?: boolean;
+    passedBacktest?: boolean;
     oneLineWhy: string;
   }>;
 }

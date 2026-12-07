@@ -261,6 +261,7 @@ export function buildSlipObject(params: {
   isBestForTarget?: boolean;
   boldLegsAddedCount?: number;
   boldDeltaText?: string | null;
+  bandTradeoffText?: string | null;
 }): BuiltSlip {
   const sortedLegs = [...params.legs].sort(
     (a, b) => new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime()
@@ -393,6 +394,7 @@ export function buildSlipObject(params: {
     bookmakerCapNote,
     boldLegsAddedCount: params.boldLegsAddedCount ?? sortedLegs.filter((l) => l.isAddedBoldLeg).length,
     boldDeltaText: params.boldDeltaText ?? null,
+    bandTradeoffText: params.bandTradeoffText ?? null,
     includesModelFairOdds,
     modelFairWarning: includesModelFairOdds
       ? 'Includes model estimates with no live bookmaker prices'
@@ -407,10 +409,10 @@ export function buildSlipObject(params: {
         3
       )} to ${(cal.correlationAdjustedProbability * 100).toFixed(
         1
-      )}%), then applies team news and thin history checks.`
+      )}%), then applies thin history and uncertainty checks.`
     ),
     honestNotice: cleanDisplayText(
-      `No slip is safe. At combined odds of ${combinedOdds.toFixed(
+      `Every slip carries loss risk. At combined odds of ${combinedOdds.toFixed(
         2
       )}, 1 divided by odds implies ${fairChancePct.toFixed(1)}%.`
     ),
@@ -493,8 +495,25 @@ export function validateSlipAgainstFilters(
     }
     if (request.minTier === 'HIGH' && leg.confidenceTier !== 'HIGH') {
       reasons.push(`Tier below HIGH (${leg.confidenceTier})`);
-    } else if (leg.confidenceTier !== 'HIGH' && leg.confidenceTier !== 'MEDIUM') {
+    } else if (leg.confidenceTier !== 'HIGH' && leg.confidenceTier !== 'MEDIUM' && leg.confidenceTier !== 'LOW') {
       reasons.push(`Unqualified tier (${leg.confidenceTier})`);
+    }
+    if (risk !== 'bold') {
+      if (leg.confidenceTier === 'LOW') {
+        reasons.push(`Low tier allowed only in Risky mode (${leg.matchId})`);
+      }
+      if (leg.isSpeculative) {
+        reasons.push(`Speculative pick allowed only in Risky mode (${leg.matchId})`);
+      }
+      if (leg.isExperimental || leg.marketGroup === 'goal_runs') {
+        reasons.push(`Goal runs allowed only in Risky mode (${leg.matchId})`);
+      }
+      if (leg.passedBacktest === false) {
+        reasons.push(`Unvalidated market allowed only in Risky mode (${leg.matchId})`);
+      }
+      if (leg.isRecommendedByFixtures === false) {
+        reasons.push(`Non recommended pick allowed only in Risky mode (${leg.matchId})`);
+      }
     }
     if (
       !Number.isFinite(leg.decimalOdds) ||

@@ -20,8 +20,8 @@ import type {
 } from './scannerTypes';
 import type { SlipCandidateLeg } from './types';
 
-export const HONEST_SLIP_NOTICE = 'No slip is safe';
-export const RESPONSIBLE_GAMBLING_LINE = '18+ · Gamble responsibly · No guaranteed outcomes';
+export const HONEST_SLIP_NOTICE = 'Every slip carries loss risk';
+export const RESPONSIBLE_GAMBLING_LINE = '18+ · Gamble responsibly · Outcomes are uncertain';
 
 export function computeBreakEvenPct(odds: number | null | undefined): number | null {
   if (typeof odds !== 'number' || !Number.isFinite(odds) || odds <= 1) return null;

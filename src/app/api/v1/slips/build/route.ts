@@ -250,7 +250,7 @@ export async function POST(request: Request) {
     .createHash('sha256')
     .update(JSON.stringify({ req, bestPriceComparison: policy.bestPriceComparison }), 'utf8')
     .digest('hex');
-  const buildCacheKey = `slip_build_res:v1:${reqHash}`;
+  const buildCacheKey = `slip_build_res:v2:${reqHash}`;
   const cachedResponse = await serverCache.get<SlipBuildResponse>(buildCacheKey);
   if (cachedResponse) {
     let nextUsedToday = usedToday;
@@ -504,6 +504,7 @@ export async function POST(request: Request) {
     const response: SlipBuildResponse = {
       slips: finalSlips,
       bestByLegCount: errorCode === 'NO_FRESH_PRICES' ? undefined : searchResult.bestByLegCount,
+      bandTradeoffText: errorCode === 'NO_FRESH_PRICES' ? null : (searchResult.bandTradeoffText ?? null),
       modeExpectations,
       boldCandidates: searchResult.boldCandidates,
       emptyMessage,

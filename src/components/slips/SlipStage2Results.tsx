@@ -533,7 +533,7 @@ export default function SlipStage2Results({
             >
               <div className="space-y-1 min-w-0">
                 <div className="font-display text-[15px] font-bold text-[var(--text)]">
-                  No safe legs on this slip
+                  No qualifying legs on this slip
                 </div>
                 <p className="text-[12.5px] text-[var(--text-2)] leading-[1.45] break-words">
                   All legs are currently removed from this slip. Keep a leg back in the slip below or build a safer combination.
@@ -1177,7 +1177,7 @@ export default function SlipStage2Results({
                               className="p-2.5 rounded-[10px] bg-[var(--surface)] text-[12px] text-[var(--text-2)] space-y-0.5 break-words"
                             >
                               <div className="font-semibold text-[var(--text)]">
-                                No safe replacement found today
+                                No lower risk replacement found today
                               </div>
                               {replacementEmptyMsg && (
                                 <p>{cleanDisplayText(replacementEmptyMsg)}</p>
