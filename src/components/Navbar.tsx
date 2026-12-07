@@ -120,12 +120,15 @@ export default function Navbar() {
     }
   };
 
+  const hasModelAccess = user?.hasModelAccess !== false;
+  const gatedHref = (path: string) => (hasModelAccess ? path : '/pricing?reason=trial_ended');
+
   const navLinks = [
-    { label: 'Fixtures', href: '/fixtures', matchPrefixes: ['/fixtures', '/matches'] },
-    { label: 'Analysis', href: '/predictions', matchPrefixes: ['/predictions', '/picks', '/slips', '/slip-scan'] },
-    { label: 'Market finder', href: '/markets', matchPrefixes: ['/markets'] },
-    { label: 'Record', href: '/performance', matchPrefixes: ['/performance', '/record'] },
-    { label: 'Watchlist', href: '/saved', matchPrefixes: ['/saved'] },
+    { label: 'Fixtures', href: gatedHref('/fixtures'), matchPrefixes: ['/fixtures', '/matches'] },
+    { label: 'Analysis', href: gatedHref('/predictions'), matchPrefixes: ['/predictions', '/picks', '/slips', '/slip-scan'] },
+    { label: 'Markets', href: gatedHref('/markets'), matchPrefixes: ['/markets'] },
+    { label: 'Record', href: gatedHref('/performance'), matchPrefixes: ['/performance', '/record'] },
+    { label: 'Watchlist', href: gatedHref('/saved'), matchPrefixes: ['/saved'] },
     { label: 'Creators', href: '/creators', matchPrefixes: ['/creators'] },
   ];
 
@@ -152,7 +155,7 @@ export default function Navbar() {
         <div className="flex items-center justify-between min-h-[54px] py-1 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <Link
-              href={isAuthenticated ? '/fixtures' : '/'}
+              href={isAuthenticated ? gatedHref('/fixtures') : '/'}
               className="flex items-center gap-2.5 group touch-press min-h-[44px]"
             >
               <div className="w-[34px] h-[34px] min-w-[34px] min-h-[34px] rounded-[10px] overflow-hidden border border-[var(--line)] flex items-center justify-center bg-[#EEF2F0] shrink-0">
@@ -176,14 +179,14 @@ export default function Navbar() {
             </Link>
 
             {isAuthenticated ? (
-              <nav className="hidden lg:flex items-center gap-1 ml-6">
+              <nav aria-label="Desktop and tablet navigation" className="hidden md:flex items-center gap-0.5 lg:gap-1 ml-3 lg:ml-6 overflow-x-auto scrollbar-none">
                 {navLinks.map((item) => {
                   const active = item.matchPrefixes.some((p) => pathname.startsWith(p));
                   return (
                     <Link
-                      key={item.href}
+                      key={item.label}
                       href={item.href}
-                      className={`min-h-[44px] px-3 flex items-center rounded-[12px] text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      className={`min-h-[44px] px-2 lg:px-3 flex items-center rounded-[12px] text-[12.5px] lg:text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                         active
                           ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
                           : 'text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface)]'

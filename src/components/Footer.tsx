@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/context/AuthContext';
 
 export default function Footer() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
+  const hasModelAccess = user?.hasModelAccess !== false;
   const currentYear = new Date().getFullYear();
 
   return (
@@ -26,10 +27,22 @@ export default function Footer() {
           </Link>
           {isAuthenticated ? (
             <>
-              <Link href="/fixtures" className="hover:text-[var(--text)] transition-colors">
+              <Link
+                href={hasModelAccess ? '/fixtures' : '/pricing?reason=trial_ended'}
+                className="hover:text-[var(--text)] transition-colors"
+              >
                 Fixtures
               </Link>
-              <Link href="/performance" className="hover:text-[var(--text)] transition-colors">
+              <Link
+                href={hasModelAccess ? '/markets' : '/pricing?reason=trial_ended'}
+                className="hover:text-[var(--text)] transition-colors"
+              >
+                Markets
+              </Link>
+              <Link
+                href={hasModelAccess ? '/performance' : '/pricing?reason=trial_ended'}
+                className="hover:text-[var(--text)] transition-colors"
+              >
                 Record
               </Link>
               <Link href="/account" className="hover:text-[var(--text)] transition-colors">

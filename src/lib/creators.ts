@@ -66,7 +66,7 @@ export const creators: CreatorsConfig = {
     descriptor:
       'Holding Group for Technology-Driven Brands. IT Solutions Provider for Growing Businesses.',
     description:
-      'Ghreatness Labs is a technology holding group and IT solutions provider on a mission to simplify digital transformation. Through our unified Platform-as-a-Service (PaaS) model, we give businesses access to a full suite of digital and IT services under one roof: scalable, seamless, and built for long-term growth. We also incubate and scale technology-driven brands, providing shared infrastructure, strategic leadership, and forward-thinking execution that turns early-stage ventures into high-impact companies.',
+      'Ghreatness Labs is a technology holding group and IT solutions provider. Through one unified platform, we give businesses a full suite of digital and IT services, and we incubate and scale technology brands with shared infrastructure and strategic leadership.',
     founded: '2024',
     location: '',
     website: '',
@@ -76,7 +76,7 @@ export const creators: CreatorsConfig = {
   whatWeDo: [
     {
       icon: 'layers',
-      title: 'Platform-as-a-Service',
+      title: 'Platform as a Service',
       description:
         'A unified PaaS model giving businesses a full suite of digital and IT services under one roof, scalable, seamless and built for long-term growth.',
     },
@@ -90,7 +90,7 @@ export const creators: CreatorsConfig = {
       icon: 'rocket',
       title: 'Venture incubation',
       description:
-        'We incubate and scale technology-driven brands with shared infrastructure, strategic leadership and forward-thinking execution.',
+        'We incubate and scale technology brands with shared infrastructure, strategic leadership and modern execution.',
     },
   ],
   team: [], // Optional entries: { name, role?, bio?, photo?, socials? }
@@ -133,6 +133,23 @@ export const creators: CreatorsConfig = {
   },
 };
 
+export function isValidRealUrl(url?: string | null): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed === '#' || /^javascript:/i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === 'example.com' || host.endsWith('.example') || host.includes('placeholder')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getInitials(name: string): string {
   const words = String(name || '')
     .trim()
@@ -145,8 +162,14 @@ export function getInitials(name: string): string {
 
 export function getSocialUrl(
   platform: keyof Omit<SocialLinks, 'handle' | 'website' | 'email'>,
-  handle: string
+  handleOrUrl: string
 ): string {
+  const value = String(handleOrUrl || '').trim();
+  if (!value || value === '#' || /placeholder|example\.com/i.test(value)) return '';
+  if (/^https?:\/\//i.test(value)) {
+    return isValidRealUrl(value) ? value : '';
+  }
+  const handle = value.replace(/^@+/, '');
   if (!handle) return '';
   switch (platform) {
     case 'x':

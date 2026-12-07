@@ -177,6 +177,14 @@ export default async function LandingPage() {
           18+ only. Predictions are probabilities, not guarantees. Gamble responsibly.
         </p>
         <div className="flex flex-wrap items-center gap-4 shrink-0 text-[12px]">
+          {session && (
+            <Link
+              href={session.entitlements.hasModelAccess ? '/markets' : '/pricing?reason=trial_ended'}
+              className="text-[var(--accent)] hover:underline"
+            >
+              Markets
+            </Link>
+          )}
           <Link href="/about" className="text-[var(--accent)] hover:underline">
             About
           </Link>

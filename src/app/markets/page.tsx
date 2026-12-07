@@ -116,7 +116,20 @@ export default function MarketFinderPage() {
     setSavedFixtureIds(new Set(getStoredSavedFixtures()));
     const legs = getStoredManualSlipLegs();
     setAddedSlipKeys(new Set(legs.map((l) => `${l.matchId}::${l.marketCode}`)));
-  }, []);
+
+    if (typeof window !== 'undefined') {
+      const requestedFamily = new URLSearchParams(window.location.search).get('family');
+      if (requestedFamily) {
+        const matched = fallbackCatalog.find((f) => f.id === requestedFamily);
+        if (matched) {
+          setFamilyId(matched.id);
+          setMarketCode(
+            matched.defaultMarketCode || matched.variants[0]?.marketCode || 'TOTAL_GOALS_O15'
+          );
+        }
+      }
+    }
+  }, [fallbackCatalog]);
 
   const catalog: MarketFinderFamily[] = data?.catalog || fallbackCatalog;
 
@@ -249,6 +262,32 @@ export default function MarketFinderPage() {
 
   return (
     <div className="space-y-4 py-1 max-w-4xl mx-auto">
+      {/* Sticky 44px Segmented Switch: Fixtures | By market */}
+      <div
+        className="sticky z-30 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-sm"
+        style={{ top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))' }}
+      >
+        <nav
+          aria-label="Fixtures or market view switch"
+          data-testid="markets-fixtures-switch"
+          className="grid grid-cols-2 h-[44px] min-h-[44px] p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] gap-1"
+        >
+          <Link
+            href="/fixtures"
+            className="h-full rounded-[9px] text-[12.5px] font-semibold flex items-center justify-center whitespace-nowrap text-[var(--text-2)] hover:text-[var(--text)] transition-colors touch-press"
+          >
+            Fixtures
+          </Link>
+          <Link
+            href="/markets"
+            aria-current="page"
+            className="h-full rounded-[9px] text-[12.5px] font-semibold flex items-center justify-center whitespace-nowrap bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35 transition-colors touch-press"
+          >
+            By market
+          </Link>
+        </nav>
+      </div>
+
       {/* Header */}
       <header className="space-y-2 pt-1">
         <div className="flex items-start justify-between gap-2.5 flex-wrap">

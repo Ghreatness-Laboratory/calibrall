@@ -26,7 +26,7 @@ import {
 import { matchesDayFilter, DayFilterType } from '@/lib/utils/dateWindow';
 import { Fixture, MarketPrediction } from '@/types';
 import Link from 'next/link';
-import { RotateCw, Info, Search, Calendar, X, AlertCircle, AlertTriangle, Layers } from 'lucide-react';
+import { RotateCw, Info, Search, Calendar, X, AlertCircle, AlertTriangle, Layers, ChevronRight } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
@@ -551,6 +551,19 @@ function MatchesPageInner() {
     { id: 'h1_total', label: '1st half' },
   ];
 
+  const marketFinderHrefForGroup = useMemo(() => {
+    const familyMap: Record<Exclude<FootballMarketGroup, 'ALL'>, string> = {
+      results: 'results',
+      goals: 'goals',
+      multi_goals: 'multi_goals',
+      goal_runs: 'goal_runs',
+      corners: 'corners',
+      cards: 'bookings',
+    };
+    if (selectedFootballGroup === 'ALL') return '/markets';
+    return `/markets?family=${encodeURIComponent(familyMap[selectedFootballGroup])}`;
+  }, [selectedFootballGroup]);
+
   if (isSwitching) {
     return (
       <div className="space-y-4 py-2 animate-pulse">
@@ -596,6 +609,32 @@ function MatchesPageInner() {
 
   return (
     <div className="space-y-4 py-1">
+      {/* Sticky 44px Segmented Switch: Fixtures | By market */}
+      <div
+        className="sticky z-30 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-sm"
+        style={{ top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))' }}
+      >
+        <nav
+          aria-label="Fixtures or market view switch"
+          data-testid="fixtures-market-switch"
+          className="grid grid-cols-2 h-[44px] min-h-[44px] p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] gap-1"
+        >
+          <Link
+            href="/fixtures"
+            aria-current="page"
+            className="h-full rounded-[9px] text-[12.5px] font-semibold flex items-center justify-center whitespace-nowrap bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35 transition-colors touch-press"
+          >
+            Fixtures
+          </Link>
+          <Link
+            href="/markets"
+            className="h-full rounded-[9px] text-[12.5px] font-semibold flex items-center justify-center whitespace-nowrap text-[var(--text-2)] hover:text-[var(--text)] transition-colors touch-press"
+          >
+            By market
+          </Link>
+        </nav>
+      </div>
+
       {/* Top Status & Large Title */}
       <div className="space-y-2 pt-1">
         <div className="flex items-center justify-between text-[11px] text-[var(--text-2)]">
@@ -730,6 +769,29 @@ function MatchesPageInner() {
         </div>
       )}
 
+      {/* Browse by market card (below day filter) */}
+      <section
+        aria-label="Browse by market"
+        data-testid="browse-by-market-card"
+        className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+      >
+        <div className="space-y-0.5 min-w-0">
+          <div className="font-display text-[13.5px] font-bold text-[var(--text)]">
+            Browse by market
+          </div>
+          <p className="text-[12px] text-[var(--text-2)] leading-[1.45]">
+            See every game the model recommends for a market, such as Over 1.5, Both teams to score or Double chance
+          </p>
+        </div>
+        <Link
+          href="/markets"
+          className="min-h-[44px] px-4 rounded-[11px] bg-[var(--accent-fill)] hover:opacity-95 text-[var(--accent-ink)] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-opacity touch-press"
+        >
+          <span>By market</span>
+          <ChevronRight className="w-4 h-4 shrink-0" strokeWidth={2.2} />
+        </Link>
+      </section>
+
       {/* Quick League Filter Chips */}
       {quickLeagueChips.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5" role="group" aria-label="League quick filter">
@@ -827,24 +889,35 @@ function MatchesPageInner() {
 
       {/* Market Focus Chips */}
       {!isBasketball && !isMultiSport && (
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5">
-          {footballMarketFilters.map((tab) => {
-            const isActive = selectedFootballGroup === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setSelectedFootballGroup(tab.id)}
-                type="button"
-                className={`min-h-[44px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border ${
-                  isActive
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
-                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5">
+            {footballMarketFilters.map((tab) => {
+              const isActive = selectedFootballGroup === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setSelectedFootballGroup(tab.id)}
+                  type="button"
+                  className={`min-h-[44px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border ${
+                    isActive
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
+                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          <div>
+            <Link
+              href={marketFinderHrefForGroup}
+              className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--accent)] hover:underline min-h-[36px] py-1"
+            >
+              <span>See all games for this market</span>
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+            </Link>
+          </div>
         </div>
       )}
 
