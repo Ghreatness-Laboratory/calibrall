@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "target": "es2022",
     "lib": [
       "dom",
       "dom.iterable",
@@ -11,9 +12,8 @@
     "noEmit": true,
     "incremental": true,
     "module": "esnext",
-    "target": "es2020",
     "esModuleInterop": true,
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "preserve",
@@ -38,6 +38,7 @@
   ],
   "exclude": [
     "node_modules",
-    "scripts"
+    "scripts",
+    "src/tests"
   ]
 }
