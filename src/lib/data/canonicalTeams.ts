@@ -1652,6 +1652,9 @@ const PROVIDER_ID_INDEX: Record<ExternalTeamProviderKey, Map<string, CanonicalTe
   elvidge: new Map<string, CanonicalTeam>(),
 };
 
+const AMBIGUOUS_PROVIDER_TEAM_KEYS = new Set<string>();
+const GLOBAL_PROVIDER_TEAM_KEY_OWNER = new Map<string, string>();
+
 for (const team of Object.values(CANONICAL_TEAMS)) {
   const prevShortLower = String(team.shortName || '').toLowerCase().trim();
   const unifiedShort = displayName(team.canonicalName || team.shortName);
@@ -1674,6 +1677,21 @@ for (const team of Object.values(CANONICAL_TEAMS)) {
       const lowerVal = normalizedVal.toLowerCase();
       if (!PROVIDER_ID_INDEX[pKey].has(lowerVal)) {
         PROVIDER_ID_INDEX[pKey].set(lowerVal, team);
+      }
+      if (/^\d+$/.test(normalizedVal)) {
+        const prefixedKey = `team_${normalizedVal}`;
+        if (teamComp) {
+          const scopedProviderKey = `${teamComp}::${prefixedKey}`;
+          if (!EXACT_SCOPED_INDEX.has(scopedProviderKey)) {
+            EXACT_SCOPED_INDEX.set(scopedProviderKey, team);
+          }
+        }
+        const existingOwner = GLOBAL_PROVIDER_TEAM_KEY_OWNER.get(prefixedKey);
+        if (!existingOwner) {
+          GLOBAL_PROVIDER_TEAM_KEY_OWNER.set(prefixedKey, team.canonicalId);
+        } else if (existingOwner !== team.canonicalId) {
+          AMBIGUOUS_PROVIDER_TEAM_KEYS.add(prefixedKey);
+        }
       }
     }
   }
@@ -1700,7 +1718,48 @@ for (const team of Object.values(CANONICAL_TEAMS)) {
       const scopedNormKey = `${teamComp}::${norm}`;
       if (!NORM_SCOPED_INDEX.has(scopedNormKey)) NORM_SCOPED_INDEX.set(scopedNormKey, team);
     }
+    if (norm && !cand.toLowerCase().startsWith('team_')) {
+      const slugKey = `team_${norm.replace(/\s+/g, '_')}`;
+      if (!EXACT_TEAM_INDEX.has(slugKey)) EXACT_TEAM_INDEX.set(slugKey, team);
+      if (teamComp) {
+        const scopedSlugKey = `${teamComp}::${slugKey}`;
+        if (!EXACT_SCOPED_INDEX.has(scopedSlugKey)) EXACT_SCOPED_INDEX.set(scopedSlugKey, team);
+      }
+    }
   }
+}
+
+for (const [prefixedKey, ownerId] of GLOBAL_PROVIDER_TEAM_KEY_OWNER.entries()) {
+  if (!AMBIGUOUS_PROVIDER_TEAM_KEYS.has(prefixedKey) && !EXACT_TEAM_INDEX.has(prefixedKey)) {
+    const owner = CANONICAL_TEAMS[ownerId];
+    if (owner) EXACT_TEAM_INDEX.set(prefixedKey, owner);
+  }
+}
+
+export function getCanonicalTeamAliasIds(canonicalId: string): string[] {
+  const out = new Set<string>();
+  const team = CANONICAL_TEAMS[canonicalId];
+  if (!team) return [];
+  out.add(team.canonicalId);
+  for (const [legacy, target] of Object.entries(CANONICAL_ID_ALIASES)) {
+    if (target === team.canonicalId) out.add(legacy);
+  }
+  for (const pVal of [
+    team.providerIds.footballDataOrg,
+    team.providerIds.sportmonks,
+    team.providerIds.espn,
+  ]) {
+    if (pVal !== undefined && pVal !== null && /^\d+$/.test(String(pVal).trim())) {
+      out.add(`team_${String(pVal).trim()}`);
+    }
+  }
+  for (const cand of [team.canonicalName, team.shortName, ...team.aliases]) {
+    const norm = normalizeLookupKey(cand);
+    if (norm && !cand.toLowerCase().startsWith('team_')) {
+      out.add(`team_${norm.replace(/\s+/g, '_')}`);
+    }
+  }
+  return Array.from(out);
 }
 
 const UNMATCHED_NAMES_LOG = new Set<string>();
@@ -1921,7 +1980,20 @@ export function lookupCanonicalTeam(rawNameOrId: string | any, competitionCode?:
     }
   }
 
-  // 5. Exact alias check against team strength database
+  // 5. Fallback for synthetic team_<slug> IDs not directly indexed above
+  if (inputLower.startsWith('team_') && !/^team_\d+$/.test(inputLower)) {
+    const deslugged = normalizeLookupKey(inputLower.slice(5).replace(/_/g, ' '));
+    if (deslugged) {
+      if (compKey) {
+        const scopedSlugHit = NORM_SCOPED_INDEX.get(`${compKey}::${deslugged}`);
+        if (scopedSlugHit) return scopedSlugHit;
+      }
+      const normSlugHit = NORM_TEAM_INDEX.get(deslugged);
+      if (normSlugHit) return normSlugHit;
+    }
+  }
+
+  // 6. Exact alias check against team strength database
   const strengthRes = lookupTeamStrength(input);
   if (strengthRes.found && strengthRes.data) {
     return {
@@ -1936,8 +2008,8 @@ export function lookupCanonicalTeam(rawNameOrId: string | any, competitionCode?:
     };
   }
 
-  // Log unmatched real team names (never pollute unresolved_teams with synthetic numeric fallback IDs or TBD placeholders)
-  if (!/^team_\d+$/.test(input) && !isPlaceholderName(input)) {
+  // Log unmatched real team names (never pollute unresolved_teams with synthetic team_* IDs or TBD placeholders)
+  if (!inputLower.startsWith('team_') && !isPlaceholderName(input)) {
     UNMATCHED_NAMES_LOG.add(input);
     recordUnresolvedTeam(input, 'canonical-lookup');
   }

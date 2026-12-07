@@ -294,6 +294,7 @@ export function evaluateCanonicalFootballSlate(
     return {
       fixtureId: entry.fixture.id,
       competitionCode: entry.fixture.competition?.code || entry.context.competitionCode,
+      kickoffTime: entry.fixture.kickoffTime,
       topPick: reconciled.topPick,
       predictions: reconciled.predictions,
       noRecommendationReason: reconciled.noRecommendationReason,

@@ -646,7 +646,7 @@ export default function WhyThisPickSheet({
               {explanation.alternates && explanation.alternates.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-[12px] font-semibold text-[var(--text-2)]">
-                    Next 2 best alternates
+                    Next 2 best alternates · Ranked by checks passed
                   </div>
                   <div className="border border-[var(--line)] rounded-[12px] divide-y divide-[var(--line)] overflow-hidden">
                     {explanation.alternates.slice(0, 2).map((alt) => (
@@ -661,6 +661,9 @@ export default function WhyThisPickSheet({
                           </div>
                           <div className="text-[10.5px] text-[var(--text-3)] leading-snug">
                             {cleanDisplayText(alt.marketScope || alt.marketName)}
+                            {typeof alt.checksPassed === 'number'
+                              ? ` · ${alt.checksPassed} of ${alt.totalChecks ?? 7} checks passed`
+                              : ''}
                           </div>
                         </div>
                         <span className="font-display text-[14px] font-bold text-[var(--accent)] tabular-nums shrink-0">
@@ -684,12 +687,20 @@ export default function WhyThisPickSheet({
                   </div>
                   <div className="max-h-[280px] overflow-y-auto border border-[var(--line)] rounded-[12px] divide-y divide-[var(--line)] bg-[var(--surface-2)]">
                     {marketBoard.map((entry) => {
-                      const hasDualH2H =
-                        entry.probabilityWithoutH2H !== null &&
-                        entry.probabilityWithoutH2H !== undefined &&
-                        entry.probabilityWithH2H !== null &&
-                        entry.probabilityWithH2H !== undefined;
                       const delta = entry.h2hDelta ?? 0;
+                      const h2hWasUsed = Boolean(
+                        explanation.h2hPanel?.activeMode === 'h2h' &&
+                          explanation.h2hPanel?.sufficientHistory &&
+                          entry.h2hPromoted
+                      );
+                      const hasDualH2H = Boolean(
+                        h2hWasUsed &&
+                          entry.probabilityWithoutH2H !== null &&
+                          entry.probabilityWithoutH2H !== undefined &&
+                          entry.probabilityWithH2H !== null &&
+                          entry.probabilityWithH2H !== undefined &&
+                          Math.abs(entry.probabilityWithH2H - entry.probabilityWithoutH2H) >= 0.001
+                      );
                       const deltaStr =
                         Math.abs(delta) >= 0.002
                           ? delta > 0

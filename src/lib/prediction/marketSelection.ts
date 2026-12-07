@@ -236,7 +236,19 @@ export function evaluateFixtureMarkets(
             codeUpper === 'BTTS_NO' ||
             rawP < 0.40)
         ) {
-          pred.calibratedProbability = recalibrateUnderdogProbability(rawP, baseP, codeUpper);
+          const recalibrated = recalibrateUnderdogProbability(rawP, baseP, codeUpper);
+          pred.calibratedProbability = recalibrated;
+          const h2hActive = (pred.h2hWeightApplied ?? 0) > 0 && Math.abs(pred.h2hDelta ?? 0) >= 0.0005;
+          if (h2hActive) {
+            pred.h2hAdjustedProbability = recalibrated;
+            pred.baselineProbabilityWithoutH2H = Number(
+              Math.max(0.01, Math.min(0.99, recalibrated - (pred.h2hDelta ?? 0))).toFixed(4)
+            );
+          } else {
+            pred.baselineProbabilityWithoutH2H = recalibrated;
+            pred.h2hAdjustedProbability = recalibrated;
+            pred.h2hDelta = 0;
+          }
         }
       }
 
@@ -304,6 +316,13 @@ export function evaluateFixtureMarkets(
         )
       );
       const evalByCode = new Map(shadowEvals.map((e) => [e.marketCode, e]));
+      for (const pred of v25Result.predictions) {
+        const ev = evalByCode.get(pred.marketCode);
+        if (ev) {
+          pred.scorecardChecksPassed = ev.checksPassed;
+          pred.scorecardTotalChecks = 7;
+        }
+      }
       const bestShadow =
         shadowEvals
           .filter((e) => e.recommendedTier !== 'ABSTAIN')
@@ -434,6 +453,19 @@ export function evaluateFixtureMarkets(
               }
               if (shadowLearningLoop.isFamilyLive(effectiveTopPick.marketCode)) {
                 effectiveTopPick.calibratedProbability = activeEval.stacked.stackerProb;
+                const h2hActive =
+                  (effectiveTopPick.h2hWeightApplied ?? 0) > 0 &&
+                  Math.abs(effectiveTopPick.h2hDelta ?? 0) >= 0.0005;
+                if (h2hActive) {
+                  effectiveTopPick.h2hAdjustedProbability = activeEval.stacked.stackerProb;
+                  effectiveTopPick.baselineProbabilityWithoutH2H = Number(
+                    Math.max(0.01, Math.min(0.99, activeEval.stacked.stackerProb - (effectiveTopPick.h2hDelta ?? 0))).toFixed(4)
+                  );
+                } else {
+                  effectiveTopPick.baselineProbabilityWithoutH2H = activeEval.stacked.stackerProb;
+                  effectiveTopPick.h2hAdjustedProbability = activeEval.stacked.stackerProb;
+                  effectiveTopPick.h2hDelta = 0;
+                }
               }
             }
           }
@@ -2495,6 +2527,7 @@ function generateGroundedExplanation(params: {
 export interface SlatePickCandidate {
   fixtureId: string;
   competitionCode?: string;
+  kickoffTime?: string;
   locked?: boolean;
   topPick: MarketPrediction | null;
   predictions: MarketPrediction[];
@@ -2503,10 +2536,10 @@ export interface SlatePickCandidate {
 
 /**
  * Enforces slate pick diversity rules:
- * 1. No more than 30% (maxFamilyShare) of active headline picks from the same market or family.
+ * 1. No more than 30% (maxFamilyShare) of active headline picks from the same market or family (global AND per matchday).
  * 2. No more than 2 identical picks (same marketCode) per league.
  * Over-represented slots swap the weakest marginal picks to the best eligible alternative that
- * satisfies both caps, or abstain when no qualifying alternative exists.
+ * satisfies both caps, or abstain when slate-wide/league caps cannot be satisfied.
  */
 export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
   items: T[],
@@ -2544,6 +2577,12 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
   const getFamily = (p: MarketPrediction): MarketFamily =>
     (p.marketFamily as MarketFamily) || getMarketFamily(p.optionType, p.marketCode, p.marketCategory);
 
+  const getDayKey = (item: Pick<SlatePickCandidate, 'kickoffTime'>): string | null => {
+    const raw = item.kickoffTime ? String(item.kickoffTime).trim() : '';
+    if (!raw || raw.length < 10) return null;
+    return raw.slice(0, 10);
+  };
+
   const pickStrength = (p: MarketPrediction): number => computeFootballPickRankScore(p);
 
   const isEligibleAlternative = (p: MarketPrediction, allowPricedRouted: boolean = false): boolean => {
@@ -2573,6 +2612,8 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
     return !p.isGenericPick && (p.edgeOverBaseline ?? 0) > (allowPricedRouted ? 0.03 : 0.010);
   };
 
+  const unresolvableDayKeys = new Set<string>();
+
   for (let iter = 0; iter < result.length * 6 + 20; iter++) {
     const active = result.filter(r => r.topPick !== null);
     if (active.length <= 1) break;
@@ -2584,6 +2625,9 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
     const routedMarketCounts = new Map<string, number>();
     const familyCounts = new Map<string, number>();
     const leagueMarketCounts = new Map<string, number>();
+    const dayActiveCounts = new Map<string, number>();
+    const dayMarketCounts = new Map<string, number>();
+    const dayFamilyCounts = new Map<string, number>();
 
     for (const r of active) {
       const code = r.topPick!.marketCode;
@@ -2597,13 +2641,23 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
         const lk = `${r.competitionCode}::${code}`;
         leagueMarketCounts.set(lk, (leagueMarketCounts.get(lk) || 0) + 1);
       }
+      const dk = getDayKey(r);
+      if (dk) {
+        dayActiveCounts.set(dk, (dayActiveCounts.get(dk) || 0) + 1);
+        const dmk = `${dk}::${code}`;
+        dayMarketCounts.set(dmk, (dayMarketCounts.get(dmk) || 0) + 1);
+        const dfk = `${dk}::${fam}`;
+        dayFamilyCounts.set(dfk, (dayFamilyCounts.get(dfk) || 0) + 1);
+      }
     }
 
     type Violation =
       | { kind: 'routedMarket'; key: string; excess: number }
       | { kind: 'market'; key: string; excess: number }
       | { kind: 'leagueMarket'; key: string; excess: number }
-      | { kind: 'family'; key: string; excess: number };
+      | { kind: 'family'; key: string; excess: number }
+      | { kind: 'dayMarket'; key: string; dayKey: string; excess: number }
+      | { kind: 'dayFamily'; key: string; dayKey: string; excess: number };
 
     let worst: Violation | null = null;
 
@@ -2633,6 +2687,30 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
         worst = { kind: 'family', key: fam, excess };
       }
     }
+    if (!worst) {
+      for (const [dmk, count] of dayMarketCounts.entries()) {
+        const dk = dmk.split('::')[0];
+        const dayTotal = dayActiveCounts.get(dk) || 0;
+        if (dayTotal < 2 || unresolvableDayKeys.has(`m:${dmk}`)) continue;
+        const dMarketCap = Math.max(1, Math.min(2, Math.floor(dayTotal * maxFamilyShare)));
+        const excess = count - dMarketCap;
+        if (excess > 0 && (!worst || excess > worst.excess)) {
+          worst = { kind: 'dayMarket', key: dmk, dayKey: dk, excess };
+        }
+      }
+    }
+    if (!worst) {
+      for (const [dfk, count] of dayFamilyCounts.entries()) {
+        const dk = dfk.split('::')[0];
+        const dayTotal = dayActiveCounts.get(dk) || 0;
+        if (dayTotal < 2 || unresolvableDayKeys.has(`f:${dfk}`)) continue;
+        const dFamilyCap = Math.max(1, Math.min(2, Math.floor(dayTotal * maxFamilyShare)));
+        const excess = count - dFamilyCap;
+        if (excess > 0 && (!worst || excess > worst.excess)) {
+          worst = { kind: 'dayFamily', key: dfk, dayKey: dk, excess };
+        }
+      }
+    }
 
     if (!worst) break;
 
@@ -2643,6 +2721,12 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
         if (worst!.kind === 'leagueMarket') {
           return `${r.competitionCode || ''}::${r.topPick!.marketCode}` === worst!.key;
         }
+        if (worst!.kind === 'dayMarket') {
+          return `${getDayKey(r) || ''}::${r.topPick!.marketCode}` === worst!.key;
+        }
+        if (worst!.kind === 'dayFamily') {
+          return `${getDayKey(r) || ''}::${getFamily(r.topPick!)}` === worst!.key;
+        }
         return getFamily(r.topPick!) === worst!.key;
       })
       .sort((a, b) => {
@@ -2651,70 +2735,98 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
       });
 
     let swapped = false;
-    for (const holder of holders) {
-      if (holder.locked) continue;
-      const currentCode = holder.topPick!.marketCode;
-      const holderWasRouted = isConflictRoutedPick(holder.topPick);
-      const origHadOdds = Boolean(holder.topPick!.marketOdds && holder.topPick!.marketOdds > 1.01);
+    const isDayOnlyViolation = worst.kind === 'dayMarket' || worst.kind === 'dayFamily';
 
-      const alternatives = holder.predictions
-        .filter(p => {
-          if (p.marketCode === currentCode) return false;
-          if (!isEligibleAlternative(p, holderWasRouted)) return false;
-          if (holderWasRouted && origHadOdds && !(p.marketOdds && p.marketOdds > 1.01)) {
-            return false;
-          }
-          const altFam = getFamily(p);
-          if ((marketCounts.get(p.marketCode) || 0) >= cap) return false;
-          if ((familyCounts.get(altFam) || 0) >= cap) return false;
-          if (holderWasRouted && routedActive.length >= 3 && (routedMarketCounts.get(p.marketCode) || 0) >= routedCap) {
-            return false;
-          }
-          if (holder.competitionCode) {
-            const lk = `${holder.competitionCode}::${p.marketCode}`;
-            if ((leagueMarketCounts.get(lk) || 0) >= MAX_IDENTICAL_PER_LEAGUE) return false;
-          }
-          return true;
-        })
-        .sort(compareFootballPicksByRank);
+    const trySwapHolders = (enforceDayFamilyCap: boolean): boolean => {
+      for (const holder of holders) {
+        if (holder.locked) continue;
+        const currentCode = holder.topPick!.marketCode;
+        const holderWasRouted = isConflictRoutedPick(holder.topPick);
+        const origHadOdds = Boolean(holder.topPick!.marketOdds && holder.topPick!.marketOdds > 1.01);
+        const holderDayKey = getDayKey(holder);
+        const holderDayTotal = holderDayKey ? (dayActiveCounts.get(holderDayKey) || 0) : 0;
+        const holderDayCap = holderDayTotal >= 2
+          ? Math.max(1, Math.min(2, Math.floor(holderDayTotal * maxFamilyShare)))
+          : cap;
 
-      if (alternatives.length > 0) {
-        const chosen = alternatives[0];
-        const hasFreshAltPrice = Boolean(chosen.marketOdds && chosen.marketOdds > 1.01);
-        const cappedTier =
-          !hasFreshAltPrice && chosen.confidenceTier === 'HIGH' ? 'MEDIUM' : chosen.confidenceTier;
-        const chosenProbPct = ((chosen.calibratedProbability ?? chosen.modelProbability) * 100).toFixed(1);
-        const oldReason = holder.topPick?.headlineSelectionReason || '';
-        const routedMoveMatch = holderWasRouted ? oldReason.match(/^(Signals disagree:.*?Pick moved from\s+[^.]+\))\s+to\s+/i) : null;
-        const diversityReason = routedMoveMatch
-          ? cleanDisplayText(
-              `${routedMoveMatch[1]} to ${cleanDisplayText(chosen.selection)} (${chosenProbPct}%) under the 40% routed variety cap. Evidence level: ${cappedTier === 'HIGH' ? 'High' : cappedTier === 'MEDIUM' ? 'Medium' : 'Low'} (${hasFreshAltPrice ? `priced at ${chosen.marketOdds!.toFixed(2)} odds` : 'base rate only, capped at Medium'}).`
-            )
-          : `Promoted by the ${Math.round(maxFamilyShare * 100)}% slate diversity cap so recommendations span varied markets.`;
-        holder.predictions = holder.predictions.map(p => ({
-          ...p,
-          isTopPick: p.marketCode === chosen.marketCode,
-          ...(p.marketCode === chosen.marketCode
-            ? {
-                confidenceTier: cappedTier,
-                headlineSelectionReason: diversityReason,
-                ...(holderWasRouted ? { confidenceReason: diversityReason } : {}),
+        const alternatives = holder.predictions
+          .filter(p => {
+            if (p.marketCode === currentCode) return false;
+            if (!isEligibleAlternative(p, holderWasRouted)) return false;
+            if (holderWasRouted && origHadOdds && !(p.marketOdds && p.marketOdds > 1.01)) {
+              return false;
+            }
+            const altFam = getFamily(p);
+            if ((marketCounts.get(p.marketCode) || 0) >= cap) return false;
+            if ((familyCounts.get(altFam) || 0) >= cap) return false;
+            if (holderWasRouted && routedActive.length >= 3 && (routedMarketCounts.get(p.marketCode) || 0) >= routedCap) {
+              return false;
+            }
+            if (holder.competitionCode) {
+              const lk = `${holder.competitionCode}::${p.marketCode}`;
+              if ((leagueMarketCounts.get(lk) || 0) >= MAX_IDENTICAL_PER_LEAGUE) return false;
+            }
+            if (holderDayKey && holderDayTotal >= 2) {
+              if ((dayMarketCounts.get(`${holderDayKey}::${p.marketCode}`) || 0) >= holderDayCap) return false;
+              if (enforceDayFamilyCap && (dayFamilyCounts.get(`${holderDayKey}::${altFam}`) || 0) >= holderDayCap) {
+                return false;
               }
-            : {}),
-        }));
-        holder.topPick = holder.predictions.find(p => p.marketCode === chosen.marketCode) || {
-          ...chosen,
-          confidenceTier: cappedTier,
-          isTopPick: true,
-          headlineSelectionReason: diversityReason,
-          ...(holderWasRouted ? { confidenceReason: diversityReason } : {}),
-        };
-        swapped = true;
-        break;
+            }
+            return true;
+          })
+          .sort(compareFootballPicksByRank);
+
+        if (alternatives.length > 0) {
+          const chosen = alternatives[0];
+          const hasFreshAltPrice = Boolean(chosen.marketOdds && chosen.marketOdds > 1.01);
+          const cappedTier =
+            !hasFreshAltPrice && chosen.confidenceTier === 'HIGH' ? 'MEDIUM' : chosen.confidenceTier;
+          const chosenProbPct = ((chosen.calibratedProbability ?? chosen.modelProbability) * 100).toFixed(1);
+          const oldReason = holder.topPick?.headlineSelectionReason || '';
+          const routedMoveMatch = holderWasRouted ? oldReason.match(/^(Signals disagree:.*?Pick moved from\s+[^.]+\))\s+to\s+/i) : null;
+          const diversityReason = routedMoveMatch
+            ? cleanDisplayText(
+                `${routedMoveMatch[1]} to ${cleanDisplayText(chosen.selection)} (${chosenProbPct}%) under the 40% routed variety cap. Evidence level: ${cappedTier === 'HIGH' ? 'High' : cappedTier === 'MEDIUM' ? 'Medium' : 'Low'} (${hasFreshAltPrice ? `priced at ${chosen.marketOdds!.toFixed(2)} odds` : 'base rate only, capped at Medium'}).`
+              )
+            : `Promoted by the ${Math.round(maxFamilyShare * 100)}% slate diversity cap so recommendations span varied markets.`;
+          holder.predictions = holder.predictions.map(p => ({
+            ...p,
+            isTopPick: p.marketCode === chosen.marketCode,
+            ...(p.marketCode === chosen.marketCode
+              ? {
+                  confidenceTier: cappedTier,
+                  headlineSelectionReason: diversityReason,
+                  ...(holderWasRouted ? { confidenceReason: diversityReason } : {}),
+                }
+              : {}),
+          }));
+          holder.topPick = holder.predictions.find(p => p.marketCode === chosen.marketCode) || {
+            ...chosen,
+            confidenceTier: cappedTier,
+            isTopPick: true,
+            headlineSelectionReason: diversityReason,
+            ...(holderWasRouted ? { confidenceReason: diversityReason } : {}),
+          };
+          return true;
+        }
       }
+      return false;
+    };
+
+    swapped = trySwapHolders(true);
+    if (!swapped && worst.kind === 'dayMarket') {
+      swapped = trySwapHolders(false);
     }
 
     if (!swapped) {
+      if (isDayOnlyViolation) {
+        if (worst.kind === 'dayMarket') {
+          unresolvableDayKeys.add(`m:${worst.key}`);
+        } else {
+          unresolvableDayKeys.add(`f:${worst.key}`);
+        }
+        continue;
+      }
       const weakest = holders.find(h => !h.locked) || holders[0];
       if (!weakest) break;
       weakest.predictions = weakest.predictions.map(p => ({ ...p, isTopPick: false }));

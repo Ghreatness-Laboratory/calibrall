@@ -686,7 +686,7 @@ export default function MatchAnalysisPage() {
                       {expl.alternates && expl.alternates.length > 0 && (
                         <div className="space-y-1.5 pt-2 border-t border-[var(--line)]">
                           <div className="text-[11.5px] font-semibold text-[var(--text-2)]">
-                            Next 2 best alternates
+                            Next 2 best alternates · Ranked by checks passed
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {expl.alternates.slice(0, 2).map((alt) => (
@@ -700,6 +700,9 @@ export default function MatchAnalysisPage() {
                                   </div>
                                   <div className="text-[10.5px] text-[var(--text-3)] truncate">
                                     {cleanDisplayText(alt.marketScope || alt.marketName)}
+                                    {typeof alt.checksPassed === 'number'
+                                      ? ` · ${alt.checksPassed} of ${alt.totalChecks ?? 7} checks passed`
+                                      : ''}
                                   </div>
                                 </div>
                                 <span className="font-display text-[13.5px] font-bold text-[var(--accent)] tabular-nums shrink-0">
@@ -817,7 +820,18 @@ export default function MatchAnalysisPage() {
       ? Math.round((1 - stats.uncertaintyScore) * 100)
       : null;
 
-  const topPickProb = topPick ? (topPick.calibratedProbability ?? topPick.modelProbability) * 100 : null;
+  const topPickProb = topPick
+    ? (syncedFootballExplanation?.activePickProbability ??
+        topPick.calibratedProbability ??
+        topPick.modelProbability) * 100
+    : null;
+  const topPickRawProb = topPick
+    ? syncedFootballExplanation?.rawProbability ?? topPick.rawModelProbability
+    : undefined;
+  const showTopPickCalComparison =
+    typeof topPickRawProb === 'number' &&
+    topPickProb !== null &&
+    Math.abs(topPickRawProb * 100 - topPickProb) >= 0.1;
   const topPickTier = topPick
     ? getRiskTierBadge(topPick.confidenceTier || topPick.riskTier, {
         isSpeculative: topPick.isSpeculative,
@@ -1078,6 +1092,11 @@ export default function MatchAnalysisPage() {
                 <span className="font-display text-[30px] font-bold text-[var(--accent)] tabular-nums leading-none">
                   {topPickProb.toFixed(1)}%
                 </span>
+                {showTopPickCalComparison && topPickRawProb !== undefined && (
+                  <span className="block text-[10.5px] text-[var(--text-2)] tabular-nums mt-0.5">
+                    Raw model {(topPickRawProb * 100).toFixed(1)}% · Calibrated {topPickProb.toFixed(1)}%
+                  </span>
+                )}
                 {topPick.uncertaintySpread !== undefined && (
                   <span className="block text-[11px] text-[var(--text-2)] tabular-nums mt-0.5">
                     ±{(topPick.uncertaintySpread * 100).toFixed(1)}%
@@ -1207,7 +1226,7 @@ export default function MatchAnalysisPage() {
                 syncedFootballExplanation.alternates.length > 0 && (
                   <div className="space-y-1.5 pt-2 border-t border-[var(--line)]">
                     <div className="text-[11.5px] font-semibold text-[var(--text-2)]">
-                      Next 2 best alternates
+                      Next 2 best alternates · Ranked by checks passed
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {syncedFootballExplanation.alternates.slice(0, 2).map((alt) => (
@@ -1221,6 +1240,9 @@ export default function MatchAnalysisPage() {
                             </div>
                             <div className="text-[10.5px] text-[var(--text-3)] leading-snug">
                               {cleanDisplayText(alt.marketScope || alt.marketName)}
+                              {typeof alt.checksPassed === 'number'
+                                ? ` · ${alt.checksPassed} of ${alt.totalChecks ?? 7} checks passed`
+                                : ''}
                             </div>
                           </div>
                           <span className="font-display text-[13.5px] font-bold text-[var(--accent)] tabular-nums shrink-0">

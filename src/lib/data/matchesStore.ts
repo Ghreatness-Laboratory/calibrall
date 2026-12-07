@@ -26,7 +26,9 @@ import {
   UnresolvedTeamLogEntry,
   CANONICAL_TEAMS,
   CANONICAL_ID_ALIASES,
+  getCanonicalTeamAliasIds,
 } from './canonicalTeams';
+import { CURATED_RIVALRIES } from './rivalriesSeed';
 import { PROMOTED_BRAZIL_2026_IDS } from './backfillCatalog';
 import { getCalibratedParams, getLeagueCalibratedConfig, getCanonicalLeagueKey } from '@/lib/prediction/calibratedParams';
 import type { Fixture, VerifiedMatchOdds } from '@/types';
@@ -740,28 +742,39 @@ class MatchesStore {
 
   private ensureRivalriesLoadedSync(dbOverride?: any): void {
     if (typeof window !== 'undefined') return;
-    if ((globalThis as any).__calibrall_rivalries_loaded) return;
+    if ((globalThis as any).__calibrall_rivalries_loaded && this.rivalriesIndex.size > 0) return;
+    this.rivalriesIndex.clear();
+    for (const r of CURATED_RIVALRIES) {
+      const pairA = r.teamAId < r.teamBId ? r.teamAId : r.teamBId;
+      const pairB = r.teamAId < r.teamBId ? r.teamBId : r.teamAId;
+      this.rivalriesIndex.set(`${pairA}|${pairB}`, {
+        isDerby: true,
+        derbyName: r.rivalryName,
+        source: r.source,
+        intensity: r.intensity,
+      });
+    }
     try {
       const db = dbOverride || getLocalDatabase();
-      if (!db) return;
-      const rows = db.prepare(`SELECT team_a_id, team_b_id, rivalry_name, source, intensity FROM rivalries`).all() as Array<{
-        team_a_id: string;
-        team_b_id: string;
-        rivalry_name: string;
-        source: string;
-        intensity: number;
-      }>;
-      this.rivalriesIndex.clear();
-      for (const r of rows) {
-        this.rivalriesIndex.set(`${r.team_a_id}|${r.team_b_id}`, {
-          isDerby: true,
-          derbyName: r.rivalry_name,
-          source: r.source,
-          intensity: r.intensity,
-        });
+      if (db && !isProductionRuntime() && !persistenceBackendInfo().isRemoteSupabase) {
+        const rows = db.prepare(`SELECT team_a_id, team_b_id, rivalry_name, source, intensity FROM rivalries`).all() as Array<{
+          team_a_id: string;
+          team_b_id: string;
+          rivalry_name: string;
+          source: string;
+          intensity: number;
+        }>;
+        for (const r of rows) {
+          this.rivalriesIndex.set(`${r.team_a_id}|${r.team_b_id}`, {
+            isDerby: true,
+            derbyName: r.rivalry_name,
+            source: r.source,
+            intensity: r.intensity,
+          });
+        }
       }
-      (globalThis as any).__calibrall_rivalries_loaded = true;
     } catch (_) {}
+    (globalThis as any).__calibrall_rivalries_loaded = true;
   }
 
   private canonicalizeTeamId(
@@ -776,12 +789,10 @@ class MatchesStore {
       const low = trimmed.toLowerCase();
       if (CANONICAL_ID_ALIASES[low]) return CANONICAL_ID_ALIASES[low];
       if (CANONICAL_TEAMS[trimmed]) return trimmed;
-      if (!trimmed.startsWith('team_') || /^team_\d+$/.test(trimmed)) {
-        const direct = lookupCanonicalTeam(trimmed, competitionCode);
-        if (direct) return direct.canonicalId;
-      }
+      const direct = lookupCanonicalTeam(trimmed, competitionCode);
+      if (direct) return direct.canonicalId;
     }
-    if (teamNameFallback && (!trimmed || !trimmed.startsWith('team_') || /^team_\d+$/.test(trimmed))) {
+    if (teamNameFallback) {
       const byName = lookupCanonicalTeam(teamNameFallback, competitionCode);
       if (byName) return byName.canonicalId;
     }
@@ -808,7 +819,9 @@ class MatchesStore {
       : this.canonicalizeTeamId(
           typeof rawInput === 'string' && rawInput.startsWith('team_')
             ? rawInput
-            : `team_${normalizeTeamLookupKey(rawInput || rawName)}`
+            : `team_${normalizeTeamLookupKey(rawInput || rawName)}`,
+          rawName,
+          competitionCodeHint
         );
 
     const teamName = canon?.canonicalName || (rawName ? displayName(rawName) : displayName(rawInput));
@@ -816,6 +829,9 @@ class MatchesStore {
     const idVariants = new Set<string>([canonicalId]);
     if (rawInput && rawInput.startsWith('team_')) {
       idVariants.add(rawInput);
+    }
+    for (const v of getCanonicalTeamAliasIds(canonicalId)) {
+      idVariants.add(v);
     }
     for (const [legacy, target] of Object.entries(CANONICAL_ID_ALIASES)) {
       if (target === canonicalId) {
@@ -830,16 +846,16 @@ class MatchesStore {
     idVariants: Set<string>,
     normName: string
   ): 'home' | 'away' | null {
-    const homeCanonId = this.canonicalizeTeamId(m.home_team_id);
-    const awayCanonId = this.canonicalizeTeamId(m.away_team_id);
+    const homeCanonId = this.canonicalizeTeamId(m.home_team_id, m.home_team_name, m.competition_code);
+    const awayCanonId = this.canonicalizeTeamId(m.away_team_id, m.away_team_name, m.competition_code);
     if (idVariants.has(m.home_team_id) || idVariants.has(homeCanonId)) return 'home';
     if (idVariants.has(m.away_team_id) || idVariants.has(awayCanonId)) return 'away';
 
     if (normName) {
-      if (!m.home_team_id?.startsWith('team_') && normalizeTeamLookupKey(m.home_team_name) === normName) {
+      if (!CANONICAL_TEAMS[homeCanonId] && normalizeTeamLookupKey(m.home_team_name) === normName) {
         return 'home';
       }
-      if (!m.away_team_id?.startsWith('team_') && normalizeTeamLookupKey(m.away_team_name) === normName) {
+      if (!CANONICAL_TEAMS[awayCanonId] && normalizeTeamLookupKey(m.away_team_name) === normName) {
         return 'away';
       }
     }
@@ -881,6 +897,7 @@ class MatchesStore {
     const TTL_MS = 180_000;
     // Exponential decay exp(-0.005 * 900) = 0.011; 900 days captures >99% of decay weight (~2.5 seasons)
     const DECAY_WINDOW_DAYS = 900;
+    const H2H_WINDOW_DAYS = Math.ceil(5 * 365.25) + 7;
     const RPC_PER_TEAM_LIMIT = 200;
 
     let earliestKickoffMs = now;
@@ -891,20 +908,39 @@ class MatchesStore {
       }
     }
     const decayCutoffIso = new Date(earliestKickoffMs - DECAY_WINDOW_DAYS * 86_400_000).toISOString();
+    const h2hCutoffIso = new Date(earliestKickoffMs - H2H_WINDOW_DAYS * 86_400_000).toISOString();
+    const leagueSeasonCutoffIso = new Date(earliestKickoffMs - 340 * 86_400_000).toISOString();
 
     const neededTeamVariants = new Set<string>();
     const neededTeamCacheKeys = new Set<string>();
     const neededReferees = new Set<string>();
     const neededFixtureIds = new Set<string>();
+    const neededH2HPairs = new Map<
+      string,
+      { cacheKey: string; homeVariants: string[]; awayVariants: string[] }
+    >();
+    const fixtureCompRawCodes = new Map<string, Set<string>>();
 
     for (const f of fixtures) {
       if (f.id) neededFixtureIds.add(f.id);
       if (f.providerId) neededFixtureIds.add(f.providerId);
       const compCode = f.competition?.code;
+      const canonComp = compCode ? (getCanonicalLeagueKey(compCode) || compCode.toUpperCase()) : '';
+      if (compCode && canonComp) {
+        let codeSet = fixtureCompRawCodes.get(canonComp);
+        if (!codeSet) {
+          codeSet = new Set<string>();
+          fixtureCompRawCodes.set(canonComp, codeSet);
+        }
+        codeSet.add(compCode.toUpperCase());
+        codeSet.add(canonComp);
+      }
 
-      for (const team of [f.homeTeam, f.awayTeam]) {
-        if (!team) continue;
-        const resolved = this.resolveCanonicalAndAliases(team, compCode);
+      const hRes = f.homeTeam ? this.resolveCanonicalAndAliases(f.homeTeam, compCode) : null;
+      const aRes = f.awayTeam ? this.resolveCanonicalAndAliases(f.awayTeam, compCode) : null;
+
+      for (const resolved of [hRes, aRes]) {
+        if (!resolved) continue;
         const cacheKey = `team:${resolved.canonicalId}`;
         const lastFetched = cache.get(cacheKey);
         if (!lastFetched || now - lastFetched > TTL_MS) {
@@ -912,6 +948,20 @@ class MatchesStore {
           for (const v of resolved.idVariants) {
             neededTeamVariants.add(v);
           }
+        }
+      }
+
+      if (hRes && aRes && hRes.canonicalId !== aRes.canonicalId) {
+        const pA = hRes.canonicalId < aRes.canonicalId ? hRes.canonicalId : aRes.canonicalId;
+        const pB = hRes.canonicalId < aRes.canonicalId ? aRes.canonicalId : hRes.canonicalId;
+        const h2hCacheKey = `h2h:${pA}|${pB}`;
+        const lastH2H = cache.get(h2hCacheKey);
+        if (!lastH2H || now - lastH2H > TTL_MS) {
+          neededH2HPairs.set(h2hCacheKey, {
+            cacheKey: h2hCacheKey,
+            homeVariants: Array.from(hRes.idVariants).filter(v => /^[a-zA-Z0-9_-]+$/.test(v)),
+            awayVariants: Array.from(aRes.idVariants).filter(v => /^[a-zA-Z0-9_-]+$/.test(v)),
+          });
         }
       }
 
@@ -967,9 +1017,118 @@ class MatchesStore {
       return;
     }
 
+    // Helper: preload 5-year H2H pair meetings & league season tables if needed on remote Supabase
+    const preloadSupplementalRemoteContext = async () => {
+      if (!isSupabaseConfigured || !supabase) return;
+      let loadedSupplemental = false;
+
+      // A. 5-year pair-scoped H2H query (captures meetings older than 900d decay window)
+      if (neededH2HPairs.size > 0) {
+        const pairList = Array.from(neededH2HPairs.values()).filter(
+          p => p.homeVariants.length > 0 && p.awayVariants.length > 0
+        );
+        const h2hResults = await Promise.all(
+          chunkArray(pairList, 8).map(async pairBatch => {
+            const orParts = pairBatch.flatMap(p => {
+              const hIn = p.homeVariants.slice(0, 12).join(',');
+              const aIn = p.awayVariants.slice(0, 12).join(',');
+              return [
+                `and(home_team_id.in.(${hIn}),away_team_id.in.(${aIn}))`,
+                `and(home_team_id.in.(${aIn}),away_team_id.in.(${hIn}))`,
+              ];
+            });
+            return fetchAllRows<StoredMatch>((from, to) =>
+              supabase
+                .from('matches')
+                .select('*')
+                .or(orParts.join(','))
+                .gte('kickoff_time', h2hCutoffIso)
+                .not('home_score', 'is', null)
+                .not('away_score', 'is', null)
+                .order('kickoff_time', { ascending: false })
+                .order('id', { ascending: true })
+                .range(from, to)
+            ).catch(() => ({ data: null, error: null }));
+          })
+        );
+        for (const res of h2hResults) {
+          if (!res.error && res.data && res.data.length > 0) {
+            for (const row of res.data) {
+              const normalizedRow: StoredMatch = {
+                ...row,
+                home_team_id: this.canonicalizeTeamId(row.home_team_id, row.home_team_name, row.competition_code),
+                away_team_id: this.canonicalizeTeamId(row.away_team_id, row.away_team_name, row.competition_code),
+              };
+              this.inMemoryMatches.set(normalizedRow.provider_id || normalizedRow.id, normalizedRow);
+            }
+            loadedSupplemental = true;
+          }
+        }
+        this.markPreloadedKeys(pairList.map(p => p.cacheKey));
+      }
+
+      if (loadedSupplemental) {
+        this.rebuildTeamCounts();
+      }
+
+      // B. Single-fixture / partial-league hydration so standings & rolling cards baseline never fail closed (<8 teams)
+      const missingLeagueComps: string[] = [];
+      for (const [canonComp, rawCodes] of fixtureCompRawCodes.entries()) {
+        const leagueCacheKey = `league_season:${canonComp}`;
+        const lastLeague = cache.get(leagueCacheKey);
+        if (lastLeague && now - lastLeague <= TTL_MS) continue;
+        const leagueRows = this.leagueMatchesIndex.get(canonComp) || [];
+        const distinctTeams = new Set<string>();
+        for (const rm of leagueRows) {
+          if (rm.kickoff_time >= leagueSeasonCutoffIso) {
+            distinctTeams.add(this.canonicalizeTeamId(rm.home_team_id, rm.home_team_name, rm.competition_code));
+            distinctTeams.add(this.canonicalizeTeamId(rm.away_team_id, rm.away_team_name, rm.competition_code));
+          }
+        }
+        if (distinctTeams.size < 8) {
+          missingLeagueComps.push(...Array.from(rawCodes));
+        } else {
+          this.markPreloadedKeys([leagueCacheKey]);
+        }
+      }
+
+      if (missingLeagueComps.length > 0) {
+        const uniqCodes = Array.from(new Set(missingLeagueComps));
+        const leagueRes = await fetchAllRows<StoredMatch>((from, to) =>
+          supabase
+            .from('matches')
+            .select('*')
+            .in('competition_code', uniqCodes)
+            .gte('kickoff_time', leagueSeasonCutoffIso)
+            .not('home_score', 'is', null)
+            .not('away_score', 'is', null)
+            .order('kickoff_time', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to)
+        ).catch(() => ({ data: null, error: null }));
+
+        if (!leagueRes.error && leagueRes.data && leagueRes.data.length > 0) {
+          for (const row of leagueRes.data) {
+            const normalizedRow: StoredMatch = {
+              ...row,
+              home_team_id: this.canonicalizeTeamId(row.home_team_id, row.home_team_name, row.competition_code),
+              away_team_id: this.canonicalizeTeamId(row.away_team_id, row.away_team_name, row.competition_code),
+            };
+            this.inMemoryMatches.set(normalizedRow.provider_id || normalizedRow.id, normalizedRow);
+          }
+          loadedSupplemental = true;
+          this.rebuildTeamCounts();
+        }
+        for (const canonComp of fixtureCompRawCodes.keys()) {
+          this.markPreloadedKeys([`league_season:${canonComp}`]);
+        }
+      }
+    };
+
     const needTeams = neededTeamVariants.size > 0;
     const needRefs = neededReferees.size > 0;
     if (!needTeams && !needRefs && missingOddsIds.length === 0) {
+      await preloadSupplementalRemoteContext();
       return;
     }
 
@@ -1040,8 +1199,8 @@ class MatchesStore {
 
             const normalizedRow: StoredMatch = {
               ...row,
-              home_team_id: this.canonicalizeTeamId(row.home_team_id),
-              away_team_id: this.canonicalizeTeamId(row.away_team_id),
+              home_team_id: this.canonicalizeTeamId(row.home_team_id, row.home_team_name, row.competition_code),
+              away_team_id: this.canonicalizeTeamId(row.away_team_id, row.away_team_name, row.competition_code),
             };
 
             const rowVariants = new Set<string>();
@@ -1101,8 +1260,8 @@ class MatchesStore {
               for (const row of res.data) {
                 const normalizedRow: StoredMatch = {
                   ...row,
-                  home_team_id: this.canonicalizeTeamId(row.home_team_id),
-                  away_team_id: this.canonicalizeTeamId(row.away_team_id),
+                  home_team_id: this.canonicalizeTeamId(row.home_team_id, row.home_team_name, row.competition_code),
+                  away_team_id: this.canonicalizeTeamId(row.away_team_id, row.away_team_name, row.competition_code),
                 };
                 this.inMemoryMatches.set(normalizedRow.provider_id || normalizedRow.id, normalizedRow);
               }
@@ -1132,6 +1291,7 @@ class MatchesStore {
         if (needRefs) this.markPreloadedKeys(Array.from(neededReferees).map(r => `ref:${r.toLowerCase()}`));
         if (missingOddsIds.length > 0) this.markPreloadedKeys(missingOddsIds.map(id => `odds:${id}`));
         this.markPreloadedKeys(['teams:promoted']);
+        await preloadSupplementalRemoteContext();
         return;
       }
 
@@ -1221,8 +1381,8 @@ class MatchesStore {
         for (const row of res.data) {
           const normalizedRow: StoredMatch = {
             ...row,
-            home_team_id: this.canonicalizeTeamId(row.home_team_id),
-            away_team_id: this.canonicalizeTeamId(row.away_team_id),
+            home_team_id: this.canonicalizeTeamId(row.home_team_id, row.home_team_name, row.competition_code),
+            away_team_id: this.canonicalizeTeamId(row.away_team_id, row.away_team_name, row.competition_code),
           };
           this.inMemoryMatches.set(normalizedRow.provider_id || normalizedRow.id, normalizedRow);
         }
@@ -1237,8 +1397,8 @@ class MatchesStore {
         for (const row of res.data) {
           const normalizedRow: StoredMatch = {
             ...row,
-            home_team_id: this.canonicalizeTeamId(row.home_team_id),
-            away_team_id: this.canonicalizeTeamId(row.away_team_id),
+            home_team_id: this.canonicalizeTeamId(row.home_team_id, row.home_team_name, row.competition_code),
+            away_team_id: this.canonicalizeTeamId(row.away_team_id, row.away_team_name, row.competition_code),
           };
           this.inMemoryMatches.set(normalizedRow.provider_id || normalizedRow.id, normalizedRow);
         }
@@ -1272,6 +1432,8 @@ class MatchesStore {
     if (fetchedAnyOdds) {
       this.rebuildOddsIndex();
     }
+
+    await preloadSupplementalRemoteContext();
   }
 
   /**
@@ -1294,8 +1456,8 @@ class MatchesStore {
           const row = data[0] as StoredMatch;
           const normalizedRow: StoredMatch = {
             ...row,
-            home_team_id: this.canonicalizeTeamId(row.home_team_id),
-            away_team_id: this.canonicalizeTeamId(row.away_team_id),
+            home_team_id: this.canonicalizeTeamId(row.home_team_id, row.home_team_name, row.competition_code),
+            away_team_id: this.canonicalizeTeamId(row.away_team_id, row.away_team_name, row.competition_code),
           };
           this.inMemoryMatches.set(normalizedRow.provider_id || normalizedRow.id, normalizedRow);
           return normalizedRow;
@@ -1337,8 +1499,8 @@ class MatchesStore {
     };
 
     for (const match of Array.from(this.inMemoryMatches.values())) {
-      const homeId = this.canonicalizeTeamId(match.home_team_id);
-      const awayId = this.canonicalizeTeamId(match.away_team_id);
+      const homeId = this.canonicalizeTeamId(match.home_team_id, match.home_team_name, match.competition_code);
+      const awayId = this.canonicalizeTeamId(match.away_team_id, match.away_team_name, match.competition_code);
       const canonComp = getCanonicalLeagueKey(match.competition_code) || (match.competition_code || '').toUpperCase();
 
       if (match.is_playoff !== 1 && (match.status === 'FINISHED' || match.home_score !== null)) {
@@ -1377,10 +1539,10 @@ class MatchesStore {
         addToBucket(this.teamMatchesIndex, match.away_team_id, match);
       }
 
-      if (!match.home_team_id?.startsWith('team_') && match.home_team_name) {
+      if (!CANONICAL_TEAMS[homeId] && match.home_team_name) {
         addToBucket(this.normNameMatchesIndex, normalizeTeamLookupKey(match.home_team_name), match);
       }
-      if (!match.away_team_id?.startsWith('team_') && match.away_team_name) {
+      if (!CANONICAL_TEAMS[awayId] && match.away_team_name) {
         addToBucket(this.normNameMatchesIndex, normalizeTeamLookupKey(match.away_team_name), match);
       }
 
@@ -1981,9 +2143,16 @@ class MatchesStore {
    * - days since last match
    * - time-decayed attack and defence strengths (with promoted Bayesian shrinkage)
    */
-  async getTeamHistoryAndForm(teamIdOrName: string, asOfDate?: string): Promise<TeamHistoryAndForm> {
+  async getTeamHistoryAndForm(
+    teamIdOrName: string | { id?: string; name?: string },
+    asOfDate?: string,
+    competitionCodeHint?: string
+  ): Promise<TeamHistoryAndForm> {
     this.ensureHydratedFromDbSync();
-    const { canonicalId, teamName, normName, idVariants } = this.resolveCanonicalAndAliases(teamIdOrName);
+    const { canonicalId, teamName, normName, idVariants } = this.resolveCanonicalAndAliases(
+      teamIdOrName,
+      competitionCodeHint
+    );
 
     let candidateMatches: StoredMatch[] = Array.from(this.inMemoryMatches.values()).filter(m => {
       if (m.source === 'championshipMatchArchive:historical') return false;
@@ -2010,8 +2179,8 @@ class MatchesStore {
           for (const row of data) {
             const normalizedRow: StoredMatch = {
               ...row,
-              home_team_id: this.canonicalizeTeamId(row.home_team_id),
-              away_team_id: this.canonicalizeTeamId(row.away_team_id),
+              home_team_id: this.canonicalizeTeamId(row.home_team_id, row.home_team_name, row.competition_code),
+              away_team_id: this.canonicalizeTeamId(row.away_team_id, row.away_team_name, row.competition_code),
             };
             this.inMemoryMatches.set(normalizedRow.provider_id || normalizedRow.id, normalizedRow);
           }
@@ -3227,10 +3396,11 @@ class MatchesStore {
    */
   getDerbyInfoSync(
     homeTeam: string | { id?: string; name?: string },
-    awayTeam: string | { id?: string; name?: string }
+    awayTeam: string | { id?: string; name?: string },
+    competitionCodeHint?: string
   ): RivalryLookupResult {
-    const hCanon = this.resolveCanonicalAndAliases(homeTeam).canonicalId;
-    const aCanon = this.resolveCanonicalAndAliases(awayTeam).canonicalId;
+    const hCanon = this.resolveCanonicalAndAliases(homeTeam, competitionCodeHint).canonicalId;
+    const aCanon = this.resolveCanonicalAndAliases(awayTeam, competitionCodeHint).canonicalId;
     if (!hCanon || !aCanon || hCanon === aCanon) {
       return { isDerby: false };
     }
@@ -3252,9 +3422,13 @@ class MatchesStore {
    * Helper to retrieve days since last stored match for a team.
    * Used by the stale data guard.
    */
-  getTeamDaysSinceLastMatch(teamIdOrName: string | { id?: string; name?: string }, asOfDate?: string): { days: number | null; lastMatchDate: string | null; matchesInLast120Days: number } {
+  getTeamDaysSinceLastMatch(
+    teamIdOrName: string | { id?: string; name?: string },
+    asOfDate?: string,
+    competitionCodeHint?: string
+  ): { days: number | null; lastMatchDate: string | null; matchesInLast120Days: number } {
     this.ensureHydratedFromDbSync();
-    const { normName, idVariants } = this.resolveCanonicalAndAliases(teamIdOrName);
+    const { normName, idVariants } = this.resolveCanonicalAndAliases(teamIdOrName, competitionCodeHint);
 
     const matches = this.getCandidateMatchesForTeam(idVariants, normName).filter(m => {
       if (m.is_playoff === 1) return false;
@@ -3283,15 +3457,20 @@ class MatchesStore {
   /**
    * Contextual Head-to-Head query between two clubs from stored matches.
    * Returns:
-   * - Last 6 meetings within 5 seasons across both venue orders
+   * - Last 8 meetings within 5 seasons across both venue orders
    * - Half-time scores, corners, first-half corners, shots, shots on target, cards
    * - Marked competition code and name
    * - Summary aggregates (averages, hit rates, Bayesian sample weight)
    */
-  getHeadToHeadMeetingsSync(teamA: string, teamB: string, asOfDate?: string) {
+  getHeadToHeadMeetingsSync(
+    teamA: string | { id?: string; name?: string },
+    teamB: string | { id?: string; name?: string },
+    asOfDate?: string,
+    competitionCodeHint?: string
+  ) {
     this.ensureHydratedFromDbSync();
-    const resA = this.resolveCanonicalAndAliases(teamA);
-    const resB = this.resolveCanonicalAndAliases(teamB);
+    const resA = this.resolveCanonicalAndAliases(teamA, competitionCodeHint);
+    const resB = this.resolveCanonicalAndAliases(teamB, competitionCodeHint);
     const normA = resA.normName;
     const normB = resB.normName;
 
@@ -3600,24 +3779,35 @@ class MatchesStore {
     };
   }
 
-  async getHeadToHeadMeetings(teamA: string, teamB: string, asOfDate?: string) {
+  async getHeadToHeadMeetings(
+    teamA: string | { id?: string; name?: string },
+    teamB: string | { id?: string; name?: string },
+    asOfDate?: string,
+    competitionCodeHint?: string
+  ) {
     this.ensureHydratedFromDbSync();
-    const resA = this.resolveCanonicalAndAliases(teamA);
-    const resB = this.resolveCanonicalAndAliases(teamB);
+    const resA = this.resolveCanonicalAndAliases(teamA, competitionCodeHint);
+    const resB = this.resolveCanonicalAndAliases(teamB, competitionCodeHint);
     const useRemoteSupabase = isProductionRuntime() || persistenceBackendInfo().isRemoteSupabase;
 
     if ((useRemoteSupabase || this.inMemoryMatches.size === 0) && isSupabaseConfigured && supabase) {
       try {
-        const variants = Array.from(new Set([...resA.idVariants, ...resB.idVariants]));
-        for (const variantBatch of chunkArray(variants, 12)) {
-          const orFilter = variantBatch
-            .flatMap(id => [`home_team_id.eq.${id}`, `away_team_id.eq.${id}`])
-            .join(',');
+        const refMs = asOfDate ? Date.parse(asOfDate) : Date.now();
+        const h2hCutoffIso = new Date((Number.isFinite(refMs) ? refMs : Date.now()) - (5 * 365.25 + 7) * 86_400_000).toISOString();
+        const homeV = Array.from(resA.idVariants).filter(v => /^[a-zA-Z0-9_-]+$/.test(v)).slice(0, 12);
+        const awayV = Array.from(resB.idVariants).filter(v => /^[a-zA-Z0-9_-]+$/.test(v)).slice(0, 12);
+        if (homeV.length > 0 && awayV.length > 0) {
+          const hIn = homeV.join(',');
+          const aIn = awayV.join(',');
+          const pairFilter = `and(home_team_id.in.(${hIn}),away_team_id.in.(${aIn})),and(home_team_id.in.(${aIn}),away_team_id.in.(${hIn}))`;
           const { data, error } = await fetchAllRows<StoredMatch>((from, to) =>
             supabase
               .from('matches')
               .select('*')
-              .or(orFilter)
+              .or(pairFilter)
+              .gte('kickoff_time', h2hCutoffIso)
+              .not('home_score', 'is', null)
+              .not('away_score', 'is', null)
               .order('kickoff_time', { ascending: false })
               .order('id', { ascending: true })
               .range(from, to)
@@ -3626,18 +3816,18 @@ class MatchesStore {
             for (const row of data) {
               const normalizedRow: StoredMatch = {
                 ...row,
-                home_team_id: this.canonicalizeTeamId(row.home_team_id),
-                away_team_id: this.canonicalizeTeamId(row.away_team_id),
+                home_team_id: this.canonicalizeTeamId(row.home_team_id, row.home_team_name, row.competition_code),
+                away_team_id: this.canonicalizeTeamId(row.away_team_id, row.away_team_name, row.competition_code),
               };
               this.inMemoryMatches.set(normalizedRow.provider_id || normalizedRow.id, normalizedRow);
             }
+            this.rebuildTeamCounts();
           }
         }
-        this.rebuildTeamCounts();
       } catch (_) {}
     }
 
-    return this.getHeadToHeadMeetingsSync(teamA, teamB, asOfDate);
+    return this.getHeadToHeadMeetingsSync(teamA, teamB, asOfDate, competitionCodeHint);
   }
 
   /**

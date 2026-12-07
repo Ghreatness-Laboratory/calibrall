@@ -329,7 +329,7 @@ export class FeatureLayerEngine {
     };
 
     // 9. Derby / rivalry (DB rivalries table first, catalog/tags fallback)
-    const dbDerby = matchesStore.getDerbyInfoSync(context.homeTeamName, context.awayTeamName);
+    const dbDerby = matchesStore.getDerbyInfoSync(context.homeTeamName, context.awayTeamName, context.competitionCode);
     const rivalryEntry = VERIFIED_RIVALRIES_CATALOG[matchupKey];
     const isDerby = Boolean(
       context.isDerby ||
@@ -351,10 +351,12 @@ export class FeatureLayerEngine {
     const discipline = this.computeDiscipline(context, isDerby);
 
     // 12. Contextual H2H across any competition (last 5y, max 8 meetings) with recency, venue, and manager/squad shrinkage
-    const h2hData =
-      context.h2hMeetingsCount === 0
-        ? { meetings: [] }
-        : matchesStore.getHeadToHeadMeetingsSync(context.homeTeamName, context.awayTeamName, context.kickoffTime);
+    const h2hData = matchesStore.getHeadToHeadMeetingsSync(
+      context.homeTeamName,
+      context.awayTeamName,
+      context.kickoffTime,
+      context.competitionCode
+    );
     const mappedMeetings: H2HMeetingRecord[] = h2hData.meetings.map(m => ({
       date: m.date,
       season: m.season,
@@ -494,10 +496,12 @@ export class FeatureLayerEngine {
   }
 
   private static computeVenueH2H(homeSlug: string, awaySlug: string, context: FixtureContext): V25VenueH2HRecord {
-    const h2h =
-      context.h2hMeetingsCount === 0
-        ? { meetings: [] }
-        : matchesStore.getHeadToHeadMeetingsSync(context.homeTeamName, context.awayTeamName, context.kickoffTime);
+    const h2h = matchesStore.getHeadToHeadMeetingsSync(
+      context.homeTeamName,
+      context.awayTeamName,
+      context.kickoffTime,
+      context.competitionCode
+    );
     // Filter to meetings where context.homeTeamName played at home
     const venueMeetings = h2h.meetings.filter(m => m.isHomeForA);
 

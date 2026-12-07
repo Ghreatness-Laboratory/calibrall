@@ -1117,6 +1117,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
       }
 
       await matchesStore.preloadForFixtures(allDbFixtures);
+      const storedBatch = await loadStoredFootballPicksBatch(allDbFixtures.map((f) => f.id));
 
       const inputs = allDbFixtures.map((raw) => {
         const fixture = this.buildBaseEnrichedFixture(raw);
@@ -1126,9 +1127,15 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         const isUpcoming = fixture.status === 'TIMED' || fixture.status === 'SCHEDULED';
         const kickoffMs = Date.parse(fixture.kickoffTime);
         const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > Date.now();
-        const stored = loadStoredFootballExplanation(fixture.id, {
-          requireCurrentVersion: isPreKickoff,
-        });
+        const storedBundle = storedBatch.get(fixture.id);
+        const stored =
+          storedBundle?.writtenExplanation &&
+          (!isPreKickoff ||
+            storedBundle.modelVersion === CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION)
+            ? storedBundle.writtenExplanation
+            : loadStoredFootballExplanation(fixture.id, {
+                requireCurrentVersion: isPreKickoff,
+              });
         const storedHomeSamples = Number(stored?.reasoning?.homeSampleMatches ?? stats.homeSampleMatches ?? 0);
         const storedAwaySamples = Number(stored?.reasoning?.awaySampleMatches ?? stats.awaySampleMatches ?? 0);
         const isStaleThin =

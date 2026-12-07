@@ -361,6 +361,8 @@ export interface WrittenMatchAlternate {
   selection: string;
   probability: number;
   confidenceTier?: ConfidenceTier;
+  checksPassed?: number;
+  totalChecks?: number;
 }
 
 export interface ExplanationDriverTile {
@@ -875,6 +877,8 @@ export interface MarketPrediction {
   competitionBaseRate?: number;
   homeAdvantageDelta?: number;
   homeAdvantageUnit?: 'goals' | 'corners' | 'cards';
+  scorecardChecksPassed?: number;
+  scorecardTotalChecks?: number;
 }
 
 export interface PickEvidence {

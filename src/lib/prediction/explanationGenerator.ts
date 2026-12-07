@@ -237,19 +237,21 @@ export function buildFootballMarketBoard(params: {
         scopedLabel.marketScope !== 'Match corners' &&
         scopedLabel.marketScope !== 'Match cards' &&
         scopedLabel.marketName.toLowerCase().includes('team '));
-    const probWithoutH2H = isFiniteNum(p.baselineProbabilityWithoutH2H)
+    const h2hApplied = Boolean(
+      (p.h2hWeightApplied ?? 0) > 0 &&
+        isFiniteNum(p.h2hDelta) &&
+        Math.abs(p.h2hDelta) >= 0.001
+    );
+    const calRounded = isFiniteNum(calProb) ? Number(calProb.toFixed(4)) : null;
+    const rawWithoutH2H = isFiniteNum(p.baselineProbabilityWithoutH2H)
       ? Number(p.baselineProbabilityWithoutH2H.toFixed(4))
-      : isFiniteNum(calProb)
-      ? Number(calProb.toFixed(4))
-      : null;
-    const probWithH2H = isFiniteNum(p.h2hAdjustedProbability)
+      : calRounded;
+    const rawWithH2H = isFiniteNum(p.h2hAdjustedProbability)
       ? Number(p.h2hAdjustedProbability.toFixed(4))
-      : isFiniteNum(calProb)
-      ? Number(calProb.toFixed(4))
-      : null;
-    const deltaH2H = isFiniteNum(p.h2hDelta)
-      ? Number(p.h2hDelta.toFixed(4))
-      : probWithoutH2H !== null && probWithH2H !== null
+      : calRounded;
+    const probWithoutH2H = h2hApplied ? rawWithoutH2H : calRounded;
+    const probWithH2H = h2hApplied ? rawWithH2H : calRounded;
+    const deltaH2H = h2hApplied && probWithoutH2H !== null && probWithH2H !== null
       ? Number((probWithH2H - probWithoutH2H).toFixed(4))
       : 0;
 
@@ -260,7 +262,7 @@ export function buildFootballMarketBoard(params: {
       optionType: p.optionType,
       marketCategory: p.marketCategory,
       selection: isTeamLegacy ? scopedLabel.selection : cleanDisplayText(p.selection),
-      calibratedProbability: isFiniteNum(calProb) ? Number(calProb.toFixed(4)) : null,
+      calibratedProbability: calRounded,
       recommended: classification.recommended,
       isTopPick: classification.isTopPick,
       isExperimental: classification.isExperimental,
@@ -612,6 +614,8 @@ export function selectTopFootballAlternates(
   const sorted = [...predictions].sort((a, b) => {
     const tierDiff = altTier(a) - altTier(b);
     if (tierDiff !== 0) return tierDiff;
+    const checksDiff = (b.scorecardChecksPassed ?? -1) - (a.scorecardChecksPassed ?? -1);
+    if (checksDiff !== 0) return checksDiff;
     return compareFootballPicksByRank(a, b);
   });
 
@@ -669,6 +673,9 @@ export function selectTopFootballAlternates(
       selection: selClean,
       probability: Number(effProb.toFixed(4)),
       confidenceTier: p.confidenceTier,
+      ...(typeof p.scorecardChecksPassed === 'number'
+        ? { checksPassed: p.scorecardChecksPassed, totalChecks: p.scorecardTotalChecks ?? 7 }
+        : {}),
     });
   }
   return out;

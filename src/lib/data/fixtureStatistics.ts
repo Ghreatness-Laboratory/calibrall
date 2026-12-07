@@ -412,16 +412,17 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     ? matchesStore.getRollingLeagueCardsBaselineSync(compCode, fixture.kickoffTime) ?? undefined
     : undefined;
   const refProfile = matchesStore.getShrunkRefereeProfileSync(fixture.referee, compCode, fixture.kickoffTime);
-  const derbyInfo = matchesStore.getDerbyInfoSync(fixture.homeTeam, fixture.awayTeam);
+  const derbyInfo = matchesStore.getDerbyInfoSync(fixture.homeTeam, fixture.awayTeam, compCode);
   // Hand-written derby card multiplier rejected under walk-forward gate (kept disabled at 1.0)
   const derbyCardMult = calParams.derbySignificance.applyCardsAdjustment
     ? (derbyInfo.isDerby ? calParams.derbySignificance.cardsMultiplier : 1.0)
     : 1.0;
 
   const h2hResult = matchesStore.getHeadToHeadMeetingsSync(
-    fixture.homeTeam.id || fixture.homeTeam.name,
-    fixture.awayTeam.id || fixture.awayTeam.name,
-    fixture.kickoffTime
+    fixture.homeTeam,
+    fixture.awayTeam,
+    fixture.kickoffTime,
+    compCode
   );
 
   const standingsCtxRaw = matchesStore.computeStandingsContextSync(
