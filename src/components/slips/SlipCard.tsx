@@ -277,12 +277,11 @@ export default function SlipCard({
               </span>
             )}
           </div>
-          <div className="text-[12px] text-[var(--text-2)] flex items-center gap-2 flex-wrap">
+          <div className="text-[12px] text-[var(--text-2)] flex items-center gap-x-2.5 gap-y-0.5 flex-wrap">
             <span className="font-semibold text-[var(--accent)] tabular-nums">
               Estimated hit chance{' '}
               {slip.estimatedHitChancePct.toFixed(slip.estimatedHitChancePct < 1 ? 2 : 1)}%
             </span>
-            <span className="text-[var(--text-3)]">·</span>
             <span>{cleanDisplayText(slip.targetProximityLabel)}</span>
           </div>
           {slip.bandTradeoffText && (
@@ -408,68 +407,70 @@ export default function SlipCard({
                   : 'bg-[var(--surface-2)]/70 border-[var(--line)]'
               }`}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-[11px] text-[var(--text-3)] flex items-center gap-1.5 flex-wrap">
-                    <span>{cleanDisplayText(leg.competitionName)}</span>
-                    <span>·</span>
-                    <span className="inline-flex items-center gap-1 tabular-nums">
-                      <Clock className="w-3 h-3" />
-                      {formatLocalKickoff(leg.kickoffTime)}
-                    </span>
-                  </div>
-                  <div className="text-[13.5px] font-semibold text-[var(--text)] truncate">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 min-w-0 text-[11px] text-[var(--text-3)]">
+                  <span className="min-w-0 flex-1 truncate">
+                    {cleanDisplayText(leg.competitionName)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 tabular-nums shrink-0 whitespace-nowrap">
+                    <Clock className="w-3 h-3 shrink-0" />
+                    <span>{formatLocalKickoff(leg.kickoffTime)}</span>
+                  </span>
+                </div>
+
+                <div className="flex min-w-0">
+                  <div className="min-w-0 flex-1 text-[13.5px] font-semibold leading-[1.3] text-[var(--text)] line-clamp-2 break-words">
                     {cleanDisplayText(leg.matchLabel)}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   {isAlternateLeg ? (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)]">
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] whitespace-nowrap">
                       Alternate
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)]">
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] whitespace-nowrap">
                       Same as Fixtures
                     </span>
                   )}
                   {leg.confidenceTier === 'LOW' && (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)]">
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
                       Low tier
                     </span>
                   )}
                   {leg.isSpeculative && (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)]">
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
                       Speculative
                     </span>
                   )}
                   {isGoalRunsLeg && (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)]">
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
                       Goal runs
                     </span>
                   )}
                   {isUnvalidatedMarket && (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)]">
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
                       Unvalidated market
                     </span>
                   )}
                   {isBoldLeg && leg.confidenceTier !== 'LOW' && !leg.isSpeculative && (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)]">
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
                       Risky
                     </span>
                   )}
                   {leg.isExperimental && (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)]">
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] whitespace-nowrap">
                       Experimental
                     </span>
                   )}
                   {isWeakest && (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)]">
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] whitespace-nowrap">
                       Weakest leg
                     </span>
                   )}
                   <span
-                    className={`px-2 py-0.5 rounded-[6px] text-[10px] font-bold border ${
+                    className={`px-2 py-0.5 rounded-[6px] text-[10px] font-bold border whitespace-nowrap ${
                       leg.confidenceTier === 'HIGH'
                         ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
                         : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
@@ -508,22 +509,18 @@ export default function SlipCard({
                 </div>
               )}
 
-              <div className="text-[11px] text-[var(--text-2)] flex items-center justify-between gap-2 flex-wrap">
-                <span>
+              <div className="text-[11px] text-[var(--text-2)] flex items-center justify-between gap-x-2.5 gap-y-0.5 flex-wrap">
+                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   {leg.oddsSourceType === 'real_bookmaker' ? (
                     <>
                       <span className="font-semibold text-[var(--text)]">
                         {cleanDisplayText(leg.bookmakerName)}
                       </span>
-                      {' · '}
                       <span>{cleanDisplayText(leg.priceAgeLabel)}</span>
                       {typeof leg.overround === 'number' && leg.overround > 0 && (
-                        <>
-                          {' · '}
-                          <span className="tabular-nums text-[var(--text-3)]">
-                            Book {(leg.overround * 100).toFixed(1)}%
-                          </span>
-                        </>
+                        <span className="tabular-nums text-[var(--text-3)]">
+                          Book {(leg.overround * 100).toFixed(1)}%
+                        </span>
                       )}
                     </>
                   ) : (
@@ -535,16 +532,17 @@ export default function SlipCard({
                   )}
                 </span>
 
-                <span className="tabular-nums text-[var(--text-3)]">
-                  {leg.oddsSourceType === 'real_bookmaker'
-                    ? cleanDisplayText(leg.probabilitySourceLabel || 'same as fixtures')
-                    : 'No live bookmaker price'}
+                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums text-[var(--text-3)]">
+                  <span>
+                    {leg.oddsSourceType === 'real_bookmaker'
+                      ? cleanDisplayText(leg.probabilitySourceLabel || 'same as fixtures')
+                      : 'No live bookmaker price'}
+                  </span>
                   {leg.oddsSourceType === 'real_bookmaker' && leg.marketEdge !== null && (
-                    <>
-                      {' · Edge '}
-                      {leg.marketEdge >= 0 ? '+' : '\u2212'}
+                    <span>
+                      Edge {leg.marketEdge >= 0 ? '+' : '\u2212'}
                       {Math.abs(leg.marketEdge * 100).toFixed(1)}%
-                    </>
+                    </span>
                   )}
                 </span>
               </div>

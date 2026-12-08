@@ -653,18 +653,18 @@ export default function SlipBuilderView() {
 
       {/* Collapsed Sticky One-Line Summary Bar OR Form */}
       {isFormCollapsed ? (
-        <div className="sticky top-[calc(var(--app-header-offset,56px)+6px)] z-20">
+        <div className="sticky top-[var(--app-header-offset,calc(56px+env(safe-area-inset-top,0px)))] z-20 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-md">
           <button
             type="button"
             onClick={() => setIsFormCollapsed(false)}
             aria-label="Edit slip builder parameters"
-            className="w-full min-h-[44px] px-3 py-1.5 rounded-[14px] bg-[var(--surface)]/95 backdrop-blur-xl border border-[var(--line)] shadow-sm flex items-center justify-between gap-2 text-left touch-press"
+            className="w-full h-[38px] px-2.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] shadow-sm flex items-center justify-between gap-2 text-left touch-press min-w-0"
           >
-            <span className="text-[12.5px] font-semibold text-[var(--text)] truncate tabular-nums">
+            <span className="min-w-0 flex-1 text-[11.5px] sm:text-[12px] font-semibold text-[var(--text)] truncate whitespace-nowrap tabular-nums">
               {summaryLabel}
             </span>
-            <span className="inline-flex items-center gap-1 px-2.5 h-[28px] rounded-[8px] bg-[var(--surface-2)] border border-[var(--line)] text-[11.5px] font-semibold text-[var(--accent)] shrink-0 whitespace-nowrap">
-              <Pencil className="w-3 h-3" />
+            <span className="inline-flex items-center gap-1 px-2.5 h-[26px] rounded-[7px] bg-[var(--surface-2)] border border-[var(--line)] text-[11px] font-semibold text-[var(--accent)] shrink-0 whitespace-nowrap">
+              <Pencil className="w-3 h-3 shrink-0" />
               <span>Edit</span>
             </span>
           </button>
@@ -1059,7 +1059,9 @@ export default function SlipBuilderView() {
       <section
         ref={resultsRef}
         aria-label="Slip results"
-        className="space-y-3 scroll-mt-[calc(var(--app-header-offset,56px)+58px)]"
+        className={`space-y-3 scroll-mt-[calc(var(--app-header-offset,calc(56px+env(safe-area-inset-top,0px)))+54px)] ${
+          isFormCollapsed ? 'pt-2' : ''
+        }`}
         style={{ paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))' }}
       >
         {/* Active Filter Chips above results */}
