@@ -1,7 +1,5 @@
 {
   "compilerOptions": {
-    "target": "ES2020",
-    "downlevelIteration": true,
     "lib": [
       "dom",
       "dom.iterable",
@@ -13,22 +11,23 @@
     "noEmit": true,
     "incremental": true,
     "module": "esnext",
+    "target": "es2020",
     "esModuleInterop": true,
     "moduleResolution": "node",
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "preserve",
-    "plugins": [
-      {
-        "name": "next"
-      }
-    ],
     "baseUrl": ".",
     "paths": {
       "@/*": [
         "./src/*"
       ]
-    }
+    },
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ]
   },
   "include": [
     "next-env.d.ts",
@@ -39,8 +38,6 @@
   ],
   "exclude": [
     "node_modules",
-    "scripts",
-    "src/tests",
-    "tmp"
+    "scripts"
   ]
 }
