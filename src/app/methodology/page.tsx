@@ -119,6 +119,15 @@ export default function MethodologyPage() {
           </div>
         </div>
       </section>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-[var(--text-2)]">
+        <a href="/how-it-works" className="hover:text-[var(--text)] underline">
+          How Calibrall works
+        </a>
+        <a href="/support" className="hover:text-[var(--text)] underline">
+          Support Calibrall
+        </a>
+      </div>
     </div>
   );
 }

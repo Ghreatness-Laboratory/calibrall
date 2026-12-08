@@ -73,6 +73,12 @@ export default function AboutPage() {
         >
           Log in
         </Link>
+        <Link
+          href="/support"
+          className="min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[var(--text)] font-semibold text-[13px] inline-flex items-center"
+        >
+          Support Calibrall
+        </Link>
       </div>
     </div>
   );

@@ -910,7 +910,24 @@ export function getLocalDatabase(): any {
           trial_ends_at TEXT NOT NULL,
           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS support_payments (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NULL,
+          email TEXT NULL,
+          amount_kobo INTEGER NOT NULL DEFAULT 0,
+          currency TEXT NOT NULL DEFAULT 'NGN',
+          reference TEXT UNIQUE NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          supporter_name TEXT NULL,
+          message TEXT NULL,
+          anonymous INTEGER NOT NULL DEFAULT 0,
+          paystack_id TEXT NULL,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          paid_at TEXT NULL
+        );
       `);
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_support_payments_user_id ON support_payments(user_id);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_support_payments_created_at ON support_payments(created_at DESC);'); } catch (_) {}
       try {
         db.exec(`
           INSERT OR IGNORE INTO trial_claims (email_normalized, first_user_id, trial_started_at, trial_ends_at, created_at)

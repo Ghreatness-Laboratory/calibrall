@@ -725,6 +725,13 @@ export default function AccountSettingsView() {
             <ChevronRight className="w-4 h-4 text-[var(--text-2)]" />
           </Link>
           <Link
+            href="/support"
+            className="min-h-[52px] p-4 flex items-center justify-between gap-3 hover:bg-[var(--surface-2)] transition-colors touch-press"
+          >
+            <span className="text-[13px] font-semibold text-[var(--text)]">Support Calibrall</span>
+            <ChevronRight className="w-4 h-4 text-[var(--text-2)]" />
+          </Link>
+          <Link
             href="/terms"
             className="min-h-[52px] p-4 flex items-center justify-between gap-3 hover:bg-[var(--surface-2)] transition-colors touch-press"
           >

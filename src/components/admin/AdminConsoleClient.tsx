@@ -14,10 +14,12 @@ import {
   Shield,
   Database,
   Image as ImageIcon,
+  Heart,
 } from 'lucide-react';
 import AdminOverviewSection from './AdminOverviewSection';
 import AdminUsersSection from './AdminUsersSection';
 import AdminPaymentsSection from './AdminPaymentsSection';
+import AdminSupportSection from './AdminSupportSection';
 import AdminContentModelSection from './AdminContentModelSection';
 import AdminTierConfigSection from './AdminTierConfigSection';
 import AdminSystemHealthSection from './AdminSystemHealthSection';
@@ -29,6 +31,7 @@ export type AdminTabKey =
   | 'overview'
   | 'users'
   | 'payments'
+  | 'support'
   | 'content'
   | 'tiers'
   | 'health'
@@ -38,6 +41,7 @@ const TABS: Array<{ key: AdminTabKey; label: string; icon: React.ComponentType<{
   { key: 'overview', label: 'Overview', icon: LayoutGrid },
   { key: 'users', label: 'Users', icon: Users },
   { key: 'payments', label: 'Payments', icon: CreditCard },
+  { key: 'support', label: 'Support', icon: Heart },
   { key: 'content', label: 'Content and model', icon: SlidersHorizontal },
   { key: 'tiers', label: 'Tier rules', icon: Layers },
   { key: 'health', label: 'System health', icon: Activity },
@@ -137,6 +141,7 @@ export default function AdminConsoleClient() {
         {activeTab === 'overview' && <AdminOverviewSection />}
         {activeTab === 'users' && <AdminUsersSection />}
         {activeTab === 'payments' && <AdminPaymentsSection />}
+        {activeTab === 'support' && <AdminSupportSection />}
         {activeTab === 'content' && <AdminContentModelSection />}
         {activeTab === 'tiers' && <AdminTierConfigSection />}
         {activeTab === 'health' && <AdminSystemHealthSection />}

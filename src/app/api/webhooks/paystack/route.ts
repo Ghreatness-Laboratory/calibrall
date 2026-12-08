@@ -4,6 +4,11 @@ import {
   resolvePaystackSecretKey,
   verifyPaystackWebhookSignature,
 } from '@/lib/payments/paystackService';
+import {
+  applySupportPaymentRecord,
+  isSupportPaymentReference,
+  logSupportCallStep,
+} from '@/lib/payments/supportService';
 import { PLAN_PERIOD_DAYS } from '@/lib/tiers';
 
 export const dynamic = 'force-dynamic';
@@ -49,6 +54,42 @@ export async function POST(request: Request) {
       : String(data?.status || event || 'pending').toLowerCase();
 
   try {
+    // Voluntary support payments are strictly isolated from subscriptions and tiers
+    if (isSupportPaymentReference(reference, data?.metadata)) {
+      const meta = data?.metadata && typeof data.metadata === 'object' ? data.metadata : {};
+      const supportResult = await applySupportPaymentRecord({
+        reference,
+        userId: meta?.user_id ? String(meta.user_id) : null,
+        customerEmail: data?.customer?.email ? String(data.customer.email) : null,
+        amountKobo: Number(data?.amount) || 0,
+        currency: String(data?.currency || 'NGN'),
+        status,
+        paystackId: data?.id ?? null,
+        paidAt: data?.paid_at ? String(data.paid_at) : null,
+        supporterName: meta?.supporter_name ? String(meta.supporter_name) : null,
+        message: meta?.message ? String(meta.message) : null,
+        anonymous: meta?.anonymous === true || meta?.anonymous === 'true',
+      });
+
+      await logSupportCallStep({
+        endpoint: `paystack/webhook/${event || 'unknown'}`,
+        method: 'POST',
+        statusCode: 200,
+        ok: supportResult.record.status === 'success',
+        responseBody: `reference=${reference};status=${supportResult.record.status};alreadyProcessed=${supportResult.alreadyProcessed}`,
+        error: supportResult.errorReason || null,
+      });
+
+      return NextResponse.json({
+        received: true,
+        kind: 'support',
+        reference,
+        status: supportResult.record.status,
+        applied: supportResult.applied,
+        alreadyProcessed: supportResult.alreadyProcessed,
+      });
+    }
+
     const result = await applyPaystackPaymentRecord({
       reference,
       userId: data?.metadata?.user_id ? String(data.metadata.user_id) : null,

@@ -15,6 +15,7 @@ import type {
 import PerformanceChart from '@/components/PerformanceChart';
 import SlipRecordSection from '@/components/slips/SlipRecordSection';
 import DataStatusDiagnostics from '@/components/DataStatusDiagnostics';
+import SupportReminderCard from '@/components/SupportReminderCard';
 import { useSport } from '@/lib/context/SportContext';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
@@ -694,6 +695,8 @@ export default function PerformancePage() {
         <SlipRecordSection />
 
         <DataStatusDiagnostics />
+
+        <SupportReminderCard />
       </div>
     );
   }
@@ -1273,6 +1276,8 @@ export default function PerformancePage() {
       </div>
 
       <SlipRecordSection />
+
+      <SupportReminderCard />
     </div>
   );
 }
