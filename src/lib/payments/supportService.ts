@@ -510,6 +510,16 @@ export async function verifySupportTransactionWithPaystack(params: {
 
     const data = json.data;
     const meta = data?.metadata && typeof data.metadata === 'object' ? data.metadata : {};
+    if (meta?.payment_kind && String(meta.payment_kind).toLowerCase() !== 'support') {
+      return {
+        ok: false,
+        httpStatus: 400,
+        record: null,
+        verified: false,
+        alreadyProcessed: false,
+        error: 'Reference does not belong to a support payment.',
+      };
+    }
     const txStatus = String(data.status || 'pending').toLowerCase();
     const amountKobo = Number(data.amount) || 0;
     const currency = String(data.currency || 'NGN').toUpperCase();

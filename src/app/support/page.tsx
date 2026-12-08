@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { Heart, Lock, Loader2, AlertCircle, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
@@ -19,6 +19,7 @@ export default function SupportPage() {
   const [customAmount, setCustomAmount] = useState<string>('1000');
   const [email, setEmail] = useState<string>('');
   const [name, setName] = useState<string>('');
+  const namePrefilledRef = useRef(false);
   const [message, setMessage] = useState<string>('');
   const [anonymous, setAnonymous] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -28,10 +29,11 @@ export default function SupportPage() {
     if (user?.email) {
       setEmail(user.email);
     }
-    if (user?.displayName && !name) {
+    if (user?.displayName && !namePrefilledRef.current) {
+      namePrefilledRef.current = true;
       setName(user.displayName);
     }
-  }, [user?.email, user?.displayName, name]);
+  }, [user?.email, user?.displayName]);
 
   const parsedAmount = Number(customAmount.replace(/,/g, '').trim());
   const isValidAmount =
@@ -156,7 +158,7 @@ export default function SupportPage() {
               inputMode="numeric"
               min={MIN_AMOUNT_NGN}
               max={MAX_AMOUNT_NGN}
-              step="1"
+              step="0.01"
               required
               value={customAmount}
               onChange={(e) => handleCustomAmountChange(e.target.value)}

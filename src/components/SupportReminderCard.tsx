@@ -28,12 +28,21 @@ export function markSupportCardHandledForUser(userId?: string | null): void {
 }
 
 export default function SupportReminderCard() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isLoading } = useAuth();
   const [visible, setVisible] = useState(false);
+  const evaluatedRef = React.useRef<string | null>(null);
   const storageKey = `${STORAGE_KEY_PREFIX}${user?.id || 'guest'}`;
 
   useEffect(() => {
-    if (typeof window === 'undefined' || isAdmin) return;
+    if (typeof window === 'undefined' || isLoading) return;
+    if (isAdmin) {
+      setVisible(false);
+      return;
+    }
+    if (evaluatedRef.current === storageKey) {
+      return;
+    }
+    evaluatedRef.current = storageKey;
     try {
       const now = Date.now();
       const raw = window.localStorage.getItem(storageKey);
@@ -59,7 +68,7 @@ export default function SupportReminderCard() {
     } catch {
       setVisible(false);
     }
-  }, [storageKey, isAdmin]);
+  }, [storageKey, isAdmin, isLoading]);
 
   if (!visible) return null;
 
