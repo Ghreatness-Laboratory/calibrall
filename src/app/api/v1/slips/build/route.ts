@@ -20,7 +20,8 @@ import {
 import { loadAndBuildSlipCandidates } from '@/lib/slips/candidateBuilder';
 import { searchSlipsWithStats } from '@/lib/slips/slipSearch';
 import { getSlipCalibrationTable } from '@/lib/slips/slipCalibration';
-import { recordBuiltSlip } from '@/lib/slips/dailySlipRecord';
+import { getSlipAbComparisonSummary, recordBuiltSlip } from '@/lib/slips/dailySlipRecord';
+import { buildControlSlipForCandidatePool, getGateStatusForTargetOdds } from '@/lib/slips/slipAbEvaluation';
 import { getProviderSyncState, recordProviderCall } from '@/lib/data/providerCallLogger';
 import { logApiResponseTime } from '@/lib/data/apiResponseLogger';
 import { cleanDisplayText } from '@/lib/utils/formatText';
@@ -34,6 +35,7 @@ import {
   type SlipMinTierFilter,
   type SlipModeExpectationSummary,
   type SlipOddsBasis,
+  type SlipSelectionMode,
   type SlipSportFilter,
 } from '@/lib/slips/types';
 
@@ -128,6 +130,12 @@ function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
 
   const minTier: SlipMinTierFilter = rawBody?.minTier === 'HIGH' ? 'HIGH' : 'MEDIUM';
   const oddsBasis: SlipOddsBasis = rawBody?.oddsBasis === 'model_fair' ? 'model_fair' : 'real';
+  const selectionMode: SlipSelectionMode =
+    rawBody?.selectionMode === 'builder'
+      ? 'builder'
+      : rawBody?.selectionMode === 'fixtures'
+      ? 'fixtures'
+      : 'auto';
 
   return {
     targetOdds: Math.round(targetOdds * 100) / 100,
@@ -140,6 +148,7 @@ function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
     riskLevel,
     minTier,
     oddsBasis,
+    selectionMode,
     maxPriceAgeMinutes: SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes,
   };
 }
@@ -161,9 +170,10 @@ export async function GET(request: Request) {
   }
 
   const todayIso = new Date().toISOString().slice(0, 10);
-  const usedToday = auth.session.isAdmin
-    ? 0
-    : await getSlipBuildUsageToday(auth.session.user.id, todayIso);
+  const [usedToday, abComparison] = await Promise.all([
+    auth.session.isAdmin ? Promise.resolve(0) : getSlipBuildUsageToday(auth.session.user.id, todayIso),
+    getSlipAbComparisonSummary(),
+  ]);
   const { quota } = buildQuotaSummary({
     effectiveTier: auth.session.effectiveTier,
     isAdmin: auth.session.isAdmin,
@@ -171,7 +181,7 @@ export async function GET(request: Request) {
   });
 
   return NextResponse.json(
-    { quota },
+    { quota, abComparison },
     { headers: { 'Cache-Control': 'no-store, max-age=0' } }
   );
 }
@@ -246,11 +256,27 @@ export async function POST(request: Request) {
     }
   }
 
+  const abComparison = await getSlipAbComparisonSummary(new Date(t0));
+  const abGate = getGateStatusForTargetOdds(req.targetOdds, abComparison);
+  const desiredVariant: 'builder' | 'control' =
+    req.selectionMode === 'builder'
+      ? 'builder'
+      : req.selectionMode === 'fixtures'
+      ? 'control'
+      : abGate.servedVariant;
+
   const reqHash = crypto
     .createHash('sha256')
-    .update(JSON.stringify({ req, bestPriceComparison: policy.bestPriceComparison }), 'utf8')
+    .update(
+      JSON.stringify({
+        req,
+        bestPriceComparison: policy.bestPriceComparison,
+        desiredVariant,
+      }),
+      'utf8'
+    )
     .digest('hex');
-  const buildCacheKey = `slip_build_res:v2:${reqHash}`;
+  const buildCacheKey = `slip_build_res:v3:${reqHash}`;
   const cachedResponse = await serverCache.get<SlipBuildResponse>(buildCacheKey);
   if (cachedResponse) {
     let nextUsedToday = usedToday;
@@ -313,7 +339,7 @@ export async function POST(request: Request) {
         maxPriceAgeMinutes: req.maxPriceAgeMinutes,
       };
 
-      const searchResult = searchSlipsWithStats(candOut.candidates, {
+      const builderSearchResult = searchSlipsWithStats(candOut.candidates, {
         targetOdds: req.targetOdds,
         maxLegs: req.maxLegs,
         style: req.style,
@@ -323,15 +349,60 @@ export async function POST(request: Request) {
         nowIso: new Date(nowMs).toISOString(),
         calibrationRows: calibrationTable.byLegCount,
         allowClosestFallback: true,
+        selectionScope: 'builder',
         filterValidationRequest,
-        timeBudgetMs: searchBudgetMs,
+        timeBudgetMs: Math.max(800, searchBudgetMs - 700),
       });
+
+      const controlSearchResult = searchSlipsWithStats(candOut.candidates, {
+        targetOdds: req.targetOdds,
+        maxLegs: req.maxLegs,
+        style: req.style,
+        riskLevel: req.riskLevel,
+        minTier: req.minTier,
+        maxResults: 3,
+        nowIso: new Date(nowMs).toISOString(),
+        calibrationRows: calibrationTable.byLegCount,
+        allowClosestFallback: true,
+        selectionScope: 'fixtures_only',
+        filterValidationRequest,
+        timeBudgetMs: 900,
+      });
+
+      const useBuilderAsServed =
+        desiredVariant === 'builder' ||
+        (controlSearchResult.slips.length === 0 &&
+          builderSearchResult.slips.length > 0 &&
+          req.markets.length > 0);
+      const searchResult = useBuilderAsServed ? builderSearchResult : controlSearchResult;
+      const actualServedVariant: 'builder' | 'control' = useBuilderAsServed ? 'builder' : 'control';
+
+      const shadowControlSlip =
+        controlSearchResult.slips[0] ??
+        (builderSearchResult.slips[0]
+          ? buildControlSlipForCandidatePool({
+              builderSlip: builderSearchResult.slips[0],
+              candidates: candOut.candidates,
+              searchOptions: {
+                targetOdds: req.targetOdds,
+                maxLegs: req.maxLegs,
+                style: req.style,
+                riskLevel: req.riskLevel,
+                minTier: req.minTier,
+                nowIso: new Date(nowMs).toISOString(),
+                calibrationRows: calibrationTable.byLegCount,
+                filterValidationRequest,
+                timeBudgetMs: 600,
+              },
+            })
+          : null);
 
       // Compute honest per-mode expectations across Safe, Balanced, and Risky
       const ceilingPct = Math.round(getTargetOddsCeilingPct(req.targetOdds) * 10) / 10;
       const ceilingText = cleanDisplayText(formatTargetOddsCeilingText(req.targetOdds));
       const noFreshRealMode =
         req.oddsBasis === 'real' && (candOut.diagnostics.realPricedMatches ?? 0) === 0;
+      const expectationScope = actualServedVariant === 'builder' ? 'builder' : 'fixtures_only';
 
       const modeExpectations: SlipModeExpectationSummary[] = (
         ['safe', 'balanced', 'bold'] as SlipRiskLevel[]
@@ -373,6 +444,7 @@ export async function POST(request: Request) {
           nowIso: new Date(nowMs).toISOString(),
           calibrationRows: calibrationTable.byLegCount,
           allowClosestFallback: false,
+          selectionScope: expectationScope,
           filterValidationRequest: { ...filterValidationRequest, riskLevel: rl },
           timeBudgetMs: 250,
         });
@@ -388,15 +460,34 @@ export async function POST(request: Request) {
         };
       });
 
-      return { nowMs, candOut, calibrationTable, searchStartMs, searchResult, modeExpectations };
+      return {
+        nowMs,
+        candOut,
+        calibrationTable,
+        searchStartMs,
+        searchResult,
+        builderTopSlip: builderSearchResult.slips[0] ?? null,
+        shadowControlSlip,
+        actualServedVariant,
+        modeExpectations,
+      };
     };
 
     const routeTimeoutPromise = new Promise<never>((_, reject) => {
       timeoutHandle = setTimeout(() => reject(new SlipBuildTimeoutError()), ROUTE_TIME_BUDGET_MS);
     });
 
-    const { nowMs, candOut, calibrationTable, searchStartMs, searchResult, modeExpectations } =
-      await Promise.race([buildWork(), routeTimeoutPromise]);
+    const {
+      nowMs,
+      candOut,
+      calibrationTable,
+      searchStartMs,
+      searchResult,
+      builderTopSlip,
+      shadowControlSlip,
+      actualServedVariant,
+      modeExpectations,
+    } = await Promise.race([buildWork(), routeTimeoutPromise]);
     if (timeoutHandle) clearTimeout(timeoutHandle);
 
     const totalDurationMs = Math.max(0, Date.now() - t0);
@@ -482,10 +573,14 @@ export async function POST(request: Request) {
         req.oddsBasis === 'real' && (candOut.diagnostics.modelFairAvailableMatches ?? 0) >= 2;
     }
 
-    // Track every built slip through settlement in the Slip record
+    // Track every built slip and shadow A/B pair through settlement in the Slip record
     if (finalSlips.length > 0 && errorCode !== 'NO_FRESH_PRICES') {
       try {
-        await recordBuiltSlip(finalSlips[0], req.oddsBasis, new Date(nowMs));
+        await recordBuiltSlip(finalSlips[0], req.oddsBasis, new Date(nowMs), {
+          builderSlip: builderTopSlip ?? finalSlips[0],
+          controlSlip: shadowControlSlip,
+          servedVariant: actualServedVariant,
+        });
       } catch {
         // Non-fatal: recording failure never blocks returning built slips
       }
@@ -534,6 +629,11 @@ export async function POST(request: Request) {
         byLegCount: calibrationTable.byLegCount,
       },
       quota: updatedQuota,
+      abGate: {
+        ...abGate,
+        servedVariant: actualServedVariant,
+      },
+      abComparison,
       generatedAt: new Date(nowMs).toISOString(),
     };
 

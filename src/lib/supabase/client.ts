@@ -849,6 +849,28 @@ export function getLocalDatabase(): any {
           first_kickoff_utc TEXT,
           settled_at TEXT
         );
+        CREATE TABLE IF NOT EXISTS slip_ab_records (
+          id TEXT PRIMARY KEY,
+          parent_source TEXT NOT NULL DEFAULT 'built_slip',
+          record_date TEXT NOT NULL,
+          odds_band TEXT NOT NULL,
+          target_odds REAL NOT NULL,
+          risk_level TEXT NOT NULL DEFAULT 'safe',
+          odds_basis TEXT NOT NULL DEFAULT 'real',
+          served_variant TEXT NOT NULL DEFAULT 'control',
+          builder_combined_odds REAL NOT NULL,
+          builder_combined_probability REAL NOT NULL,
+          builder_legs_json TEXT NOT NULL,
+          builder_status TEXT NOT NULL DEFAULT 'PENDING',
+          builder_settled_odds REAL,
+          control_combined_odds REAL NOT NULL,
+          control_combined_probability REAL NOT NULL,
+          control_legs_json TEXT NOT NULL,
+          control_status TEXT NOT NULL DEFAULT 'PENDING',
+          control_settled_odds REAL,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          settled_at TEXT
+        );
         CREATE TABLE IF NOT EXISTS slip_build_usage (
           id TEXT PRIMARY KEY,
           user_id TEXT NOT NULL,
@@ -928,6 +950,8 @@ export function getLocalDatabase(): any {
       `);
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_support_payments_user_id ON support_payments(user_id);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_support_payments_created_at ON support_payments(created_at DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_slip_ab_records_date_band ON slip_ab_records(record_date DESC, odds_band);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_slip_ab_records_status ON slip_ab_records(builder_status, control_status);'); } catch (_) {}
       try {
         db.exec(`
           INSERT OR IGNORE INTO trial_claims (email_normalized, first_user_id, trial_started_at, trial_ends_at, created_at)

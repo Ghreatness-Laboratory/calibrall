@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     return auth.errorResponse;
   }
 
-  const cacheKey = 'daily_slip_record_summary:v1';
+  const cacheKey = 'daily_slip_record_summary:v2';
   let summary = await serverCache.get<Awaited<ReturnType<typeof getDailySlipRecordSummary>>>(cacheKey);
   if (!summary) {
     summary = await getDailySlipRecordSummary();

@@ -44,12 +44,14 @@ import { formatOddsNumber } from '@/lib/slips/slipProbability';
 import {
   BuiltSlip,
   SLIP_MARKET_OPTIONS,
+  SlipAbComparisonSummary,
   SlipBuildResponse,
   SlipDayFilter,
   SlipLegCountOption,
   SlipMarketGroupKey,
   SlipMinTierFilter,
   SlipOddsBasis,
+  SlipSelectionMode,
   SlipSportFilter,
 } from '@/lib/slips/types';
 import SlipCard from './SlipCard';
@@ -119,6 +121,8 @@ export default function SlipBuilderView() {
   });
 
   const [result, setResult] = useState<SlipBuildResponse | null>(null);
+  const [abComparison, setAbComparison] = useState<SlipAbComparisonSummary | null>(null);
+  const [selectionMode, setSelectionMode] = useState<SlipSelectionMode>('auto');
   const [selectedLegOption, setSelectedLegOption] = useState<1 | 2 | 3 | 4 | null>(null);
   const [isBuilding, setIsBuilding] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -172,7 +176,10 @@ export default function SlipBuilderView() {
   const loadInitialContext = useCallback(async () => {
     try {
       const [quotaRes, compAllRes] = await Promise.all([
-        cachedFetchJson<{ quota?: any }>('/api/v1/slips/build', { ttlMs: 15_000 }),
+        cachedFetchJson<{ quota?: any; abComparison?: SlipAbComparisonSummary }>(
+          '/api/v1/slips/build',
+          { ttlMs: 15_000 }
+        ),
         cachedFetchJson<{
           data?: Array<{ id?: string; sport?: string; fixtureCount?: number }>;
           groupedByCountry?: CountryCompetitionGroup[];
@@ -181,6 +188,9 @@ export default function SlipBuilderView() {
 
       if (quotaRes.ok && quotaRes.data?.quota) {
         setQuota(quotaRes.data.quota);
+      }
+      if (quotaRes.ok && quotaRes.data?.abComparison) {
+        setAbComparison(quotaRes.data.abComparison);
       }
       if (compAllRes.ok && compAllRes.data) {
         if (Array.isArray(compAllRes.data.groupedByCountry)) {
@@ -251,10 +261,17 @@ export default function SlipBuilderView() {
 
   const [errorIsTierRestriction, setErrorIsTierRestriction] = useState(false);
 
-  const handleBuild = async (overrides?: { oddsBasis?: SlipOddsBasis }) => {
+  const handleBuild = async (overrides?: {
+    oddsBasis?: SlipOddsBasis;
+    selectionMode?: SlipSelectionMode;
+  }) => {
     const activeOddsBasis = overrides?.oddsBasis ?? oddsBasis;
     if (overrides?.oddsBasis && overrides.oddsBasis !== oddsBasis) {
       setOddsBasis(overrides.oddsBasis);
+    }
+    const activeSelectionMode = overrides?.selectionMode ?? selectionMode;
+    if (overrides?.selectionMode && overrides.selectionMode !== selectionMode) {
+      setSelectionMode(overrides.selectionMode);
     }
 
     setErrorMessage(null);
@@ -299,6 +316,7 @@ export default function SlipBuilderView() {
           riskLevel,
           minTier,
           oddsBasis: activeOddsBasis,
+          selectionMode: activeSelectionMode,
         }),
       });
     } catch {
@@ -354,6 +372,7 @@ export default function SlipBuilderView() {
       const data = json as SlipBuildResponse;
       setResult(data);
       if (data.quota) setQuota(data.quota);
+      if (data.abComparison) setAbComparison(data.abComparison);
       scrollResultsIntoView();
     } catch {
       setResult(null);
@@ -1113,6 +1132,45 @@ export default function SlipBuilderView() {
                 )}
               </div>
 
+              {result.abGate && (
+                <div className="rounded-[12px] px-3 py-2 bg-[var(--surface)] border border-[var(--line)] flex items-center justify-between gap-2 flex-wrap text-[11.5px]">
+                  <div className="flex items-center gap-2 flex-wrap min-w-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-[6px] text-[10px] font-bold border whitespace-nowrap ${
+                        result.abGate.passesGate
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                          : 'bg-[var(--medium-soft)] border-[var(--medium)]/40 text-[var(--medium)]'
+                      }`}
+                    >
+                      {result.abGate.passesGate ? 'Builder default' : 'Not yet proven better'}
+                    </span>
+                    <span className="text-[var(--text-2)]">
+                      {result.abGate.passesGate
+                        ? `Band ${result.abGate.bandLabel} (${result.abGate.sampleSize} settled): Builder picks active.`
+                        : result.abGate.servedVariant === 'builder'
+                        ? `Previewing Builder picks for band ${result.abGate.bandLabel} (default stays Fixtures picks).`
+                        : `Band ${result.abGate.bandLabel} (${result.abGate.sampleSize} of 30 settled): default uses Fixtures picks.`}
+                    </span>
+                  </div>
+                  {!result.abGate.passesGate && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleBuild({
+                          selectionMode:
+                            result.abGate?.servedVariant === 'builder' ? 'auto' : 'builder',
+                        })
+                      }
+                      className="text-[11px] font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
+                    >
+                      {result.abGate.servedVariant === 'builder'
+                        ? 'Back to Fixtures default'
+                        : 'Preview Builder picks'}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {(result.noticeMessage || result.emptyMessage) && (
                 <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
                   <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
@@ -1278,6 +1336,63 @@ export default function SlipBuilderView() {
             </p>
           </div>
         )}
+
+        {(() => {
+          const activeAb = result?.abComparison ?? abComparison;
+          const minSample = activeAb?.minSamplePerBand ?? 30;
+          const provenBands = (activeAb?.bands ?? []).filter((b) => b.sampleSize >= minSample);
+          if (provenBands.length === 0) return null;
+          return (
+            <section
+              aria-label="Builder vs Fixtures hit rate proof"
+              className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 className="font-display text-[14px] font-bold text-[var(--text)]">
+                  Builder vs Fixtures picks (Last {activeAb?.windowDays ?? 30} days)
+                </h2>
+                <span className="text-[10.5px] text-[var(--text-3)] tabular-nums">
+                  {activeAb?.totalSettledComparisons ?? 0} settled pairs
+                </span>
+              </div>
+              <div className="divide-y divide-[var(--line)] border border-[var(--line)] rounded-[12px] overflow-hidden">
+                {provenBands.map((b) => (
+                  <div
+                    key={b.bandId}
+                    className="px-3 py-2.5 bg-[var(--surface-2)]/50 flex items-center justify-between gap-2 flex-wrap text-[11.5px]"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-semibold text-[var(--text)] flex items-center gap-2 flex-wrap">
+                        <span>Band {b.bandLabel}</span>
+                        <span className="text-[10.5px] font-normal text-[var(--text-3)] tabular-nums">
+                          {b.sampleSize} slips
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[var(--text-2)] tabular-nums">
+                        Builder {b.builderHitRatePct?.toFixed(1)}% vs Fixtures{' '}
+                        {b.controlHitRatePct?.toFixed(1)}%
+                        {b.ci90LowerPctPoints !== null && b.ci90UpperPctPoints !== null
+                          ? ` · 90% CI [${b.ci90LowerPctPoints >= 0 ? '+' : ''}${b.ci90LowerPctPoints.toFixed(
+                              1
+                            )}%, ${b.ci90UpperPctPoints >= 0 ? '+' : ''}${b.ci90UpperPctPoints.toFixed(1)}%]`
+                          : ''}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-[6px] text-[10px] font-bold border whitespace-nowrap ${
+                        b.passesGate
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                          : 'bg-[var(--medium-soft)] border-[var(--medium)]/40 text-[var(--medium)]'
+                      }`}
+                    >
+                      {b.statusLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          );
+        })()}
       </section>
 
       <SlipFiltersSheet

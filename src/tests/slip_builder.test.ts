@@ -29,6 +29,12 @@ import {
   recordBuiltSlip,
   settleSingleLeg,
 } from '../lib/slips/dailySlipRecord';
+import {
+  buildControlSlipForCandidatePool,
+  evaluateSlipAbComparison,
+  getGateStatusForTargetOdds,
+  type SlipAbStoredPairRow,
+} from '../lib/slips/slipAbEvaluation';
 import { getLocalDatabase } from '../lib/supabase/client';
 import type {
   Competition,
@@ -1332,6 +1338,252 @@ async function runTests() {
   );
   assertCleanText(legOptionsOut.bandTradeoffText, 'bandTradeoffText');
 
+  console.log('\n=== 10. BUILDER LEG SELECTION, VARIETY CAPS, REAL ODDS PREF & A/B BOOTSTRAP GATE ===');
+  // 10a. All-market beam search beats Fixtures-only headline pick when alternate markets give higher joint probability
+  // Fixtures picks: Over 2.5 · 61% @ 1.42 (2 legs -> 2.02 odds, 37.2% joint hit)
+  // Builder picks: Over 1.5 / BTTS No / Under 3.5 · 87% @ 1.26 (3 legs -> 2.00 odds, 65.9% joint hit)
+  const altMarketsPool: SlipCandidateLeg[] = [
+    makePoolLeg({
+      matchId: 'ab_m1',
+      competitionId: 'comp_pl',
+      marketCode: 'TOTAL_GOALS_O25',
+      marketGroup: 'total_goals',
+      selection: 'Over 2.5 goals',
+      line: 2.5,
+      decimalOdds: 1.42,
+      calibratedProbability: 0.72, // Fixtures pick
+      confidenceTier: 'HIGH',
+      isTopPick: true,
+      isAlternate: false,
+    }),
+    makePoolLeg({
+      matchId: 'ab_m1',
+      competitionId: 'comp_pl',
+      marketCode: 'TOTAL_GOALS_O15',
+      marketGroup: 'total_goals',
+      selection: 'Over 1.5 goals',
+      line: 1.5,
+      decimalOdds: 1.26,
+      calibratedProbability: 0.87,
+      confidenceTier: 'HIGH',
+      isTopPick: false,
+      isAlternate: true,
+    }),
+    makePoolLeg({
+      matchId: 'ab_m2',
+      competitionId: 'comp_pd',
+      marketCode: 'TOTAL_GOALS_O25',
+      marketGroup: 'total_goals',
+      selection: 'Over 2.5 goals',
+      line: 2.5,
+      decimalOdds: 1.42,
+      calibratedProbability: 0.72,
+      confidenceTier: 'HIGH',
+      isTopPick: true,
+      isAlternate: false,
+    }),
+    makePoolLeg({
+      matchId: 'ab_m2',
+      competitionId: 'comp_pd',
+      marketCode: 'BTTS_NO',
+      marketGroup: 'btts',
+      selection: 'BTTS No',
+      line: null,
+      decimalOdds: 1.26,
+      calibratedProbability: 0.87,
+      confidenceTier: 'HIGH',
+      isTopPick: false,
+      isAlternate: true,
+    }),
+    makePoolLeg({
+      matchId: 'ab_m3',
+      competitionId: 'comp_sa',
+      marketCode: 'TOTAL_GOALS_O25',
+      marketGroup: 'total_goals',
+      selection: 'Over 2.5 goals',
+      line: 2.5,
+      decimalOdds: 1.42,
+      calibratedProbability: 0.72,
+      confidenceTier: 'HIGH',
+      isTopPick: true,
+      isAlternate: false,
+    }),
+    makePoolLeg({
+      matchId: 'ab_m3',
+      competitionId: 'comp_sa',
+      marketCode: 'TOTAL_GOALS_U35',
+      marketGroup: 'total_goals',
+      selection: 'Under 3.5 goals',
+      line: 3.5,
+      decimalOdds: 1.26,
+      calibratedProbability: 0.87,
+      confidenceTier: 'HIGH',
+      isTopPick: false,
+      isAlternate: true,
+    }),
+  ];
+  const builderRes = searchSlipsWithStats(altMarketsPool, {
+    targetOdds: 2.0,
+    maxLegs: 4,
+    riskLevel: 'safe',
+    selectionScope: 'builder',
+    nowIso: filterNowIso,
+  });
+  const controlRes = searchSlipsWithStats(altMarketsPool, {
+    targetOdds: 2.0,
+    maxLegs: 4,
+    riskLevel: 'safe',
+    selectionScope: 'fixtures_only',
+    nowIso: filterNowIso,
+  });
+  assert.ok(builderRes.slips.length >= 1 && controlRes.slips.length >= 1, 'Both builder and control find 2.00 slips');
+  assert.ok(
+    builderRes.slips[0].combinedProbability > controlRes.slips[0].combinedProbability + 0.10,
+    `Builder (${builderRes.slips[0].combinedProbability.toFixed(3)}) beats Fixtures-only (${controlRes.slips[0].combinedProbability.toFixed(3)})`
+  );
+  assert.ok(builderRes.slips[0].legs.every((l) => l.isAlternate), 'Builder chose higher-prob non-topPick markets');
+  assert.ok(controlRes.slips[0].legs.every((l) => l.isTopPick === true), 'Control used strictly Fixtures top picks');
+
+  const shadowControl = buildControlSlipForCandidatePool({
+    builderSlip: builderRes.slips[0],
+    candidates: altMarketsPool,
+    searchOptions: { targetOdds: 2.0, maxLegs: 4, riskLevel: 'safe', nowIso: filterNowIso },
+  });
+  assert.ok(shadowControl && shadowControl.legs.every((l) => l.isTopPick === true), 'Shadow control helper builds Fixtures-only slip');
+
+  // 10b. Variety caps: max 30% single market & max 2 identical per league on 10-leg slip
+  const varietyPool: SlipCandidateLeg[] = [];
+  const marketCycle = ['TOTAL_GOALS_O15', 'TOTAL_GOALS_O25', 'BTTS_YES', 'BTTS_NO', '1X2_HOME'];
+  for (let i = 0; i < 16; i++) {
+    const comp = i < 10 ? 'comp_pl' : 'comp_sa';
+    for (const mkt of marketCycle) {
+      varietyPool.push(
+        makePoolLeg({
+          matchId: `var_${i}`,
+          competitionId: comp,
+          marketCode: mkt,
+          marketGroup: mkt.startsWith('BTTS') ? 'btts' : mkt.startsWith('1X2') ? '1x2' : 'total_goals',
+          decimalOdds: 1.26,
+          calibratedProbability: mkt === 'TOTAL_GOALS_O15' ? 0.85 : 0.80,
+          isTopPick: mkt === 'TOTAL_GOALS_O15',
+          isAlternate: mkt !== 'TOTAL_GOALS_O15',
+        })
+      );
+    }
+  }
+  const tenLegRes = searchSlipsWithStats(varietyPool, {
+    targetOdds: 10.0,
+    maxLegs: 10,
+    riskLevel: 'safe',
+    maxSameLeagueLegs: 10,
+    nowIso: filterNowIso,
+  });
+  assert.ok(tenLegRes.slips.length >= 1, '10-leg varied slip built');
+  const tenLegs = tenLegRes.slips[0].legs;
+  const maxAllowedPerMarket = Math.max(1, Math.floor(tenLegs.length * 0.30 + 1e-9));
+  const marketCounts = new Map<string, number>();
+  const leagueMarketCounts = new Map<string, number>();
+  for (const l of tenLegs) {
+    marketCounts.set(l.marketCode, (marketCounts.get(l.marketCode) ?? 0) + 1);
+    const lmKey = `${l.competitionId}::${l.marketCode}`;
+    leagueMarketCounts.set(lmKey, (leagueMarketCounts.get(lmKey) ?? 0) + 1);
+  }
+  for (const [mkt, cnt] of marketCounts.entries()) {
+    assert.ok(cnt <= maxAllowedPerMarket, `Market ${mkt} count ${cnt} <= 30% cap (${maxAllowedPerMarket})`);
+  }
+  for (const [lmKey, cnt] of leagueMarketCounts.entries()) {
+    assert.ok(cnt <= 2, `League+market ${lmKey} count ${cnt} <= 2`);
+  }
+
+  // 10c. Prefer real bookmaker prices over model_fair legs
+  const realVsModelPool: SlipCandidateLeg[] = [
+    makePoolLeg({
+      matchId: 'rm_1',
+      competitionId: 'comp_pl',
+      marketCode: 'TOTAL_GOALS_O15',
+      decimalOdds: 1.42,
+      calibratedProbability: 0.78,
+      oddsSourceType: 'real_bookmaker',
+      bookmakerName: 'Bet365',
+    }),
+    makePoolLeg({
+      matchId: 'rm_1',
+      competitionId: 'comp_pl',
+      marketCode: 'BTTS_YES',
+      decimalOdds: 1.42,
+      calibratedProbability: 0.80,
+      oddsSourceType: 'model_fair',
+      bookmakerName: 'Fair odds (model)',
+      priceAgeMinutes: null,
+    }),
+    makePoolLeg({
+      matchId: 'rm_2',
+      competitionId: 'comp_pd',
+      marketCode: 'BTTS_NO',
+      decimalOdds: 1.42,
+      calibratedProbability: 0.78,
+      oddsSourceType: 'real_bookmaker',
+      bookmakerName: 'Pinnacle',
+    }),
+  ];
+  const realPrefRes = searchSlips(realVsModelPool, { targetOdds: 2.0, maxLegs: 2, riskLevel: 'safe', nowIso: filterNowIso });
+  assert.ok(realPrefRes.length >= 1);
+  assert.ok(
+    realPrefRes[0].legs.every((l) => l.oddsSourceType === 'real_bookmaker'),
+    'Builder prefers real bookmaker prices over slightly higher model_fair leg'
+  );
+
+  // 10d. A/B shadow comparison & 90% bootstrap safety gate
+  const nowDate = new Date();
+  const todayStr = nowDate.toISOString().slice(0, 10);
+  const makeAbRow = (idx: number, builderWon: boolean, controlWon: boolean): SlipAbStoredPairRow => ({
+    id: `ab_${idx}`,
+    parentSource: 'built_slip',
+    recordDate: todayStr,
+    oddsBand: '1.5_to_2.5',
+    targetOdds: 2.0,
+    riskLevel: 'safe',
+    oddsBasis: 'real',
+    servedVariant: 'control',
+    builderCombinedOdds: 2.0,
+    builderCombinedProbability: 0.65,
+    builderLegs: [],
+    builderStatus: builderWon ? 'WON' : 'LOST',
+    builderSettledOdds: builderWon ? 2.0 : 0,
+    controlCombinedOdds: 2.0,
+    controlCombinedProbability: 0.50,
+    controlLegs: [],
+    controlStatus: controlWon ? 'WON' : 'LOST',
+    controlSettledOdds: controlWon ? 2.0 : 0,
+    createdAt: nowDate.toISOString(),
+    settledAt: nowDate.toISOString(),
+  });
+
+  // Under 30 samples -> gate stays closed ("Not yet proven better")
+  const under30Rows = Array.from({ length: 29 }, (_, i) => makeAbRow(i, true, false));
+  const under30Eval = evaluateSlipAbComparison(under30Rows, { now: nowDate });
+  const under30Gate = getGateStatusForTargetOdds(2.0, under30Eval);
+  assert.equal(under30Gate.passesGate, false, 'Band under 30 slips never passes gate');
+  assert.equal(under30Gate.servedVariant, 'control');
+  assert.equal(under30Gate.statusLabel, 'Not yet proven better');
+
+  // 32 samples, tie (16/32 vs 16/32) -> CI90 lower < 0 -> gate stays closed
+  const tieRows = Array.from({ length: 32 }, (_, i) => makeAbRow(i, i % 2 === 0, i % 2 === 1));
+  const tieGate = getGateStatusForTargetOdds(2.0, evaluateSlipAbComparison(tieRows, { now: nowDate }));
+  assert.equal(tieGate.passesGate, false, 'Tie at 32 slips fails 90% bootstrap interval');
+  assert.equal(tieGate.statusLabel, 'Not yet proven better');
+
+  // 40 samples, builder clearly ahead (32/40 vs 16/40) -> passes gate -> builder default
+  const winRows = Array.from({ length: 40 }, (_, i) => makeAbRow(i, i < 32, i < 16));
+  const winEval = evaluateSlipAbComparison(winRows, { now: nowDate });
+  const winBand = winEval.bands.find((b) => b.bandId === '1.5_to_2.5')!;
+  const winGate = getGateStatusForTargetOdds(2.0, winEval);
+  assert.ok((winBand.ci90LowerPctPoints ?? -1) >= 0, `CI90 lower >= 0 (got ${winBand.ci90LowerPctPoints})`);
+  assert.equal(winGate.passesGate, true, 'Proven band passes safety gate');
+  assert.equal(winGate.servedVariant, 'builder');
+  assert.equal(winGate.statusLabel, 'Default (proven)');
+
+  console.log('Builder beam search, variety caps, real-price preference, & A/B 90% bootstrap gate verified.');
   console.log('\nALL SLIP BUILDER TESTS PASSED!');
 }
 

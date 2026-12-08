@@ -236,7 +236,7 @@ export default function SlipRecordSection() {
                                 <span className="truncate">{cleanDisplayText(leg.matchLabel)}</span>
                                 {leg.isAlternate && (
                                   <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] shrink-0">
-                                    Alternate
+                                    Builder pick
                                   </span>
                                 )}
                                 {leg.pickUpdated && (

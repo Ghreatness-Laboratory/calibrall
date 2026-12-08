@@ -217,6 +217,49 @@ export interface BuiltSlip {
   createdAt: string;
 }
 
+export type SlipSelectionMode = 'auto' | 'builder' | 'fixtures';
+
+export type SlipOddsBandId =
+  | '1.5_to_2.5'
+  | '2.5_to_4.5'
+  | '4.5_to_10'
+  | '10_to_50'
+  | '50_plus';
+
+export interface SlipAbBandStats {
+  bandId: SlipOddsBandId;
+  bandLabel: string;
+  minOdds: number;
+  maxOdds: number | null;
+  sampleSize: number;
+  builderWon: number;
+  controlWon: number;
+  builderHitRatePct: number | null;
+  controlHitRatePct: number | null;
+  diffPctPoints: number | null;
+  ci90LowerPctPoints: number | null;
+  ci90UpperPctPoints: number | null;
+  passesGate: boolean;
+  statusLabel: string;
+}
+
+export interface SlipAbComparisonSummary {
+  windowDays: number;
+  minSamplePerBand: number;
+  totalSettledComparisons: number;
+  bands: SlipAbBandStats[];
+  generatedAt: string;
+}
+
+export interface SlipAbGateStatus {
+  bandId: SlipOddsBandId;
+  bandLabel: string;
+  sampleSize: number;
+  passesGate: boolean;
+  servedVariant: 'builder' | 'control';
+  statusLabel: string;
+}
+
 export interface SlipBuildRequest {
   targetOdds: number;
   day: SlipDayFilter;
@@ -228,6 +271,7 @@ export interface SlipBuildRequest {
   riskLevel: SlipRiskLevel;
   minTier: SlipMinTierFilter;
   oddsBasis: SlipOddsBasis;
+  selectionMode?: SlipSelectionMode;
   maxPriceAgeMinutes?: number;
 }
 
@@ -304,6 +348,8 @@ export interface SlipBuildResponse {
     allowedStyles: SlipRiskLevel[];
     bestPriceComparison: boolean;
   };
+  abGate?: SlipAbGateStatus;
+  abComparison?: SlipAbComparisonSummary;
   generatedAt: string;
 }
 
@@ -336,6 +382,8 @@ export interface DailySlipLegRecord {
   pickUpdated?: boolean;
   fixturesCurrentSelection?: string | null;
   fixturesCurrentProb?: number | null;
+  fixturesPickRef?: SlipCandidateLeg['fixturesPickRef'];
+  targetOdds?: number;
   oneLineWhy: string;
   legStatus: 'PENDING' | 'WON' | 'LOST' | 'VOID' | 'PUSH';
   settledScore?: string | null;
@@ -391,5 +439,6 @@ export interface SlipRecordSummary {
   isSmallSample: boolean;
   smallSampleCaveat: string;
   records: DailySlipRecordRow[];
+  abComparison?: SlipAbComparisonSummary;
   generatedAt: string;
 }

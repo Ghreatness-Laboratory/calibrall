@@ -3,20 +3,32 @@ import { cleanDisplayText } from '@/lib/utils/formatText';
 import { settleGoalRunMarket } from '@/lib/prediction/settlementEngine';
 import { loadStoredFootballPicksBatch } from '@/lib/prediction/footballPickPersistence';
 import { loadAndBuildSlipCandidates } from './candidateBuilder';
-import { searchSlips } from './slipSearch';
+import { searchSlips, searchSlipsWithStats } from './slipSearch';
+import {
+  buildControlSlipForCandidatePool,
+  buildSlipAbRecordId,
+  classifySlipOddsBand,
+  evaluateSlipAbComparison,
+  getGateStatusForTargetOdds,
+  type SlipAbStoredPairRow,
+} from './slipAbEvaluation';
 import {
   getDailySlipsForDate,
   listAllSlipRecordRows,
+  listSlipAbPairRows,
   loadSettlementScoresForMatchIds,
   saveBuiltSlipRecordRow,
   saveDailySlipRecordRows,
+  saveSlipAbPairRow,
   SettlementMatchScore,
   updateDailySlipSettlement,
+  updateSlipAbPairSettlement,
 } from './storage';
 import type {
   BuiltSlip,
   DailySlipLegRecord,
   DailySlipRecordRow,
+  SlipAbComparisonSummary,
   SlipCalibrationOverTimePoint,
   SlipOddsBasis,
   SlipRecordSummary,
@@ -313,6 +325,8 @@ function builtSlipToRecordRow(
     isSpeculative: l.isSpeculative,
     isExperimental: l.isExperimental,
     passedBacktest: l.passedBacktest,
+    fixturesPickRef: l.fixturesPickRef ?? null,
+    targetOdds,
     oneLineWhy: l.oneLineWhy,
     legStatus: 'PENDING',
     settledScore: null,
@@ -357,13 +371,100 @@ function builtSlipToRecordRow(
   };
 }
 
+function builtSlipLegsToLegRecords(slip: BuiltSlip): DailySlipLegRecord[] {
+  return slip.legs.map((l) => ({
+    matchId: l.matchId,
+    sport: l.sport,
+    matchLabel: l.matchLabel,
+    competitionId: l.competitionId,
+    competitionCode: l.competitionCode,
+    competitionName: l.competitionName,
+    kickoffTime: l.kickoffTime,
+    marketCode: l.marketCode,
+    marketScope: l.marketScope,
+    marketName: l.marketName,
+    selection: l.selection,
+    line: l.line,
+    decimalOdds: l.decimalOdds,
+    oddsSourceType: l.oddsSourceType,
+    bookmakerName: l.bookmakerName,
+    priceAgeLabel: l.priceAgeLabel,
+    calibratedProbability: l.calibratedProbability,
+    probabilitySourceLabel: l.probabilitySourceLabel,
+    confidenceTier: l.confidenceTier,
+    isTopPick: l.isTopPick,
+    isAlternate: l.isAlternate,
+    alternateReason: l.alternateReason ?? null,
+    isSpeculative: l.isSpeculative,
+    isExperimental: l.isExperimental,
+    passedBacktest: l.passedBacktest,
+    fixturesPickRef: l.fixturesPickRef ?? null,
+    targetOdds: slip.targetOdds,
+    oneLineWhy: l.oneLineWhy,
+    legStatus: 'PENDING',
+    settledScore: null,
+  }));
+}
+
+export async function recordSlipAbPair(params: {
+  parentId: string;
+  parentSource: 'built_slip' | 'daily_preset';
+  builderSlip: BuiltSlip;
+  controlSlip: BuiltSlip | null;
+  targetOdds: number;
+  oddsBasis: SlipOddsBasis;
+  servedVariant: 'builder' | 'control';
+  now?: Date;
+}): Promise<SlipAbStoredPairRow | null> {
+  const { builderSlip, controlSlip, targetOdds, oddsBasis, servedVariant } = params;
+  if (!builderSlip || builderSlip.legs.length === 0) return null;
+
+  const effectiveControl = controlSlip && controlSlip.legs.length > 0 ? controlSlip : builderSlip;
+  const now = params.now ?? new Date();
+  const nowIso = now.toISOString();
+  const recordDate = nowIso.slice(0, 10);
+  const bandMeta = classifySlipOddsBand(targetOdds);
+  const id = buildSlipAbRecordId(params.parentId, recordDate, targetOdds);
+
+  const pairRow: SlipAbStoredPairRow = {
+    id,
+    parentSource: params.parentSource,
+    recordDate,
+    oddsBand: bandMeta.bandId,
+    targetOdds,
+    riskLevel: builderSlip.riskLevel,
+    oddsBasis,
+    servedVariant,
+    builderCombinedOdds: builderSlip.combinedOdds,
+    builderCombinedProbability: builderSlip.combinedProbability,
+    builderLegs: builtSlipLegsToLegRecords(builderSlip),
+    builderStatus: 'PENDING',
+    builderSettledOdds: null,
+    controlCombinedOdds: effectiveControl.combinedOdds,
+    controlCombinedProbability: effectiveControl.combinedProbability,
+    controlLegs: builtSlipLegsToLegRecords(effectiveControl),
+    controlStatus: 'PENDING',
+    controlSettledOdds: null,
+    createdAt: nowIso,
+    settledAt: null,
+  };
+
+  const saved = await saveSlipAbPairRow(pairRow);
+  return saved ? pairRow : null;
+}
+
 /**
  * Records any slip built via the Slip Builder so every built slip is tracked through settlement.
  */
 export async function recordBuiltSlip(
   slip: BuiltSlip,
   oddsBasis: SlipOddsBasis,
-  now: Date = new Date()
+  now: Date = new Date(),
+  abOptions?: {
+    builderSlip?: BuiltSlip | null;
+    controlSlip?: BuiltSlip | null;
+    servedVariant?: 'builder' | 'control';
+  }
 ): Promise<DailySlipRecordRow | null> {
   if (!slip || !Array.isArray(slip.legs) || slip.legs.length === 0) {
     return null;
@@ -379,6 +480,24 @@ export async function recordBuiltSlip(
     'built_slip'
   );
   const saved = await saveBuiltSlipRecordRow(row);
+
+  if (abOptions && abOptions.builderSlip) {
+    try {
+      await recordSlipAbPair({
+        parentId: row.id,
+        parentSource: 'built_slip',
+        builderSlip: abOptions.builderSlip,
+        controlSlip: abOptions.controlSlip ?? null,
+        targetOdds: slip.targetOdds,
+        oddsBasis,
+        servedVariant: abOptions.servedVariant ?? 'control',
+        now,
+      });
+    } catch {
+      // Non-fatal
+    }
+  }
+
   return saved ? row : null;
 }
 
@@ -417,25 +536,89 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
     };
   }
 
+  const existingPairs = await listSlipAbPairRows(1000);
+  const abSummary = evaluateSlipAbComparison(existingPairs, { now });
+
   const nowIso = now.toISOString();
   const toSave: DailySlipRecordRow[] = [];
+  const abPairsToSave: SlipAbStoredPairRow[] = [];
 
   for (const targetOdds of DAILY_RECORD_TARGETS) {
-    const slips = searchSlips(buildOut.candidates, {
+    const builderRes = searchSlipsWithStats(buildOut.candidates, {
       targetOdds,
       maxLegs: 4,
       style: 'safest',
       maxResults: 1,
       allowClosestFallback: false,
+      selectionScope: 'builder',
       nowIso,
     });
-    if (slips.length > 0) {
-      const top = slips[0];
+    const builderTop = builderRes.slips[0] ?? null;
+    const controlTop = builderTop
+      ? buildControlSlipForCandidatePool({
+          builderSlip: builderTop,
+          candidates: buildOut.candidates,
+          searchOptions: {
+            targetOdds,
+            maxLegs: 4,
+            style: 'safest',
+            nowIso,
+          },
+        })
+      : searchSlips(buildOut.candidates, {
+          targetOdds,
+          maxLegs: 4,
+          style: 'safest',
+          maxResults: 1,
+          allowClosestFallback: false,
+          selectionScope: 'fixtures_only',
+          nowIso,
+        })[0] ?? null;
+
+    const gate = getGateStatusForTargetOdds(targetOdds, abSummary);
+    const served = gate.passesGate ? builderTop ?? controlTop : controlTop ?? builderTop;
+
+    if (served) {
       const firstKickoffMs = Math.min(
-        ...top.legs.map((l) => Date.parse(l.kickoffTime)).filter((ms) => Number.isFinite(ms))
+        ...served.legs.map((l) => Date.parse(l.kickoffTime)).filter((ms) => Number.isFinite(ms))
       );
       if (Number.isFinite(firstKickoffMs) && nowMs < firstKickoffMs) {
-        toSave.push(builtSlipToRecordRow(top, dateIso, targetOdds, 'real', nowIso, 'daily_preset'));
+        const recordRow = builtSlipToRecordRow(
+          served,
+          dateIso,
+          targetOdds,
+          'real',
+          nowIso,
+          'daily_preset'
+        );
+        toSave.push(recordRow);
+
+        if (builderTop) {
+          const bandMeta = classifySlipOddsBand(targetOdds);
+          const effCtrl = controlTop ?? builderTop;
+          abPairsToSave.push({
+            id: buildSlipAbRecordId(recordRow.id, dateIso, targetOdds),
+            parentSource: 'daily_preset',
+            recordDate: dateIso,
+            oddsBand: bandMeta.bandId,
+            targetOdds,
+            riskLevel: 'safe',
+            oddsBasis: 'real',
+            servedVariant: gate.passesGate ? 'builder' : 'control',
+            builderCombinedOdds: builderTop.combinedOdds,
+            builderCombinedProbability: builderTop.combinedProbability,
+            builderLegs: builtSlipLegsToLegRecords(builderTop),
+            builderStatus: 'PENDING',
+            builderSettledOdds: null,
+            controlCombinedOdds: effCtrl.combinedOdds,
+            controlCombinedProbability: effCtrl.combinedProbability,
+            controlLegs: builtSlipLegsToLegRecords(effCtrl),
+            controlStatus: 'PENDING',
+            controlSettledOdds: null,
+            createdAt: nowIso,
+            settledAt: null,
+          });
+        }
       }
     }
   }
@@ -449,31 +632,125 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
   }
 
   const saved = await saveDailySlipRecordRows(toSave);
+  for (const ab of abPairsToSave) {
+    await saveSlipAbPairRow(ab);
+  }
   return { createdCount: saved, existingCount: 0 };
 }
 
+function buildShadowControlLegsFromRow(
+  row: DailySlipRecordRow,
+  storedBundles: Map<string, any>
+): DailySlipLegRecord[] {
+  return row.legs.map((leg) => {
+    if (leg.fixturesPickRef && leg.fixturesPickRef.marketCode) {
+      const prob = Math.max(0.1, Math.min(0.98, leg.fixturesPickRef.calibratedProbability));
+      const estOdds =
+        leg.fixturesPickRef.marketCode === leg.marketCode
+          ? leg.decimalOdds
+          : Math.max(1.03, Math.round((1 / prob) * 100) / 100);
+      return {
+        ...leg,
+        marketCode: leg.fixturesPickRef.marketCode,
+        marketName: leg.fixturesPickRef.marketName,
+        selection: leg.fixturesPickRef.selection,
+        line: leg.fixturesPickRef.line,
+        calibratedProbability: prob,
+        confidenceTier: leg.fixturesPickRef.confidenceTier,
+        decimalOdds: estOdds,
+        oddsSourceType:
+          leg.fixturesPickRef.marketCode === leg.marketCode ? leg.oddsSourceType : 'model_fair',
+        bookmakerName:
+          leg.fixturesPickRef.marketCode === leg.marketCode ? leg.bookmakerName : 'Fair odds (model)',
+        isTopPick: true,
+        isAlternate: false,
+        alternateReason: null,
+        legStatus: 'PENDING',
+        settledScore: null,
+      };
+    }
+
+    const bundle = leg.sport !== 'basketball' ? storedBundles.get(leg.matchId) : undefined;
+    const topPick = bundle?.writtenExplanation?.reasoning?.topPick;
+    if (topPick && topPick.marketCode) {
+      const prob = Math.max(
+        0.1,
+        Math.min(0.98, Number(topPick.calibratedProbability ?? leg.calibratedProbability))
+      );
+      const sameMarket = topPick.marketCode === leg.marketCode;
+      return {
+        ...leg,
+        marketCode: topPick.marketCode,
+        marketName: cleanDisplayText(topPick.marketName || leg.marketName),
+        selection: cleanDisplayText(topPick.selection || leg.selection),
+        line: typeof topPick.line === 'number' ? topPick.line : null,
+        calibratedProbability: prob,
+        confidenceTier: topPick.confidenceTier || leg.confidenceTier,
+        decimalOdds: sameMarket
+          ? leg.decimalOdds
+          : Math.max(1.03, Math.round((1 / prob) * 100) / 100),
+        oddsSourceType: sameMarket ? leg.oddsSourceType : 'model_fair',
+        bookmakerName: sameMarket ? leg.bookmakerName : 'Fair odds (model)',
+        isTopPick: true,
+        isAlternate: false,
+        alternateReason: null,
+        legStatus: 'PENDING',
+        settledScore: null,
+      };
+    }
+
+    return {
+      ...leg,
+      isTopPick: true,
+      isAlternate: false,
+      alternateReason: null,
+      legStatus: 'PENDING',
+      settledScore: null,
+    };
+  });
+}
+
 /**
- * Settles all PENDING slips (both built slips and daily presets) once matches finish,
- * recalculating odds when a leg voids/pushes.
+ * Settles all PENDING slips (both built slips and daily presets) and paired A/B shadow slips
+ * once matches finish, recalculating odds when a leg voids/pushes.
  */
 export async function settleDailyRecordSlips(now: Date = new Date()): Promise<{
   checkedCount: number;
   settledCount: number;
 }> {
-  const rows = await listAllSlipRecordRows(160);
+  const [rows, abRows] = await Promise.all([
+    listAllSlipRecordRows(160),
+    listSlipAbPairRows(1000),
+  ]);
   const pendingRows = rows.filter((r) => r.status === 'PENDING');
-  if (pendingRows.length === 0) {
+  const pendingAbRows = abRows.filter(
+    (r) => r.builderStatus === 'PENDING' || r.controlStatus === 'PENDING'
+  );
+  const existingAbIds = new Set(abRows.map((a) => a.id));
+  const settledRowsMissingAb = rows.filter(
+    (r) =>
+      (r.status === 'WON' || r.status === 'LOST') &&
+      !existingAbIds.has(buildSlipAbRecordId(r.id, r.recordDate, r.targetOdds))
+  );
+
+  if (pendingRows.length === 0 && pendingAbRows.length === 0 && settledRowsMissingAb.length === 0) {
     return { checkedCount: 0, settledCount: 0 };
   }
 
   const footballIds: string[] = [];
   const basketballIds: string[] = [];
-  for (const row of pendingRows) {
-    for (const leg of row.legs) {
+  const collectLegs = (legs: DailySlipLegRecord[]) => {
+    for (const leg of legs) {
       if (leg.sport === 'basketball') basketballIds.push(leg.matchId);
       else footballIds.push(leg.matchId);
     }
+  };
+  for (const row of pendingRows) collectLegs(row.legs);
+  for (const ab of pendingAbRows) {
+    collectLegs(ab.builderLegs);
+    collectLegs(ab.controlLegs);
   }
+  for (const sr of settledRowsMissingAb) collectLegs(sr.legs);
 
   const scoreMap = await loadSettlementScoresForMatchIds(footballIds, basketballIds);
   let settledCount = 0;
@@ -509,11 +786,127 @@ export async function settleDailyRecordSlips(now: Date = new Date()): Promise<{
         legs: updatedLegs,
         settledAt: summary.status === 'PENDING' ? null : nowIso,
       });
-      if (summary.status !== 'PENDING') settledCount++;
+      if (summary.status !== 'PENDING') {
+        settledCount++;
+        if (
+          (summary.status === 'WON' || summary.status === 'LOST') &&
+          !existingAbIds.has(buildSlipAbRecordId(row.id, row.recordDate, row.targetOdds))
+        ) {
+          settledRowsMissingAb.push({
+            ...row,
+            status: summary.status,
+            settledOdds: summary.settledOdds,
+            legs: updatedLegs,
+            settledAt: nowIso,
+          });
+        }
+      }
     }
   }
 
-  return { checkedCount: pendingRows.length, settledCount };
+  // Settle any pending A/B shadow rows
+  for (const ab of pendingAbRows) {
+    let changed = false;
+    const nextBuilderLegs = ab.builderLegs.map((leg) => {
+      const outcome = settleSingleLeg(leg, scoreMap.get(leg.matchId));
+      if (outcome.legStatus !== leg.legStatus || outcome.settledScore !== (leg.settledScore ?? null)) {
+        changed = true;
+      }
+      return { ...leg, legStatus: outcome.legStatus, settledScore: outcome.settledScore };
+    });
+    const nextControlLegs = ab.controlLegs.map((leg) => {
+      const outcome = settleSingleLeg(leg, scoreMap.get(leg.matchId));
+      if (outcome.legStatus !== leg.legStatus || outcome.settledScore !== (leg.settledScore ?? null)) {
+        changed = true;
+      }
+      return { ...leg, legStatus: outcome.legStatus, settledScore: outcome.settledScore };
+    });
+
+    const bSummary = computeSlipSettlementFromLegs(nextBuilderLegs);
+    const cSummary = computeSlipSettlementFromLegs(nextControlLegs);
+    if (changed || bSummary.status !== ab.builderStatus || cSummary.status !== ab.controlStatus) {
+      const bothSettled = bSummary.status !== 'PENDING' && cSummary.status !== 'PENDING';
+      await updateSlipAbPairSettlement({
+        id: ab.id,
+        builderLegs: nextBuilderLegs,
+        builderStatus: bSummary.status,
+        builderSettledOdds: bSummary.settledOdds,
+        controlLegs: nextControlLegs,
+        controlStatus: cSummary.status,
+        controlSettledOdds: cSummary.settledOdds,
+        settledAt: bothSettled ? nowIso : null,
+      });
+    }
+  }
+
+  // Backfill shadow A/B control comparison for any settled slip that lacks a paired A/B row
+  if (settledRowsMissingAb.length > 0) {
+    const missingFootIds = Array.from(
+      new Set(
+        settledRowsMissingAb
+          .flatMap((r) => r.legs)
+          .filter((l) => l.sport !== 'basketball' && !l.fixturesPickRef)
+          .map((l) => l.matchId)
+      )
+    );
+    const storedBundles =
+      missingFootIds.length > 0
+        ? await loadStoredFootballPicksBatch(missingFootIds).catch(() => new Map())
+        : new Map();
+
+    for (const sr of settledRowsMissingAb) {
+      const pairId = buildSlipAbRecordId(sr.id, sr.recordDate, sr.targetOdds);
+      if (existingAbIds.has(pairId)) continue;
+      existingAbIds.add(pairId);
+
+      const rawCtrlLegs = buildShadowControlLegsFromRow(sr, storedBundles);
+      const settledCtrlLegs = rawCtrlLegs.map((leg) => {
+        const outcome = settleSingleLeg(leg, scoreMap.get(leg.matchId));
+        return {
+          ...leg,
+          legStatus: outcome.legStatus,
+          settledScore: outcome.settledScore,
+        };
+      });
+      const ctrlSummary = computeSlipSettlementFromLegs(settledCtrlLegs);
+      const ctrlCombinedOdds = round2(settledCtrlLegs.reduce((acc, l) => acc * l.decimalOdds, 1));
+      const ctrlCombinedProb = Math.max(
+        0.0001,
+        Math.min(0.99, settledCtrlLegs.reduce((acc, l) => acc * l.calibratedProbability, 1))
+      );
+      const bandMeta = classifySlipOddsBand(sr.targetOdds);
+
+      await saveSlipAbPairRow({
+        id: pairId,
+        parentSource: sr.recordSource === 'daily_preset' ? 'daily_preset' : 'built_slip',
+        recordDate: sr.recordDate,
+        oddsBand: bandMeta.bandId,
+        targetOdds: sr.targetOdds,
+        riskLevel: sr.style === 'balanced' || sr.style === 'bold' ? sr.style : 'safe',
+        oddsBasis: sr.oddsBasis,
+        servedVariant: sr.legs.some((l) => l.isAlternate) ? 'builder' : 'control',
+        builderCombinedOdds: sr.combinedOdds,
+        builderCombinedProbability: sr.combinedProbability,
+        builderLegs: sr.legs,
+        builderStatus: sr.status,
+        builderSettledOdds: sr.settledOdds,
+        controlCombinedOdds: ctrlCombinedOdds,
+        controlCombinedProbability: ctrlCombinedProb,
+        controlLegs: settledCtrlLegs,
+        controlStatus: ctrlSummary.status,
+        controlSettledOdds: ctrlSummary.settledOdds,
+        createdAt: sr.createdAt,
+        settledAt: sr.settledAt ?? nowIso,
+      });
+    }
+  }
+
+  return { checkedCount: pendingRows.length + pendingAbRows.length, settledCount };
+}
+
+export async function getSlipAbComparisonSummary(now: Date = new Date()): Promise<SlipAbComparisonSummary> {
+  const abRows = await listSlipAbPairRows(1000);
+  return evaluateSlipAbComparison(abRows, { now });
 }
 
 function round1(v: number): number {
@@ -672,6 +1065,9 @@ export async function getDailySlipRecordSummary(): Promise<SlipRecordSummary> {
       : `Slip calibration across ${settledDecisions} settled slips (${builtSlipsCount} built, ${dailyPresetCount} daily preset): realised ${hitRatePct?.toFixed(1)}% vs predicted ${settledPredictedAvgHitRatePct?.toFixed(1)}%.`
   );
 
+  const abPairs = await listSlipAbPairRows(1000);
+  const abComparison = evaluateSlipAbComparison(abPairs);
+
   return {
     totalSlips: records.length,
     builtSlipsCount,
@@ -689,6 +1085,7 @@ export async function getDailySlipRecordSummary(): Promise<SlipRecordSummary> {
     isSmallSample,
     smallSampleCaveat,
     records,
+    abComparison,
     generatedAt: new Date().toISOString(),
   };
 }

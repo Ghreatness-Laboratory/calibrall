@@ -879,7 +879,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           // Model-fair odds ONLY when input.oddsBasis === 'model_fair'
           decimalOdds = Math.max(1.03, Math.round((1 / modelProbability) * 1000) / 1000);
           oddsSourceType = 'model_fair';
-          bookmakerName = 'Model fair price';
+          bookmakerName = 'Fair odds (model)';
           observedAt = null;
           priceAgeMinutes = null;
           priceAgeLabel = 'model estimate, no market price';
@@ -1012,7 +1012,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           confidenceTier: effectiveTier,
           isTopPick,
           isAlternate: !isTopPick,
-          alternateReason: !isTopPick ? 'Alternate chosen: higher probability at the odds needed' : null,
+          alternateReason: !isTopPick ? 'Builder pick chosen from all markets for target slip' : null,
           isRecommendedByFixtures,
           isSpeculative,
           isExperimental: isGoalRuns,
@@ -1202,7 +1202,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         } else {
           decimalOdds = Math.max(1.03, Math.round((1 / modelProbability) * 1000) / 1000);
           oddsSourceType = 'model_fair';
-          bookmakerName = 'Model fair price';
+          bookmakerName = 'Fair odds (model)';
           observedAt = null;
           priceAgeMinutes = null;
           priceAgeLabel = 'model estimate, no market price';
@@ -1329,7 +1329,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           confidenceTier: effectiveTier,
           isTopPick,
           isAlternate: !isTopPick,
-          alternateReason: !isTopPick ? 'Alternate chosen: higher probability at the odds needed' : null,
+          alternateReason: !isTopPick ? 'Builder pick chosen from all markets for target slip' : null,
           isRecommendedByFixtures,
           isSpeculative,
           isExperimental: false,

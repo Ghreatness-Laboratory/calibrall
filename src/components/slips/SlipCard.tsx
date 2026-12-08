@@ -56,6 +56,28 @@ function getTierDisplayLabel(tier: SlipCandidateLeg['confidenceTier']): string {
   return 'Medium';
 }
 
+function formatBuilderComparisonLine(leg: SlipCandidateLeg, targetOdds: number): string {
+  const ref = leg.fixturesPickRef;
+  if (ref && ref.selection) {
+    const fxSel = cleanDisplayText(ref.selection);
+    const fxPct = Math.round(ref.calibratedProbability * 100);
+    const bSel = cleanDisplayText(leg.selection);
+    const bPct = Math.round(leg.calibratedProbability * 100);
+    const targetStr =
+      targetOdds >= 100
+        ? Math.round(targetOdds).toLocaleString('en-US')
+        : targetOdds.toFixed(2);
+    const reason =
+      leg.calibratedProbability > ref.calibratedProbability + 0.005
+        ? `safer for a ${targetStr} slip`
+        : `better odds fit for a ${targetStr} slip`;
+    return `Fixtures pick: ${fxSel} \u00b7 ${fxPct}%  \u2192  Builder: ${bSel} \u00b7 ${bPct}% (${reason})`;
+  }
+  return cleanDisplayText(
+    leg.alternateReason || 'Builder pick chosen from all markets for target slip'
+  );
+}
+
 export function formatSlipAsPlainText(slip: BuiltSlip): string {
   const lines: string[] = [];
   lines.push(`Calibrall Slip ${slip.rank} (${getRiskLabel(slip)})`);
@@ -81,7 +103,7 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
       leg.isBold || leg.isAddedBoldLeg || leg.calibratedProbability < 0.60
     );
     const tierText = getTierDisplayLabel(leg.confidenceTier);
-    const sourceTag = leg.isAlternate ? '[Alternate]' : '[Same as Fixtures]';
+    const sourceTag = leg.isAlternate ? ' [Builder pick]' : '';
     lines.push(
       `${idx + 1}. ${cleanDisplayText(leg.matchLabel)} (${cleanDisplayText(
         leg.competitionName
@@ -90,17 +112,19 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
     lines.push(
       `   Pick: ${cleanDisplayText(leg.selection)} (${cleanDisplayText(
         leg.marketScope || leg.marketName
-      )}) ${sourceTag}`
+      )})${sourceTag}`
     );
-    if (leg.isAlternate && leg.alternateReason) {
-      lines.push(`   Note: ${cleanDisplayText(leg.alternateReason)}`);
+    if (leg.isAlternate) {
+      lines.push(`   ${formatBuilderComparisonLine(leg, slip.targetOdds)}`);
     }
+    const bookLabel =
+      leg.oddsSourceType === 'real_bookmaker'
+        ? cleanDisplayText(leg.bookmakerName)
+        : 'Fair odds (model)';
     lines.push(
-      `   Price: ${leg.decimalOdds.toFixed(2)} (${cleanDisplayText(
-        leg.bookmakerName
-      )}, ${cleanDisplayText(leg.priceAgeLabel)}) | Prob: ${(
-        leg.calibratedProbability * 100
-      ).toFixed(1)}% (${cleanDisplayText(
+      `   Price: ${leg.decimalOdds.toFixed(2)} (${bookLabel}, ${cleanDisplayText(
+        leg.priceAgeLabel
+      )}) | Prob: ${(leg.calibratedProbability * 100).toFixed(1)}% (${cleanDisplayText(
         leg.probabilitySourceLabel ||
           (leg.oddsSourceType === 'real_bookmaker'
             ? 'same as fixtures'
@@ -308,16 +332,6 @@ export default function SlipCard({
           <div className="font-display text-[22px] font-bold text-[var(--text)] tabular-nums leading-tight">
             {formatOddsNumber(slip.combinedOdds)}
           </div>
-          {!slip.includesModelFairOdds && slip.averageMarketEdge !== null && (
-            <div
-              className={`text-[10.5px] font-semibold tabular-nums ${
-                slip.averageMarketEdge >= 0 ? 'text-[var(--accent)]' : 'text-[var(--text-2)]'
-              }`}
-            >
-              Avg edge {slip.averageMarketEdge >= 0 ? '+' : '\u2212'}
-              {Math.abs(slip.averageMarketEdge * 100).toFixed(1)}%
-            </div>
-          )}
         </div>
       </div>
 
@@ -425,13 +439,9 @@ export default function SlipCard({
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {isAlternateLeg ? (
+                  {isAlternateLeg && (
                     <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] whitespace-nowrap">
-                      Alternate
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] whitespace-nowrap">
-                      Same as Fixtures
+                      Builder pick
                     </span>
                   )}
                   {leg.confidenceTier === 'LOW' && (
@@ -502,10 +512,8 @@ export default function SlipCard({
               </div>
 
               {isAlternateLeg && (
-                <div className="text-[11px] font-medium text-[var(--medium)]">
-                  {cleanDisplayText(
-                    leg.alternateReason || 'Alternate chosen: higher probability at the odds needed'
-                  )}
+                <div className="text-[11px] font-medium text-[var(--text-2)] leading-[1.4]">
+                  {formatBuilderComparisonLine(leg, slip.targetOdds)}
                 </div>
               )}
 
@@ -524,10 +532,8 @@ export default function SlipCard({
                       )}
                     </>
                   ) : (
-                    <span className="text-[var(--medium)] font-medium">
-                      {cleanDisplayText(
-                        leg.probabilitySourceLabel || 'model estimate, no market price'
-                      )}
+                    <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[var(--medium)] font-semibold text-[10.5px]">
+                      Fair odds (model)
                     </span>
                   )}
                 </span>
@@ -538,12 +544,6 @@ export default function SlipCard({
                       ? cleanDisplayText(leg.probabilitySourceLabel || 'same as fixtures')
                       : 'No live bookmaker price'}
                   </span>
-                  {leg.oddsSourceType === 'real_bookmaker' && leg.marketEdge !== null && (
-                    <span>
-                      Edge {leg.marketEdge >= 0 ? '+' : '\u2212'}
-                      {Math.abs(leg.marketEdge * 100).toFixed(1)}%
-                    </span>
-                  )}
                 </span>
               </div>
 

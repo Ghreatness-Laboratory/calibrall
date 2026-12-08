@@ -4,7 +4,9 @@ import {
   persistenceBackendInfo,
 } from '@/lib/supabase/client';
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
-import { DailySlipLegRecord, DailySlipRecordRow } from './types';
+import type { SlipRiskLevel } from '@/lib/tiers';
+import type { SlipAbStoredPairRow } from './slipAbEvaluation';
+import { DailySlipLegRecord, DailySlipRecordRow, SlipOddsBandId } from './types';
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
   if (typeof raw === 'string') {
@@ -696,3 +698,219 @@ export async function loadSettlementScoresForMatchIds(
   }
   return scores;
 }
+
+function mapSlipAbPairRow(raw: any): SlipAbStoredPairRow {
+  const builderLegs = safeJsonParse<DailySlipLegRecord[]>(raw.builder_legs_json, []);
+  const controlLegs = safeJsonParse<DailySlipLegRecord[]>(raw.control_legs_json, []);
+  const normStatus = (val: unknown): 'PENDING' | 'WON' | 'LOST' | 'VOID' =>
+    val === 'WON' || val === 'LOST' || val === 'VOID' ? val : 'PENDING';
+  const normBand = (val: unknown): SlipOddsBandId =>
+    val === '1.5_to_2.5' ||
+    val === '2.5_to_4.5' ||
+    val === '4.5_to_10' ||
+    val === '10_to_50' ||
+    val === '50_plus'
+      ? val
+      : '1.5_to_2.5';
+  const normRisk = (val: unknown): SlipRiskLevel =>
+    val === 'balanced' || val === 'bold' ? val : 'safe';
+
+  return {
+    id: String(raw.id),
+    parentSource: raw.parent_source === 'daily_preset' ? 'daily_preset' : 'built_slip',
+    recordDate: String(raw.record_date || ''),
+    oddsBand: normBand(raw.odds_band),
+    targetOdds: Number(raw.target_odds) || 2.0,
+    riskLevel: normRisk(raw.risk_level),
+    oddsBasis: raw.odds_basis === 'model_fair' ? 'model_fair' : 'real',
+    servedVariant: raw.served_variant === 'builder' ? 'builder' : 'control',
+    builderCombinedOdds: Number(raw.builder_combined_odds) || 1,
+    builderCombinedProbability: Number(raw.builder_combined_probability) || 0,
+    builderLegs,
+    builderStatus: normStatus(raw.builder_status),
+    builderSettledOdds:
+      raw.builder_settled_odds !== null && raw.builder_settled_odds !== undefined
+        ? Number(raw.builder_settled_odds)
+        : null,
+    controlCombinedOdds: Number(raw.control_combined_odds) || 1,
+    controlCombinedProbability: Number(raw.control_combined_probability) || 0,
+    controlLegs,
+    controlStatus: normStatus(raw.control_status),
+    controlSettledOdds:
+      raw.control_settled_odds !== null && raw.control_settled_odds !== undefined
+        ? Number(raw.control_settled_odds)
+        : null,
+    createdAt: String(raw.created_at || ''),
+    settledAt: raw.settled_at ? String(raw.settled_at) : null,
+  };
+}
+
+export async function listSlipAbPairRows(limit: number = 1000): Promise<SlipAbStoredPairRow[]> {
+  const safeLimit = Math.max(1, Math.min(3000, limit));
+  try {
+    const backend = persistenceBackendInfo();
+    const serviceClient = getSupabaseServiceClient();
+    if (backend.isRemoteSupabase && serviceClient) {
+      const { data, error } = await serviceClient
+        .from('slip_ab_records')
+        .select('*')
+        .order('record_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(safeLimit);
+      if (!error && Array.isArray(data)) {
+        return data.map(mapSlipAbPairRow);
+      }
+      return [];
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        const rows = db
+          .prepare('SELECT * FROM slip_ab_records ORDER BY record_date DESC, created_at DESC LIMIT ?')
+          .all(safeLimit);
+        return (rows || []).map(mapSlipAbPairRow);
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  return [];
+}
+
+export async function saveSlipAbPairRow(row: SlipAbStoredPairRow): Promise<boolean> {
+  try {
+    const payload = {
+      id: row.id,
+      parent_source: row.parentSource,
+      record_date: row.recordDate,
+      odds_band: row.oddsBand,
+      target_odds: row.targetOdds,
+      risk_level: row.riskLevel,
+      odds_basis: row.oddsBasis,
+      served_variant: row.servedVariant,
+      builder_combined_odds: row.builderCombinedOdds,
+      builder_combined_probability: row.builderCombinedProbability,
+      builder_legs_json: JSON.stringify(row.builderLegs),
+      builder_status: row.builderStatus,
+      builder_settled_odds: row.builderSettledOdds,
+      control_combined_odds: row.controlCombinedOdds,
+      control_combined_probability: row.controlCombinedProbability,
+      control_legs_json: JSON.stringify(row.controlLegs),
+      control_status: row.controlStatus,
+      control_settled_odds: row.controlSettledOdds,
+      created_at: row.createdAt,
+      settled_at: row.settledAt,
+    };
+
+    const backend = persistenceBackendInfo();
+    const serviceClient = getSupabaseServiceClient();
+    if (backend.isRemoteSupabase && serviceClient) {
+      const { error } = await serviceClient
+        .from('slip_ab_records')
+        .upsert(payload, { onConflict: 'id' });
+      return !error;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        db.prepare(`
+          INSERT INTO slip_ab_records (
+            id, parent_source, record_date, odds_band, target_odds, risk_level, odds_basis,
+            served_variant, builder_combined_odds, builder_combined_probability, builder_legs_json,
+            builder_status, builder_settled_odds, control_combined_odds, control_combined_probability,
+            control_legs_json, control_status, control_settled_odds, created_at, settled_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            served_variant = excluded.served_variant,
+            builder_combined_odds = excluded.builder_combined_odds,
+            builder_combined_probability = excluded.builder_combined_probability,
+            builder_legs_json = excluded.builder_legs_json,
+            control_combined_odds = excluded.control_combined_odds,
+            control_combined_probability = excluded.control_combined_probability,
+            control_legs_json = excluded.control_legs_json
+        `).run(
+          payload.id,
+          payload.parent_source,
+          payload.record_date,
+          payload.odds_band,
+          payload.target_odds,
+          payload.risk_level,
+          payload.odds_basis,
+          payload.served_variant,
+          payload.builder_combined_odds,
+          payload.builder_combined_probability,
+          payload.builder_legs_json,
+          payload.builder_status,
+          payload.builder_settled_odds,
+          payload.control_combined_odds,
+          payload.control_combined_probability,
+          payload.control_legs_json,
+          payload.control_status,
+          payload.control_settled_odds,
+          payload.created_at,
+          payload.settled_at
+        );
+        return true;
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  return false;
+}
+
+export async function updateSlipAbPairSettlement(params: {
+  id: string;
+  builderLegs: DailySlipLegRecord[];
+  builderStatus: 'PENDING' | 'WON' | 'LOST' | 'VOID';
+  builderSettledOdds: number | null;
+  controlLegs: DailySlipLegRecord[];
+  controlStatus: 'PENDING' | 'WON' | 'LOST' | 'VOID';
+  controlSettledOdds: number | null;
+  settledAt: string | null;
+}): Promise<void> {
+  try {
+    const backend = persistenceBackendInfo();
+    const serviceClient = getSupabaseServiceClient();
+    const patch = {
+      builder_legs_json: JSON.stringify(params.builderLegs),
+      builder_status: params.builderStatus,
+      builder_settled_odds: params.builderSettledOdds,
+      control_legs_json: JSON.stringify(params.controlLegs),
+      control_status: params.controlStatus,
+      control_settled_odds: params.controlSettledOdds,
+      settled_at: params.settledAt,
+    };
+
+    if (backend.isRemoteSupabase && serviceClient) {
+      await serviceClient.from('slip_ab_records').update(patch).eq('id', params.id);
+      return;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        db.prepare(
+          `UPDATE slip_ab_records
+           SET builder_legs_json = ?, builder_status = ?, builder_settled_odds = ?,
+               control_legs_json = ?, control_status = ?, control_settled_odds = ?, settled_at = ?
+           WHERE id = ?`
+        ).run(
+          patch.builder_legs_json,
+          patch.builder_status,
+          patch.builder_settled_odds,
+          patch.control_legs_json,
+          patch.control_status,
+          patch.control_settled_odds,
+          patch.settled_at,
+          params.id
+        );
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
