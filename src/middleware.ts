@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  AUTH_CALL_TIMEOUT_MS,
   getMiddlewareAuthSession,
   isSafeRedirectPath,
+  withAuthTimeout,
   type ServerAuthSession,
 } from '@/lib/supabase/authCore';
 import {
@@ -148,6 +150,12 @@ export async function handleAuthMiddleware(
     return redirectRes;
   }
 
+  // Public routes (/, /login, /signup, /how-it-works, /auth/callback, etc.):
+  // Never let an awaited network call block a public route in production requests.
+  if (isPublicPagePath(pathname) && !deps?.getSession) {
+    return NextResponse.next();
+  }
+
   const responseHolder = {
     response: NextResponse.next({
       request: {
@@ -157,11 +165,16 @@ export async function handleAuthMiddleware(
   };
 
   // Skip remote Supabase Auth lookup entirely when request carries no auth cookie/token
-  const session = deps?.getSession
-    ? await deps.getSession(request, responseHolder.response)
-    : hasPotentialAuthCookie(request)
-    ? await getMiddlewareAuthSession(request, responseHolder)
-    : null;
+  let session: ServerAuthSession | null = null;
+  if (deps?.getSession) {
+    session = await deps.getSession(request, responseHolder.response);
+  } else if (hasPotentialAuthCookie(request)) {
+    const sessionResult = await withAuthTimeout(
+      getMiddlewareAuthSession(request, responseHolder),
+      AUTH_CALL_TIMEOUT_MS
+    );
+    session = sessionResult.timedOut ? null : sessionResult.value;
+  }
 
   // /admin and /admin/* routes strictly require role === 'admin'; non-admins and visitors get 404
   if (isAdminPagePath(pathname)) {
@@ -220,6 +233,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|favicon-32x32.png|apple-touch-icon.png|icons/|assets/|crests/|sw.js|manifest.webmanifest).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|favicon-32x32\\.png|apple-touch-icon\\.png|icons/|assets/|crests/|sw\\.js|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|login$|login/|signup$|signup/|how-it-works$|how-it-works/|auth/callback$|auth/callback/|about$|about/|creators$|creators/|terms$|terms/|privacy$|privacy/|forgot-password$|forgot-password/|reset-password$|reset-password/|offline$|offline/).+)',
   ],
 };

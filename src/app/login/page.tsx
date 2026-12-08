@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LogIn, Mail, Lock, AlertCircle, Loader2 } from 'lucide-react';
@@ -24,6 +24,8 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
+  const [sessionTimedOut, setSessionTimedOut] = useState(false);
+  const hasRedirectedRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(
     callbackError ? 'Authentication link was invalid or expired. Please try again.' : null
   );
@@ -31,9 +33,21 @@ function LoginForm() {
   const authReady = isSupabaseAuthConfigured || isBrowserSupabaseConfigured();
 
   useEffect(() => {
-    if (isLoading || !isAuthenticated) return;
+    if (!isLoading) {
+      setSessionTimedOut(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setSessionTimedOut(true);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [isLoading]);
+
+  useEffect(() => {
+    if (isLoading || !isAuthenticated || !user || hasRedirectedRef.current) return;
+    hasRedirectedRef.current = true;
     const dest =
-      user && user.hasModelAccess === false && !isExpiredAllowedPagePath(nextTarget.split('?')[0])
+      user.hasModelAccess === false && !isExpiredAllowedPagePath(nextTarget.split('?')[0])
         ? '/pricing?reason=trial_ended'
         : nextTarget;
     router.replace(dest);
@@ -143,14 +157,16 @@ function LoginForm() {
   };
 
   if (isLoading || isAuthenticated) {
-    return (
-      <div className="max-w-md mx-auto py-12 flex flex-col items-center justify-center gap-3 text-center">
-        <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
-        <p className="text-[13px] font-medium text-[var(--text-2)]">
-          {isAuthenticated ? 'Redirecting to Calibrall...' : 'Checking your session...'}
-        </p>
-      </div>
-    );
+    if (isAuthenticated || !sessionTimedOut) {
+      return (
+        <div className="max-w-md mx-auto py-12 flex flex-col items-center justify-center gap-3 text-center">
+          <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
+          <p className="text-[13px] font-medium text-[var(--text-2)]">
+            {isAuthenticated ? 'Redirecting to Calibrall...' : 'Checking your session...'}
+          </p>
+        </div>
+      );
+    }
   }
 
   return (

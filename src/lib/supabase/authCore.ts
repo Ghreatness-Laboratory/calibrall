@@ -713,6 +713,61 @@ export function buildLocalFallbackSession(
   );
 }
 
+export const AUTH_CALL_TIMEOUT_MS = 3000;
+
+export async function withAuthTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number = AUTH_CALL_TIMEOUT_MS
+): Promise<{ timedOut: true; value: null } | { timedOut: false; value: T }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      promise.then((value) => ({ timedOut: false as const, value })),
+      new Promise<{ timedOut: true; value: null }>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true, value: null }), timeoutMs);
+      }),
+    ]);
+    return result;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export function createFetchWithTimeout(timeoutMs: number = AUTH_CALL_TIMEOUT_MS) {
+  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (init?.signal) {
+      if (init.signal.aborted) {
+        controller.abort();
+      } else {
+        init.signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
+    }
+    return fetch(input, { ...init, signal: controller.signal }).finally(() => {
+      clearTimeout(timer);
+    });
+  };
+}
+
+export function clearAuthCookiesOnResponse(
+  request: NextRequest,
+  response: NextResponse,
+  isHttps: boolean
+): void {
+  const cookies = request.cookies.getAll();
+  for (const c of cookies) {
+    if (c.name.startsWith('sb-') || c.name === LOCAL_SESSION_COOKIE_NAME) {
+      response.cookies.set(c.name, '', {
+        path: '/',
+        maxAge: 0,
+        sameSite: 'lax',
+        ...(isHttps ? { secure: true } : {}),
+      });
+    }
+  }
+}
+
 /**
  * Middleware-specific auth resolver supporting NextRequest + NextResponse cookie refresh
  * (recreating NextResponse.next({ request }) so Server Components see refreshed cookies too)
@@ -730,6 +785,7 @@ export async function getMiddlewareAuthSession(
     }
   };
 
+  const isHttps = resolveCallbackOrigin(request).startsWith('https://');
   const { url, anonKey, isAuthConfigured } = getServerSupabaseConfig();
   if (!isAuthConfigured) {
     if (!isLocalAuthAllowed()) {
@@ -738,17 +794,23 @@ export async function getMiddlewareAuthSession(
     try {
       const localToken = request.cookies.get(LOCAL_SESSION_COOKIE_NAME)?.value;
       const payload = await verifyLocalSessionToken(localToken);
-      if (!payload) return null;
+      if (!payload) {
+        if (localToken) {
+          clearAuthCookiesOnResponse(request, getRes(), isHttps);
+        }
+        return null;
+      }
       return buildLocalFallbackSession(payload);
     } catch {
       return null;
     }
   }
 
-  const isHttps = resolveCallbackOrigin(request).startsWith('https://');
-
   try {
     const supabase = createServerClient(url, anonKey, {
+      global: {
+        fetch: createFetchWithTimeout(AUTH_CALL_TIMEOUT_MS),
+      },
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -772,28 +834,33 @@ export async function getMiddlewareAuthSession(
       },
     });
 
-    const { data, error } = await supabase.auth.getUser();
-    if (error || !data?.user) {
+    const userResult = await withAuthTimeout(supabase.auth.getUser(), AUTH_CALL_TIMEOUT_MS);
+    if (userResult.timedOut || userResult.value.error || !userResult.value.data?.user) {
+      clearAuthCookiesOnResponse(request, getRes(), isHttps);
       return null;
     }
 
-    const user = data.user;
+    const user = userResult.value.data.user;
     const fallbackName =
       (user.user_metadata?.display_name as string | undefined) ||
       (user.user_metadata?.full_name as string | undefined) ||
       (user.user_metadata?.name as string | undefined) ||
       null;
-    const profile = await fetchOrProvisionProfile(
-      user.id,
-      user.email || '',
-      fallbackName,
-      isSupabaseUserConfirmed(user)
+    const profileResult = await withAuthTimeout(
+      fetchOrProvisionProfile(
+        user.id,
+        user.email || '',
+        fallbackName,
+        isSupabaseUserConfirmed(user)
+      ),
+      AUTH_CALL_TIMEOUT_MS
     );
-    if (profile.suspended) {
+    if (profileResult.timedOut || !profileResult.value || profileResult.value.suspended) {
       return null;
     }
-    return buildServerAuthSessionFromUserAndProfile(user, profile);
+    return buildServerAuthSessionFromUserAndProfile(user, profileResult.value);
   } catch {
+    clearAuthCookiesOnResponse(request, getRes(), isHttps);
     return null;
   }
 }

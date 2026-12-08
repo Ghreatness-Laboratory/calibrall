@@ -9,9 +9,30 @@ import React, {
   useRef,
 } from 'react';
 import { useRouter } from 'next/navigation';
-import { getSupabaseBrowserClient, isBrowserSupabaseConfigured } from '@/lib/supabase/browser';
+import {
+  clearClientAuthCookiesAndStorage,
+  getSupabaseBrowserClient,
+  isBrowserSupabaseConfigured,
+} from '@/lib/supabase/browser';
 import { clearAllClientUserCaches } from '@/lib/storage/userStorage';
 import type { AccountRole, AccountTier, EntitlementStatus } from '@/lib/supabase/serverAuth';
+
+const AUTH_SESSION_TIMEOUT_MS = 3000;
+
+function withClientTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number = AUTH_SESSION_TIMEOUT_MS
+): Promise<{ timedOut: true; value: null } | { timedOut: false; value: T }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise.then((value) => ({ timedOut: false as const, value })),
+    new Promise<{ timedOut: true; value: null }>((resolve) => {
+      timer = setTimeout(() => resolve({ timedOut: true, value: null }), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
 
 export interface AuthUserSummary {
   id: string;
@@ -63,6 +84,23 @@ export function AuthProvider({
   const lastRefreshedAtRef = useRef<number>(initialUser ? Date.now() : 0);
   const prevInitialUserIdRef = useRef<string | null>(initialUser?.id ?? null);
   const inFlightRefreshRef = useRef<Promise<AuthUserSummary | null> | null>(null);
+  const refreshFailureHandledRef = useRef<boolean>(false);
+
+  const clearBrokenSessionOnce = useCallback(async (supabaseClient: ReturnType<typeof getSupabaseBrowserClient>) => {
+    if (refreshFailureHandledRef.current) return;
+    refreshFailureHandledRef.current = true;
+    clearClientAuthCookiesAndStorage();
+    if (supabaseClient) {
+      await withClientTimeout(
+        supabaseClient.auth.signOut({ scope: 'local' }).catch(() => {}),
+        1000
+      ).catch(() => {});
+    }
+    userRef.current = null;
+    lastRefreshedAtRef.current = 0;
+    setUser(null);
+    setIsLoading(false);
+  }, []);
 
   const refreshProfile = useCallback(async (): Promise<AuthUserSummary | null> => {
     if (inFlightRefreshRef.current) {
@@ -70,11 +108,16 @@ export function AuthProvider({
     }
 
     const run = (async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), AUTH_SESSION_TIMEOUT_MS);
       try {
         if (!userRef.current) {
           setIsLoading(true);
         }
-        const res = await fetch('/api/account', { cache: 'no-store' });
+        const res = await fetch('/api/account', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
         if (!res.ok) {
           userRef.current = null;
           setUser(null);
@@ -110,6 +153,7 @@ export function AuthProvider({
           };
           userRef.current = nextUser;
           lastRefreshedAtRef.current = Date.now();
+          refreshFailureHandledRef.current = false;
           setUser(nextUser);
           return nextUser;
         }
@@ -117,8 +161,11 @@ export function AuthProvider({
         setUser(null);
         return null;
       } catch {
+        userRef.current = null;
+        setUser(null);
         return null;
       } finally {
+        clearTimeout(timeoutId);
         inFlightRefreshRef.current = null;
         setIsLoading(false);
       }
@@ -150,13 +197,38 @@ export function AuthProvider({
     const browserConfigured = isBrowserSupabaseConfigured();
     const supabase = browserConfigured ? getSupabaseBrowserClient() : null;
 
+    let hardTimeoutId: ReturnType<typeof setTimeout> | undefined;
     if (!initialUser) {
+      // Hard 3s ceiling: never stay stuck in "Checking your session..."
+      hardTimeoutId = setTimeout(() => {
+        if (!active) return;
+        userRef.current = null;
+        setUser(null);
+        setIsLoading(false);
+      }, AUTH_SESSION_TIMEOUT_MS);
+
       (async () => {
         try {
           if (supabase) {
-            const { data } = await supabase.auth.getSession();
+            const sessionRes = await withClientTimeout(
+              supabase.auth.getSession(),
+              AUTH_SESSION_TIMEOUT_MS
+            );
             if (!active) return;
-            if (data?.session) {
+            if (sessionRes.timedOut || sessionRes.value.error) {
+              await clearBrokenSessionOnce(supabase);
+              return;
+            }
+            if (sessionRes.value.data?.session) {
+              const userRes = await withClientTimeout(
+                supabase.auth.getUser(),
+                AUTH_SESSION_TIMEOUT_MS
+              );
+              if (!active) return;
+              if (userRes.timedOut || userRes.value.error || !userRes.value.data?.user) {
+                await clearBrokenSessionOnce(supabase);
+                return;
+              }
               await refreshProfile();
               return;
             }
@@ -165,8 +237,11 @@ export function AuthProvider({
             return;
           }
         } catch {
-          // ignore
+          if (supabase) {
+            await clearBrokenSessionOnce(supabase);
+          }
         } finally {
+          if (hardTimeoutId !== undefined) clearTimeout(hardTimeoutId);
           if (active && !inFlightRefreshRef.current) {
             setIsLoading(false);
           }
@@ -177,6 +252,7 @@ export function AuthProvider({
     if (!supabase) {
       return () => {
         active = false;
+        if (hardTimeoutId !== undefined) clearTimeout(hardTimeoutId);
       };
     }
 
@@ -189,6 +265,7 @@ export function AuthProvider({
         lastRefreshedAtRef.current = 0;
         setUser(null);
         setIsLoading(false);
+        clearClientAuthCookiesAndStorage();
         await clearAllClientUserCaches();
       } else if (event === 'INITIAL_SESSION') {
         if (session) {
@@ -201,8 +278,13 @@ export function AuthProvider({
           setIsLoading(false);
         }
       } else if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
+        refreshFailureHandledRef.current = false;
         await refreshProfile();
       } else if (event === 'TOKEN_REFRESHED') {
+        if (!session) {
+          await clearBrokenSessionOnce(supabase);
+          return;
+        }
         const sameUser = session?.user?.id && userRef.current?.id === session.user.id;
         const recentlyRefreshed = Date.now() - lastRefreshedAtRef.current < 300_000;
         if (!sameUser || !recentlyRefreshed) {
@@ -213,9 +295,10 @@ export function AuthProvider({
 
     return () => {
       active = false;
+      if (hardTimeoutId !== undefined) clearTimeout(hardTimeoutId);
       subscription.unsubscribe();
     };
-  }, [initialUser, refreshProfile]);
+  }, [initialUser, refreshProfile, clearBrokenSessionOnce]);
 
   const signOutAndClearCaches = useCallback(
     async (redirectTo: string = '/login') => {

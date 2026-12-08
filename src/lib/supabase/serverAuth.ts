@@ -8,11 +8,14 @@ import {
   verifyLocalSessionToken,
 } from '@/lib/auth/localSession';
 import {
+  AUTH_CALL_TIMEOUT_MS,
   buildLocalFallbackSession,
   buildServerAuthSessionFromUserAndProfile,
+  createFetchWithTimeout,
   fetchOrProvisionProfile,
   getServerSupabaseConfig,
   isSupabaseUserConfirmed,
+  withAuthTimeout,
   type ServerAuthSession,
 } from '@/lib/supabase/authCore';
 
@@ -97,32 +100,40 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
     if (bearerToken) {
       const authClient = createClient(url, anonKey, {
         auth: { autoRefreshToken: false, persistSession: false },
+        global: { fetch: createFetchWithTimeout(AUTH_CALL_TIMEOUT_MS) },
       });
-      const { data, error } = await authClient.auth.getUser(bearerToken);
-      if (error || !data?.user) {
+      const userResult = await withAuthTimeout(
+        authClient.auth.getUser(bearerToken),
+        AUTH_CALL_TIMEOUT_MS
+      );
+      if (userResult.timedOut || userResult.value.error || !userResult.value.data?.user) {
         return null;
       }
-      const user = data.user;
+      const user = userResult.value.data.user;
       const fallbackName =
         (user.user_metadata?.display_name as string | undefined) ||
         (user.user_metadata?.full_name as string | undefined) ||
         (user.user_metadata?.name as string | undefined) ||
         null;
-      const profile = await fetchOrProvisionProfile(
-        user.id,
-        user.email || '',
-        fallbackName,
-        isSupabaseUserConfirmed(user)
+      const profileResult = await withAuthTimeout(
+        fetchOrProvisionProfile(
+          user.id,
+          user.email || '',
+          fallbackName,
+          isSupabaseUserConfirmed(user)
+        ),
+        AUTH_CALL_TIMEOUT_MS
       );
-      if (profile.suspended) {
+      if (profileResult.timedOut || !profileResult.value || profileResult.value.suspended) {
         return null;
       }
-      return buildServerAuthSessionFromUserAndProfile(user, profile);
+      return buildServerAuthSessionFromUserAndProfile(user, profileResult.value);
     }
 
     // 2. Standard cookie-based session via Next.js cookies()
     const cookieStore = cookies();
     const supabase = createServerClient(url, anonKey, {
+      global: { fetch: createFetchWithTimeout(AUTH_CALL_TIMEOUT_MS) },
       cookies: {
         getAll() {
           return cookieStore.getAll();
@@ -139,27 +150,30 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
       },
     });
 
-    const { data, error } = await supabase.auth.getUser();
-    if (error || !data?.user) {
+    const userResult = await withAuthTimeout(supabase.auth.getUser(), AUTH_CALL_TIMEOUT_MS);
+    if (userResult.timedOut || userResult.value.error || !userResult.value.data?.user) {
       return null;
     }
 
-    const user = data.user;
+    const user = userResult.value.data.user;
     const fallbackName =
       (user.user_metadata?.display_name as string | undefined) ||
       (user.user_metadata?.full_name as string | undefined) ||
       (user.user_metadata?.name as string | undefined) ||
       null;
-    const profile = await fetchOrProvisionProfile(
-      user.id,
-      user.email || '',
-      fallbackName,
-      isSupabaseUserConfirmed(user)
+    const profileResult = await withAuthTimeout(
+      fetchOrProvisionProfile(
+        user.id,
+        user.email || '',
+        fallbackName,
+        isSupabaseUserConfirmed(user)
+      ),
+      AUTH_CALL_TIMEOUT_MS
     );
-    if (profile.suspended) {
+    if (profileResult.timedOut || !profileResult.value || profileResult.value.suspended) {
       return null;
     }
-    return buildServerAuthSessionFromUserAndProfile(user, profile);
+    return buildServerAuthSessionFromUserAndProfile(user, profileResult.value);
   } catch {
     return null;
   }
