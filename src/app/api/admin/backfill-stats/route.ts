@@ -351,11 +351,20 @@ export async function POST(req: NextRequest) {
       rowsSkipped,
     });
 
-    let recomputed: { ran: boolean; message?: string } = { ran: false };
+    let recomputed: { ran: boolean; message?: string; remaining?: number } = { ran: false };
     if (shouldRecompute && !progress.hasMore && Date.now() - t0 < 22_000) {
       try {
-        await recomputeTodaysPicks(auth.session);
-        recomputed = { ran: true, message: 'Stored picks and market boards recomputed.' };
+        const rec = await recomputeTodaysPicks(auth.session, {
+          reset: true,
+          timeBudgetMs: Math.max(5_000, 38_000 - (Date.now() - t0)),
+        });
+        recomputed = {
+          ran: true,
+          remaining: rec.remaining,
+          message: rec.done
+            ? 'Stored picks and market boards recomputed.'
+            : `Recomputed batch (${rec.processed} of ${rec.total}); ${rec.remaining} remaining.`,
+        };
       } catch (e: unknown) {
         recomputed = { ran: false, message: (e as Error).message };
       }

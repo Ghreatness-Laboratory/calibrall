@@ -20,8 +20,6 @@ export async function POST(request: Request) {
     }
   );
 
-  const forwardedProto = request.headers.get('x-forwarded-proto') || '';
-  const isHttps = forwardedProto.includes('https') || request.url.startsWith('https://');
   if (isAuthConfigured) {
     try {
       const supabase = createServerClient(url, anonKey, {
@@ -31,12 +29,7 @@ export async function POST(request: Request) {
           },
           setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
             cookiesToSet.forEach(({ name, value, options }) =>
-              response.cookies.set(name, value, {
-                path: '/',
-                sameSite: 'lax',
-                ...options,
-                ...(isHttps ? { secure: true } : {}),
-              })
+              response.cookies.set(name, value, options)
             );
           },
         },
@@ -45,22 +38,19 @@ export async function POST(request: Request) {
     } catch {}
   }
 
+  const forwardedProto = request.headers.get('x-forwarded-proto') || '';
+  const isHttps = forwardedProto.includes('https') || request.url.startsWith('https://');
   response.cookies.set(LOCAL_SESSION_COOKIE_NAME, '', {
     httpOnly: true,
     path: '/',
     maxAge: 0,
-    sameSite: 'lax',
+    sameSite: isHttps ? 'none' : 'lax',
     secure: isHttps,
   });
 
   for (const c of cookieStore.getAll()) {
     if (c.name.startsWith('sb-') || c.name === 'calibrall_tier') {
-      response.cookies.set(c.name, '', {
-        path: '/',
-        maxAge: 0,
-        sameSite: 'lax',
-        ...(isHttps ? { secure: true } : {}),
-      });
+      response.cookies.set(c.name, '', { path: '/', maxAge: 0 });
     }
   }
 

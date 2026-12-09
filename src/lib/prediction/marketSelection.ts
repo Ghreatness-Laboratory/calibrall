@@ -2543,7 +2543,8 @@ export interface SlatePickCandidate {
  */
 export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
   items: T[],
-  maxFamilyShare: number = 0.30
+  maxFamilyShare: number = 0.30,
+  options?: { minSlateActiveCount?: number }
 ): T[] {
   const MAX_IDENTICAL_PER_LEAGUE = 2;
   const MAX_ROUTED_MARKET_SHARE = 0.40;
@@ -2618,7 +2619,8 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
     const active = result.filter(r => r.topPick !== null);
     if (active.length <= 1) break;
 
-    const cap = Math.max(1, Math.floor(active.length * maxFamilyShare));
+    const effectiveActiveLength = Math.max(active.length, options?.minSlateActiveCount ?? 0);
+    const cap = Math.max(1, Math.floor(effectiveActiveLength * maxFamilyShare));
     const routedActive = active.filter(r => isConflictRoutedPick(r.topPick));
     const routedCap = routedActive.length >= 3 ? Math.max(1, Math.floor(routedActive.length * MAX_ROUTED_MARKET_SHARE)) : routedActive.length;
     const marketCounts = new Map<string, number>();

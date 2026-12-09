@@ -1,6 +1,6 @@
 import type { SlipBuildStyle, SlipRiskLevel, AccountTierId } from '@/lib/tiers';
 
-export type SlipDayFilter = 'today' | 'tomorrow' | 'today_tomorrow';
+export type SlipDayFilter = 'today' | 'tomorrow';
 export type SlipSportFilter = 'football' | 'basketball' | 'all';
 export type SlipOddsBasis = 'real' | 'model_fair';
 export type SlipMinTierFilter = 'MEDIUM' | 'HIGH';
@@ -89,7 +89,6 @@ export interface SlipCandidateLeg {
   isTopPick?: boolean;
   isAlternate?: boolean;
   alternateReason?: string | null;
-  isWidenedHigherPrice?: boolean;
   isRecommendedByFixtures?: boolean;
   isSpeculative?: boolean;
   isExperimental?: boolean;
@@ -271,7 +270,6 @@ export interface SlipBuildRequest {
   style: SlipBuildStyle;
   riskLevel: SlipRiskLevel;
   minTier: SlipMinTierFilter;
-  includeLowTier?: boolean;
   oddsBasis: SlipOddsBasis;
   selectionMode?: SlipSelectionMode;
   maxPriceAgeMinutes?: number;
@@ -308,13 +306,6 @@ export interface SlipBuildDiagnostics {
   emptyReasonCode?: SlipEmptyReasonCode | null;
   canSuggestModelFair?: boolean;
   latestOddsObservedAt?: string | null;
-  filterExclusions?: {
-    dayExcluded: number;
-    tierExcluded: number;
-    riskExcluded: number;
-    pricesExcluded: number;
-    summaryLines: string[];
-  };
   timedOut?: boolean;
   partialResults?: boolean;
   cacheHit?: boolean;

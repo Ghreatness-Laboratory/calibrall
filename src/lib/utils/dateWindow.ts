@@ -52,7 +52,7 @@ export function computeRequestDateWindow(daysAhead: number = 14): RequestDateWin
   };
 }
 
-export type DayFilterType = 'ALL' | 'today' | 'tomorrow' | 'today_tomorrow' | 'weekend';
+export type DayFilterType = 'ALL' | 'today' | 'tomorrow' | 'weekend';
 
 /**
  * Checks if a fixture kickoffTime matches the selected day filter in UTC.
@@ -76,10 +76,6 @@ export function matchesDayFilter(kickoffTime: string, day: DayFilterType | strin
 
   if (day === 'tomorrow') {
     return fixYmd === tomorrowYmd;
-  }
-
-  if (day === 'today_tomorrow') {
-    return fixYmd === todayYmd || fixYmd === tomorrowYmd;
   }
 
   if (day === 'weekend') {

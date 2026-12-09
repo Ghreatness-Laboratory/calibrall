@@ -22,7 +22,7 @@ interface DependencyHealth {
   details?: Record<string, any>;
 }
 
-export async function GET(request: Request) {
+export async function GET(request?: Request) {
   if (request) {
     const rl = checkRateLimit({
       key: `health:ip:${extractClientIp(request)}`,

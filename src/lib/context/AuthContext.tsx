@@ -192,24 +192,6 @@ export function AuthProvider({
     }
   }, [initialUser]);
 
-  const isDefinitiveInvalidRefreshError = useCallback((err: unknown): boolean => {
-    const msg = String((err as any)?.message || err || '').toLowerCase();
-    const code = String((err as any)?.code || '').toLowerCase();
-    const status = Number((err as any)?.status || 0);
-    if (
-      code === 'refresh_token_not_found' ||
-      code === 'invalid_grant' ||
-      code === 'session_not_found' ||
-      msg.includes('invalid refresh token') ||
-      msg.includes('refresh token not found') ||
-      msg.includes('already used') ||
-      msg.includes('session_not_found')
-    ) {
-      return true;
-    }
-    return status === 400 || status === 401 || status === 403;
-  }, []);
-
   useEffect(() => {
     let active = true;
     const browserConfigured = isBrowserSupabaseConfigured();
@@ -234,7 +216,7 @@ export function AuthProvider({
             );
             if (!active) return;
             if (sessionRes.timedOut || sessionRes.value.error) {
-              await refreshProfile();
+              await clearBrokenSessionOnce(supabase);
               return;
             }
             if (sessionRes.value.data?.session) {
@@ -243,45 +225,20 @@ export function AuthProvider({
                 AUTH_SESSION_TIMEOUT_MS
               );
               if (!active) return;
-              if (userRes.timedOut) {
-                await refreshProfile();
+              if (userRes.timedOut || userRes.value.error || !userRes.value.data?.user) {
+                await clearBrokenSessionOnce(supabase);
                 return;
-              }
-              if (userRes.value.error || !userRes.value.data?.user) {
-                const refreshRes = await withClientTimeout(
-                  supabase.auth.refreshSession(),
-                  AUTH_SESSION_TIMEOUT_MS
-                );
-                if (!active) return;
-                if (refreshRes.timedOut) {
-                  await refreshProfile();
-                  return;
-                }
-                const refreshedUser =
-                  !refreshRes.value.error
-                    ? refreshRes.value.data?.user ?? refreshRes.value.data?.session?.user ?? null
-                    : null;
-                if (!refreshedUser) {
-                  if (isDefinitiveInvalidRefreshError(refreshRes.value.error)) {
-                    await clearBrokenSessionOnce(supabase);
-                  } else {
-                    await refreshProfile();
-                  }
-                  return;
-                }
               }
               await refreshProfile();
               return;
             }
-            await refreshProfile();
-            return;
           } else {
             await refreshProfile();
             return;
           }
         } catch {
-          if (active) {
-            await refreshProfile();
+          if (supabase) {
+            await clearBrokenSessionOnce(supabase);
           }
         } finally {
           if (hardTimeoutId !== undefined) clearTimeout(hardTimeoutId);
@@ -325,7 +282,7 @@ export function AuthProvider({
         await refreshProfile();
       } else if (event === 'TOKEN_REFRESHED') {
         if (!session) {
-          await refreshProfile();
+          await clearBrokenSessionOnce(supabase);
           return;
         }
         const sameUser = session?.user?.id && userRef.current?.id === session.user.id;

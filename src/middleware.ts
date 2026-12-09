@@ -40,8 +40,7 @@ function redirectWithRefreshedCookies(
 ): NextResponse {
   const redirectRes = NextResponse.redirect(targetUrl);
   for (const c of sourceResponse.cookies.getAll()) {
-    const { name, value, ...cookieOpts } = c;
-    redirectRes.cookies.set(name, value, cookieOpts);
+    redirectRes.cookies.set(c);
   }
   redirectRes.headers.set('Cache-Control', 'private, no-cache, no-store, must-revalidate, max-age=0');
   redirectRes.headers.set('Pragma', 'no-cache');
@@ -151,6 +150,12 @@ export async function handleAuthMiddleware(
     return redirectRes;
   }
 
+  // Public routes (/, /login, /signup, /how-it-works, /auth/callback, etc.):
+  // Never let an awaited network call block a public route in production requests.
+  if (isPublicPagePath(pathname) && !deps?.getSession) {
+    return NextResponse.next();
+  }
+
   const responseHolder = {
     response: NextResponse.next({
       request: {
@@ -159,11 +164,11 @@ export async function handleAuthMiddleware(
     }),
   };
 
-  // Run @supabase/ssr getUser() + token refresh on every app page request and propagate cookies
+  // Skip remote Supabase Auth lookup entirely when request carries no auth cookie/token
   let session: ServerAuthSession | null = null;
   if (deps?.getSession) {
     session = await deps.getSession(request, responseHolder.response);
-  } else {
+  } else if (hasPotentialAuthCookie(request)) {
     const sessionResult = await withAuthTimeout(
       getMiddlewareAuthSession(request, responseHolder),
       AUTH_CALL_TIMEOUT_MS
@@ -228,6 +233,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon\\.ico|favicon-32x32\\.png|apple-touch-icon\\.png|icons/|assets/|crests/|sw\\.js|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff2?|ttf)$).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|favicon-32x32\\.png|apple-touch-icon\\.png|icons/|assets/|crests/|sw\\.js|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|login$|login/|signup$|signup/|how-it-works$|how-it-works/|support$|support/|auth/callback$|auth/callback/|about$|about/|creators$|creators/|terms$|terms/|privacy$|privacy/|forgot-password$|forgot-password/|reset-password$|reset-password/|offline$|offline/).+)',
   ],
 };

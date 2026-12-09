@@ -1538,9 +1538,7 @@ function createLocalSupabaseClient(): any {
 export const supabase = isRemoteSupabase
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
+        persistSession: typeof window !== 'undefined',
       },
     })
   : isProductionRuntime()

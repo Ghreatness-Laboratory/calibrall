@@ -9,13 +9,13 @@ import { serverCache } from '@/lib/cache/serverCache';
 import { getFootballDataProvider } from './provider';
 import { getFixturesFromDatabase, updateFixtureVerifiedOddsInDatabase } from './fixturesDatabase';
 import { matchesStore } from './matchesStore';
-import { getFixtureStatistics, buildFixtureContextFromStats } from './fixtureStatistics';
-import { evaluateCanonicalFootballSlate } from '@/lib/prediction/canonicalHeadlinePick';
+import { loadStoredFootballPicksBatch } from '@/lib/prediction/footballPickPersistence';
 import {
-  buildFootballPickDbRow,
-  loadStoredFootballPicksBatch,
-  upsertFootballPicksBatch,
-} from '@/lib/prediction/footballPickPersistence';
+  RECOMPUTE_BATCH_SIZE,
+  RECOMPUTE_TIME_BUDGET_MS,
+  runFootballRecomputeBatch,
+  type RecomputePersistedJob,
+} from '@/lib/prediction/recomputeBatched';
 import {
   getStaleFixturesAudit,
   reconcileAndSyncStaleFixtures,
@@ -796,6 +796,7 @@ export async function runSyncStep(
     maxCalls?: number;
     resetCursor?: boolean;
     timeBudgetMs?: number;
+    persistShadow?: boolean;
   }
 ): Promise<SyncStepRunResult> {
   const t0 = Date.now();
@@ -807,6 +808,7 @@ export async function runSyncStep(
 
   const existingStates = await readSyncStepStates();
   const prevState = existingStates.find((s) => s.stepName === step) || defaultStepState(step);
+  let preservedRecomputeJob: RecomputePersistedJob | undefined = prevState.details?.recomputeJob;
 
   await upsertSyncStepState(step, {
     status: 'RUNNING',
@@ -984,100 +986,43 @@ export async function runSyncStep(
       }
     } else if (step === 'recompute') {
       const startCursorStr = options?.resetCursor ? 'fb:0' : (prevState.cursor || 'fb:0');
-      const startOffset = startCursorStr.startsWith('fb:')
-        ? Math.max(0, parseInt(startCursorStr.slice(3), 10) || 0)
-        : 0;
       const runBasketballOnlyPhase = startCursorStr === 'bb';
-
-      let fbPersisted = 0;
-      let fbQualified = 0;
-      let fbTotalCandidates = 0;
       let fbFinishedChunk = runBasketballOnlyPhase;
 
       if (!runBasketballOnlyPhase && (sport === 'all' || sport === 'football')) {
-        const provider = getFootballDataProvider();
-        matchesStore.clearPreloadCache();
-        provider.bustCanonicalSlateCache();
-
-        const allDbFixtures = await getFixturesFromDatabase({ sport: 'football' });
-        if (allDbFixtures.length > 0) {
-          await matchesStore.preloadForFixtures(allDbFixtures);
-        }
-
-        const nowMs = Date.now();
-        const storedExisting = await loadStoredFootballPicksBatch(allDbFixtures.map((f) => f.id));
-
-        const inputs = allDbFixtures.map((raw) => {
-          const fixture = provider.buildBaseEnrichedFixture(raw);
-          const stats = fixture.serverStats || getFixtureStatistics(fixture);
-          const context = buildFixtureContextFromStats(fixture, stats);
-
-          const isUpcoming = fixture.status === 'TIMED' || fixture.status === 'SCHEDULED';
-          const kickoffMs = Date.parse(fixture.kickoffTime);
-          const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
-          const postKickoffLocked = !isPreKickoff
-            ? storedExisting.get(fixture.id)?.writtenExplanation ?? null
-            : null;
-
-          return {
-            fixture,
-            context,
-            lockedWrittenExplanation: postKickoffLocked,
-          };
+        const fbBatch = await runFootballRecomputeBatch({
+          batchSize: RECOMPUTE_BATCH_SIZE,
+          reset: Boolean(options?.resetCursor),
+          persistShadow: Boolean(options?.persistShadow),
+          previousStepStatus: prevState.status,
+          timeBudgetMs: Math.min(
+            RECOMPUTE_TIME_BUDGET_MS,
+            Math.max(4_000, deadlineMs - Date.now() - 4_000)
+          ),
+          skipStepStateWrite: true,
         });
 
-        const slate = evaluateCanonicalFootballSlate(inputs, 0.30, { persistShadow: true });
-        // Persist strictly pre-kickoff fixtures (locked at kickoff; never backfill post-kickoff picks)
-        const toPersistItems = slate.filter((item) => {
-          const isUpcoming = item.fixture.status === 'TIMED' || item.fixture.status === 'SCHEDULED';
-          const kickoffMs = Date.parse(item.fixture.kickoffTime);
-          return isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
-        });
-
-        fbTotalCandidates = toPersistItems.length;
-        totalItems = fbTotalCandidates;
-        const chunkBudgetDeadline = Math.min(deadlineMs - 8000, t0 + 30_000);
-        const batchRows: Array<Record<string, any>> = [];
-        let idx = Math.min(startOffset, toPersistItems.length);
-
-        while (idx < toPersistItems.length) {
-          if (batchRows.length >= 40) {
-            fbPersisted += await upsertFootballPicksBatch(batchRows.splice(0, batchRows.length));
-          }
-          if (idx > startOffset && Date.now() > chunkBudgetDeadline) {
-            break;
-          }
-          const item = toPersistItems[idx];
-          if (item.evaluation.topPick) fbQualified++;
-          batchRows.push(
-            buildFootballPickDbRow({
-              fixture: item.fixture,
-              evaluation: item.evaluation,
-              context: item.context,
-            })
-          );
-          idx++;
-        }
-
-        if (batchRows.length > 0) {
-          fbPersisted += await upsertFootballPicksBatch(batchRows);
-        }
-
-        processedItems += idx;
-        fbFinishedChunk = idx >= toPersistItems.length;
+        preservedRecomputeJob = fbBatch.recomputeJob;
+        totalItems = fbBatch.total;
+        processedItems = fbBatch.processed;
+        fbFinishedChunk = fbBatch.done;
 
         if (!fbFinishedChunk) {
-          nextCursor = `fb:${idx}`;
+          nextCursor = `fb:${fbBatch.nextCursor ?? fbBatch.processed}`;
           nextStatus = 'PARTIAL';
         }
-        await serverCache.bust('live_fixtures:');
 
         results.football = {
-          slateSize: slate.length,
-          candidates: toPersistItems.length,
-          processedThroughIndex: idx,
-          persistedCount: fbPersisted,
-          qualifiedInChunk: fbQualified,
+          batchSize: fbBatch.batchSize,
+          processed: fbBatch.processed,
+          total: fbBatch.total,
+          remaining: fbBatch.remaining,
+          nextCursor: fbBatch.nextCursor,
+          batchEvaluated: fbBatch.batchEvaluated,
+          batchSkippedFresh: fbBatch.batchSkippedFresh,
+          persistedInBatch: fbBatch.persistedInBatch,
+          persistedCount: fbBatch.persistedPicksCount,
+          timedOutEarly: fbBatch.timedOutEarly,
           chunkCompleted: fbFinishedChunk,
         };
       } else {
@@ -1100,14 +1045,14 @@ export async function runSyncStep(
           } catch (e: any) {
             results.dailySlips = { error: e?.message || 'Daily slips ensure warning' };
           }
-          nextCursor = 'fb:0';
+          nextCursor = null;
           nextStatus = 'COMPLETED';
         }
       } else if (fbFinishedChunk) {
         try {
           results.dailySlips = await ensureDailyRecordSlips();
         } catch {}
-        nextCursor = 'fb:0';
+        nextCursor = null;
         nextStatus = 'COMPLETED';
       }
     } else if (step === 'settlement') {
@@ -1196,6 +1141,9 @@ export async function runSyncStep(
     details: {
       mode,
       results,
+      ...(step === 'recompute' && preservedRecomputeJob
+        ? { recomputeJob: preservedRecomputeJob }
+        : {}),
     },
   });
 

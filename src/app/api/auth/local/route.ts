@@ -99,7 +99,7 @@ export async function POST(request: Request) {
       httpOnly: true,
       path: '/',
       maxAge: Math.floor(LOCAL_SESSION_TTL_MS / 1000),
-      sameSite: 'lax',
+      sameSite: isHttps ? 'none' : 'lax',
       secure: isHttps,
     });
 

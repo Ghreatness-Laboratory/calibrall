@@ -769,7 +769,6 @@ export default function PredictionsPage() {
     ALL: 'All days',
     today: 'Today',
     tomorrow: 'Tomorrow',
-    today_tomorrow: 'Today & tomorrow',
     weekend: 'Weekend',
   };
 

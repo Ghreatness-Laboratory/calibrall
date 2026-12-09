@@ -16,7 +16,7 @@ import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
-export const maxDuration = 55;
+export const maxDuration = 60;
 
 function constantTimeMatch(provided: string, expected: string): boolean {
   const bufProvided = Buffer.from(provided, 'utf8');

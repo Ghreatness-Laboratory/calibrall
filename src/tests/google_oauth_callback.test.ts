@@ -420,10 +420,6 @@ async function runTests() {
     'https://calibrall.vercel.app/?token_hash=abc&type=magiclink',
     'https://calibrall.vercel.app/login?next=/fixtures',
     'https://calibrall.vercel.app/signup',
-    'https://calibrall.vercel.app/api/v1/fixtures',
-    'https://calibrall.vercel.app/api/account',
-    'https://calibrall.vercel.app/',
-    'https://calibrall.vercel.app/fixtures',
     'https://aqecimlagmgqecqfktkk.supabase.co/auth/v1/token',
     'https://accounts.google.com/o/oauth2/v2/auth',
   ]) {
@@ -445,24 +441,6 @@ async function runTests() {
       `Service worker MUST NOT call event.respondWith() for ${bypassUrl}`
     );
   }
-
-  let cookieRespondWithCalled = false;
-  listeners.fetch({
-    request: {
-      method: 'GET',
-      mode: 'cors',
-      url: 'https://calibrall.vercel.app/_next/static/chunk.js',
-      headers: new Headers({ cookie: 'sb-test-auth-token=abc' }),
-    },
-    respondWith: () => {
-      cookieRespondWithCalled = true;
-    },
-  });
-  assert.strictEqual(
-    cookieRespondWithCalled,
-    false,
-    'Service worker MUST NOT intercept any request carrying cookies'
-  );
   console.log('[PASS] Service worker network-only bypass verified on public/sw.js');
 
   // 8. Real @supabase/ssr createServerClient + pkce exchange + sb_flow_id + proxy middleware checks

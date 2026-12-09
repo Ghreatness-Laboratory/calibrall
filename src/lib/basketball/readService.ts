@@ -1112,9 +1112,6 @@ function resolveBasketballGameDateRange(day?: string): {
   if (lower === 'tomorrow') {
     return { mode: 'exact', startDate: tomorrowIso, endDate: tomorrowIso };
   }
-  if (lower === 'today_tomorrow') {
-    return { mode: 'exact', startDate: todayIso, endDate: tomorrowIso };
-  }
   if (/^\d{4}-\d{2}-\d{2}$/.test(lower)) {
     return { mode: 'exact', startDate: lower, endDate: lower };
   }

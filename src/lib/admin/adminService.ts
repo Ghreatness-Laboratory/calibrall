@@ -59,6 +59,12 @@ import {
 import { getAdminScannedSlipsSummary } from '@/lib/slips/scannedSlipStore';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { TRIAL_DAYS, TRIAL_TIER } from '@/lib/tiers';
+import {
+  RECOMPUTE_BATCH_SIZE,
+  RECOMPUTE_TIME_BUDGET_MS,
+  readRecomputeProgress,
+  runFootballRecomputeBatch,
+} from '@/lib/prediction/recomputeBatched';
 
 export interface GoalRunsCalibrationSummary {
   realGoalOrderSettled: number;
@@ -926,6 +932,7 @@ export async function getAdminOverview() {
     goalRunsCalibration,
     slipCalibration: getSlipCalibrationTable(),
     scannedSlips: await getAdminScannedSlipsSummary(),
+    recomputeProgress: await readRecomputeProgress(),
   };
 }
 
@@ -2696,89 +2703,42 @@ export async function triggerCatchupResultsBatch(
   };
 }
 
-export async function recomputeTodaysPicks(adminSession: ServerAuthSession | null) {
-  const databaseSizeBytesBefore = await getDatabaseSizeBytes();
-  const provider = getFootballDataProvider();
+export async function getRecomputePicksStatus() {
+  return readRecomputeProgress();
+}
 
-  await serverCache.bust('live_fixtures:');
-  matchesStore.clearPreloadCache();
-  provider.bustCanonicalSlateCache();
-
-  const allDbFixtures = await getFixturesFromDatabase({ sport: 'football' });
-  if (allDbFixtures.length > 0) {
-    await matchesStore.preloadForFixtures(allDbFixtures);
+export async function recomputeTodaysPicks(
+  adminSession: ServerAuthSession | null,
+  options?: {
+    cursor?: number;
+    reset?: boolean;
+    force?: boolean;
+    batchSize?: number;
+    timeBudgetMs?: number;
   }
+) {
+  const existingProgress = options?.reset ? null : await readRecomputeProgress();
+  const isNewRun = !existingProgress?.hasPendingJob;
+  const databaseSizeBytesBefore = isNewRun
+    ? await getDatabaseSizeBytes()
+    : existingProgress?.databaseSizeBytesBefore ?? null;
 
-  const nowMs = Date.now();
-  const storedExisting = await loadStoredFootballPicksBatch(allDbFixtures.map((f) => f.id));
-  const inputs = allDbFixtures.map((raw) => {
-    const fixture = provider.buildBaseEnrichedFixture(raw);
-    const stats = fixture.serverStats || getFixtureStatistics(fixture);
-    const context = buildFixtureContextFromStats(fixture, stats);
-
-    const isUpcoming = fixture.status === 'TIMED' || fixture.status === 'SCHEDULED';
-    const kickoffMs = Date.parse(fixture.kickoffTime);
-    const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
-    const postKickoffLocked = !isPreKickoff
-      ? storedExisting.get(fixture.id)?.writtenExplanation ?? null
-      : null;
-
-    return {
-      fixture,
-      context,
-      lockedWrittenExplanation: postKickoffLocked,
-    };
+  const batchResult = await runFootballRecomputeBatch({
+    batchSize: options?.batchSize ?? RECOMPUTE_BATCH_SIZE,
+    timeBudgetMs: Math.min(
+      RECOMPUTE_TIME_BUDGET_MS,
+      options?.timeBudgetMs ?? RECOMPUTE_TIME_BUDGET_MS
+    ),
+    cursor: options?.cursor,
+    reset: options?.reset,
+    force: options?.force,
+    persistShadow: false,
+    databaseSizeBytesBefore,
   });
 
-  const slate = evaluateCanonicalFootballSlate(inputs, 0.30, { persistShadow: true });
-  const pickRowsToPersist: Array<Record<string, any>> = [];
-  for (const item of slate) {
-    const isUpcoming = item.fixture.status === 'TIMED' || item.fixture.status === 'SCHEDULED';
-    const kickoffMs = Date.parse(item.fixture.kickoffTime);
-    const isPreKickoff = isUpcoming && Number.isFinite(kickoffMs) && kickoffMs > nowMs;
-    if (!isPreKickoff) continue;
+  const databaseSizeBytesAfter = batchResult.done ? await getDatabaseSizeBytes() : null;
 
-    pickRowsToPersist.push(
-      buildFootballPickDbRow({
-        fixture: item.fixture,
-        evaluation: item.evaluation,
-        context: item.context,
-      })
-    );
-  }
-
-  const persistedPicksCount = await upsertFootballPicksBatch(pickRowsToPersist);
-  await serverCache.bust('live_fixtures:');
-
-  const todaySlate = slate.filter((item) => matchesDayFilter(item.fixture.kickoffTime, 'today'));
-  let qualifiedCount = 0;
-  let abstained = 0;
-  const abstainReasonsByCount: Record<string, number> = {};
-  const sampleAbstained: Array<{ fixtureId: string; league: string; match: string; reason: string }> = [];
-
-  for (const item of todaySlate) {
-    if (item.evaluation.topPick) {
-      qualifiedCount++;
-    } else {
-      abstained++;
-      const reason = cleanDisplayText(
-        item.evaluation.noRecommendationReason || 'Qualified criteria not met'
-      );
-      abstainReasonsByCount[reason] = (abstainReasonsByCount[reason] || 0) + 1;
-      if (sampleAbstained.length < 20) {
-        sampleAbstained.push({
-          fixtureId: item.fixture.id,
-          league: item.fixture.competition?.code || '',
-          match: cleanDisplayText(`${item.fixture.homeTeam.name} vs ${item.fixture.awayTeam.name}`),
-          reason,
-        });
-      }
-    }
-  }
-
-  const databaseSizeBytesAfter = await getDatabaseSizeBytes();
-
-  if (adminSession) {
+  if (adminSession && batchResult.done) {
     await writeAdminAuditLog({
       adminSession,
       targetUserId: null,
@@ -2787,26 +2747,20 @@ export async function recomputeTodaysPicks(adminSession: ServerAuthSession | nul
       entityId: new Date().toISOString().slice(0, 10),
       beforeState: { databaseSizeBytesBefore },
       afterState: {
-        fixturesToday: todaySlate.length,
-        qualifiedCount,
-        abstained,
-        abstainReasonsByCount,
-        persistedPicksCount,
+        fixturesToday: batchResult.fixturesToday,
+        qualifiedCount: batchResult.qualifiedCount,
+        abstained: batchResult.abstained,
+        abstainReasonsByCount: batchResult.abstainReasonsByCount,
+        persistedPicksCount: batchResult.persistedPicksCount,
+        skippedFreshCount: batchResult.skippedFreshCount,
         databaseSizeBytesAfter,
       },
-      note: `Recomputed today's picks: ${qualifiedCount} qualified, ${abstained} abstained out of ${todaySlate.length} fixtures today`,
+      note: `Recomputed picks (${batchResult.processed}/${batchResult.total}): ${batchResult.qualifiedCount} qualified, ${batchResult.abstained} abstained out of ${batchResult.fixturesToday} fixtures today (${batchResult.skippedFreshCount} fresh skipped)`,
     });
   }
 
   return {
-    success: true,
-    timestamp: new Date().toISOString(),
-    fixturesToday: todaySlate.length,
-    qualifiedCount,
-    abstained,
-    abstainReasonsByCount,
-    sampleAbstained,
-    persistedPicksCount,
+    ...batchResult,
     databaseSizeBytesBefore,
     databaseSizeBytesAfter,
   };

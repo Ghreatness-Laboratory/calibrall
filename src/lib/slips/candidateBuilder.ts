@@ -86,8 +86,6 @@ export interface CandidateBuildOutput {
   diagnostics: SlipBuildDiagnostics;
 }
 
-const MIN_WIDENED_CANDIDATE_PROBABILITY = 0.45;
-
 const NON_UPCOMING_STATUSES = new Set([
   'FINISHED',
   'IN_PLAY',
@@ -683,8 +681,6 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
     latestOddsObservedAt: null,
   };
 
-  let dayExcludedCount = 0;
-
   // 1. Evaluate Football entries
   if (input.sport === 'football' || input.sport === 'all') {
     for (const entry of footballEntries) {
@@ -704,20 +700,16 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
 
       const compId = getFixtureCanonicalCompetitionId(fixture).toLowerCase();
       if (compSet && !compSet.has(compId)) continue;
-
-      const kickoffMs = Date.parse(fixture.kickoffTime);
-      const isUpcoming =
-        !NON_UPCOMING_STATUSES.has(String(fixture.status || '').toUpperCase()) &&
-        Number.isFinite(kickoffMs) &&
-        kickoffMs > nowMs;
-      if (!skipDayFilter && !matchesDayFilter(fixture.kickoffTime, input.day)) {
-        if (isUpcoming) dayExcludedCount++;
-        continue;
-      }
+      if (!skipDayFilter && !matchesDayFilter(fixture.kickoffTime, input.day)) continue;
 
       diagnostics.fixturesScanned++;
 
-      if (!isUpcoming) {
+      const kickoffMs = Date.parse(fixture.kickoffTime);
+      if (
+        NON_UPCOMING_STATUSES.has(String(fixture.status || '').toUpperCase()) ||
+        !Number.isFinite(kickoffMs) ||
+        kickoffMs <= nowMs
+      ) {
         continue;
       }
       diagnostics.upcomingFixtures++;
@@ -900,7 +892,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
 
         if (
           !Number.isFinite(calibratedProbability) ||
-          calibratedProbability < MIN_WIDENED_CANDIDATE_PROBABILITY ||
+          calibratedProbability < SLIP_BUILDER_GLOBAL_BOUNDS.minCalibratedProbability ||
           calibratedProbability >= 0.985
         ) {
           diagnostics.rejectedLowOddsOrProb = (diagnostics.rejectedLowOddsOrProb ?? 0) + 1;
@@ -1059,20 +1051,17 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
       }
       const compId = getFixtureCanonicalCompetitionId(fixture).toLowerCase();
       if (compSet && !compSet.has(compId)) continue;
-      const kickoffMs = Date.parse(fixture.kickoffTime);
-      const isUpcoming =
-        !NON_UPCOMING_STATUSES.has(String(fixture.status || '').toUpperCase()) &&
-        Number.isFinite(kickoffMs) &&
-        kickoffMs > nowMs;
-      if (!skipDayFilter && !matchesDayFilter(fixture.kickoffTime, input.day)) {
-        if (isUpcoming) dayExcludedCount++;
-        continue;
-      }
+      if (!skipDayFilter && !matchesDayFilter(fixture.kickoffTime, input.day)) continue;
       if (marketSet && !marketSet.has('basketball_totals')) continue;
 
       diagnostics.fixturesScanned++;
 
-      if (!isUpcoming) {
+      const kickoffMs = Date.parse(fixture.kickoffTime);
+      if (
+        NON_UPCOMING_STATUSES.has(String(fixture.status || '').toUpperCase()) ||
+        !Number.isFinite(kickoffMs) ||
+        kickoffMs <= nowMs
+      ) {
         continue;
       }
       diagnostics.upcomingFixtures++;
@@ -1226,7 +1215,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
 
         if (
           !Number.isFinite(calibratedProbability) ||
-          calibratedProbability < MIN_WIDENED_CANDIDATE_PROBABILITY ||
+          calibratedProbability < SLIP_BUILDER_GLOBAL_BOUNDS.minCalibratedProbability ||
           calibratedProbability >= 0.985
         ) {
           diagnostics.rejectedLowOddsOrProb = (diagnostics.rejectedLowOddsOrProb ?? 0) + 1;
@@ -1376,34 +1365,15 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
   diagnostics.latestOddsObservedAt = Number.isFinite(latestObservedMs)
     ? new Date(latestObservedMs).toISOString()
     : null;
-  diagnostics.filterExclusions = {
-    dayExcluded: dayExcludedCount,
-    tierExcluded: 0,
-    riskExcluded: 0,
-    pricesExcluded:
-      input.oddsBasis === 'real'
-        ? Math.max(0, modelFairMatchIds.size - realPricedMatchIds.size)
-        : 0,
-    summaryLines: [],
-  };
   return { candidates, diagnostics };
 }
 
 function getDayUtcBounds(day: SlipDayFilter, nowMs: number): { startIso: string; endIso: string } {
   const baseDate = new Date(nowMs);
-  const todayStartMs = Date.UTC(
-    baseDate.getUTCFullYear(),
-    baseDate.getUTCMonth(),
-    baseDate.getUTCDate()
-  );
-  if (day === 'today_tomorrow') {
-    return {
-      startIso: new Date(todayStartMs).toISOString(),
-      endIso: new Date(todayStartMs + 2 * 86_400_000).toISOString(),
-    };
-  }
   const dayOffset = day === 'tomorrow' ? 1 : 0;
-  const startMs = todayStartMs + dayOffset * 86_400_000;
+  const startMs =
+    Date.UTC(baseDate.getUTCFullYear(), baseDate.getUTCMonth(), baseDate.getUTCDate()) +
+    dayOffset * 86_400_000;
   return {
     startIso: new Date(startMs).toISOString(),
     endIso: new Date(startMs + 86_400_000).toISOString(),
@@ -1795,38 +1765,12 @@ export async function loadAndBuildSlipCandidates(
     }
   }
 
-  const countTomorrowUpcomingFootball = async (): Promise<number> => {
-    if (input.day !== 'today' || !footballNeeded || !isSupabaseConfigured || !supabase) return 0;
-    try {
-      const tomBounds = getDayUtcBounds('tomorrow', nowMs);
-      let q = supabase
-        .from('fixtures')
-        .select('id', { count: 'exact', head: true })
-        .neq('competition_id', 'comp_nba')
-        .gte('kickoff_time', tomBounds.startIso)
-        .lt('kickoff_time', tomBounds.endIso)
-        .in('status', ['TIMED', 'SCHEDULED']);
-      if (compSet && compSet.size > 0) {
-        q = q.in('competition_id', Array.from(compSet));
-      }
-      const { count } = await q;
-      return typeof count === 'number' && Number.isFinite(count) ? count : 0;
-    } catch {
-      return 0;
-    }
-  };
-
-  const tomorrowFootballExcluded = await countTomorrowUpcomingFootball();
-
   const output = buildSlipCandidatesFromEvaluatedSlates({
     input: { ...input, nowMs },
     footballEntries,
     basketballEntries,
     flaggedFixtureIds,
   });
-  if (output.diagnostics.filterExclusions) {
-    output.diagnostics.filterExclusions.dayExcluded += tomorrowFootballExcluded;
-  }
   if (partialResults) {
     output.diagnostics.partialResults = true;
   } else if (!input.nowMs && output.candidates.length > 0) {

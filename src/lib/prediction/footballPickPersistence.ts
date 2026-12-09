@@ -54,6 +54,7 @@ export interface StoredFootballPickBundle {
   writtenExplanation: WrittenMatchExplanation | null;
   serverStats?: Fixture['serverStats'];
   noRecommendationReason?: string;
+  inputsHash?: string | null;
   isHidden: boolean;
   voidedReason: string | null;
   modelVersion: string | null;
@@ -104,6 +105,7 @@ function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
     return {
       fixtureId,
       writtenExplanation: null,
+      inputsHash: null,
       isHidden,
       voidedReason,
       modelVersion,
@@ -124,8 +126,13 @@ function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
         activePickMarketScope?: string;
         serverStats?: Fixture['serverStats'];
         noRecommendationReason?: string;
+        inputsHash?: string;
       }
     | undefined;
+  const inputsHash =
+    typeof meta?.inputsHash === 'string' && meta.inputsHash.trim()
+      ? meta.inputsHash.trim()
+      : null;
 
   if (!row.summary) {
     return {
@@ -133,6 +140,7 @@ function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
       writtenExplanation: null,
       serverStats: meta?.serverStats,
       noRecommendationReason: meta?.noRecommendationReason,
+      inputsHash,
       isHidden: false,
       voidedReason: null,
       modelVersion,
@@ -246,6 +254,7 @@ function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
     writtenExplanation: loaded,
     serverStats: meta?.serverStats,
     noRecommendationReason: meta?.noRecommendationReason,
+    inputsHash,
     isHidden: false,
     voidedReason: null,
     modelVersion,
@@ -456,6 +465,7 @@ export function buildFootballPickDbRow(params: {
   evaluation: Pick<EvaluatedFixtureResult, 'topPick' | 'predictions' | 'noRecommendationReason'>;
   context?: FixtureContext;
   explanation?: WrittenMatchExplanation;
+  inputsHash?: string;
 }): Record<string, any> {
   const { fixture, evaluation, context } = params;
   const generated =
@@ -539,6 +549,7 @@ export function buildFootballPickDbRow(params: {
         activePickMarketScope: generated.activePickMarketScope || undefined,
         serverStats: fixture.serverStats || undefined,
         noRecommendationReason: noRec,
+        ...(params.inputsHash ? { inputsHash: params.inputsHash } : {}),
       },
     }),
     alternates_json: JSON.stringify(generated.alternates || []),

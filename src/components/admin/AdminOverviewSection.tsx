@@ -129,6 +129,27 @@ interface OverviewResponse {
       cantAnalyse: number;
     };
   };
+  recomputeProgress?: {
+    hasPendingJob: boolean;
+    status: string;
+    jobId: string | null;
+    processed: number;
+    total: number;
+    remaining: number;
+    nextCursor: number | null;
+    evaluatedCount: number;
+    skippedFreshCount: number;
+    persistedPicksCount: number;
+    qualifiedCount: number;
+    abstained: number;
+    abstainReasonsByCount: Record<string, number>;
+    fixturesToday: number;
+    databaseSizeBytesBefore: number | null;
+    databaseSizeBytesAfter: number | null;
+    startedAt: string | null;
+    updatedAt: string | null;
+    lastError: string | null;
+  };
 }
 
 interface CatchupProgressState {
@@ -146,6 +167,17 @@ interface CatchupProgressState {
 
 interface RecomputeResultState {
   running: boolean;
+  done: boolean;
+  hasPendingJob: boolean;
+  processed: number;
+  total: number;
+  remaining: number;
+  nextCursor: number | null;
+  evaluatedCount: number;
+  skippedFreshCount: number;
+  persistedPicksCount: number;
+  lastBatchDurationMs: number | null;
+  timedOutEarly: boolean;
   error: string | null;
   result: {
     timestamp: string;
@@ -154,6 +186,7 @@ interface RecomputeResultState {
     abstained: number;
     abstainReasonsByCount: Record<string, number>;
     persistedPicksCount: number;
+    skippedFreshCount: number;
     databaseSizeBytesBefore: number | null;
     databaseSizeBytesAfter: number | null;
   } | null;
@@ -177,6 +210,17 @@ export default function AdminOverviewSection() {
   });
   const [recompute, setRecompute] = useState<RecomputeResultState>({
     running: false,
+    done: false,
+    hasPendingJob: false,
+    processed: 0,
+    total: 0,
+    remaining: 0,
+    nextCursor: null,
+    evaluatedCount: 0,
+    skippedFreshCount: 0,
+    persistedPicksCount: 0,
+    lastBatchDurationMs: null,
+    timedOutEarly: false,
     error: null,
     result: null,
   });
@@ -188,6 +232,28 @@ export default function AdminOverviewSection() {
       const res = await safeFetchJson<OverviewResponse>('/api/admin/overview', { cache: 'no-store' });
       if (!res.ok || !res.data) throw new Error(cleanDisplayText(res.error || 'Failed to load overview metrics.'));
       setData(res.data);
+
+      const rp = res.data.recomputeProgress;
+      if (rp && rp.hasPendingJob && rp.remaining > 0) {
+        setRecompute((prev) =>
+          prev.running
+            ? prev
+            : {
+                ...prev,
+                running: false,
+                done: false,
+                hasPendingJob: true,
+                processed: Number(rp.processed || 0),
+                total: Number(rp.total || 0),
+                remaining: Number(rp.remaining || 0),
+                nextCursor: typeof rp.nextCursor === 'number' ? rp.nextCursor : null,
+                evaluatedCount: Number(rp.evaluatedCount || 0),
+                skippedFreshCount: Number(rp.skippedFreshCount || 0),
+                persistedPicksCount: Number(rp.persistedPicksCount || 0),
+                error: rp.lastError ? cleanDisplayText(rp.lastError) : prev.error,
+              }
+        );
+      }
     } catch (err: any) {
       setError(cleanDisplayText(err?.message || 'Unable to load admin overview.'));
     } finally {
@@ -287,42 +353,121 @@ export default function AdminOverviewSection() {
     }
   }, [data?.dataStatus?.databaseSizeBytes, load]);
 
-  const handleRecomputePicks = useCallback(async () => {
-    setRecompute((prev) => ({ ...prev, running: true, error: null }));
-    try {
-      const res = await safeFetchJson<any>('/api/admin/recompute-picks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (!res.ok || !res.data?.success) {
-        throw new Error(res.error || res.data?.error || 'Recompute picks failed.');
-      }
-      const json = res.data;
-      setRecompute({
-        running: false,
-        error: null,
-        result: {
-          timestamp: String(json.timestamp || new Date().toISOString()),
-          fixturesToday: Number(json.fixturesToday || 0),
-          qualifiedCount: Number(json.qualifiedCount || 0),
-          abstained: Number(json.abstained || 0),
-          abstainReasonsByCount: (json.abstainReasonsByCount || {}) as Record<string, number>,
-          persistedPicksCount: Number(json.persistedPicksCount || 0),
-          databaseSizeBytesBefore:
-            typeof json.databaseSizeBytesBefore === 'number' ? json.databaseSizeBytesBefore : null,
-          databaseSizeBytesAfter:
-            typeof json.databaseSizeBytesAfter === 'number' ? json.databaseSizeBytesAfter : null,
-        },
-      });
-      await load();
-    } catch (err: any) {
+  const handleRecomputePicks = useCallback(
+    async (opts?: { reset?: boolean }) => {
+      const startReset = Boolean(opts?.reset);
+      let cursorToSend: number | undefined = startReset
+        ? 0
+        : typeof recompute.nextCursor === 'number'
+        ? recompute.nextCursor
+        : undefined;
+
       setRecompute((prev) => ({
         ...prev,
-        running: false,
-        error: cleanDisplayText(err?.message || 'Recompute picks failed'),
+        running: true,
+        done: false,
+        hasPendingJob: !startReset && prev.hasPendingJob,
+        processed: startReset ? 0 : prev.processed,
+        total: startReset ? 0 : prev.total,
+        remaining: startReset ? 0 : prev.remaining,
+        nextCursor: startReset ? 0 : prev.nextCursor,
+        evaluatedCount: startReset ? 0 : prev.evaluatedCount,
+        skippedFreshCount: startReset ? 0 : prev.skippedFreshCount,
+        persistedPicksCount: startReset ? 0 : prev.persistedPicksCount,
+        lastBatchDurationMs: null,
+        timedOutEarly: false,
+        error: null,
+        result: startReset ? null : prev.result,
       }));
-    }
-  }, [load]);
+
+      try {
+        for (let loop = 0; loop < 200; loop++) {
+          const payload: Record<string, any> = {};
+          if (loop === 0 && startReset) {
+            payload.reset = true;
+            payload.cursor = 0;
+          } else if (typeof cursorToSend === 'number') {
+            payload.cursor = cursorToSend;
+          }
+
+          const res = await safeFetchJson<any>('/api/admin/recompute-picks', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok || !res.data?.success) {
+            throw new Error(res.error || res.data?.error || 'Recompute picks failed.');
+          }
+
+          const json = res.data;
+          const processed = Number(json.processed || 0);
+          const total = Number(json.total || 0);
+          const remaining = Math.max(0, Number(json.remaining ?? Math.max(0, total - processed)));
+          const nextCursor =
+            typeof json.nextCursor === 'number' ? Number(json.nextCursor) : null;
+          const isDone = Boolean(json.done) || remaining === 0;
+          const skippedFreshCount = Number(
+            json.skippedFreshCount ?? json.recomputeJob?.skippedFreshCount ?? 0
+          );
+          const evaluatedCount = Number(
+            json.recomputeJob?.evaluatedCount ?? json.batchEvaluated ?? 0
+          );
+          const persistedPicksCount = Number(json.persistedPicksCount || 0);
+
+          setRecompute({
+            running: !isDone,
+            done: isDone,
+            hasPendingJob: !isDone,
+            processed,
+            total,
+            remaining,
+            nextCursor,
+            evaluatedCount,
+            skippedFreshCount,
+            persistedPicksCount,
+            lastBatchDurationMs:
+              typeof json.batchDurationMs === 'number' ? json.batchDurationMs : null,
+            timedOutEarly: Boolean(json.timedOutEarly),
+            error: null,
+            result: isDone
+              ? {
+                  timestamp: String(json.timestamp || new Date().toISOString()),
+                  fixturesToday: Number(json.fixturesToday || 0),
+                  qualifiedCount: Number(json.qualifiedCount || 0),
+                  abstained: Number(json.abstained || 0),
+                  abstainReasonsByCount: (json.abstainReasonsByCount || {}) as Record<
+                    string,
+                    number
+                  >,
+                  persistedPicksCount,
+                  skippedFreshCount,
+                  databaseSizeBytesBefore:
+                    typeof json.databaseSizeBytesBefore === 'number'
+                      ? json.databaseSizeBytesBefore
+                      : null,
+                  databaseSizeBytesAfter:
+                    typeof json.databaseSizeBytesAfter === 'number'
+                      ? json.databaseSizeBytesAfter
+                      : null,
+                }
+              : null,
+          });
+
+          if (isDone || nextCursor === null) break;
+          cursorToSend = nextCursor;
+        }
+        await load();
+      } catch (err: any) {
+        setRecompute((prev) => ({
+          ...prev,
+          running: false,
+          error: cleanDisplayText(err?.message || 'Recompute picks failed'),
+        }));
+        await load();
+      }
+    },
+    [load, recompute.nextCursor]
+  );
 
   if (loading && !data) {
     return (
@@ -415,13 +560,33 @@ export default function AdminOverviewSection() {
             </button>
             <button
               type="button"
-              onClick={handleRecomputePicks}
+              onClick={() => handleRecomputePicks()}
               disabled={recompute.running || catchup.running}
+              data-testid="admin-recompute-picks-btn"
               className="h-9 px-3.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-50 text-[12.5px] font-semibold flex items-center gap-1.5 transition-colors"
             >
               <Sparkles className={`w-3.5 h-3.5 text-[var(--accent)] ${recompute.running ? 'animate-spin' : ''}`} />
-              <span>{recompute.running ? 'Recomputing...' : "Recompute today's picks"}</span>
+              <span>
+                {recompute.running
+                  ? recompute.total > 0
+                    ? `Recomputing ${recompute.processed} of ${recompute.total}`
+                    : 'Recomputing picks...'
+                  : recompute.hasPendingJob && recompute.remaining > 0 && recompute.total > 0
+                  ? `Resume recomputing (${recompute.processed} of ${recompute.total})`
+                  : "Recompute today's picks"}
+              </span>
             </button>
+            {recompute.hasPendingJob && recompute.remaining > 0 && !recompute.running && (
+              <button
+                type="button"
+                onClick={() => handleRecomputePicks({ reset: true })}
+                disabled={catchup.running}
+                data-testid="admin-recompute-reset-btn"
+                className="h-9 px-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)] text-[12px] font-medium transition-colors"
+              >
+                Start fresh
+              </button>
+            )}
           </div>
         </div>
 
@@ -488,6 +653,49 @@ export default function AdminOverviewSection() {
           </div>
         )}
 
+        {(recompute.running || (recompute.hasPendingJob && recompute.total > 0)) && (
+          <div
+            data-testid="admin-recompute-progress"
+            className="p-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] space-y-2 text-[12px]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-[var(--text)]">
+                <RefreshCw className={`w-3.5 h-3.5 text-[var(--accent)] ${recompute.running ? 'animate-spin' : ''}`} />
+                <span>
+                  {recompute.total > 0
+                    ? `Recomputing ${recompute.processed} of ${recompute.total}`
+                    : 'Recomputing picks...'}
+                </span>
+              </div>
+              {recompute.total > 0 && (
+                <span className="font-mono text-[11px] text-[var(--text-2)] tabular-nums">
+                  {Math.min(100, Math.round((recompute.processed / Math.max(1, recompute.total)) * 100))}%
+                </span>
+              )}
+            </div>
+            {recompute.total > 0 && (
+              <div className="h-1.5 w-full rounded-full bg-[var(--surface)] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[var(--accent)] transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.round((recompute.processed / Math.max(1, recompute.total)) * 100))}%`,
+                  }}
+                />
+              </div>
+            )}
+            <div className="text-[11px] text-[var(--text-2)] tabular-nums">
+              {recompute.remaining > 0 ? `${recompute.remaining} remaining` : 'Finishing'} · {recompute.evaluatedCount} evaluated · {recompute.skippedFreshCount} fresh skipped
+              {recompute.lastBatchDurationMs !== null ? ` · Last batch ${recompute.lastBatchDurationMs}ms` : ''}
+              {recompute.timedOutEarly ? ' · Saved early before timeout limit' : ''}
+            </div>
+            {!recompute.running && recompute.hasPendingJob && recompute.remaining > 0 && (
+              <div className="text-[11px] text-[var(--text-2)]">
+                Progress saved in database. Click Resume recomputing to continue from {recompute.processed} of {recompute.total}.
+              </div>
+            )}
+          </div>
+        )}
+
         {recompute.error && (
           <div className="p-2.5 rounded-[8px] border border-[var(--danger)]/30 bg-[var(--danger-soft)] text-[var(--danger)] text-[12px]">
             {recompute.error}
@@ -496,6 +704,15 @@ export default function AdminOverviewSection() {
 
         {recompute.result && (
           <div className="p-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] space-y-2 text-[12px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--text-2)]">
+              <span className="font-semibold text-[var(--text)] flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>Recompute complete ({recompute.processed} of {recompute.total})</span>
+              </span>
+              <span className="tabular-nums">
+                {recompute.result.persistedPicksCount} updated · {recompute.result.skippedFreshCount} fresh skipped
+              </span>
+            </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
               <div className="p-2 rounded bg-[var(--surface)] border border-[var(--border)]">
                 <div className="text-[10.5px] text-[var(--text-3)]">Fixtures today</div>
