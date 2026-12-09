@@ -768,6 +768,47 @@ export function clearAuthCookiesOnResponse(
   }
 }
 
+export const PERSISTENT_AUTH_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
+
+export function buildPersistentCookieOptions(
+  value: string,
+  options: CookieOptions | undefined,
+  isSecure: boolean
+): CookieOptions {
+  const isClearing = value === '' || options?.maxAge === 0;
+  return {
+    ...options,
+    path: options?.path || '/',
+    sameSite: options?.sameSite ?? 'lax',
+    ...(isClearing
+      ? { maxAge: 0 }
+      : typeof options?.maxAge === 'number'
+      ? { maxAge: options.maxAge }
+      : options?.expires
+      ? { expires: options.expires }
+      : { maxAge: PERSISTENT_AUTH_COOKIE_MAX_AGE }),
+    ...(isSecure ? { secure: true } : {}),
+  };
+}
+
+function isDefinitiveInvalidRefreshError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  const code = String((err as any)?.code || '').toLowerCase();
+  const status = Number((err as any)?.status || 0);
+  if (
+    code === 'refresh_token_not_found' ||
+    code === 'invalid_grant' ||
+    code === 'session_not_found' ||
+    msg.includes('invalid refresh token') ||
+    msg.includes('refresh token not found') ||
+    msg.includes('already used') ||
+    msg.includes('session_not_found')
+  ) {
+    return true;
+  }
+  return status === 400 || status === 401 || status === 403;
+}
+
 /**
  * Middleware-specific auth resolver supporting NextRequest + NextResponse cookie refresh
  * (recreating NextResponse.next({ request }) so Server Components see refreshed cookies too)
@@ -785,7 +826,9 @@ export async function getMiddlewareAuthSession(
     }
   };
 
-  const isHttps = resolveCallbackOrigin(request).startsWith('https://');
+  const origin = resolveCallbackOrigin(request);
+  const isLocalOrigin = /^http:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(origin);
+  const isHttps = origin.startsWith('https://') || (process.env.NODE_ENV === 'production' && !isLocalOrigin);
   const { url, anonKey, isAuthConfigured } = getServerSupabaseConfig();
   if (!isAuthConfigured) {
     if (!isLocalAuthAllowed()) {
@@ -806,6 +849,10 @@ export async function getMiddlewareAuthSession(
     }
   }
 
+  const hasSbSessionCookie = request.cookies
+    .getAll()
+    .some((c) => c.name.startsWith('sb-') && !c.name.endsWith('-code-verifier') && Boolean(c.value));
+
   try {
     const supabase = createServerClient(url, anonKey, {
       global: {
@@ -823,24 +870,38 @@ export async function getMiddlewareAuthSession(
           }
           const targetRes = getRes();
           cookiesToSet.forEach(({ name, value, options }) =>
-            targetRes.cookies.set(name, value, {
-              path: '/',
-              sameSite: 'lax',
-              ...options,
-              ...(isHttps ? { secure: true } : {}),
-            })
+            targetRes.cookies.set(name, value, buildPersistentCookieOptions(value, options, isHttps))
           );
         },
       },
     });
 
     const userResult = await withAuthTimeout(supabase.auth.getUser(), AUTH_CALL_TIMEOUT_MS);
-    if (userResult.timedOut || userResult.value.error || !userResult.value.data?.user) {
-      clearAuthCookiesOnResponse(request, getRes(), isHttps);
+    if (userResult.timedOut) {
       return null;
     }
 
-    const user = userResult.value.data.user;
+    let user = !userResult.value.error ? userResult.value.data?.user ?? null : null;
+
+    if (!user && hasSbSessionCookie) {
+      const refreshResult = await withAuthTimeout(supabase.auth.refreshSession(), AUTH_CALL_TIMEOUT_MS);
+      if (refreshResult.timedOut) {
+        return null;
+      }
+      user =
+        !refreshResult.value.error
+          ? refreshResult.value.data?.user ?? refreshResult.value.data?.session?.user ?? null
+          : null;
+      if (!user && isDefinitiveInvalidRefreshError(refreshResult.value.error)) {
+        clearAuthCookiesOnResponse(request, getRes(), isHttps);
+        return null;
+      }
+    }
+
+    if (!user) {
+      return null;
+    }
+
     const fallbackName =
       (user.user_metadata?.display_name as string | undefined) ||
       (user.user_metadata?.full_name as string | undefined) ||
@@ -860,7 +921,6 @@ export async function getMiddlewareAuthSession(
     }
     return buildServerAuthSessionFromUserAndProfile(user, profileResult.value);
   } catch {
-    clearAuthCookiesOnResponse(request, getRes(), isHttps);
     return null;
   }
 }

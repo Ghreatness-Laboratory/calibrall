@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import type { EmailOtpType, SupabaseClient } from '@supabase/supabase-js';
 import {
+  buildPersistentCookieOptions,
   fetchOrProvisionProfile,
   getServerSupabaseConfig,
   isSafeRedirectPath,
@@ -123,12 +124,11 @@ export async function handleAuthCallback(
     },
     setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
       cookiesToSet.forEach(({ name, value, options }) => {
-        redirectResponse.cookies.set(name, value, {
-          path: '/',
-          sameSite: 'lax',
-          ...options,
-          ...(isHttps ? { secure: true } : {}),
-        });
+        redirectResponse.cookies.set(
+          name,
+          value,
+          buildPersistentCookieOptions(value, options, isHttps)
+        );
       });
     },
   };

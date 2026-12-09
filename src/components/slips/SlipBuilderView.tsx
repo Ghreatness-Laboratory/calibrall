@@ -96,6 +96,7 @@ export default function SlipBuilderView() {
   const [selectedCompetitionIds, setSelectedCompetitionIds] = useState<string[]>([]);
   const [selectedMarkets, setSelectedMarkets] = useState<SlipMarketGroupKey[]>([]);
   const [minTier, setMinTier] = useState<SlipMinTierFilter>('MEDIUM');
+  const [includeLowTier, setIncludeLowTier] = useState<boolean>(false);
   const [maxLegsOverride, setMaxLegsOverride] = useState<number | null>(null);
   const [riskLevel, setRiskLevel] = useState<SlipRiskLevel>('safe');
   const [oddsBasis, setOddsBasis] = useState<SlipOddsBasis>('real');
@@ -264,6 +265,9 @@ export default function SlipBuilderView() {
   const handleBuild = async (overrides?: {
     oddsBasis?: SlipOddsBasis;
     selectionMode?: SlipSelectionMode;
+    day?: SlipDayFilter;
+    includeLowTier?: boolean;
+    riskLevel?: SlipRiskLevel;
   }) => {
     const activeOddsBasis = overrides?.oddsBasis ?? oddsBasis;
     if (overrides?.oddsBasis && overrides.oddsBasis !== oddsBasis) {
@@ -272,6 +276,21 @@ export default function SlipBuilderView() {
     const activeSelectionMode = overrides?.selectionMode ?? selectionMode;
     if (overrides?.selectionMode && overrides.selectionMode !== selectionMode) {
       setSelectionMode(overrides.selectionMode);
+    }
+    const activeDay = overrides?.day ?? day;
+    if (overrides?.day && overrides.day !== day) {
+      setDay(overrides.day);
+    }
+    const activeIncludeLowTier = overrides?.includeLowTier ?? includeLowTier;
+    if (
+      typeof overrides?.includeLowTier === 'boolean' &&
+      overrides.includeLowTier !== includeLowTier
+    ) {
+      setIncludeLowTier(overrides.includeLowTier);
+    }
+    const activeRiskLevel = overrides?.riskLevel ?? riskLevel;
+    if (overrides?.riskLevel && overrides.riskLevel !== riskLevel) {
+      setRiskLevel(overrides.riskLevel);
     }
 
     setErrorMessage(null);
@@ -293,7 +312,7 @@ export default function SlipBuilderView() {
     }
 
     const requestMaxLegs =
-      maxLegsOverride ?? getMaxLegsForTargetOdds(parsedTarget, undefined, riskLevel);
+      maxLegsOverride ?? getMaxLegsForTargetOdds(parsedTarget, undefined, activeRiskLevel);
 
     setSelectedLegOption(null);
     setIsFormCollapsed(true);
@@ -307,14 +326,15 @@ export default function SlipBuilderView() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           targetOdds: parsedTarget,
-          day,
+          day: activeDay,
           sport,
           competitionIds: selectedCompetitionIds,
           markets: selectedMarkets,
           maxLegs: requestMaxLegs,
-          style: riskLevel,
-          riskLevel,
+          style: activeRiskLevel,
+          riskLevel: activeRiskLevel,
           minTier,
+          includeLowTier: activeIncludeLowTier,
           oddsBasis: activeOddsBasis,
           selectionMode: activeSelectionMode,
         }),
@@ -449,10 +469,18 @@ export default function SlipBuilderView() {
   const activeFiltersCount =
     selectedCompetitionIds.length + selectedMarkets.length + (minTier === 'HIGH' ? 1 : 0);
   const hasModifiedOptions =
-    maxLegsOverride !== null || oddsBasis !== 'real' || minTier !== 'MEDIUM';
+    maxLegsOverride !== null ||
+    oddsBasis !== 'real' ||
+    minTier !== 'MEDIUM' ||
+    includeLowTier;
   const targetLockedByTier = !quota.isAdmin && targetOdds > quota.maxTargetOdds + 1e-6;
 
-  const dayLabel = day === 'tomorrow' ? 'Tomorrow' : 'Today';
+  const dayLabel =
+    day === 'tomorrow'
+      ? 'Tomorrow'
+      : day === 'today_tomorrow'
+      ? 'Today & tomorrow'
+      : 'Today';
   const sportLabel =
     sport === 'basketball' ? 'Basketball' : sport === 'all' ? 'Both sports' : 'Football';
   const riskLabel = SLIP_RISK_RULES[riskLevel].label;
@@ -477,12 +505,18 @@ export default function SlipBuilderView() {
     const comps = req?.competitionIds ?? selectedCompetitionIds;
     const mkts = req?.markets ?? selectedMarkets;
     const mt = req?.minTier ?? minTier;
+    const ilt = req?.includeLowTier ?? includeLowTier;
     const rl = req?.riskLevel ?? riskLevel;
     const ob = req?.oddsBasis ?? oddsBasis;
     const ml = req?.maxLegs ?? effectiveMaxLegs;
 
     const chips: Array<{ key: string; label: string }> = [
-      { key: 'day', label: `Day: ${d === 'tomorrow' ? 'Tomorrow' : 'Today'}` },
+      {
+        key: 'day',
+        label: `Day: ${
+          d === 'tomorrow' ? 'Tomorrow' : d === 'today_tomorrow' ? 'Today & tomorrow' : 'Today'
+        }`,
+      },
       {
         key: 'sport',
         label: `Sport: ${
@@ -495,7 +529,7 @@ export default function SlipBuilderView() {
       },
       {
         key: 'tier',
-        label: `Tier: ${mt === 'HIGH' ? 'High only' : 'Medium+'}`,
+        label: `Tier: ${mt === 'HIGH' ? 'High only' : ilt ? 'Low+' : 'Medium+'}`,
       },
       {
         key: 'basis',
@@ -535,6 +569,7 @@ export default function SlipBuilderView() {
     selectedCompetitionIds,
     selectedMarkets,
     minTier,
+    includeLowTier,
     riskLevel,
     oddsBasis,
     effectiveMaxLegs,
@@ -778,25 +813,31 @@ export default function SlipBuilderView() {
           </div>
 
           {/* Day, Risk Level & Sport */}
-          <div className="grid grid-cols-1 md:grid-cols-[0.85fr_1.35fr_1.15fr] gap-1.5">
+          <div className="grid grid-cols-1 md:grid-cols-[1.1fr_1.25fr_1.05fr] gap-1.5">
             {/* Day */}
             <div
               role="group"
               aria-label="Match day"
-              className="grid grid-cols-2 gap-0.5 bg-[var(--surface-2)] p-0.5 rounded-[10px] border border-[var(--line)]"
+              className="grid grid-cols-3 gap-0.5 bg-[var(--surface-2)] p-0.5 rounded-[10px] border border-[var(--line)]"
             >
-              {(['today', 'tomorrow'] as SlipDayFilter[]).map((d) => (
+              {(
+                [
+                  { id: 'today', label: 'Today' },
+                  { id: 'tomorrow', label: 'Tomorrow' },
+                  { id: 'today_tomorrow', label: 'Both days' },
+                ] as Array<{ id: SlipDayFilter; label: string }>
+              ).map((d) => (
                 <button
-                  key={d}
+                  key={d.id}
                   type="button"
-                  onClick={() => setDay(d)}
-                  className={`min-h-[34px] rounded-[8px] text-[11.5px] font-semibold whitespace-nowrap px-1 transition-colors ${
-                    day === d
+                  onClick={() => setDay(d.id)}
+                  className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold whitespace-nowrap px-1 transition-colors ${
+                    day === d.id
                       ? 'bg-[var(--surface)] text-[var(--accent)] shadow-sm'
                       : 'text-[var(--text-2)] hover:text-[var(--text)]'
                   }`}
                 >
-                  {d === 'today' ? 'Today' : 'Tomorrow'}
+                  {d.label}
                 </button>
               ))}
             </div>
@@ -982,21 +1023,41 @@ export default function SlipBuilderView() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-1 bg-[var(--surface)] p-0.5 rounded-[10px] border border-[var(--line)]">
+              <div className="grid grid-cols-3 gap-1 bg-[var(--surface)] p-0.5 rounded-[10px] border border-[var(--line)]">
                 <button
                   type="button"
-                  onClick={() => setMinTier('MEDIUM')}
+                  onClick={() => {
+                    setMinTier('MEDIUM');
+                    setIncludeLowTier(false);
+                  }}
                   className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold px-1.5 whitespace-nowrap transition-colors ${
-                    minTier === 'MEDIUM'
+                    minTier === 'MEDIUM' && !includeLowTier
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--text-2)] hover:text-[var(--text)]'
                   }`}
                 >
-                  Medium &amp; High tiers
+                  Medium &amp; High
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMinTier('HIGH')}
+                  onClick={() => {
+                    setMinTier('MEDIUM');
+                    setIncludeLowTier(true);
+                  }}
+                  className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold px-1.5 whitespace-nowrap transition-colors ${
+                    includeLowTier && minTier !== 'HIGH'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--text-2)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  Include Low tier
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMinTier('HIGH');
+                    setIncludeLowTier(false);
+                  }}
                   className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold px-1.5 whitespace-nowrap transition-colors ${
                     minTier === 'HIGH'
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -1181,9 +1242,86 @@ export default function SlipBuilderView() {
               {result.diagnostics.maxReachableMessage && (
                 <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
                   <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
-                  <span>{result.diagnostics.maxReachableMessage}</span>
+                  <span>{cleanDisplayText(result.diagnostics.maxReachableMessage)}</span>
                 </div>
               )}
+
+              {result.slips[0] &&
+                result.slips[0].isClosestFallback &&
+                result.slips[0].combinedOdds <
+                  result.request.targetOdds *
+                    (1 - SLIP_BUILDER_GLOBAL_BOUNDS.targetToleranceRatio) && (
+                  <div
+                    aria-label="Filter exclusions and quick expand actions"
+                    className="rounded-[14px] p-3 bg-[var(--surface)] border border-[var(--medium)]/40 space-y-2.5"
+                  >
+                    <div className="text-[12px] font-bold text-[var(--text)]">
+                      Still under {formatOddsNumber(result.request.targetOdds)} target: what limited the slate
+                    </div>
+                    {result.diagnostics.filterExclusions?.summaryLines &&
+                      result.diagnostics.filterExclusions.summaryLines.length > 0 && (
+                        <ul className="space-y-1 text-[11.5px] text-[var(--text-2)]">
+                          {result.diagnostics.filterExclusions.summaryLines.map((line, i) => (
+                            <li key={i} className="leading-[1.4]">
+                              {cleanDisplayText(line)}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        disabled={isBuilding}
+                        onClick={() => handleBuild({ day: 'today_tomorrow' })}
+                        className={`min-h-[36px] px-3 rounded-[9px] border text-[11.5px] font-semibold whitespace-nowrap touch-press ${
+                          result.request.day === 'today_tomorrow'
+                            ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                            : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        Include tomorrow
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBuilding}
+                        onClick={() => {
+                          setMinTier('MEDIUM');
+                          handleBuild({ includeLowTier: true });
+                        }}
+                        className={`min-h-[36px] px-3 rounded-[9px] border text-[11.5px] font-semibold whitespace-nowrap touch-press ${
+                          result.request.includeLowTier
+                            ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                            : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        Include Low tier
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBuilding}
+                        onClick={() => handleBuild({ riskLevel: 'balanced' })}
+                        className={`min-h-[36px] px-3 rounded-[9px] border text-[11.5px] font-semibold whitespace-nowrap touch-press ${
+                          result.request.riskLevel === 'balanced'
+                            ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                            : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        Balanced risk
+                      </button>
+                      {result.request.oddsBasis === 'real' &&
+                        (result.diagnostics.filterExclusions?.pricesExcluded ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            disabled={isBuilding}
+                            onClick={() => handleBuild({ oddsBasis: 'model_fair' })}
+                            className="min-h-[36px] px-3 rounded-[9px] border border-[var(--line)] bg-[var(--surface-2)] text-[11.5px] font-semibold text-[var(--accent)] hover:border-[var(--accent)] whitespace-nowrap touch-press"
+                          >
+                            Include model fair odds
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                )}
 
               {result.bandTradeoffText && (
                 <div className="rounded-[12px] px-3 py-2 bg-[var(--surface)] border border-[var(--line)] flex items-center justify-between gap-2 flex-wrap text-[12px]">
@@ -1299,21 +1437,59 @@ export default function SlipBuilderView() {
                     }, ${pricedMetricLabel}: ${pricedMetricCount}.`}
               </p>
 
-              {(result.diagnostics.canSuggestModelFair ||
-                (result.request.oddsBasis === 'real' &&
-                  (result.diagnostics.modelFairAvailableMatches ?? 0) >= 2)) && (
-                <div className="pt-1">
+              {result.diagnostics.filterExclusions?.summaryLines &&
+                result.diagnostics.filterExclusions.summaryLines.length > 0 && (
+                  <ul className="space-y-1 text-[11.5px] text-[var(--text-2)] max-w-md mx-auto text-left bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3">
+                    {result.diagnostics.filterExclusions.summaryLines.map((line, i) => (
+                      <li key={i} className="leading-[1.4]">
+                        {cleanDisplayText(line)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+              <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                <button
+                  type="button"
+                  disabled={isBuilding}
+                  onClick={() => handleBuild({ day: 'today_tomorrow' })}
+                  className="min-h-[38px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent)] whitespace-nowrap touch-press"
+                >
+                  Include tomorrow
+                </button>
+                <button
+                  type="button"
+                  disabled={isBuilding}
+                  onClick={() => {
+                    setMinTier('MEDIUM');
+                    handleBuild({ includeLowTier: true });
+                  }}
+                  className="min-h-[38px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent)] whitespace-nowrap touch-press"
+                >
+                  Include Low tier
+                </button>
+                <button
+                  type="button"
+                  disabled={isBuilding}
+                  onClick={() => handleBuild({ riskLevel: 'balanced' })}
+                  className="min-h-[38px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent)] whitespace-nowrap touch-press"
+                >
+                  Balanced risk
+                </button>
+                {(result.diagnostics.canSuggestModelFair ||
+                  (result.request.oddsBasis === 'real' &&
+                    (result.diagnostics.modelFairAvailableMatches ?? 0) >= 2)) && (
                   <button
                     type="button"
                     onClick={() => handleBuild({ oddsBasis: 'model_fair' })}
                     disabled={isBuilding}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold whitespace-nowrap touch-press"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold whitespace-nowrap touch-press"
                   >
-                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
                     <span>Include model fair odds</span>
                   </button>
-                </div>
-              )}
+                )}
+              </div>
 
               <div className="text-[11px] text-[var(--text-3)] pt-1 tabular-nums">
                 Upcoming games: {result.diagnostics.upcomingFixtures} &middot; {pricedMetricLabel}:{' '}

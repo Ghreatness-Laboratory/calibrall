@@ -338,17 +338,24 @@ export function buildSlipObject(params: {
     : null;
 
   const oneInX = Math.max(2, Math.round(1 / Math.max(0.00001, cal.calibratedProbability)));
-  const isHighTarget = params.targetOdds >= 50 || combinedOdds >= 50;
-  const winFrequencyNote = isHighTarget
-    ? `At ${formatOddsNumber(combinedOdds)} odds this slip wins about 1 time in ${oneInX.toLocaleString(
-        'en-US'
-      )} (estimated hit chance ${cal.estimatedHitChancePct.toFixed(2)}%)`
+  const oneInTargetBest = Math.max(2, Math.round(params.targetOdds));
+  const isLotteryTarget = params.targetOdds >= 50 || combinedOdds >= 50;
+  const showWinFrequency = params.targetOdds >= 10 || combinedOdds >= 10;
+  const hitPctText = cal.estimatedHitChancePct.toFixed(cal.estimatedHitChancePct < 1 ? 2 : 1);
+  const winFrequencyNote = showWinFrequency
+    ? cleanDisplayText(
+        `A ${formatOddsNumber(params.targetOdds)} slip lands about 1 time in ${oneInTargetBest.toLocaleString(
+          'en-US'
+        )} at best. After correlation adjustment, this slip wins about 1 time in ${oneInX.toLocaleString(
+          'en-US'
+        )} (${hitPctText}% hit chance).`
+      )
     : null;
-  const lotteryWarning = isHighTarget
+  const lotteryWarning = isLotteryTarget
     ? 'High odds accumulator warning: outcomes like this rarely land and behave like a long shot lottery ticket.'
     : null;
   const bookmakerCapNote =
-    isHighTarget || sortedLegs.length >= 8
+    isLotteryTarget || sortedLegs.length >= 8
       ? 'Bookmakers cap maximum legs and maximum payout limits on large accumulators.'
       : null;
 
@@ -429,7 +436,7 @@ export function validateSlipAgainstFilters(
   slip: BuiltSlip,
   request: Pick<
     SlipBuildRequest,
-    'day' | 'sport' | 'competitionIds' | 'markets' | 'oddsBasis' | 'minTier' | 'riskLevel' | 'maxPriceAgeMinutes'
+    'day' | 'sport' | 'competitionIds' | 'markets' | 'oddsBasis' | 'minTier' | 'includeLowTier' | 'riskLevel' | 'maxPriceAgeMinutes'
   >,
   options?: {
     nowMs?: number;
@@ -467,8 +474,11 @@ export function validateSlipAgainstFilters(
 
   const seenMatches = new Set<string>();
   let under60Count = 0;
+  const allowLowTier = Boolean(request.includeLowTier) || risk === 'bold';
+  const hasWidenedLeg = slip.legs.some((l) => Boolean(l.isWidenedHigherPrice));
 
   for (const leg of slip.legs) {
+    const isWidened = Boolean(leg.isWidenedHigherPrice);
     if (isDisabledRecommendationMarket(leg)) {
       reasons.push(`Disabled market ${leg.marketCode}`);
     }
@@ -499,19 +509,19 @@ export function validateSlipAgainstFilters(
       reasons.push(`Unqualified tier (${leg.confidenceTier})`);
     }
     if (risk !== 'bold') {
-      if (leg.confidenceTier === 'LOW') {
-        reasons.push(`Low tier allowed only in Risky mode (${leg.matchId})`);
+      if (leg.confidenceTier === 'LOW' && !allowLowTier) {
+        reasons.push(`Low tier allowed only in Risky mode or when Low tier is enabled (${leg.matchId})`);
       }
-      if (leg.isSpeculative) {
+      if (leg.isSpeculative && !isWidened) {
         reasons.push(`Speculative pick allowed only in Risky mode (${leg.matchId})`);
       }
       if (leg.isExperimental || leg.marketGroup === 'goal_runs') {
         reasons.push(`Goal runs allowed only in Risky mode (${leg.matchId})`);
       }
-      if (leg.passedBacktest === false) {
+      if (leg.passedBacktest === false && !isWidened) {
         reasons.push(`Unvalidated market allowed only in Risky mode (${leg.matchId})`);
       }
-      if (leg.isRecommendedByFixtures === false) {
+      if (leg.isRecommendedByFixtures === false && !isWidened) {
         reasons.push(`Non recommended pick allowed only in Risky mode (${leg.matchId})`);
       }
     }
@@ -521,21 +531,20 @@ export function validateSlipAgainstFilters(
     ) {
       reasons.push(`Odds below minimum ${SLIP_BUILDER_GLOBAL_BOUNDS.minLegOdds}`);
     }
-    if (
-      !Number.isFinite(leg.calibratedProbability) ||
-      leg.calibratedProbability < SLIP_BUILDER_GLOBAL_BOUNDS.minCalibratedProbability
-    ) {
-      reasons.push(`Probability below 50% hard floor`);
+    const legHardProbFloor = isWidened ? 0.45 - 1e-9 : SLIP_BUILDER_GLOBAL_BOUNDS.minCalibratedProbability;
+    if (!Number.isFinite(leg.calibratedProbability) || leg.calibratedProbability < legHardProbFloor) {
+      reasons.push(`Probability below ${isWidened ? '45%' : '50%'} hard floor`);
     }
     if (
       !leg.isAddedBoldLeg &&
+      !isWidened &&
       leg.calibratedProbability < riskCfg.minCalibratedProbability - 1e-9
     ) {
       reasons.push(
         `Probability ${(leg.calibratedProbability * 100).toFixed(1)}% below ${riskCfg.label} floor`
       );
     }
-    if (leg.calibratedProbability < 0.60) {
+    if (leg.calibratedProbability < 0.60 && !isWidened) {
       under60Count++;
     }
     if (request.oddsBasis === 'real') {
@@ -554,7 +563,7 @@ export function validateSlipAgainstFilters(
   const maxAllowedUnder60 =
     riskCfg.maxUnder60Legs +
     (slip.legs.some((l) => l.isAddedBoldLeg) ? BOLD_LEG_CONFIG.maxAddedBoldLegs : 0);
-  if (under60Count > Math.max(riskCfg.maxUnder60Legs, maxAllowedUnder60)) {
+  if (!hasWidenedLeg && under60Count > Math.max(riskCfg.maxUnder60Legs, maxAllowedUnder60)) {
     reasons.push(`Too many legs under 60% probability (${under60Count})`);
   }
 

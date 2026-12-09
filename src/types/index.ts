@@ -1,33 +1,21 @@
+// CALIBRALL: Core Domain Type Definitions
+
 export type Sport = 'football' | 'basketball';
 export type SportFilter = Sport | 'all';
 
-export type MatchStatus = 'TIMED' | 'SCHEDULED' | 'IN_PLAY' | 'PAUSED' | 'FINISHED' | 'POSTPONED' | 'CANCELED';
+export type MatchStatus =
+  | 'SCHEDULED'
+  | 'TIMED'
+  | 'IN_PLAY'
+  | 'PAUSED'
+  | 'FINISHED'
+  | 'POSTPONED'
+  | 'SUSPENDED'
+  | 'CANCELED'
+  | 'CANCELLED'
+  | 'ABANDONED';
 
-export type ConfidenceTier = 'HIGH' | 'MEDIUM' | 'LOW';
-export type RiskTier = ConfidenceTier | 'SAFE' | 'MODERATE' | 'RISKY' | 'LONGSHOT';
-
-export type MarketCategory = 
-  | 'match_result' 
-  | 'total_goals' 
-  | 'team_goals' 
-  | 'btts' 
-  | 'total_corners' 
-  | 'team_corners' 
-  | 'bookings' 
-  | 'half_time'
-  | 'double_chance'
-  | 'draw_no_bet'
-  | 'handicap'
-  | 'goal_bounds'
-  | 'multi_goals'
-  | 'goal_runs'
-  | 'combos'
-  | 'moneyline'
-  | 'spread'
-  | 'total_points'
-  | 'team_totals';
-
-export type SupportedOptionType = 
+export type SupportedOptionType =
   | 'win'
   | 'draw'
   | 'double_chance'
@@ -43,138 +31,346 @@ export type SupportedOptionType =
   | 'european_handicap'
   | 'goal_bounds'
   | 'team_goal_bounds'
-  | 'multi_goals'
-  | 'team_multi_goals'
-  | 'first_half_multi_goals'
-  | 'goal_runs'
   | 'corner_handicap'
   | 'team_bookings'
   | 'booking_points'
   | 'win_draw_combo'
+  | 'multi_goals'
+  | 'team_multi_goals'
+  | 'first_half_multi_goals'
+  | 'goal_runs'
   | 'moneyline'
   | 'spread'
   | 'total_points'
   | 'team_totals';
 
-export type MarketPeriod = 'REGULAR_TIME' | 'FIRST_HALF' | 'SECOND_HALF' | 'FULL_TIME';
+export type MarketCategory =
+  | 'match_result'
+  | 'total_goals'
+  | 'team_goals'
+  | 'btts'
+  | 'total_corners'
+  | 'team_corners'
+  | 'bookings'
+  | 'half_time'
+  | 'double_chance'
+  | 'draw_no_bet'
+  | 'handicap'
+  | 'goal_bounds'
+  | 'combos'
+  | 'multi_goals'
+  | 'goal_runs'
+  | 'moneyline'
+  | 'spread'
+  | 'total_points'
+  | 'team_totals';
 
-export interface MarketDefinition {
-  id: string;
-  marketCode: string;
-  optionType: SupportedOptionType;
-  marketCategory: MarketCategory;
-  name: string;
-  selection: string;
-  line?: number;
-  period: MarketPeriod;
-  settlementRule: string;
-  isEnabled: boolean;
-  minProbabilityThreshold: number;
-  maxUncertaintyThreshold: number;
-  minDataCoverage: number;
-  minSampleSize: number;
-  isPushPossible?: boolean;
-}
+export type MarketPeriod =
+  | 'REGULAR_TIME'
+  | 'FULL_TIME'
+  | 'FIRST_HALF'
+  | 'SECOND_HALF'
+  | 'GAME_WITH_OT';
 
-export type ModelConfidence = 'VERY_HIGH' | 'HIGH' | 'MODERATE' | 'LOW';
+export type ModelConfidence = 'VERY_HIGH' | 'HIGH' | 'MODERATE' | 'MEDIUM' | 'LOW';
+export type ConfidenceTier = 'HIGH' | 'MEDIUM' | 'LOW';
+export type RiskTier = 'SAFE' | 'MODERATE' | 'SPECULATIVE' | 'HIGH' | 'MEDIUM' | 'LOW' | 'RISKY' | 'LONGSHOT';
 
-export type QualificationStatus = 
-  | 'QUALIFIED_VALUE' 
-  | 'QUALIFIED_PROBABILITY' 
-  | 'PROBABILITY_ANALYSIS_ONLY'
-  | 'UNQUALIFIED_MARGINAL' 
-  | 'UNQUALIFIED_HIGH_UNCERTAINTY' 
-  | 'NO_RECOMMENDATION';
+export type QualificationStatus =
+  | 'QUALIFIED_VALUE'
+  | 'QUALIFIED_PROBABILITY'
+  | 'UNQUALIFIED_LOW_EV'
+  | 'UNQUALIFIED_HIGH_UNCERTAINTY'
+  | 'UNQUALIFIED_LOW_PROBABILITY'
+  | 'UNQUALIFIED_MARGINAL'
+  | 'ABSTAINED_INSUFFICIENT_DATA'
+  | 'UNQUALIFIED_EXPERIMENTAL'
+  | 'NO_RECOMMENDATION'
+  | 'PROBABILITY_ANALYSIS_ONLY';
 
-export type SettlementStatus = 'PENDING' | 'WON' | 'HALF_WON' | 'HALF_LOST' | 'LOST' | 'PUSH' | 'VOID' | 'AWAITING_GOAL_DATA';
+export type SettlementStatus =
+  | 'PENDING'
+  | 'WON'
+  | 'HALF_WON'
+  | 'LOST'
+  | 'HALF_LOST'
+  | 'PUSH'
+  | 'VOID'
+  | 'AWAITING_GOAL_DATA';
 
-export interface ProviderGoalEvent {
-  minute: number;
-  injuryTime?: number | null;
-  team: 'home' | 'away';
-  type?: string;
-  scorer?: string;
-  isPenalty?: boolean;
-  isOwnGoal?: boolean;
-}
+export type StateTag =
+  | 'HIGH_TEMPO'
+  | 'LOW_SCORING_RISK'
+  | 'DERBY_INTENSITY'
+  | 'FATIGUE_RISK'
+  | 'LINEUP_UNCERTAINTY'
+  | 'WEATHER_DISRUPTION'
+  | 'REFEREE_STRICT'
+  | 'NEW_MANAGER'
+  | 'HIGH_STAKES'
+  | 'DEAD_RUBBER'
+  | 'CORNER_HEAVY'
+  | 'DISCIPLINARY_RISK'
+  | 'IN_PLAY_RED_CARD'
+  | string;
 
-export type StateTag = 
-  | 'high-stakes' 
-  | 'derby' 
-  | 'dead-rubber' 
-  | 'fixture-congested' 
-  | 'key-absences' 
-  | 'new-manager' 
-  | 'low-sample' 
-  | 'lineup-unconfirmed'
-  | 'wing-heavy'
-  | 'slow-starter'
-  | 'high-fatigue';
-
-export type FactorCode = 
-  | 'team_form' 
-  | 'squad_state' 
-  | 'match_stakes' 
-  | 'schedule_fatigue' 
-  | 'tactical_matchup' 
-  | 'referee_rules' 
-  | 'environment' 
-  | 'head_to_head' 
-  | 'managerial_changes' 
+export type FactorCode =
+  | 'team_form'
+  | 'squad_state'
+  | 'match_stakes'
+  | 'schedule_fatigue'
+  | 'tactical_matchup'
+  | 'referee_rules'
+  | 'environment'
+  | 'head_to_head'
+  | 'managerial_changes'
   | 'market_signals';
 
-export interface FactorContribution {
-  factorCode: FactorCode;
-  factorName: string;
-  weight: number;
-  direction: 'positive' | 'negative' | 'neutral';
-  impactDescription: string;
-  magnitude: number;
+export type MarketBoardReason =
+  | 'disabled by policy'
+  | 'not enough history'
+  | 'below the confidence threshold'
+  | 'no data for this market'
+  | 'failed qualification checks'
+  | string;
+
+export interface Competition {
+  id: string;
+  code: string;
+  name: string;
+  country: string;
+  sport?: Sport;
+  aliases?: string[];
+  sortOrder?: number;
+  emblemUrl?: string | null;
+  tier: number;
+  avgGoalsPerGame: number;
+  avgCornersPerGame: number;
+  avgCardsPerGame: number;
+  isActive?: boolean;
+  hasFreeFixturesSource?: boolean;
+  freeFixturesProvider?: string | null;
+  [key: string]: any;
 }
 
-export interface MissingFactorFlag {
-  factorCode: FactorCode;
-  factorName: string;
-  reason: string;
-  uncertaintyPenalty: number;
+export interface Team {
+  id: string;
+  providerTeamId?: string;
+  name: string;
+  shortName?: string;
+  tla?: string;
+  crestUrl?: string | null;
+  fallbackCrestUrl?: string | null;
+  logoUrl?: string | null;
+  logoSource?: string | null;
+  competitionCode?: string;
+  competitionId?: string;
+  attackRating?: number;
+  defenseRating?: number;
+  cornerAttackRating?: number;
+  disciplineRating?: number;
+  sampleMatches?: number;
+  storedMatchCount?: number;
+  hasRealTeamStrength?: boolean;
+  isPromoted?: boolean;
+  canonicalId?: string;
+  [key: string]: any;
 }
 
-export interface ContextFactorMeasurement {
-  factorCode: FactorCode;
-  factorName: string;
-  category: 'form' | 'squad' | 'stakes' | 'fatigue' | 'tactics' | 'referee' | 'environment' | 'h2h' | 'management' | 'market';
-  homeValue: string | number;
-  awayValue: string | number;
-  description: string;
-  marketWeights: Partial<Record<MarketCategory, number>>;
-  isMeasured: boolean;
-  isMissing: boolean;
-  shrinkageApplied: number;
-}
-
-export interface FixtureStateTagInfo {
-  tag: StateTag;
-  label: string;
-  description: string;
-  uncertaintyMultiplier: number;
-  affectedMarkets: MarketCategory[];
-  hypothesis: string;
+export interface VerifiedMatchOdds {
+  bookmakerName?: string;
+  bookmaker?: string;
+  recordedAt?: string;
+  observedAt?: string;
+  snapshotType?: string;
+  source?: string;
+  homeWin?: number;
+  draw?: number;
+  awayWin?: number;
+  over05?: number;
+  under05?: number;
+  over15?: number;
+  under15?: number;
+  over25?: number;
+  under25?: number;
+  over35?: number;
+  under35?: number;
+  over45?: number;
+  under45?: number;
+  bttsYes?: number;
+  bttsNo?: number;
+  cornersOver85?: number;
+  cornersUnder85?: number;
+  cornersOver95?: number;
+  cornersUnder95?: number;
+  cornersOver105?: number;
+  cornersUnder105?: number;
+  cardsOver35?: number;
+  cardsUnder35?: number;
+  cardsOver45?: number;
+  cardsUnder45?: number;
+  [key: string]: any;
 }
 
 export interface LeagueColumnCapabilities {
-  competitionCode: string;
-  leagueGroup: 'UK_WITH_REF' | 'EURO_NO_REF' | 'EXTRA_GOALS_ONLY';
-  hasGoals: boolean;
-  hasHalfTimeGoals: boolean;
-  hasCorners: boolean;
-  hasCards: boolean;
-  hasReferee: boolean;
-  hasAsianHandicapPrices: boolean;
-  sampleSizeMatches: number;
-  cornersSampleSize?: number;
-  cardsSampleSize?: number;
-  halfTimeSampleSize?: number;
-  refereeSampleSize?: number;
+  competitionCode?: string;
+  hasGoals?: boolean;
+  hasHalfTimeGoals?: boolean;
+  hasCorners?: boolean;
+  hasCards?: boolean;
+  hasYellowCards?: boolean;
+  hasRedCards?: boolean;
+  hasShots?: boolean;
+  hasShotsOnTarget?: boolean;
+  hasFouls?: boolean;
+  hasReferee?: boolean;
+  hasOdds?: boolean;
+  matchesCount?: number;
+  [key: string]: any;
+}
+
+export interface ExplanationDriverTile {
+  label: string;
+  value: string;
+  detail?: string;
+  tone?: 'accent' | 'neutral' | 'warn' | 'danger';
+}
+
+export interface MarketBoardEntry {
+  marketCode: string;
+  marketName?: string;
+  optionType?: SupportedOptionType | string;
+  marketCategory?: MarketCategory | string;
+  selection: string;
+  line?: number;
+  probability?: number;
+  calibratedProbability?: number | null;
+  confidenceTier?: ConfidenceTier;
+  recommended: boolean;
+  isTopPick: boolean;
+  isExperimental?: boolean;
+  experimentalLabel?: string;
+  reasonNotRecommended?: MarketBoardReason;
+  marketOdds?: number;
+  impliedProbability?: number;
+  expectedValue?: number;
+  priceSource?: string;
+  bookmakerName?: string;
+  marketScope?: string | null;
+  h2hDelta?: number | null;
+  h2hPromoted?: boolean;
+  probabilityWithoutH2H?: number | null;
+  probabilityWithH2H?: number | null;
+  [key: string]: any;
+}
+
+export interface WrittenMatchAlternate {
+  marketCode?: string;
+  marketName?: string;
+  optionType?: SupportedOptionType | string;
+  marketCategory?: MarketCategory | string;
+  selection?: string;
+  line?: number;
+  probability?: number;
+  confidenceTier?: ConfidenceTier;
+  reason?: string;
+  marketOdds?: number;
+  priceSource?: string;
+  bookmakerName?: string;
+  marketScope?: string;
+  checksPassed?: number;
+  totalChecks?: number;
+  [key: string]: any;
+}
+
+export interface WrittenMatchExplanation {
+  oneLineSummary: string;
+  fullSummary: string;
+  driverTiles?: ExplanationDriverTile[];
+  marketBoard?: MarketBoardEntry[];
+  headlineSelectionReason?: string;
+  activePickMarketCode?: string;
+  activePickMarketScope?: string;
+  activePickSelection?: string;
+  activePickProbability?: number;
+  activePickTier?: ConfidenceTier;
+  confidenceTier?: ConfidenceTier;
+  confidenceReason?: string;
+  rawProbability?: number;
+  calibratedProbability?: number;
+  tierLocked?: boolean;
+  reasoning?: Record<string, any>;
+  alternates?: WrittenMatchAlternate[];
+  generatedAt?: string;
+  modelVersion?: string;
+  recordHash?: string;
+  validationPassed?: boolean;
+  validationIssues?: string[];
+  fallbackApplied?: boolean;
+  [key: string]: any;
+}
+
+export interface Fixture {
+  id: string;
+  providerId?: string;
+  providerName?: string;
+  source?: string;
+  fetchTime?: string;
+  sport?: Sport;
+  competition: Competition;
+  competitionId?: string;
+  matchday?: number;
+  season?: string;
+  round?: string;
+  stage?: string;
+  kickoffTime: string;
+  kickoffDate?: string;
+  status: MatchStatus;
+  minute?: number;
+  venue?: string;
+  referee?: string;
+  homeTeam: Team;
+  awayTeam: Team;
+  homeScore?: number | null;
+  awayScore?: number | null;
+  homeHalfTimeScore?: number | null;
+  awayHalfTimeScore?: number | null;
+  homeCorners?: number | null;
+  awayCorners?: number | null;
+  homeFirstHalfCorners?: number | null;
+  awayFirstHalfCorners?: number | null;
+  homeYellowCards?: number | null;
+  awayYellowCards?: number | null;
+  homeRedCards?: number | null;
+  awayRedCards?: number | null;
+  homeShots?: number | null;
+  awayShots?: number | null;
+  homeShotsOnTarget?: number | null;
+  awayShotsOnTarget?: number | null;
+  homeFouls?: number | null;
+  awayFouls?: number | null;
+  goalEvents?: any[];
+  verifiedOdds?: VerifiedMatchOdds;
+  insufficientData?: boolean;
+  isDemo?: boolean;
+  serverStats?: any;
+  writtenExplanation?: WrittenMatchExplanation;
+  basketballStats?: {
+    league?: string;
+    season?: string;
+    homeGamesPlayed?: number;
+    awayGamesPlayed?: number;
+    sportsbookTotal?: number | null;
+    sportsbookTotalBookmaker?: string | null;
+    homeRank?: number;
+    awayRank?: number;
+    [key: string]: any;
+  };
+  h1HomeScore?: number | null;
+  h1AwayScore?: number | null;
+  otPeriods?: number;
+  qScores?: any;
+  [key: string]: any;
 }
 
 export interface FixtureContext {
@@ -182,7 +378,7 @@ export interface FixtureContext {
   homeTeamName: string;
   awayTeamName: string;
   competitionCode: string;
-  competitionName: string;
+  competitionName?: string;
   kickoffTime?: string;
   homeAttackRating: number;
   homeDefenseRating: number;
@@ -203,14 +399,28 @@ export interface FixtureContext {
   homeCornerSampleCount?: number;
   awayCornerSampleCount?: number;
   homeCardForRating?: number;
+  homeCardAgainstRating?: number;
   awayCardForRating?: number;
+  awayCardAgainstRating?: number;
   homeCardSampleCount?: number;
   awayCardSampleCount?: number;
   homeXg: number;
   awayXg: number;
-  expectedCornersHome: number;
-  expectedCornersAway: number;
-  expectedCards: number;
+  expectedCornersHome?: number;
+  expectedCornersAway?: number;
+  expectedCards?: number;
+  expectedCardsHome?: number;
+  expectedCardsAway?: number;
+  pairCardsMultiplier?: number;
+  h2hCardsAdjustedAvg?: number;
+  h2hCardsSameVenueCount?: number;
+  h2hCardsSameVenueAvg?: number;
+  standingsPosGapCardsMultiplier?: number;
+  standingsPosGap?: number;
+  standingsContext?: Record<string, any>;
+  rollingCardsBaseline?: Record<string, any>;
+  shadowRefereeMultiplier?: number;
+  shadowDataDerivedRivalry?: Record<string, any>;
   referee?: string;
   refereeAnnounced?: boolean;
   refereeMatchCount?: number;
@@ -220,18 +430,16 @@ export interface FixtureContext {
   derbyName?: string;
   derbySource?: string;
   leagueCapabilities?: LeagueColumnCapabilities;
-  uncertaintyScore: number | null;
-  dataCoverageScore: number | null;
+  uncertaintyScore?: number | null;
+  dataCoverageScore?: number | null;
   sampleSizeMatches: number;
   homeSampleMatches?: number;
   awaySampleMatches?: number;
-  hasRealTeamStrength?: boolean;
-  insufficientData?: boolean;
   stateTags?: StateTag[];
   lineupConfirmed?: boolean;
-  factors?: Record<FactorCode, ContextFactorMeasurement>;
-  missingFactors?: MissingFactorFlag[];
   verifiedOdds?: VerifiedMatchOdds;
+  insufficientData?: boolean;
+  hasRealTeamStrength?: boolean;
   noRecommendationReason?: string;
   homeAvgScored?: number;
   homeAvgConceded?: number;
@@ -243,7 +451,6 @@ export interface FixtureContext {
   awayRecentGoals?: number[];
   h2hMeetingsCount?: number;
   h2hAvgTotalGoals?: number;
-  h2hOver25Rate?: number;
   h2hCardsMeetingsCount?: number;
   h2hAvgTotalCards?: number;
   h2hCornersMeetingsCount?: number;
@@ -270,8 +477,6 @@ export interface FixtureContext {
   awayAvgFoulsDrawn?: number | null;
   foulsSampleCount?: number | null;
   halfTimeSampleCount?: number;
-  goalEvents?: ProviderGoalEvent[];
-  h2hModeOverride?: 'baseline' | 'h2h';
   leagueAvgHomeGoals?: number;
   leagueAvgAwayGoals?: number;
   leagueAvgHomeCorners?: number;
@@ -279,8 +484,8 @@ export interface FixtureContext {
   homeAdvantageGoalsDelta?: number;
   homeAdvantageCornersDelta?: number;
   shadowVenueRatings?: {
-    active: boolean;
-    promoted: boolean;
+    active?: boolean;
+    promoted?: boolean;
     shrinkageK: number;
     homeVenueMatches: number;
     awayVenueMatches: number;
@@ -288,678 +493,220 @@ export interface FixtureContext {
     homeVenueDefenseRating: number;
     awayVenueAttackRating: number;
     awayVenueDefenseRating: number;
-    homeVenueCornersForRating?: number;
-    homeVenueCornersAgainstRating?: number;
-    awayVenueCornersForRating?: number;
-    awayVenueCornersAgainstRating?: number;
-    homeVenueCardsForRating?: number;
-    homeVenueCardsAgainstRating?: number;
-    awayVenueCardsForRating?: number;
-    awayVenueCardsAgainstRating?: number;
     shadowHomeXg: number;
     shadowAwayXg: number;
     venueGoalsDiffVsAverage: number;
+    [key: string]: any;
   };
-  expectedCardsHome?: number;
-  expectedCardsAway?: number;
-  homeCardAgainstRating?: number;
-  awayCardAgainstRating?: number;
-  pairCardsMultiplier?: number;
-  h2hCardsAdjustedAvg?: number;
-  h2hCardsSameVenueCount?: number;
-  h2hCardsSameVenueAvg?: number;
-  standingsPosGapCardsMultiplier?: number;
-  standingsPosGap?: number;
-  standingsContext?: {
-    homePos: number;
-    awayPos: number;
-    teamCount: number;
-    posGap: number;
-    seasonProgress: number;
-    homeStakesGap: number | null;
-    awayStakesGap: number | null;
-    asymmetricMotivation: 'home' | 'away' | 'balanced';
-    motivationHomeShift: number;
-    shadowMetrics?: {
-      homePpg: number;
-      awayPpg: number;
-      homeGdPerMatch: number;
-      awayGdPerMatch: number;
-      homeLast5Ppg: number;
-      awayLast5Ppg: number;
-      homeOnlyPpg: number;
-      awayOnlyPpg: number;
-    };
-  };
-  rollingCardsBaseline?: {
-    avgTotalCards: number;
-    avgTeamCards: number;
-    o25Rate: number;
-    o35Rate: number;
-    o45Rate: number;
-    o55Rate: number;
-    homeO15Rate: number;
-    homeO25Rate: number;
-    awayO15Rate: number;
-    awayO25Rate: number;
-    sampleSize: number;
-  };
-  shadowRefereeMultiplier?: number;
-  shadowDataDerivedRivalry?: {
-    active: boolean;
-    promoted: boolean;
-    flagged: boolean;
-    excessCards: number | null;
-    meetingsCount: number;
-  };
-}
-
-export interface WrittenMatchAlternate {
-  marketCode: string;
-  marketName: string;
-  marketScope?: string;
-  selection: string;
-  probability: number;
-  confidenceTier?: ConfidenceTier;
-  checksPassed?: number;
-  totalChecks?: number;
-}
-
-export interface ExplanationDriverTile {
-  label: string;
-  value: string;
-}
-
-export type MarketBoardReason =
-  | 'below the confidence threshold'
-  | 'not enough history'
-  | 'no data for this market'
-  | 'disabled by policy';
-
-export interface MarketBoardEntry {
-  marketCode: string;
-  marketName: string;
-  marketScope?: string;
-  optionType: SupportedOptionType | string;
-  marketCategory: MarketCategory | string;
-  selection: string;
-  calibratedProbability: number | null;
-  recommended: boolean;
-  isTopPick?: boolean;
-  isExperimental?: boolean;
-  experimentalLabel?: string;
-  reasonNotRecommended?: MarketBoardReason;
-  probabilityWithoutH2H?: number | null;
-  probabilityWithH2H?: number | null;
-  h2hDelta?: number | null;
-  h2hPromoted?: boolean;
-  confidenceTier?: ConfidenceTier;
-  line?: number;
-  isValidated?: boolean;
-}
-
-export interface H2HPanelData {
-  meetingsCount: number;
-  minMeetings: number;
-  sufficientHistory: boolean;
-  resultsSummary: string;
-  sameVenueSummary?: string;
-  avgTotalGoals: number | null;
-  avgTotalCorners?: number | null;
-  avgTotalCards?: number | null;
-  bttsRate?: number | null;
-  over15Rate?: number | null;
-  over25Rate?: number | null;
-  over35Rate?: number | null;
-  weightStrength: 'none' | 'light' | 'moderate' | 'strong';
-  effectLine: string;
-  conflictDetected: boolean;
-  conflictRiskLine?: string;
-  activeMode: 'baseline' | 'h2h';
-  baselineProbWithoutH2H?: number;
-  h2hProbWithH2H?: number;
-}
-
-export interface GoalRunsMeta {
-  streakLength: 2 | 3;
-  outcome: 'YES' | 'NO';
-  homeXg: number;
-  awayXg: number;
-  totalXg: number;
-  pHomeGoal: number;
-  streakProb: number;
-  calibratedProb: number;
-  assumptionNote: string;
-}
-
-export interface WrittenMatchExplanation {
-  oneLineSummary: string;
-  fullSummary: string;
-  reasoning: Record<string, any>;
-  alternates: WrittenMatchAlternate[];
-  marketBoard?: MarketBoardEntry[];
-  driverTiles?: ExplanationDriverTile[];
-  h2hPanel?: H2HPanelData;
-  h2hShadowSummary?: {
-    activeMode: 'baseline' | 'h2h';
-    baselineHeadline?: string;
-    h2hHeadline?: string;
-    changedByH2H: boolean;
-    meetingsCount: number;
-  };
-  headlineSelectionReason?: string;
-  activePickMarketCode?: string;
-  activePickMarketScope?: string;
-  activePickSelection?: string;
-  activePickProbability?: number;
-  activePickTier?: ConfidenceTier;
-  validationPassed?: boolean;
-  validationIssues?: string[];
-  fallbackApplied?: boolean;
-  generatedAt: string;
-  recordedAt?: string | null;
-  confidenceTier?: ConfidenceTier;
-  confidenceReason?: string;
-  rawProbability?: number;
-  calibratedProbability?: number;
-  tierLocked?: boolean;
-  dailySummaryLimitReached?: boolean;
+  h2hModeOverride?: 'baseline' | 'h2h';
+  [key: string]: any;
 }
 
 export interface MultiGoalsMeta {
-  scope: 'full_match' | 'home' | 'away' | 'first_half';
+  scope: 'home' | 'away' | 'first_half' | 'full_match';
   minGoals: number;
   maxGoals: number;
   span: number;
-  band: string;
-  expectedTotalGoals: number;
-  last10Hits?: number;
-  last10Total?: number;
+  bandLabel?: string;
+  band?: string;
+  expectedTotalGoals?: number;
+  [key: string]: any;
 }
 
-export interface VerifiedMatchOdds {
-  homeWin?: number;
-  draw?: number;
-  awayWin?: number;
-  over15Goals?: number;
-  under15Goals?: number;
-  over25Goals?: number;
-  under25Goals?: number;
-  over35Goals?: number;
-  under35Goals?: number;
-  bttsYes?: number;
-  bttsNo?: number;
-  over95Corners?: number;
-  under95Corners?: number;
-  over25Cards?: number;
-  over35Cards?: number;
-  over45Cards?: number;
-  under45Cards?: number;
-  over55Cards?: number;
-  over25AndBttsYes?: number;
-  under25AndBttsNo?: number;
-  asianHandicapLine?: number;
-  asianHandicapHome?: Record<string, number>;
-  asianHandicapAway?: Record<string, number>;
-  bookmakerName?: string;
-  observedAt?: string;
+export interface GoalRunsMeta {
+  runLength?: number;
+  outcome: 'yes' | 'no' | 'YES' | 'NO';
+  homeXg?: number;
+  awayXg?: number;
+  totalXg?: number;
+  streakLength?: number;
+  streakProb?: number;
+  [key: string]: any;
 }
 
-export interface Competition {
-  id: string;
-  code: string;
-  name: string;
-  country: string;
-  sport?: Sport;
-  aliases?: string[];
-  sortOrder?: number;
-  emblemUrl: string;
-  tier: number;
-  avgGoalsPerGame: number;
-  avgCornersPerGame: number;
-  avgCardsPerGame: number;
-  isActive: boolean;
-  hasFreeFixturesSource?: boolean;
-  freeFixturesProvider?: string | null;
-}
-
-export interface Team {
-  id: string;
-  providerTeamId?: string;
-  name: string;
-  shortName: string;
-  tla: string;
-  crestUrl: string;
-  fallbackCrestUrl?: string;
-  venue?: string;
-  competitionId?: string;
-  attackRating?: number;
-  defenseRating?: number;
-  cornerAttackRating?: number;
-  disciplineRating?: number;
-  recentForm?: ('W' | 'D' | 'L')[];
-  hasRealTeamStrength?: boolean;
-  storedMatchCount?: number;
-  lastMatchDate?: string | null;
-  daysSinceLastMatch?: number | null;
-  matchesInLast120Days?: number;
-  isPromoted?: boolean;
-}
-
-export interface Fixture {
-  id: string;
-  providerId: string;
-  providerName?: string;
-  fetchTime?: string;
-  source?: string;
-  competitionId: string;
-  competition: Competition;
-  seasonYear: string;
-  homeTeam: Team;
-  awayTeam: Team;
-  kickoffTime: string; // ISO string
-  matchday: number;
-  status: MatchStatus;
-  minute?: number;
-  statusDetail?: string;
-  homeScore?: number | null;
-  awayScore?: number | null;
-  homeHalfTimeScore?: number | null;
-  awayHalfTimeScore?: number | null;
-  homeCorners?: number | null;
-  awayCorners?: number | null;
-  homeFirstHalfCorners?: number | null;
-  awayFirstHalfCorners?: number | null;
-  homeYellowCards?: number | null;
-  awayYellowCards?: number | null;
-  homeRedCards?: number | null;
-  awayRedCards?: number | null;
-  homeShots?: number | null;
-  awayShots?: number | null;
-  homeShotsOnTarget?: number | null;
-  awayShotsOnTarget?: number | null;
-  venue?: string;
-  referee?: string;
-  refereeAnnounced?: boolean;
-  homeLineup?: LineupPlayer[];
-  awayLineup?: LineupPlayer[];
-  dataFreshness: string;
-  lastCheckedAt?: string;
-  isDemo?: boolean;
-  sport?: Sport;
-  isDerby?: boolean;
-  derbyName?: string;
-  insufficientData?: boolean;
-  hasRealTeamStrength?: boolean;
-  noRecommendationReason?: string;
-  serverStats?: {
-    homeXg: number;
-    awayXg: number;
-    expectedCornersHome: number;
-    expectedCornersAway: number;
-    expectedCards: number;
-    uncertaintyScore: number | null;
-    dataCoverageScore: number | null;
-    sampleSizeMatches: number;
-    homeSampleMatches?: number;
-    awaySampleMatches?: number;
-    hasRealTeamStrength?: boolean;
-    insufficientData?: boolean;
-    stateTags?: StateTag[];
-    lineupConfirmed?: boolean;
-    verifiedOdds?: VerifiedMatchOdds;
-    noRecommendationReason?: string;
-    home1HAttackRating?: number;
-    home1HDefenseRating?: number;
-    away1HAttackRating?: number;
-    away1HDefenseRating?: number;
-    home2HAttackRating?: number;
-    home2HDefenseRating?: number;
-    away2HAttackRating?: number;
-    away2HDefenseRating?: number;
-    halfTimeSampleCount?: number;
-    homeCornerForRating?: number;
-    homeCornerAgainstRating?: number;
-    awayCornerForRating?: number;
-    awayCornerAgainstRating?: number;
-    homeCornerSampleCount?: number;
-    awayCornerSampleCount?: number;
-    homeCardForRating?: number;
-    homeCardAgainstRating?: number;
-    awayCardForRating?: number;
-    awayCardAgainstRating?: number;
-    homeCardSampleCount?: number;
-    awayCardSampleCount?: number;
-    expectedCardsHome?: number;
-    expectedCardsAway?: number;
-    pairCardsMultiplier?: number;
-    h2hCardsMeetingsCount?: number;
-    h2hAvgTotalCards?: number;
-    h2hCardsAdjustedAvg?: number;
-    h2hCardsSameVenueCount?: number;
-    h2hCardsSameVenueAvg?: number;
-    standingsPosGapCardsMultiplier?: number;
-    standingsPosGap?: number;
-    standingsContext?: FixtureContext['standingsContext'];
-    rollingCardsBaseline?: FixtureContext['rollingCardsBaseline'];
-    shadowRefereeMultiplier?: number;
-    shadowDataDerivedRivalry?: FixtureContext['shadowDataDerivedRivalry'];
-    referee?: string;
-    refereeAnnounced?: boolean;
-    refereeMatchCount?: number;
-    refereeShrunkRate?: number;
-    refereeLeagueBaseline?: number;
-    isDerby?: boolean;
-    derbyName?: string;
-    derbySource?: string;
-    leagueCapabilities?: LeagueColumnCapabilities;
-    homeAvgScored?: number;
-    homeAvgConceded?: number;
-    awayAvgScored?: number;
-    awayAvgConceded?: number;
-    homeRecentTotals?: number[];
-    awayRecentTotals?: number[];
-    homeRecentGoals?: number[];
-    awayRecentGoals?: number[];
-    h2hMeetingsCount?: number;
-    h2hAvgTotalGoals?: number;
-    leagueAvgHomeGoals?: number;
-    leagueAvgAwayGoals?: number;
-    leagueAvgHomeCorners?: number;
-    leagueAvgAwayCorners?: number;
-    homeAdvantageGoalsDelta?: number;
-    homeAdvantageCornersDelta?: number;
-    shadowVenueRatings?: FixtureContext['shadowVenueRatings'];
+export interface PickEvidence {
+  walkForwardValidation?: {
+    matches?: number;
+    hitRate?: number;
+    brierScore?: number;
+    [key: string]: any;
   };
-  verifiedOdds?: VerifiedMatchOdds;
-  goalEvents?: ProviderGoalEvent[];
-  writtenExplanation?: WrittenMatchExplanation;
-  hasCoachChange?: boolean;
-  coachChangeNote?: string;
-  h2hSummary?: string;
-  h2hMatchCount?: number;
-  missingDataFlags?: {
-    corners?: boolean;
-    cards?: boolean;
-    halves?: boolean;
-  };
-  // Basketball specific fields
-  basketballStats?: {
-    league?: 'NBA' | 'NCAAB' | 'EUROLEAGUE';
-    neutral?: boolean;
-    needsHistory?: boolean;
-    needsH1History?: boolean;
-    abstentionReason?: string | null;
-    homeGamesPlayed?: number;
-    awayGamesPlayed?: number;
-    minGamesRequired?: number;
-    homeOffEff: number | null;
-    homeDefEff: number | null;
-    homePoss: number | null;
-    awayOffEff: number | null;
-    awayDefEff: number | null;
-    awayPoss: number | null;
-    homeOff: number | null;
-    awayOff: number | null;
-    homeDef: number | null;
-    awayDef: number | null;
-    homeProjected: number | null;
-    awayProjected: number | null;
-    projectedTotal: number | null;
-    projectedMargin: number | null;
-    projectedWinner: string | null;
-    projectedTotalStd?: number | null;
-    h1HomeProjected?: number | null;
-    h1AwayProjected?: number | null;
-    h1ProjectedTotal?: number | null;
-    h1ProjectedTotalStd?: number | null;
-    homeRestDays?: number | null;
-    awayRestDays?: number | null;
-    homeIsB2B?: boolean;
-    awayIsB2B?: boolean;
-    sportsbookTotal?: number;
-    sportsbookTotalBookmaker?: string;
-    sportsbookSpreadHome?: number;
-    totalLean?: 'OVER' | 'UNDER' | 'PUSH';
-    spreadLean?: string;
-    pickOutcome?: 'WON' | 'LOST' | 'PUSH' | 'VOID' | 'PENDING' | null;
-    pickOutcomeLabel?: string | null;
-    noPickReason?: string | null;
-    storedPickSelection?: string | null;
-    storedPickProbability?: number | null;
-    storedPickTier?: string | null;
-  };
+  sampleSize?: number;
+  dataCoverage?: number;
+  uncertainty?: number;
+  factors?: FactorContribution[];
+  [key: string]: any;
 }
 
-export interface NBATeamStats {
-  teamId: string;
-  teamName: string;
-  abbreviation: string;
-  conference: 'East' | 'West';
-  division: string;
-  offensiveEfficiency: number; // ORtg / 100
-  defensiveEfficiency: number; // DRtg / 100
-  possessions: number;          // PACE
-  season: string;
-  lastUpdated: string;
-  source: string;
-}
-
-export interface BookmakerOdds {
-  id: string;
-  fixtureId: string;
-  bookmaker: string;
-  marketCode: string;
-  selection: string;
-  decimalOdds: number;
-  impliedProbability: number;
-  observedAt: string;
-  isLive?: boolean;
+export interface PredictionExplanation {
+  summary?: string;
+  headline?: string;
+  keyReasons?: string[];
+  keySupportingFactors?: string[];
+  counterarguments?: string[];
+  alternativeComparisons?: Array<{
+    alternative: string;
+    modelProbability: number;
+    reasonRejected: string;
+    [key: string]: any;
+  }>;
+  sampleSize?: number;
+  generatedAt?: string;
+  caveats?: string[];
+  [key: string]: any;
 }
 
 export interface MarketPrediction {
-  id: string;
-  fixtureId: string;
+  id?: string;
+  fixtureId?: string;
   marketCode: string;
   optionType: SupportedOptionType;
   marketCategory: MarketCategory;
-  marketScope?: string;
+  marketFamily?: string;
+  side?: 'home' | 'away' | 'match';
   marketName: string;
   selection: string;
-  side?: 'home' | 'away' | 'match' | string;
   line?: number;
   period: MarketPeriod;
   settlementRule: string;
   modelProbability: number;
+  calibratedProbability?: number;
+  rawProbability?: number;
   marketOdds?: number;
+  odds?: number;
+  bookmakerName?: string;
+  oddsRecordedAt?: string;
+  priceSource?: string;
   impliedProbability?: number;
-  expectedValue?: number | null; // (p * O) - 1 or null if odds unavailable
-  edge?: number; // p - implied
+  deviggedMarketProbability?: number;
+  skillVsDeviggedMarket?: number;
+  expectedValue?: number;
+  edgeOverBaseline?: number;
+  baselineProbability?: number;
+  confidence?: ModelConfidence;
+  confidenceTier?: ConfidenceTier;
   riskTier?: RiskTier;
-  confidenceScore?: number; // 0.0 - 1.0 (or percentage)
-  plainEnglishReason?: string;
+  qualificationStatus: QualificationStatus;
+  isTopPick?: boolean;
+  isValidated?: boolean;
+  isSpeculative?: boolean;
+  isGenericPick?: boolean;
+  sanityTripwire?: boolean;
+  rankingScore?: number;
+  abstainReason?: string;
+  experimentalLabel?: string;
+  multiGoalsMeta?: MultiGoalsMeta;
+  goalRunsMeta?: GoalRunsMeta;
   handicapType?: 'asian' | 'european';
   handicapLine?: number;
   goalBand?: string;
+  pushProbability?: number;
   winProb?: number;
+  halfWinProb?: number;
   pushProb?: number;
+  halfLossProb?: number;
   lossProb?: number;
-  modelConfidence: ModelConfidence;
-  qualificationStatus: QualificationStatus;
-  rankingScore: number;
-  isTopPick: boolean;
-  settlementStatus: SettlementStatus;
-  evidenceTier: string; // Plain-text tier e.g. "Tier 1: Qualified Value", "Tier 2: High Probability", "Unqualified: High Uncertainty"
-  dataQualityScore: number; // Combined verified data completeness score 0.0 - 1.0
-  isProbabilityBasedAnalysis: boolean; // Flagged when no verified odds exist (probability-based analysis, not value opportunity)
-  pushProbability?: number; // Push probability for whole-number lines that land exactly on the line
-  stateTags: StateTag[]; // Verified state tags that affected this prediction
-  lineupStatus: 'confirmed' | 'pre-lineup';
-  topFactorContributions: FactorContribution[]; // Top 3 measured factors contributing to this line
-  correlationWarnings?: string[]; // Warnings regarding intra-fixture line correlations
-  marketFamily?: string;
-  baselineProbability?: number;
-  edgeOverBaseline?: number;
-  isFamilyWinner?: boolean;
-  isValidated?: boolean;
-  isSpeculative?: boolean;
-  validationStatus?: 'validated' | 'unvalidated' | 'insufficient_sample';
-  brierSkillScore?: number;
-  alternativesRejected?: {
-    alternative: string;
-    modelProbability: number;
-    reasonRejected: string;
-  }[];
+  plainEnglishReason?: string;
+  dataPoints?: { metricName: string; value: string | number }[];
+  evidence?: PickEvidence;
   explanation?: PredictionExplanation;
-  // Context, Fragility & Substitutes
-  fragilityScore?: number; // 0.0 - 1.0 composite fragility index
-  fragilityFlags?: string[];
-  substituteOption?: SubstituteOption | null;
-  situationalPatterns?: SituationalPatternInsight[];
-  // Official Lineup Review & Revisions
-  lineupReviewFlag?: boolean; // Set true when a key player is missing and pick depended on them
-  keyPlayerOutWarning?: string; // e.g. "Key striker Erling Haaland not in the XI"
-  preLineupProbability?: number; // Pre-lineup probability before lineup release
-  postLineupProbability?: number; // Post-lineup probability preview (highlight-only)
-  lineupRevision?: number; // 1 = pre-lineup, 2 = post-lineup revision
-  similarFixturesComparison?: SimilarFixturesComparison;
-  attackingDefendingMatchup?: AttackingDefendingMatchup;
-  isSubstituteOnly?: boolean;
-  isGenericPick?: boolean;
-  liveStateStatus?: LiveStateStatus;
-  // Dixon Coles v2.5 Upgrades
-  confidenceTier?: ConfidenceTier;
-  confidenceReason?: string;
-  calibratedProbability?: number;
+  settlementStatus?: SettlementStatus;
+  actualStatValue?: number | string;
+  lineComparisonText?: string;
+  marketScope?: string;
+  headlineSelectionReason?: string;
   rawModelProbability?: number;
   uncertaintySpread?: number;
-  ci90?: [number, number];
-  riskFlags?: string[];
-  whyPanel?: {
-    headline?: string;
-    factorsFor: string[];
-    factorsAgainst: string[];
-    riskFlags: string[];
-    uncertaintySummary?: string;
-    dataCompletenessPct?: number;
-  };
-  engineVersion?: string;
-  dataCompletenessScore?: number;
-  abstainReason?: string;
-  actualStatValue?: string | number;
-  lineComparisonText?: string;
-  bookmakerName?: string;
-  oddsTimestamp?: string;
-  sanityTripwire?: boolean;
-  tripwireReason?: string;
-  skillVsDeviggedMarket?: number | null;
-  deviggedMarketProb?: number;
-  equivalentCanonicalKey?: string;
-  evidence?: PickEvidence;
-  multiGoalsMeta?: MultiGoalsMeta;
-  goalRunsMeta?: GoalRunsMeta;
-  experimentalLabel?: string;
-  marketBoardReason?: MarketBoardReason;
-  priceSource?: string;
-  writtenExplanation?: WrittenMatchExplanation;
-  driverTiles?: ExplanationDriverTile[];
-  headlineSelectionReason?: string;
-  baselineProbabilityWithoutH2H?: number;
-  h2hAdjustedProbability?: number;
-  h2hDelta?: number;
-  h2hWeightApplied?: number;
-  h2hSupportScore?: number;
-  h2hConflictDetected?: boolean;
-  h2hConflictReason?: string;
-  h2hEffectLine?: string;
-  h2hPromotedForMarket?: boolean;
-  marketChoiceScore?: number;
-  competitionBaseRate?: number;
-  homeAdvantageDelta?: number;
-  homeAdvantageUnit?: 'goals' | 'corners' | 'cards';
-  scorecardChecksPassed?: number;
-  scorecardTotalChecks?: number;
+  topFactorContributions?: FactorContribution[];
+  [key: string]: any;
 }
 
-export interface PickEvidence {
-  fittedStrengths: {
-    homeAttack: number;
-    homeDefense: number;
-    awayAttack: number;
-    awayDefense: number;
-    homeXg: number;
-    awayXg: number;
-    expectedCornersHome?: number;
-    expectedCornersAway?: number;
-    expectedCards?: number;
-    expectedCardsHome?: number;
-    expectedCardsAway?: number;
-  };
-  expectedValue: number | null;
-  deviggedMarketProb: number | null;
-  sampleSizes: {
-    homeMatches: number;
-    awayMatches: number;
-    leagueMatches: number;
-    walkForwardMatches: number;
-    h2hMeetings: number;
-    cornersMatches?: number;
-    cardsMatches?: number;
-    refereeMatches?: number;
-  };
-  referee: {
-    announced: boolean;
-    name?: string;
-    shrunkCardsPerMatch?: number;
-    leagueBaseline?: number;
-    explanation: string;
-  };
-  h2h: {
-    meetingsCount: number;
-    shrunkGoalDiff: number;
-    weightApplied: number;
-    summary: string;
-    effectLine?: string;
-    weightStrength?: string;
-    resultsSummary?: string;
-    sameVenueSummary?: string;
-    avgTotalGoals?: number | null;
-    avgTotalCorners?: number | null;
-    avgTotalCards?: number | null;
-    bttsRate?: number | null;
-    over15Rate?: number | null;
-    over25Rate?: number | null;
-    over35Rate?: number | null;
-    sufficientHistory?: boolean;
-    activeMode?: 'baseline' | 'h2h';
-  };
-  derby: {
-    isDerby: boolean;
-    name?: string;
-    source?: string;
-    cardsMultiplierApplied: number;
-  };
-  whyLineChosen: string;
-  walkForwardValidation: {
-    leagueGroup: string;
-    market: string;
-    brierSkill: number;
-    ci95Lower: number;
-    ci95Upper: number;
-    matches: number;
-    allowed: boolean;
-  };
+export interface MarketDefinition {
+  code: string;
+  name: string;
+  category: MarketCategory;
+  optionType: SupportedOptionType;
+  period: MarketPeriod;
+  description?: string;
 }
 
-export type FixtureProfile = 
-  | 'strong_favourite' 
-  | 'tight_low_scoring' 
-  | 'open_high_scoring' 
-  | 'one_man_dependent' 
-  | 'discipline_heavy' 
-  | 'wing_set_piece' 
+export interface CalibrationBucket {
+  binLabel?: string;
+  binRange?: string;
+  binCenter?: number;
+  binMin?: number;
+  binMax?: number;
+  predictedProbMean: number;
+  observedFrequency: number;
+  count?: number;
+  sampleCount?: number;
+}
+
+export interface ContextFactorMeasurement {
+  code?: FactorCode;
+  factorCode: FactorCode;
+  name?: string;
+  factorName: string;
+  category: string;
+  homeValue: string | number;
+  awayValue: string | number;
+  description: string;
+  marketWeights: Partial<Record<MarketCategory, number>>;
+  isMeasured: boolean;
+  isMissing: boolean;
+  shrinkageApplied: number;
+  score?: number;
+  rawImpact?: number;
+  shrunkImpact?: number;
+  confidence?: number;
+  dataAvailable?: boolean;
+  summary?: string;
+  details?: Record<string, any>;
+}
+
+export interface FactorContribution {
+  code?: FactorCode;
+  factorCode?: FactorCode;
+  name?: string;
+  factorName?: string;
+  weight?: number;
+  impact?: number;
+  direction?: 'positive' | 'negative' | 'neutral';
+  description?: string;
+  impactDescription?: string;
+  [key: string]: any;
+}
+
+export interface MissingFactorFlag {
+  code?: FactorCode;
+  factorCode?: FactorCode;
+  factorName?: string;
+  reason: string;
+  impactOnUncertainty?: number;
+  uncertaintyPenalty?: number;
+}
+
+export interface FixtureStateTagInfo {
+  tag: StateTag;
+  label: string;
+  severity?: 'info' | 'warning' | 'critical';
+  description?: string;
+  uncertaintyMultiplier?: number;
+  affectedMarkets?: string[];
+  hypothesis?: string;
+  [key: string]: any;
+}
+
+export type FixtureProfile =
+  | 'tight_low_scoring'
+  | 'open_high_scoring'
+  | 'strong_favourite'
+  | 'discipline_heavy'
+  | 'wing_set_piece'
+  | 'one_man_dependent'
   | 'congested_rotation'
-  | 'balanced_competitive';
+  | 'balanced_competitive'
+  | string;
 
 export interface GoalMarginDistribution {
   favWinsBy1Prob: number;
@@ -973,32 +720,28 @@ export interface GoalMarginDistribution {
     exact3Prob: number;
     over35Prob: number;
   };
+  [key: string]: any;
 }
 
-export interface SubstituteOption {
-  id: string;
-  originalPredictionId: string;
-  marketCode: string;
-  marketName: string;
-  selection: string;
-  optionType: SupportedOptionType;
-  modelProbability: number;
-  baselineProbability?: number;
-  edgeOverBaseline?: number;
-  odds?: number;
-  impliedProbability?: number;
-  expectedValue?: number | null;
-  varianceReductionPct: number; // e.g. 35% lower variance
-  fragilityScore: number;
-  reasonForSwap: string;
-  isValidated: boolean;
-  brierSkillScore?: number;
-  marginDetails?: GoalMarginDistribution;
+export interface AttackingDefendingMatchup {
+  homeScoringReliability: number;
+  awayScoringReliability: number;
+  homeXgOverperformanceShrunk: number;
+  awayXgOverperformanceShrunk: number;
+  homeScorerDependence: number;
+  awayScorerDependence: number;
+  homeKeyAttackerStatus: 'available' | 'absent' | 'unconfirmed';
+  awayKeyAttackerStatus: 'available' | 'absent' | 'unconfirmed';
+  homeDefensiveAbsences: boolean;
+  awayDefensiveAbsences: boolean;
+  matchupAdvantageScore: number;
+  summary: string;
+  [key: string]: any;
 }
 
 export interface SituationalPatternInsight {
   name: string;
-  category: 'schedule' | 'team_market' | 'league_environment' | 'style_cluster' | 'gameweek';
+  category: string;
   description: string;
   sampleSize: number;
   observedHitRate: number;
@@ -1007,37 +750,155 @@ export interface SituationalPatternInsight {
   confidenceInterval95: [number, number];
   isAblationValidated: boolean;
   ablationGainBrier: number;
-  effectDirection: 'positive' | 'negative' | 'neutral';
+  effectDirection: string;
+  [key: string]: any;
 }
 
 export interface SimilarFixturesComparison {
   similarMatchesCount: number;
-  similarMatches: {
+  similarMatches: Array<{
     fixtureName: string;
     date: string;
     score: string;
-    similarityScore: number; // 0.0 - 1.0
-  }[];
+    similarityScore: number;
+  }>;
   marketHitRate: number;
   marketSampleSize: number;
   ci95: [number, number];
-  divergenceFromModel: number; // |p_model - p_similar|
+  divergenceFromModel: number;
   divergenceWarning: boolean;
+  [key: string]: any;
 }
 
-export interface AttackingDefendingMatchup {
-  homeScoringReliability: number; // 0.0 - 1.0 based on shots on target, failed to score rate, 2+ goals
-  awayScoringReliability: number;
-  homeXgOverperformanceShrunk: number; // Shrunk G - xG differential
-  awayXgOverperformanceShrunk: number;
-  homeScorerDependence: number; // Max share of goals by single player (e.g. 0.42)
-  awayScorerDependence: number;
-  homeKeyAttackerStatus: 'available' | 'absent' | 'unconfirmed';
-  awayKeyAttackerStatus: 'available' | 'absent' | 'unconfirmed';
-  homeDefensiveAbsences: boolean;
-  awayDefensiveAbsences: boolean;
-  matchupAdvantageScore: number; // -1.0 to +1.0
-  summary: string;
+export interface SubstituteOption {
+  marketCode: string;
+  marketName: string;
+  selection: string;
+  originalMarketCode?: string;
+  modelProbability: number;
+  edgeOverBaseline?: number;
+  odds?: number;
+  reasonForSwap: string;
+  [key: string]: any;
+}
+
+export interface H2HPanelData {
+  meetingsCount: number;
+  minMeetings?: number;
+  sufficientHistory?: boolean;
+  resultsSummary?: string;
+  sameVenueSummary?: string;
+  avgTotalGoals: number | null;
+  avgTotalCorners?: number | null;
+  avgTotalCards?: number | null;
+  bttsRate?: number | null;
+  over15Rate?: number | null;
+  over25Rate?: number | null;
+  over35Rate?: number | null;
+  weightStrength?: string;
+  effectLine?: string;
+  conflictDetected?: boolean;
+  conflictRiskLine?: string;
+  activeMode?: 'baseline' | 'h2h';
+  baselineProbWithoutH2H?: number;
+  h2hProbWithH2H?: number;
+  [key: string]: any;
+}
+
+export interface LineupPlayer {
+  playerId: string;
+  playerName: string;
+  position: 'GK' | 'DF' | 'MF' | 'FW' | string;
+  jerseyNumber?: number;
+  isStarter: boolean;
+  isKeyPlayer?: boolean;
+  isCaptain?: boolean;
+  minutesPlayed?: number;
+  goals?: number;
+  assists?: number;
+  status?: string;
+}
+
+export interface TeamLineup {
+  teamId?: string;
+  teamName: string;
+  formation: string;
+  isConfirmed?: boolean;
+  status?: 'expected' | 'confirmed' | string;
+  source?: string;
+  starters: LineupPlayer[];
+  bench: LineupPlayer[];
+  fetchedAt?: string;
+  [key: string]: any;
+}
+
+export interface LineupComparison {
+  teamId?: string;
+  teamSide?: 'home' | 'away';
+  teamName: string;
+  expectedFormation: string;
+  confirmedFormation?: string;
+  formationChanged: boolean;
+  rotationCount: number;
+  missingKeyPlayers: LineupPlayer[];
+  surpriseStarters?: LineupPlayer[];
+  addedPlayers?: LineupPlayer[];
+  missingPlayers?: LineupPlayer[];
+  impactSummary: string[];
+  hasKeyPlayerOut?: boolean;
+  keyPlayerOutNames?: string[];
+  requiresPickReview?: boolean;
+  [key: string]: any;
+}
+
+export interface FixtureLineupState {
+  fixtureId: string;
+  status: 'pending' | 'confirmed' | 'unreleased_late' | string;
+  statusLabel?: string;
+  expectedReleaseTimeFormatted: string;
+  isWithin30MinsOfKickoff: boolean;
+  home: {
+    expected: TeamLineup;
+    confirmed?: TeamLineup;
+    comparison: LineupComparison;
+  };
+  away: {
+    expected: TeamLineup;
+    confirmed?: TeamLineup;
+    comparison: LineupComparison;
+  };
+  anyKeyPlayerOut: boolean;
+  firstKeyPlayerOutName?: string;
+  pickReviewRequired: boolean;
+  impactSummaries: string[];
+  confirmedAt?: string;
+  [key: string]: any;
+}
+
+export interface PickRevisionRecord {
+  id: string;
+  fixtureId: string;
+  revisedAt?: string;
+  reason?: string;
+  previousPick?: string;
+  newPick?: string;
+  lineupTriggered?: boolean;
+  [key: string]: any;
+}
+
+export interface PlayerContribution {
+  playerId: string;
+  playerName: string;
+  team: string;
+  position: 'GK' | 'DF' | 'MF' | 'FW' | string;
+  minutesPlayed: number;
+  goals: number;
+  assists: number;
+  xG: number;
+  goalShare: number;
+  isPenaltyTaker: boolean;
+  isCornerTaker: boolean;
+  status: string;
 }
 
 export interface LiveStateStatus {
@@ -1045,230 +906,34 @@ export interface LiveStateStatus {
   minute?: number;
   homeScore?: number;
   awayScore?: number;
-  homeRedCards?: number;
-  awayRedCards?: number;
-  isSupersededByRedCard?: boolean;
+  homeRedCards: number;
+  awayRedCards: number;
+  isSupersededByRedCard: boolean;
   statusNotice: string;
 }
 
-export interface PlayerContribution {
-  playerId: string;
-  playerName: string;
-  team: string;
-  position: 'FW' | 'MF' | 'DF' | 'GK';
-  minutesPlayed: number;
-  goals: number;
-  assists: number;
-  xG: number;
-  goalShare: number; // Fraction of team total goals (0.0 - 1.0)
-  isPenaltyTaker: boolean;
-  isCornerTaker: boolean;
-  status: 'confirmed_starter' | 'bench' | 'absent' | 'unconfirmed';
-}
-
-export interface PredictionExplanation {
-  id: string;
-  predictionId: string;
-  headline: string;
-  summary: string;
-  keySupportingFactors: string[];
-  counterarguments: string[];
-  dataLimitations: string[];
-  alternativeComparisons: {
-    alternative: string;
-    modelProbability: number;
-    reasonRejected: string;
-  }[];
-  whyRankedAboveAlternatives: string;
-  modelType: string;
-  sampleSize: number;
-  generatedAt: string;
-}
-
-export interface PredictionRun {
-  id: string;
-  fixtureId: string;
-  modelName: string;
-  modelVersion: string;
-  runTimestamp: string;
-  homeXg: number;
-  awayXg: number;
-  totalXg: number;
-  expectedCornersHome: number;
-  expectedCornersAway: number;
-  totalExpectedCorners: number;
-  expectedCardsTotal: number;
-  modelUncertaintyScore: number;
-  dataCoverageScore: number;
-  stateTags: StateTag[];
-  lineupStatus: 'confirmed' | 'pre-lineup';
-  scorelineProbabilities: { home: number; away: number; probability: number }[];
-  predictions: MarketPrediction[];
-  topQualifiedRecommendation?: MarketPrediction | null;
-}
-
-export interface CalibrationBucket {
-  binRange: string;
-  binCenter: number;
-  predictedProbMean: number;
-  observedFrequency: number;
-  sampleCount: number;
-}
-
-export interface PerformanceReport {
-  totalPredictions: number;
-  settledPredictions: number;
-  wins: number;
-  losses: number;
-  pushes: number;
-  hitRate: number; // e.g. 0.642 (64.2%)
-  brierScore: number; // e.g. 0.184
-  logLoss: number; // e.g. 0.528
-  averageYieldRoi: number; // e.g. +7.8%
-  outOfSampleValidationWindow: string;
-  calibrationSlope: number;
-  calibrationBuckets: CalibrationBucket[];
-  byMarketCategory: {
-    category: MarketCategory;
-    name: string;
-    sampleSize: number;
-    hitRate: number;
-    brierScore: number;
-    avgEdge: number;
-    roi: number;
-  }[];
-  byCompetition: {
-    competitionCode: string;
-    competitionName: string;
-    sampleSize: number;
-    hitRate: number;
-    brierScore: number;
-  }[];
-  byStateTag: {
-    tag: StateTag;
-    label: string;
-    sampleSize: number;
-    hitRate: number;
-    brierScore: number;
-    avgEdge: number;
-    roi: number;
-    calibrationSlope: number;
-  }[];
+export interface NBATeamStats {
+  teamId: string;
+  teamName: string;
+  abbreviation: string;
+  season: string;
+  offensiveEfficiency: number;
+  defensiveEfficiency: number;
+  possessions: number;
+  gamesPlayed?: number;
+  avgPointsFor?: number;
+  avgPointsAgainst?: number;
+  [key: string]: any;
 }
 
 export interface UserPreferences {
   timezone: string;
   preferredCompetitions: string[];
   favoriteTeams: string[];
-  preferredMarkets: MarketCategory[];
-  preferredOptionTypes?: SupportedOptionType[];
+  preferredMarkets: string[];
+  preferredOptionTypes: SupportedOptionType[];
   minProbabilityThreshold: number;
   minEdgeThreshold: number;
   emailNotificationsEnabled: boolean;
-}
-
-export interface UserProfile {
-  id: string;
-  email: string;
-  fullName: string;
-  role: 'user' | 'analyst' | 'admin';
-  subscriptionTier: 'free' | 'pro' | 'premium';
-  subscriptionStatus: 'active' | 'past_due' | 'canceled' | 'trialing';
-  createdAt: string;
-}
-
-export interface SavedFixture {
-  id: string;
-  userId: string;
-  fixtureId: string;
-  fixture: Fixture;
-  notes?: string;
-  savedAt: string;
-}
-
-// Official Lineups & Lineup Comparison Types
-export interface LineupPlayer {
-  playerId: string;
-  playerName: string;
-  position: 'GK' | 'DF' | 'MF' | 'FW' | string;
-  isStarter: boolean;
-  isKeyPlayer?: boolean;
-  isCaptain?: boolean;
-  jerseyNumber?: number;
-  minutesPlayed?: number;
-  goals?: number;
-  assists?: number;
-  status?: string; // 'confirmed_starter' | 'benched' | 'sidelined'
-}
-
-export interface TeamLineup {
-  teamId: string;
-  teamName: string;
-  formation: string; // e.g. '4-3-3'
-  status: 'predicted' | 'confirmed';
-  starters: LineupPlayer[];
-  bench: LineupPlayer[];
-  fetchedAt: string;
-}
-
-export interface LineupComparison {
-  teamId: string;
-  teamName: string;
-  expectedFormation: string;
-  confirmedFormation?: string;
-  formationChanged: boolean;
-  rotationCount: number; // starters changed from last match
-  missingKeyPlayers: LineupPlayer[];
-  surpriseStarters: LineupPlayer[];
-  addedPlayers: LineupPlayer[];
-  missingPlayers: LineupPlayer[];
-  impactSummary: string[];
-  hasKeyPlayerOut: boolean;
-  keyPlayerOutNames: string[];
-}
-
-export interface FixtureLineupState {
-  fixtureId: string;
-  status: 'pending' | 'confirmed' | 'unreleased_late';
-  expectedReleaseTimeFormatted: string; // e.g. "13:00 WAT"
-  isWithin30MinsOfKickoff: boolean;
-  home: {
-    expected: TeamLineup;
-    confirmed?: TeamLineup;
-    comparison?: LineupComparison;
-  };
-  away: {
-    expected: TeamLineup;
-    confirmed?: TeamLineup;
-    comparison?: LineupComparison;
-  };
-  anyKeyPlayerOut: boolean;
-  firstKeyPlayerOutName?: string;
-  pickReviewRequired: boolean;
-  impactSummaries: string[];
-}
-
-export interface PickRevisionRecord {
-  id: string;
-  pickId: string;
-  fixtureId: string;
-  revisionNumber: number; // 1 = pre-lineup, 2 = post-lineup
-  label: string; // e.g. "Revision 1 (Pre-lineup)" or "Revision 2 (Post-lineup)"
-  recordedAt: string;
-  kickoffTime: string;
-  marketCode: string;
-  marketName: string;
-  selection: string;
-  probability: number;
-  odds?: number;
-  lineupStatus: 'pre-lineup' | 'confirmed';
-  changeSummary: string;
-  keyPlayerOutFlag: boolean;
-  keyPlayerOutName?: string;
-  recordHash: string;
-  gradingStatus: 'PENDING' | 'GRADED';
-  settlementStatus?: 'WON' | 'LOST' | 'PUSH' | 'VOID';
-  actualScore?: string;
-  brierError?: number;
-  logLoss?: number;
+  [key: string]: any;
 }

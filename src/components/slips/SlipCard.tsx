@@ -103,7 +103,11 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
       leg.isBold || leg.isAddedBoldLeg || leg.calibratedProbability < 0.60
     );
     const tierText = getTierDisplayLabel(leg.confidenceTier);
-    const sourceTag = leg.isAlternate ? ' [Builder pick]' : '';
+    const sourceTag = leg.isWidenedHigherPrice
+      ? ' [Higher price, lower chance]'
+      : leg.isAlternate
+      ? ' [Builder pick]'
+      : '';
     lines.push(
       `${idx + 1}. ${cleanDisplayText(leg.matchLabel)} (${cleanDisplayText(
         leg.competitionName
@@ -135,7 +139,9 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
         leg.passedBacktest === false && leg.marketGroup !== 'goal_runs'
           ? ' [Unvalidated market]'
           : ''
-      }${isBoldLeg ? ' [Risky]' : ''}${leg.isExperimental ? ' [Experimental]' : ''}${
+      }${leg.isWidenedHigherPrice ? ' [Higher price, lower chance]' : ''}${
+        isBoldLeg && !leg.isWidenedHigherPrice ? ' [Risky]' : ''
+      }${leg.isExperimental ? ' [Experimental]' : ''}${
         isWeakest ? ' [Weakest leg]' : ''
       }`
     );
@@ -305,9 +311,17 @@ export default function SlipCard({
             <span className="font-semibold text-[var(--accent)] tabular-nums">
               Estimated hit chance{' '}
               {slip.estimatedHitChancePct.toFixed(slip.estimatedHitChancePct < 1 ? 2 : 1)}%
+              {slip.correlationMultiplier < 0.999
+                ? ` (correlation x${slip.correlationMultiplier.toFixed(3)})`
+                : ' (independent)'}
             </span>
             <span>{cleanDisplayText(slip.targetProximityLabel)}</span>
           </div>
+          {slip.correlationBreakdownText && (
+            <div className="text-[11px] text-[var(--text-2)] tabular-nums">
+              {cleanDisplayText(slip.correlationBreakdownText)}
+            </div>
+          )}
           {slip.bandTradeoffText && (
             <div className="text-[11px] font-medium text-[var(--text-2)] tabular-nums">
               Trade off: {cleanDisplayText(slip.bandTradeoffText)}
@@ -439,7 +453,12 @@ export default function SlipCard({
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {isAlternateLeg && (
+                  {leg.isWidenedHigherPrice && (
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
+                      Higher price, lower chance
+                    </span>
+                  )}
+                  {isAlternateLeg && !leg.isWidenedHigherPrice && (
                     <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] whitespace-nowrap">
                       Builder pick
                     </span>
@@ -449,7 +468,7 @@ export default function SlipCard({
                       Low tier
                     </span>
                   )}
-                  {leg.isSpeculative && (
+                  {leg.isSpeculative && !leg.isWidenedHigherPrice && (
                     <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
                       Speculative
                     </span>
@@ -459,12 +478,12 @@ export default function SlipCard({
                       Goal runs
                     </span>
                   )}
-                  {isUnvalidatedMarket && (
+                  {isUnvalidatedMarket && !leg.isWidenedHigherPrice && (
                     <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
                       Unvalidated market
                     </span>
                   )}
-                  {isBoldLeg && leg.confidenceTier !== 'LOW' && !leg.isSpeculative && (
+                  {isBoldLeg && !leg.isWidenedHigherPrice && leg.confidenceTier !== 'LOW' && !leg.isSpeculative && (
                     <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
                       Risky
                     </span>

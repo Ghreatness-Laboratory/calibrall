@@ -10,6 +10,7 @@ import {
 import {
   AUTH_CALL_TIMEOUT_MS,
   buildLocalFallbackSession,
+  buildPersistentCookieOptions,
   buildServerAuthSessionFromUserAndProfile,
   createFetchWithTimeout,
   fetchOrProvisionProfile,
@@ -131,7 +132,22 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
     }
 
     // 2. Standard cookie-based session via Next.js cookies()
+    const isLocalReq = request
+      ? /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?/i.test(request.url)
+      : false;
+    const isHttps = Boolean(
+      request
+        ? request.headers.get('x-forwarded-proto')?.includes('https') ||
+            request.url.startsWith('https://')
+        : (process.env.NODE_ENV === 'production' && !isLocalReq) ||
+            (process.env.NEXT_PUBLIC_SITE_URL || '').startsWith('https://')
+    );
+
     const cookieStore = cookies();
+    const hasSbSessionCookie = cookieStore
+      .getAll()
+      .some((c) => c.name.startsWith('sb-') && !c.name.endsWith('-code-verifier') && Boolean(c.value));
+
     const supabase = createServerClient(url, anonKey, {
       global: { fetch: createFetchWithTimeout(AUTH_CALL_TIMEOUT_MS) },
       cookies: {
@@ -141,7 +157,7 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
         setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
           try {
             cookiesToSet.forEach(({ name, value, options }) =>
-              cookieStore.set(name, value, options)
+              cookieStore.set(name, value, buildPersistentCookieOptions(value, options, isHttps))
             );
           } catch {
             // Ignored inside Server Components where response headers are immutable
@@ -151,11 +167,29 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
     });
 
     const userResult = await withAuthTimeout(supabase.auth.getUser(), AUTH_CALL_TIMEOUT_MS);
-    if (userResult.timedOut || userResult.value.error || !userResult.value.data?.user) {
+    if (userResult.timedOut) {
       return null;
     }
 
-    const user = userResult.value.data.user;
+    let user = !userResult.value.error ? userResult.value.data?.user ?? null : null;
+    if (!user && hasSbSessionCookie) {
+      const refreshResult = await withAuthTimeout(
+        supabase.auth.refreshSession(),
+        AUTH_CALL_TIMEOUT_MS
+      );
+      if (refreshResult.timedOut) {
+        return null;
+      }
+      user =
+        !refreshResult.value.error
+          ? refreshResult.value.data?.user ?? refreshResult.value.data?.session?.user ?? null
+          : null;
+    }
+
+    if (!user) {
+      return null;
+    }
+
     const fallbackName =
       (user.user_metadata?.display_name as string | undefined) ||
       (user.user_metadata?.full_name as string | undefined) ||

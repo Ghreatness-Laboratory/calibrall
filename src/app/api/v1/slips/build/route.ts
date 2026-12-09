@@ -97,7 +97,12 @@ function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
       )
     : 2.0;
 
-  const day: SlipDayFilter = rawBody?.day === 'tomorrow' ? 'tomorrow' : 'today';
+  const day: SlipDayFilter =
+    rawBody?.day === 'tomorrow'
+      ? 'tomorrow'
+      : rawBody?.day === 'today_tomorrow'
+      ? 'today_tomorrow'
+      : 'today';
   const sport: SlipSportFilter =
     rawBody?.sport === 'basketball'
       ? 'basketball'
@@ -129,6 +134,7 @@ function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
     : getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
 
   const minTier: SlipMinTierFilter = rawBody?.minTier === 'HIGH' ? 'HIGH' : 'MEDIUM';
+  const includeLowTier = Boolean(rawBody?.includeLowTier);
   const oddsBasis: SlipOddsBasis = rawBody?.oddsBasis === 'model_fair' ? 'model_fair' : 'real';
   const selectionMode: SlipSelectionMode =
     rawBody?.selectionMode === 'builder'
@@ -147,6 +153,7 @@ function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
     style,
     riskLevel,
     minTier,
+    includeLowTier,
     oddsBasis,
     selectionMode,
     maxPriceAgeMinutes: SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes,
@@ -276,7 +283,7 @@ export async function POST(request: Request) {
       'utf8'
     )
     .digest('hex');
-  const buildCacheKey = `slip_build_res:v3:${reqHash}`;
+  const buildCacheKey = `slip_build_res:v4:${reqHash}`;
   const cachedResponse = await serverCache.get<SlipBuildResponse>(buildCacheKey);
   if (cachedResponse) {
     let nextUsedToday = usedToday;
@@ -335,6 +342,7 @@ export async function POST(request: Request) {
         markets: req.markets,
         oddsBasis: req.oddsBasis,
         minTier: req.minTier,
+        includeLowTier: Boolean(req.includeLowTier),
         riskLevel: req.riskLevel,
         maxPriceAgeMinutes: req.maxPriceAgeMinutes,
       };
@@ -345,6 +353,7 @@ export async function POST(request: Request) {
         style: req.style,
         riskLevel: req.riskLevel,
         minTier: req.minTier,
+        includeLowTier: Boolean(req.includeLowTier),
         maxResults: 3,
         nowIso: new Date(nowMs).toISOString(),
         calibrationRows: calibrationTable.byLegCount,
@@ -360,6 +369,7 @@ export async function POST(request: Request) {
         style: req.style,
         riskLevel: req.riskLevel,
         minTier: req.minTier,
+        includeLowTier: Boolean(req.includeLowTier),
         maxResults: 3,
         nowIso: new Date(nowMs).toISOString(),
         calibrationRows: calibrationTable.byLegCount,
@@ -369,11 +379,16 @@ export async function POST(request: Request) {
         timeBudgetMs: 900,
       });
 
+      const controlTopOdds = controlSearchResult.slips[0]?.combinedOdds ?? 0;
+      const builderTopOdds = builderSearchResult.slips[0]?.combinedOdds ?? 0;
+      const controlUnderTarget =
+        controlSearchResult.slips.length === 0 || Boolean(controlSearchResult.usedClosestFallback);
+      const builderBetterForTarget =
+        builderSearchResult.slips.length > 0 &&
+        (!builderSearchResult.usedClosestFallback || builderTopOdds > controlTopOdds + 0.01);
       const useBuilderAsServed =
         desiredVariant === 'builder' ||
-        (controlSearchResult.slips.length === 0 &&
-          builderSearchResult.slips.length > 0 &&
-          req.markets.length > 0);
+        (req.selectionMode !== 'fixtures' && controlUnderTarget && builderBetterForTarget);
       const searchResult = useBuilderAsServed ? builderSearchResult : controlSearchResult;
       const actualServedVariant: 'builder' | 'control' = useBuilderAsServed ? 'builder' : 'control';
 
@@ -389,6 +404,7 @@ export async function POST(request: Request) {
                 style: req.style,
                 riskLevel: req.riskLevel,
                 minTier: req.minTier,
+                includeLowTier: Boolean(req.includeLowTier),
                 nowIso: new Date(nowMs).toISOString(),
                 calibrationRows: calibrationTable.byLegCount,
                 filterValidationRequest,
@@ -397,7 +413,7 @@ export async function POST(request: Request) {
             })
           : null);
 
-      // Compute honest per-mode expectations across Safe, Balanced, and Risky
+      // Compute honest per-mode expectations across Lower risk, Balanced, and Risky
       const ceilingPct = Math.round(getTargetOddsCeilingPct(req.targetOdds) * 10) / 10;
       const ceilingText = cleanDisplayText(formatTargetOddsCeilingText(req.targetOdds));
       const noFreshRealMode =
@@ -440,6 +456,7 @@ export async function POST(request: Request) {
           style: rl,
           riskLevel: rl,
           minTier: req.minTier,
+          includeLowTier: Boolean(req.includeLowTier),
           maxResults: 1,
           nowIso: new Date(nowMs).toISOString(),
           calibrationRows: calibrationTable.byLegCount,
@@ -524,7 +541,12 @@ export async function POST(request: Request) {
     const riskLabelLower = riskRule.label.toLowerCase();
     const minProbPct = Math.round(riskRule.minCalibratedProbability * 100);
     const targetFormatted = req.targetOdds.toFixed(2);
-    const dayText = req.day === 'tomorrow' ? 'tomorrow' : 'today';
+    const dayText =
+      req.day === 'tomorrow'
+        ? 'tomorrow'
+        : req.day === 'today_tomorrow'
+        ? 'today and tomorrow'
+        : 'today';
 
     let finalSlips = searchResult.slips;
     let emptyMessage: string | null = null;
@@ -532,6 +554,58 @@ export async function POST(request: Request) {
     let errorCode: SlipApiErrorCode | null = null;
     let emptyReasonCode = candOut.diagnostics.emptyReasonCode ?? null;
     let canSuggestModelFair = false;
+
+    const baseExcl = candOut.diagnostics.filterExclusions;
+    const dayExcluded = req.day === 'today_tomorrow' ? 0 : (baseExcl?.dayExcluded ?? 0);
+    const tierExcluded = searchResult.tierExcludedMatches ?? 0;
+    const riskExcluded = searchResult.riskExcludedMatches ?? 0;
+    const pricesExcluded =
+      req.oddsBasis === 'real'
+        ? (baseExcl?.pricesExcluded ??
+          Math.max(
+            0,
+            (candOut.diagnostics.modelFairAvailableMatches ?? 0) -
+              (candOut.diagnostics.realPricedMatches ?? 0)
+          ))
+        : 0;
+    const filterExclusionSummaryLines = [
+      cleanDisplayText(
+        dayExcluded > 0
+          ? `Day: ${dayExcluded} upcoming ${
+              dayExcluded === 1 ? 'fixture' : 'fixtures'
+            } excluded for tomorrow`
+          : `Day: 0 upcoming fixtures excluded (${dayText})`
+      ),
+      cleanDisplayText(
+        tierExcluded > 0
+          ? `Tier: ${tierExcluded} ${
+              tierExcluded === 1 ? 'fixture' : 'fixtures'
+            } excluded (${
+              req.minTier === 'HIGH'
+                ? 'High tier only excludes Medium and Low'
+                : 'Low tier excluded'
+            })`
+          : `Tier: 0 extra fixtures excluded (${
+              req.includeLowTier ? 'Low tier included' : 'Low tier excluded'
+            })`
+      ),
+      cleanDisplayText(
+        riskExcluded > 0
+          ? `Risk: ${riskExcluded} ${
+              riskExcluded === 1 ? 'fixture' : 'fixtures'
+            } excluded by ${riskRule.label} gates (${minProbPct}%+ primary legs)`
+          : `Risk: 0 extra fixtures excluded (${riskRule.label} keeps ${minProbPct}%+ primary legs, up to ${req.maxLegs} legs)`
+      ),
+      cleanDisplayText(
+        pricesExcluded > 0
+          ? `Prices: ${pricesExcluded} ${
+              pricesExcluded === 1 ? 'fixture' : 'fixtures'
+            } excluded without fresh real bookmaker prices (${candOut.diagnostics.rejectedStalePrices} stale quotes)`
+          : `Prices: 0 fixtures excluded (${
+              req.oddsBasis === 'real' ? 'Real prices only' : 'Model fair included'
+            })`
+      ),
+    ];
 
     if (req.oddsBasis === 'real' && (candOut.diagnostics.realPricedMatches ?? 0) === 0) {
       finalSlips = [];
@@ -619,6 +693,13 @@ export async function POST(request: Request) {
         emptyReasonCode,
         canSuggestModelFair,
         latestOddsObservedAt: latestObservedIso,
+        filterExclusions: {
+          dayExcluded,
+          tierExcluded,
+          riskExcluded,
+          pricesExcluded,
+          summaryLines: filterExclusionSummaryLines,
+        },
         timedOut: Boolean(searchResult.timedOut),
         cacheHit: false,
       },

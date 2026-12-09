@@ -100,7 +100,20 @@ export function getSupabaseBrowserClient(): SupabaseClient | null {
   const { url, anonKey, isConfigured } = getPublicSupabaseConfig();
   if (!isConfigured) return null;
   if (!cachedBrowserClient) {
+    const isHttps =
+      typeof window !== 'undefined' && window.location?.protocol === 'https:';
     cachedBrowserClient = createBrowserClient(url, anonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+      cookieOptions: {
+        path: '/',
+        sameSite: 'lax',
+        maxAge: 400 * 24 * 60 * 60,
+        ...(isHttps ? { secure: true } : {}),
+      },
       global: {
         fetch: browserFetchWithTimeout,
       },
