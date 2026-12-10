@@ -26,13 +26,22 @@ import {
 import { getSlipCalibrationTable } from '../lib/slips/slipCalibration';
 import { computeCalibratedSlipProbabilityFromRows } from '../lib/slips/slipProbability';
 import {
+  computeDailyBestSettlementFromLegs,
   computeSlipSettlementFromLegs,
+  ensureDailyBestListSaved,
   getDailySlipRecordSummary,
   recordBuiltSlip,
+  saveBand150SlipsToRecord,
   settleDailyRecordSlips,
   settleSingleLeg,
   trackSlipInRecord,
+  buildSlipBandRecordCards,
 } from '../lib/slips/dailySlipRecord';
+import {
+  buildDailyBestFromCandidates,
+  DAILY_BEST_BACKTEST_SUMMARY,
+  DAILY_BEST_DEFAULT_N,
+} from '../lib/slips/dailyBest';
 import {
   readDailySlipCandidates,
   upsertDailySlipCandidates,
@@ -1868,6 +1877,293 @@ async function runTests() {
   }
 
   console.log('Slip builder variants, Make it safer / Push odds up, kickoff checks, tracking & precomputed table verified.');
+
+  console.log('\n=== 8. DAILY BEST, 1.50 TO 1.55 BAND & BAND RECORD TESTS ===');
+  // 8A. Walk-forward backtest summary & Default N
+  assert.equal(DAILY_BEST_DEFAULT_N, 10, 'Default N from OOS backtest is 10');
+  assert.ok(DAILY_BEST_BACKTEST_SUMMARY.rows.length >= 7, 'Backtest includes N = 3,4,5,6,7,8,10');
+  for (const row of DAILY_BEST_BACKTEST_SUMMARY.rows) {
+    assert.equal(row.hiddenSmallSample, row.settledPicks < 30, `hiddenSmallSample matches <30 rule for N=${row.n}`);
+    assert.ok(row.ci90LowerPct !== null && row.ci90UpperPct !== null, `90% CI present for N=${row.n}`);
+  }
+
+  // 8B. Daily best selection, one market per fixture, tie-break on lift, gates, never pad
+  const dbNowMs = Date.now();
+  const dbFutureKo = new Date(dbNowMs + 4 * 3_600_000).toISOString();
+  const dbPastKo = new Date(dbNowMs - 60_000).toISOString();
+  const makeDbCand = (overrides: Partial<SlipCandidateLeg> & { matchId: string }): SlipCandidateLeg => ({
+    ...makePoolLeg({
+      matchId: overrides.matchId,
+      kickoffTime: dbFutureKo,
+      ...overrides,
+    }),
+    isRecommendedByFixtures: overrides.isRecommendedByFixtures ?? true,
+    isSpeculative: overrides.isSpeculative ?? false,
+    isExperimental: overrides.isExperimental ?? false,
+    passedBacktest: overrides.passedBacktest ?? true,
+    sampleMatchesCount: overrides.sampleMatchesCount ?? 20,
+    isThinHistory: overrides.isThinHistory ?? false,
+    ...overrides,
+  });
+
+  const dbPool: SlipCandidateLeg[] = [
+    // Fixture A has 2 eligible markets -> only best probability wins
+    makeDbCand({
+      matchId: 'db_fx_a',
+      marketCode: 'TOTAL_GOALS_O15',
+      selection: 'Over 1.5 goals',
+      calibratedProbability: 0.78,
+      liftOverBaseRate: 0.08,
+      confidenceTier: 'HIGH',
+      oddsSourceType: 'model_fair',
+      decimalOdds: 1.28,
+    }),
+    makeDbCand({
+      matchId: 'db_fx_a',
+      marketCode: 'DC_1X',
+      selection: 'Home or Draw',
+      calibratedProbability: 0.84,
+      liftOverBaseRate: 0.11,
+      confidenceTier: 'HIGH',
+      oddsSourceType: 'model_fair',
+      decimalOdds: 1.19,
+    }),
+    // Fixture B & C tie on calibratedProbability 0.80 -> higher liftOverBaseRate ranks higher
+    makeDbCand({
+      matchId: 'db_fx_b',
+      marketCode: 'BTTS_YES',
+      selection: 'BTTS Yes',
+      calibratedProbability: 0.80,
+      liftOverBaseRate: 0.24,
+      confidenceTier: 'HIGH',
+      decimalOdds: 1.52,
+      oddsSourceType: 'real_bookmaker',
+    }),
+    makeDbCand({
+      matchId: 'db_fx_c',
+      marketCode: 'TOTAL_GOALS_O15',
+      selection: 'Over 1.5 goals',
+      calibratedProbability: 0.80,
+      liftOverBaseRate: 0.09,
+      confidenceTier: 'HIGH',
+      decimalOdds: 1.25,
+      oddsSourceType: 'real_bookmaker',
+    }),
+    // Fixture D is MEDIUM tier -> allowed
+    makeDbCand({
+      matchId: 'db_fx_d',
+      marketCode: 'DC_X2',
+      selection: 'Draw or Away',
+      calibratedProbability: 0.70,
+      liftOverBaseRate: 0.07,
+      confidenceTier: 'MEDIUM',
+      decimalOdds: 1.44,
+      oddsSourceType: 'real_bookmaker',
+    }),
+    // Disqualified fixtures: LOW tier, speculative, goal_runs, thin history, not recommended, started
+    makeDbCand({ matchId: 'db_low', confidenceTier: 'LOW', calibratedProbability: 0.85 }),
+    makeDbCand({ matchId: 'db_spec', isSpeculative: true, calibratedProbability: 0.88 }),
+    makeDbCand({ matchId: 'db_gr', marketGroup: 'goal_runs', isExperimental: true, calibratedProbability: 0.89 }),
+    makeDbCand({ matchId: 'db_thin', isThinHistory: true, calibratedProbability: 0.87 }),
+    makeDbCand({ matchId: 'db_abstain', isRecommendedByFixtures: false, calibratedProbability: 0.86 }),
+    makeDbCand({ matchId: 'db_started', kickoffTime: dbPastKo, calibratedProbability: 0.90 }),
+  ];
+
+  const dbResult = buildDailyBestFromCandidates(dbPool, { requestedN: 10, nowMs: dbNowMs });
+  assert.equal(dbResult.selectedN, 10);
+  assert.equal(dbResult.totalQualifyingToday, 4, 'Exactly 4 qualifying fixtures');
+  assert.equal(dbResult.picks.length, 4, 'Never pads when fewer than N qualify');
+  assert.equal(dbResult.picks[0].matchId, 'db_fx_a');
+  assert.equal(dbResult.picks[0].marketCode, 'DC_1X', 'Best market chosen per fixture');
+  assert.equal(dbResult.picks[0].decimalOdds, null, 'Unpriced pick stores decimalOdds = null');
+  assert.equal(dbResult.picks[1].matchId, 'db_fx_b', 'Probability tie broken by higher liftOverBaseRate');
+  assert.equal(dbResult.picks[2].matchId, 'db_fx_c');
+  assert.equal(dbResult.picks[3].matchId, 'db_fx_d');
+  assert.ok(dbResult.backtestRows.every((r) => !r.hiddenSmallSample && r.settledPicks >= 30));
+
+  // 8C. 1.50 to 1.55 band search: real stored bookmaker prices ONLY, 1-3 legs, best 3, fixed note
+  const band150NowIso = new Date(dbNowMs).toISOString();
+  // Model-fair only pool must produce 0 slips for 1.50 to 1.55
+  const modelFairOnly150: SlipCandidateLeg[] = [
+    makeDbCand({ matchId: 'b150_mf1', oddsSourceType: 'model_fair', decimalOdds: 1.52, calibratedProbability: 0.78 }),
+    makeDbCand({ matchId: 'b150_mf2', oddsSourceType: 'model_fair', decimalOdds: 1.24, calibratedProbability: 0.84 }),
+    makeDbCand({ matchId: 'b150_mf3', oddsSourceType: 'model_fair', decimalOdds: 1.23, calibratedProbability: 0.83 }),
+  ];
+  const mfSearch150 = searchSlipsWithStats(modelFairOnly150, {
+    targetOdds: 1.53,
+    bandId: '1.50_to_1.55',
+    minLegs: 1,
+    maxLegs: 3,
+    minCombinedOdds: 1.50,
+    maxCombinedOdds: 1.55,
+    allowClosestFallback: false,
+    nowIso: band150NowIso,
+    calibrationRows: calTable.byLegCount,
+  });
+  assert.equal(mfSearch150.slips.length, 0, '1.50 to 1.55 rejects model fair odds completely');
+
+  // Real priced pool containing both 1-leg and 2-leg and 3-leg valid slips in [1.50, 1.55]
+  const realPool150: SlipCandidateLeg[] = [
+    makeDbCand({ matchId: 'r150_1', competitionId: 'comp_pl', oddsSourceType: 'real_bookmaker', decimalOdds: 1.52, calibratedProbability: 0.78 }),
+    makeDbCand({ matchId: 'r150_2', competitionId: 'comp_pd', oddsSourceType: 'real_bookmaker', decimalOdds: 1.24, calibratedProbability: 0.84 }),
+    makeDbCand({ matchId: 'r150_3', competitionId: 'comp_sa', oddsSourceType: 'real_bookmaker', decimalOdds: 1.23, calibratedProbability: 0.83 }),
+    makeDbCand({ matchId: 'r150_4', competitionId: 'comp_bl1', oddsSourceType: 'real_bookmaker', decimalOdds: 1.54, calibratedProbability: 0.75 }),
+    makeDbCand({ matchId: 'r150_5', competitionId: 'comp_fl1', oddsSourceType: 'real_bookmaker', decimalOdds: 1.15, calibratedProbability: 0.88 }),
+    makeDbCand({ matchId: 'r150_6', competitionId: 'comp_ded', oddsSourceType: 'real_bookmaker', decimalOdds: 1.16, calibratedProbability: 0.87 }),
+    makeDbCand({ matchId: 'r150_7', competitionId: 'comp_ppl', oddsSourceType: 'real_bookmaker', decimalOdds: 1.15, calibratedProbability: 0.86 }),
+  ];
+  const realSearch150 = searchSlipsWithStats(realPool150, {
+    targetOdds: 1.53,
+    bandId: '1.50_to_1.55',
+    minLegs: 1,
+    maxLegs: 3,
+    minCombinedOdds: 1.50,
+    maxCombinedOdds: 1.55,
+    maxResults: 3,
+    allowClosestFallback: false,
+    nowIso: band150NowIso,
+    calibrationRows: calTable.byLegCount,
+  });
+  assert.equal(realSearch150.slips.length, 3, 'Returns best 3 distinct priced slips in 1.50 to 1.55');
+  for (const s of realSearch150.slips) {
+    assert.ok(s.legsCount >= 1 && s.legsCount <= 3, `Legs count ${s.legsCount} in [1, 3]`);
+    assert.ok(s.combinedOdds >= 1.50 && s.combinedOdds <= 1.55, `Odds ${s.combinedOdds} in [1.50, 1.55]`);
+    assert.equal(s.includesModelFairOdds, false, 'No model fair odds included');
+    assert.equal(
+      s.honestNotice,
+      'At these odds a slip lands about 2 times in 3 at best.',
+      'Fixed 1.50 to 1.55 note matches requirement'
+    );
+    assert.ok(s.hitChanceRangePct && s.hitChanceRangePct.length === 2, 'Hit chance range shown');
+    assertCleanText(s.honestNotice, '1.50 to 1.55 honestNotice');
+    assertCleanText(s.targetProximityLabel, '1.50 to 1.55 targetProximityLabel');
+  }
+  assert.ok(
+    realSearch150.slips[0].estimatedHitChancePct >= realSearch150.slips[1].estimatedHitChancePct - 1e-6 &&
+      realSearch150.slips[1].estimatedHitChancePct >= realSearch150.slips[2].estimatedHitChancePct - 1e-6,
+    'Returned 1.50 to 1.55 slips are ordered by hit chance descending'
+  );
+
+  // 8D. Daily best & 1.50 to 1.55 persistence + auto-settlement + Band record < 30 filter
+  const recDate = '2098-09-10';
+  const recNow = new Date('2098-09-10T08:00:00.000Z');
+  const recDailyBest = buildDailyBestFromCandidates(
+    [
+      makeDbCand({ matchId: 'rec_db_m1', kickoffTime: '2098-09-10T18:00:00.000Z', marketCode: 'TOTAL_GOALS_O15', calibratedProbability: 0.82, decimalOdds: 1.30, oddsSourceType: 'real_bookmaker' }),
+      makeDbCand({ matchId: 'rec_db_m2', kickoffTime: '2098-09-10T20:00:00.000Z', marketCode: 'BTTS_NO', calibratedProbability: 0.76, decimalOdds: 1.52, oddsSourceType: 'real_bookmaker' }),
+    ],
+    { requestedN: 10, nowMs: recNow.getTime(), recordDate: recDate }
+  );
+  if (localDb) {
+    localDb.prepare('DELETE FROM daily_slip_sets WHERE slip_date = ?').run(recDate);
+    localDb.prepare('DELETE FROM built_slip_records WHERE record_date = ?').run(recDate);
+    localDb.prepare('DELETE FROM slip_ab_records WHERE record_date = ?').run(recDate);
+
+    try {
+      localDb
+        .prepare(
+          `INSERT OR REPLACE INTO matches (id, provider_id, competition_code, season, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, source)
+           VALUES ('rec_db_m1', 'prov_rec_db_m1', 'PL', '2026', 'h1', 'a1', 'Home A', 'Away A', '2098-09-10T18:00:00.000Z', 'FINISHED', 2, 1, 'test'),
+                  ('rec_db_m2', 'prov_rec_db_m2', 'PD', '2026', 'h2', 'a2', 'Home B', 'Away B', '2098-09-10T20:00:00.000Z', 'FINISHED', 1, 0, 'test')`
+        )
+        .run();
+
+      const dbSavedId = await ensureDailyBestListSaved({
+        dailyBest: recDailyBest,
+        candidates: dbPool,
+        now: recNow,
+      });
+      assert.ok(dbSavedId, 'Daily best list saved cleanly');
+
+      const b150Saved = await saveBand150SlipsToRecord([
+        {
+          ...realSearch150.slips[0],
+          legs: [{ ...realSearch150.slips[0].legs[0], matchId: 'rec_db_m2', marketCode: 'BTTS_NO', decimalOdds: 1.52 }],
+          combinedOdds: 1.52,
+        },
+      ], recNow);
+      assert.equal(b150Saved, 1, '1.50 to 1.55 slip saved cleanly');
+
+      await settleDailyRecordSlips(recNow);
+      const dbRow = localDb
+        .prepare('SELECT status, settled_odds FROM daily_slip_sets WHERE id = ?')
+        .get(dbSavedId) as { status: string; settled_odds: number | null } | undefined;
+      assert.equal(dbRow?.status, 'WON', 'Daily best list settled to WON automatically');
+      assert.equal(dbRow?.settled_odds, 100, 'Daily best list settled_odds stores 100% hit rate');
+
+      const b150Rows = localDb
+        .prepare("SELECT status FROM built_slip_records WHERE record_date = ? AND target_odds BETWEEN 1.50 AND 1.55")
+        .all(recDate) as Array<{ status: string }>;
+      assert.equal(b150Rows[0]?.status, 'WON', '1.50 to 1.55 slip settled to WON automatically');
+    } finally {
+      localDb.prepare('DELETE FROM daily_slip_sets WHERE slip_date = ?').run(recDate);
+      localDb.prepare('DELETE FROM built_slip_records WHERE record_date = ?').run(recDate);
+      localDb.prepare('DELETE FROM slip_ab_records WHERE record_date = ?').run(recDate);
+      localDb.prepare("DELETE FROM matches WHERE id IN ('rec_db_m1', 'rec_db_m2')").run();
+    }
+  }
+
+  // Band record < 30 hiding verification
+  const syntheticBandRows = [
+    ...Array.from({ length: 30 }, (_, idx) => ({
+      id: `band150_win_${idx}`,
+      recordDate: '2026-10-01',
+      targetOdds: 1.53,
+      bandId: '1.50_to_1.55',
+      style: 'safest' as const,
+      oddsBasis: 'real' as const,
+      combinedOdds: 1.52,
+      combinedProbability: 0.72,
+      settledOdds: 1.52,
+      status: (idx < 21 ? 'WON' : 'LOST') as 'WON' | 'LOST',
+      legsCount: 1,
+      activeLegsCount: 1,
+      voidedLegsCount: 0,
+      legs: [],
+      createdAt: '2026-10-01T00:00:00.000Z',
+      firstKickoffUtc: '2026-10-01T12:00:00.000Z',
+      settledAt: '2026-10-01T14:00:00.000Z',
+    })),
+    ...Array.from({ length: 12 }, (_, idx) => ({
+      id: `daily_best_small_${idx}`,
+      recordDate: '2026-10-01',
+      targetOdds: 0,
+      bandId: 'daily_best',
+      style: 'daily_best' as const,
+      oddsBasis: 'real' as const,
+      combinedOdds: 1.40,
+      combinedProbability: 0.78,
+      settledOdds: 80,
+      status: 'WON' as const,
+      legsCount: 5,
+      activeLegsCount: 5,
+      voidedLegsCount: 0,
+      legs: [],
+      createdAt: '2026-10-01T00:00:00.000Z',
+      firstKickoffUtc: '2026-10-01T12:00:00.000Z',
+      settledAt: '2026-10-01T14:00:00.000Z',
+    })),
+  ];
+  const bandCards = buildSlipBandRecordCards(syntheticBandRows);
+  const card150 = bandCards.find((b) => b.bandId === '1.50_to_1.55')!;
+  const cardDailyBest = bandCards.find((b) => b.bandId === 'daily_best')!;
+  assert.equal(card150.slips, 30);
+  assert.equal(card150.hits, 21);
+  assert.equal(card150.hitRatePct, 70);
+  assert.equal(card150.sampleSize, 30);
+  assert.equal(card150.hiddenSmallSample, false, 'Band with 30 settled slips is visible');
+  assert.equal(cardDailyBest.sampleSize, 12);
+  assert.equal(cardDailyBest.hiddenSmallSample, true, 'Band under 30 settled slips is hidden');
+
+  const mixedDailyBestSettlement = computeDailyBestSettlementFromLegs([
+    { ...sampleLegs[0], legStatus: 'WON' },
+    { ...sampleLegs[0], matchId: 'm2', legStatus: 'WON' },
+    { ...sampleLegs[0], matchId: 'm3', legStatus: 'LOST' },
+  ]);
+  assert.equal(mixedDailyBestSettlement.status, 'WON');
+  assert.equal(mixedDailyBestSettlement.settledOdds, 66.67);
+
+  console.log('Daily best, 1.50 to 1.55 band, settlement & Band record cards verified.');
   console.log('\nALL SLIP BUILDER TESTS PASSED!');
 }
 

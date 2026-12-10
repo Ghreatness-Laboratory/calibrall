@@ -43,8 +43,10 @@ import {
 import { formatOddsNumber } from '@/lib/slips/slipProbability';
 import {
   BuiltSlip,
+  DailyBestResponse,
   SLIP_MARKET_OPTIONS,
   SlipAbComparisonSummary,
+  SlipBandRecordCard,
   SlipBuildResponse,
   SlipCandidateLeg,
   SlipDayFilter,
@@ -61,6 +63,7 @@ import SlipFiltersSheet from './SlipFiltersSheet';
 
 const TARGET_CHIPS = [2, 3, 4, 5, 10, 20, 50, 100, 500, 1000, 10000] as const;
 const MAX_LEGS_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20] as const;
+const BAND_150_LEGS_PRESETS = [1, 2, 3] as const;
 
 function parseTargetInput(raw: string): number {
   const cleaned = raw.replace(/,/g, '').replace(/\s+/g, '').trim();
@@ -89,6 +92,7 @@ export default function SlipBuilderView() {
   );
 
   const [targetOdds, setTargetOdds] = useState<number>(2);
+  const [bandId, setBandId] = useState<'1.50_to_1.55' | null>(null);
   const [isCustomTarget, setIsCustomTarget] = useState<boolean>(false);
   const [customTargetInput, setCustomTargetInput] = useState<string>('2');
   const [day, setDay] = useState<SlipDayFilter>('today');
@@ -124,6 +128,11 @@ export default function SlipBuilderView() {
 
   const [result, setResult] = useState<SlipBuildResponse | null>(null);
   const [abComparison, setAbComparison] = useState<SlipAbComparisonSummary | null>(null);
+  const [dailyBest, setDailyBest] = useState<DailyBestResponse | null>(null);
+  const [dailyBestN, setDailyBestN] = useState<number | null>(null);
+  const [dailyBestLoading, setDailyBestLoading] = useState<boolean>(true);
+  const [dailyBestBacktestOpen, setDailyBestBacktestOpen] = useState<boolean>(false);
+  const [bandRecords, setBandRecords] = useState<SlipBandRecordCard[]>([]);
   const [selectionMode, setSelectionMode] = useState<SlipSelectionMode>('auto');
   const [selectedLegOption, setSelectedLegOption] = useState<1 | 2 | 3 | 4 | null>(null);
   const [activeVariantTab, setActiveVariantTab] = useState<SlipVariantKey>('safest');
@@ -135,8 +144,10 @@ export default function SlipBuilderView() {
   const [trackFeedback, setTrackFeedback] = useState<string | null>(null);
   const [manualLegs, setManualLegs] = useState<StoredManualSlipLeg[]>([]);
 
-  const effectiveMaxLegs =
-    maxLegsOverride ?? getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
+  const isBand150 = bandId === '1.50_to_1.55';
+  const effectiveMaxLegs = isBand150
+    ? Math.min(3, maxLegsOverride ?? 3)
+    : maxLegsOverride ?? getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
 
   useEffect(() => {
     const saved = getStoredSavedSlips();
@@ -160,10 +171,12 @@ export default function SlipBuilderView() {
           );
           const matchedChip = TARGET_CHIPS.find((c) => Math.abs(c - clamped) < 0.005);
           if (matchedChip !== undefined) {
+            setBandId(null);
             setIsCustomTarget(false);
             setTargetOdds(matchedChip);
             setCustomTargetInput(formatCustomInputDisplay(matchedChip));
           } else {
+            setBandId(null);
             const rounded = Math.round(clamped * 100) / 100;
             setIsCustomTarget(true);
             setTargetOdds(rounded);
@@ -180,12 +193,20 @@ export default function SlipBuilderView() {
   }, []);
 
   const loadInitialContext = useCallback(async () => {
+    setDailyBestLoading(true);
     try {
+      const qs = new URLSearchParams();
+      qs.set('sport', sport);
+      if (dailyBestN !== null) {
+        qs.set('dailyBestN', String(dailyBestN));
+      }
       const [quotaRes, compAllRes] = await Promise.all([
-        cachedFetchJson<{ quota?: any; abComparison?: SlipAbComparisonSummary }>(
-          '/api/v1/slips/build',
-          { ttlMs: 15_000 }
-        ),
+        cachedFetchJson<{
+          quota?: any;
+          abComparison?: SlipAbComparisonSummary;
+          dailyBest?: DailyBestResponse;
+          bandRecords?: SlipBandRecordCard[];
+        }>(`/api/v1/slips/build?${qs.toString()}`, { ttlMs: 15_000 }),
         cachedFetchJson<{
           data?: Array<{ id?: string; sport?: string; fixtureCount?: number }>;
           groupedByCountry?: CountryCompetitionGroup[];
@@ -197,6 +218,12 @@ export default function SlipBuilderView() {
       }
       if (quotaRes.ok && quotaRes.data?.abComparison) {
         setAbComparison(quotaRes.data.abComparison);
+      }
+      if (quotaRes.ok && quotaRes.data?.dailyBest) {
+        setDailyBest(quotaRes.data.dailyBest);
+      }
+      if (quotaRes.ok && Array.isArray(quotaRes.data?.bandRecords)) {
+        setBandRecords(quotaRes.data.bandRecords);
       }
       if (compAllRes.ok && compAllRes.data) {
         if (Array.isArray(compAllRes.data.groupedByCountry)) {
@@ -211,14 +238,27 @@ export default function SlipBuilderView() {
       }
     } catch {
       // Non-fatal
+    } finally {
+      setDailyBestLoading(false);
     }
-  }, [day]);
+  }, [day, sport, dailyBestN]);
 
   useEffect(() => {
     loadInitialContext();
   }, [loadInitialContext]);
 
+  const handleSelectBand150 = () => {
+    setBandId('1.50_to_1.55');
+    setIsCustomTarget(false);
+    setTargetOdds(1.53);
+    setCustomTargetInput('1.53');
+    setOddsBasis('real');
+    setMaxLegsOverride((prev) => (prev !== null && prev <= 3 ? prev : null));
+    setErrorMessage(null);
+  };
+
   const handleSelectChip = (val: number) => {
+    setBandId(null);
     setIsCustomTarget(false);
     setTargetOdds(val);
     setCustomTargetInput(formatCustomInputDisplay(val));
@@ -226,6 +266,7 @@ export default function SlipBuilderView() {
   };
 
   const handleOpenCustomTarget = () => {
+    setBandId(null);
     setIsCustomTarget(true);
     setCustomTargetInput(formatCustomInputDisplay(targetOdds));
     setErrorMessage(null);
@@ -236,6 +277,7 @@ export default function SlipBuilderView() {
   };
 
   const handleCustomTargetChange = (raw: string) => {
+    setBandId(null);
     const allowedChars = raw.replace(/[^0-9.,]/g, '');
     setCustomTargetInput(allowedChars);
     const parsed = parseTargetInput(allowedChars);
@@ -271,24 +313,37 @@ export default function SlipBuilderView() {
     oddsBasis?: SlipOddsBasis;
     selectionMode?: SlipSelectionMode;
   }) => {
-    const activeOddsBasis = overrides?.oddsBasis ?? oddsBasis;
-    if (overrides?.oddsBasis && overrides.oddsBasis !== oddsBasis) {
+    const activeBandId = bandId;
+    const activeOddsBasis =
+      activeBandId === '1.50_to_1.55' ? 'real' : overrides?.oddsBasis ?? oddsBasis;
+    if (activeBandId !== '1.50_to_1.55' && overrides?.oddsBasis && overrides.oddsBasis !== oddsBasis) {
       setOddsBasis(overrides.oddsBasis);
     }
-    const activeSelectionMode = overrides?.selectionMode ?? selectionMode;
-    if (overrides?.selectionMode && overrides.selectionMode !== selectionMode) {
+    const activeSelectionMode =
+      activeBandId === '1.50_to_1.55'
+        ? 'builder'
+        : overrides?.selectionMode ?? selectionMode;
+    if (
+      activeBandId !== '1.50_to_1.55' &&
+      overrides?.selectionMode &&
+      overrides.selectionMode !== selectionMode
+    ) {
       setSelectionMode(overrides.selectionMode);
     }
 
     setErrorMessage(null);
     setErrorIsTierRestriction(false);
-    const parsedTarget = isCustomTarget
-      ? parseTargetInput(customTargetInput)
-      : Number(targetOdds);
+    const parsedTarget =
+      activeBandId === '1.50_to_1.55'
+        ? 1.53
+        : isCustomTarget
+        ? parseTargetInput(customTargetInput)
+        : Number(targetOdds);
     if (
-      !Number.isFinite(parsedTarget) ||
-      parsedTarget < SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds ||
-      parsedTarget > SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds
+      activeBandId !== '1.50_to_1.55' &&
+      (!Number.isFinite(parsedTarget) ||
+        parsedTarget < SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds ||
+        parsedTarget > SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds)
     ) {
       setErrorMessage(
         `Enter target odds between ${SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds.toFixed(
@@ -299,7 +354,9 @@ export default function SlipBuilderView() {
     }
 
     const requestMaxLegs =
-      maxLegsOverride ?? getMaxLegsForTargetOdds(parsedTarget, undefined, riskLevel);
+      activeBandId === '1.50_to_1.55'
+        ? Math.min(3, maxLegsOverride ?? 3)
+        : maxLegsOverride ?? getMaxLegsForTargetOdds(parsedTarget, undefined, riskLevel);
 
     setSelectedLegOption(null);
     setActiveVariantTab('safest');
@@ -315,6 +372,7 @@ export default function SlipBuilderView() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           targetOdds: parsedTarget,
+          bandId: activeBandId,
           day,
           sport,
           competitionIds: selectedCompetitionIds,
@@ -383,6 +441,7 @@ export default function SlipBuilderView() {
       setActiveVariantTab(firstAvailVariant);
       if (data.quota) setQuota(data.quota);
       if (data.abComparison) setAbComparison(data.abComparison);
+      if (Array.isArray(data.bandRecords)) setBandRecords(data.bandRecords);
       scrollResultsIntoView();
     } catch {
       setResult(null);
@@ -532,9 +591,11 @@ export default function SlipBuilderView() {
   const sportLabel =
     sport === 'basketball' ? 'Basketball' : sport === 'all' ? 'Both sports' : 'Football';
   const riskLabel = SLIP_RISK_RULES[riskLevel].label;
-  const summaryLabel = `Target ${formatOddsNumber(
-    targetOdds
-  )} \u00b7 ${dayLabel} \u00b7 ${sportLabel} \u00b7 ${riskLabel}`;
+  const summaryLabel = isBand150
+    ? `1.50 to 1.55 band \u00b7 ${dayLabel} \u00b7 ${sportLabel} \u00b7 ${riskLabel}`
+    : `Target ${formatOddsNumber(
+        targetOdds
+      )} \u00b7 ${dayLabel} \u00b7 ${sportLabel} \u00b7 ${riskLabel}`;
 
   const competitionNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -548,16 +609,18 @@ export default function SlipBuilderView() {
 
   const activeFilterChips = useMemo(() => {
     const req = result?.request;
+    const reqBand150 = req?.bandId === '1.50_to_1.55' || (result === null && isBand150);
     const d = req?.day ?? day;
     const sp = req?.sport ?? sport;
     const comps = req?.competitionIds ?? selectedCompetitionIds;
     const mkts = req?.markets ?? selectedMarkets;
     const mt = req?.minTier ?? minTier;
     const rl = req?.riskLevel ?? riskLevel;
-    const ob = req?.oddsBasis ?? oddsBasis;
+    const ob = reqBand150 ? 'real' : req?.oddsBasis ?? oddsBasis;
     const ml = req?.maxLegs ?? effectiveMaxLegs;
 
     const chips: Array<{ key: string; label: string }> = [
+      ...(reqBand150 ? [{ key: 'band', label: 'Band: 1.50 to 1.55' }] : []),
       { key: 'day', label: `Day: ${d === 'tomorrow' ? 'Tomorrow' : 'Today'}` },
       {
         key: 'sport',
@@ -605,7 +668,8 @@ export default function SlipBuilderView() {
 
     return chips;
   }, [
-    result?.request,
+    result,
+    isBand150,
     day,
     sport,
     selectedCompetitionIds,
@@ -746,6 +810,184 @@ export default function SlipBuilderView() {
         </section>
       )}
 
+      {/* Daily best picks */}
+      <section
+        aria-label="Daily best picks"
+        className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 space-y-2.5"
+      >
+        <div className="flex items-start justify-between gap-2 flex-wrap">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-display text-[14px] font-bold text-[var(--text)]">
+                Daily best
+              </h2>
+              {dailyBest && (
+                <>
+                  <span className="px-2 py-0.5 rounded-[7px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[10.5px] font-bold tabular-nums">
+                    Default top {dailyBest.defaultN}
+                  </span>
+                  {dailyBest.savedToRecord && (
+                    <span className="px-2 py-0.5 rounded-[7px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)] text-[10.5px] font-semibold">
+                      Saved to record
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+            <p className="text-[11px] text-[var(--text-2)] leading-[1.35]">
+              {dailyBest
+                ? `Top ${dailyBest.picks.length} of ${dailyBest.totalQualifyingToday} qualifying Medium or High upcoming picks ranked by hit probability, then lift over base rate. Never padded.`
+                : 'Top qualifying Medium or High upcoming picks ranked by calibrated probability.'}
+            </p>
+          </div>
+
+          {dailyBest && dailyBest.backtestRows.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setDailyBestBacktestOpen((prev) => !prev)}
+              className="min-h-[32px] px-2.5 rounded-[9px] bg-[var(--surface-2)] border border-[var(--line)] text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--bg)] inline-flex items-center gap-1 shrink-0"
+            >
+              <span>{dailyBestBacktestOpen ? 'Hide N backtest' : 'Backtest by N'}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  dailyBestBacktestOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+          )}
+        </div>
+
+        {dailyBest && dailyBest.backtestRows.length > 0 && (
+          <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Daily best list size">
+            {dailyBest.backtestRows.map((row) => {
+              const active = dailyBest.selectedN === row.n;
+              return (
+                <button
+                  key={row.n}
+                  type="button"
+                  onClick={() => setDailyBestN(row.n)}
+                  className={`min-h-[30px] px-2 rounded-[8px] text-[11px] font-bold tabular-nums border transition-colors ${
+                    active
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  Top {row.n}
+                  {row.n === dailyBest.defaultN ? ' (Default)' : ''}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {dailyBest && dailyBestBacktestOpen && dailyBest.backtestRows.length > 0 && (
+          <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)]/60 overflow-hidden">
+            <div className="px-2.5 py-1.5 border-b border-[var(--line)] flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-2)]">
+              <span className="font-semibold text-[var(--text)]">
+                Walk forward settled backtest ({cleanDisplayText(dailyBest.oosWindowLabel)})
+              </span>
+              <span className="tabular-nums">{dailyBest.oosMatchdays} matchdays</span>
+            </div>
+            <div className="divide-y divide-[var(--line)] text-[11px] tabular-nums">
+              {dailyBest.backtestRows.map((row) => (
+                <div
+                  key={row.n}
+                  className={`px-2.5 py-1.5 flex items-center justify-between gap-2 flex-wrap ${
+                    row.n === dailyBest.defaultN ? 'bg-[var(--accent-soft)]/30' : ''
+                  }`}
+                >
+                  <span className="font-bold text-[var(--text)]">
+                    N = {row.n}
+                    {row.n === dailyBest.defaultN ? ' · Default' : ''}
+                  </span>
+                  <div className="flex items-center gap-2.5 text-[var(--text-2)] flex-wrap">
+                    <span className="font-semibold text-[var(--accent)]">
+                      {row.hitRatePct !== null ? `${row.hitRatePct.toFixed(1)}%` : 'N/A'}
+                    </span>
+                    {row.ci90LowerPct !== null && row.ci90UpperPct !== null && (
+                      <span>
+                        90% CI {row.ci90LowerPct.toFixed(1)}% to {row.ci90UpperPct.toFixed(1)}%
+                      </span>
+                    )}
+                    <span>{row.picksPerDay.toFixed(2)} picks per day</span>
+                    <span className="text-[var(--text-3)]">n = {row.settledPicks}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {dailyBestLoading && !dailyBest ? (
+          <div className="space-y-1.5 animate-pulse">
+            <div className="h-11 rounded-[10px] bg-[var(--surface-2)]" />
+            <div className="h-11 rounded-[10px] bg-[var(--surface-2)]" />
+          </div>
+        ) : dailyBest && dailyBest.picks.length > 0 ? (
+          <div className="divide-y divide-[var(--line)] border border-[var(--line)] rounded-[12px] overflow-hidden">
+            {dailyBest.picks.map((pick, idx) => (
+              <div
+                key={`${pick.matchId}_${pick.marketCode}`}
+                className="px-3 py-2 bg-[var(--surface-2)]/50 flex items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] font-bold text-[var(--accent)] tabular-nums">
+                      #{idx + 1}
+                    </span>
+                    <Link
+                      href={`/matches/${pick.matchId}`}
+                      className="text-[12.5px] font-semibold text-[var(--text)] hover:text-[var(--accent)] truncate"
+                    >
+                      {cleanDisplayText(pick.matchLabel)}
+                    </Link>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold border ${
+                        pick.confidenceTier === 'HIGH'
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                          : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
+                      }`}
+                    >
+                      {pick.confidenceTier === 'HIGH' ? 'High' : 'Medium'}
+                    </span>
+                  </div>
+                  <div className="text-[11.5px] font-semibold text-[var(--text)]">
+                    {cleanDisplayText(pick.selection)}{' '}
+                    <span className="font-normal text-[var(--text-2)]">
+                      · {cleanDisplayText(pick.marketScope || pick.marketName)}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] text-[var(--text-3)] truncate">
+                    {cleanDisplayText(pick.competitionName)}
+                    {pick.oddsSourceType === 'real_bookmaker' && pick.decimalOdds !== null
+                      ? ` · ${pick.decimalOdds.toFixed(2)} (${cleanDisplayText(
+                          pick.bookmakerName || 'Bookmaker'
+                        )})`
+                      : ' · Probability only'}
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0 space-y-0.5 tabular-nums">
+                  <div className="text-[13px] font-bold text-[var(--accent)]">
+                    {(pick.calibratedProbability * 100).toFixed(1)}%
+                  </div>
+                  <div className="text-[10px] text-[var(--text-2)]">
+                    +{(pick.liftOverBaseRate * 100).toFixed(1)} pts lift
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] px-3 py-2.5 text-[11.5px] text-[var(--text-2)]">
+            {cleanDisplayText(
+              dailyBest?.emptyMessage ||
+                'No qualifying upcoming Medium or High picks available today.'
+            )}
+          </div>
+        )}
+      </section>
+
       {/* Collapsed Sticky One-Line Summary Bar OR Form */}
       {isFormCollapsed ? (
         <div className="sticky top-[var(--app-header-offset,calc(56px+env(safe-area-inset-top,0px)))] z-20 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-md">
@@ -769,11 +1011,13 @@ export default function SlipBuilderView() {
           aria-label="Slip Builder parameters"
           className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3 space-y-2.5"
         >
-          {/* Target Odds: 2 .. 10,000 + Custom */}
+          {/* Target Odds: 1.50 to 1.55 band, 2 .. 10,000 + Custom */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] font-semibold text-[var(--text)]">
-                Target odds (&plusmn;8%) &middot; up to {effectiveMaxLegs} legs
+                {isBand150
+                  ? `1.50 to 1.55 band · 1 to ${effectiveMaxLegs} legs · real prices only`
+                  : `Target odds (\u00b18%) \u00b7 up to ${effectiveMaxLegs} legs`}
               </span>
               <span className="text-[11px] font-medium text-[var(--accent)] tabular-nums whitespace-nowrap">
                 {cleanDisplayText(quotaText)}
@@ -781,9 +1025,21 @@ export default function SlipBuilderView() {
             </div>
 
             <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
+              <button
+                type="button"
+                onClick={handleSelectBand150}
+                className={`col-span-2 min-h-[36px] px-2 rounded-[10px] text-[12px] font-bold tabular-nums border flex items-center justify-center whitespace-nowrap transition-colors touch-press ${
+                  isBand150
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:bg-[var(--bg)]'
+                }`}
+              >
+                <span>1.50 to 1.55</span>
+              </button>
+
               {TARGET_CHIPS.map((val) => {
                 const locked = !quota.isAdmin && val > quota.maxTargetOdds + 1e-6;
-                const active = !isCustomTarget && Math.abs(targetOdds - val) < 0.01;
+                const active = !isBand150 && !isCustomTarget && Math.abs(targetOdds - val) < 0.01;
                 return (
                   <button
                     key={val}
@@ -805,7 +1061,7 @@ export default function SlipBuilderView() {
                 type="button"
                 onClick={handleOpenCustomTarget}
                 className={`min-h-[36px] px-1.5 rounded-[10px] text-[12px] font-semibold border flex items-center justify-center whitespace-nowrap transition-colors touch-press ${
-                  isCustomTarget
+                  !isBand150 && isCustomTarget
                     ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
                     : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
                 }`}
@@ -814,7 +1070,7 @@ export default function SlipBuilderView() {
               </button>
             </div>
 
-            {isCustomTarget && (
+            {!isBand150 && isCustomTarget && (
               <div className="flex items-center gap-2 pt-0.5">
                 <label
                   htmlFor="custom-target-odds"
@@ -939,47 +1195,56 @@ export default function SlipBuilderView() {
           </div>
 
           <div className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-2.5 space-y-1.5">
-            <div className="text-[11px] text-[var(--text-2)] leading-[1.4]">
-              <span className="font-semibold text-[var(--text)]">
-                {SLIP_RISK_RULES[riskLevel].label}:
-              </span>{' '}
-              {cleanDisplayText(SLIP_RISK_RULES[riskLevel].description)}.{' '}
-              <span className="text-[var(--text-3)]">
-                Honest ceiling: {cleanDisplayText(formatTargetOddsCeilingText(targetOdds))}.
-              </span>
-            </div>
-
-            {result?.modeExpectations && result.modeExpectations.length > 0 && (
-              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-                {result.modeExpectations.map((m) => (
-                  <div
-                    key={m.riskLevel}
-                    className={`rounded-[8px] px-2 py-1 border text-[10.5px] ${
-                      m.riskLevel === riskLevel
-                        ? 'bg-[var(--surface)] border-[var(--accent)]/45 text-[var(--text)]'
-                        : 'bg-[var(--bg)]/50 border-[var(--line)] text-[var(--text-2)]'
-                    }`}
-                  >
-                    <div className="font-semibold flex items-center justify-between gap-1">
-                      <span>{m.label}</span>
-                      <span className="tabular-nums text-[var(--text-3)]">
-                        {m.minLegProbPct}%+
-                      </span>
-                    </div>
-                    <div className="tabular-nums text-[10px] text-[var(--text-2)]">
-                      {m.predictedHitChancePct !== null
-                        ? `Pred ${m.predictedHitChancePct.toFixed(1)}%`
-                        : 'No band match'}{' '}
-                      &middot; max {m.maxLegs}
-                    </div>
-                  </div>
-                ))}
+            {isBand150 ? (
+              <div className="text-[11px] text-[var(--text-2)] leading-[1.4]">
+                <span className="font-semibold text-[var(--text)]">1.50 to 1.55 band:</span>{' '}
+                1 to 3 legs using real stored bookmaker prices only, one leg per fixture, maximising calibrated hit chance with the correlation penalty. At these odds a slip lands about 2 times in 3 at best.
               </div>
-            )}
+            ) : (
+              <>
+                <div className="text-[11px] text-[var(--text-2)] leading-[1.4]">
+                  <span className="font-semibold text-[var(--text)]">
+                    {SLIP_RISK_RULES[riskLevel].label}:
+                  </span>{' '}
+                  {cleanDisplayText(SLIP_RISK_RULES[riskLevel].description)}.{' '}
+                  <span className="text-[var(--text-3)]">
+                    Honest ceiling: {cleanDisplayText(formatTargetOddsCeilingText(targetOdds))}.
+                  </span>
+                </div>
 
-            <div className="text-[10.5px] text-[var(--text-3)]">
-              Lower risk and Balanced use 72%+ recommended Medium or High picks; Risky unlocks 50%+ Low tier, Speculative and Goal runs.
-            </div>
+                {result?.modeExpectations && result.modeExpectations.length > 0 && (
+                  <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                    {result.modeExpectations.map((m) => (
+                      <div
+                        key={m.riskLevel}
+                        className={`rounded-[8px] px-2 py-1 border text-[10.5px] ${
+                          m.riskLevel === riskLevel
+                            ? 'bg-[var(--surface)] border-[var(--accent)]/45 text-[var(--text)]'
+                            : 'bg-[var(--bg)]/50 border-[var(--line)] text-[var(--text-2)]'
+                        }`}
+                      >
+                        <div className="font-semibold flex items-center justify-between gap-1">
+                          <span>{m.label}</span>
+                          <span className="tabular-nums text-[var(--text-3)]">
+                            {m.minLegProbPct}%+
+                          </span>
+                        </div>
+                        <div className="tabular-nums text-[10px] text-[var(--text-2)]">
+                          {m.predictedHitChancePct !== null
+                            ? `Pred ${m.predictedHitChancePct.toFixed(1)}%`
+                            : 'No band match'}{' '}
+                          &middot; max {m.maxLegs}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="text-[10.5px] text-[var(--text-3)]">
+                  Lower risk and Balanced use 72%+ recommended Medium or High picks; Risky unlocks 50%+ Low tier, Speculative and Goal runs.
+                </div>
+              </>
+            )}
           </div>
 
           {/* Options toggle + Leagues & markets sheet trigger */}
@@ -1041,7 +1306,7 @@ export default function SlipBuilderView() {
                   >
                     Auto
                   </button>
-                  {MAX_LEGS_PRESETS.map((n) => (
+                  {(isBand150 ? BAND_150_LEGS_PRESETS : MAX_LEGS_PRESETS).map((n) => (
                     <button
                       key={n}
                       type="button"
@@ -1088,7 +1353,7 @@ export default function SlipBuilderView() {
                   type="button"
                   onClick={() => setOddsBasis('real')}
                   className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold px-1.5 whitespace-nowrap transition-colors ${
-                    oddsBasis === 'real'
+                    oddsBasis === 'real' || isBand150
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--text-2)] hover:text-[var(--text)]'
                   }`}
@@ -1097,14 +1362,15 @@ export default function SlipBuilderView() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOddsBasis('model_fair')}
-                  className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold px-1.5 whitespace-nowrap transition-colors ${
-                    oddsBasis === 'model_fair'
+                  disabled={isBand150}
+                  onClick={() => !isBand150 && setOddsBasis('model_fair')}
+                  className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold px-1.5 whitespace-nowrap transition-colors disabled:opacity-40 ${
+                    oddsBasis === 'model_fair' && !isBand150
                       ? 'bg-[var(--medium-soft)] text-[var(--medium)]'
                       : 'text-[var(--text-2)] hover:text-[var(--text)]'
                   }`}
                 >
-                  Include model fair odds
+                  {isBand150 ? 'Real prices required' : 'Include model fair odds'}
                 </button>
               </div>
             </div>
@@ -1201,10 +1467,16 @@ export default function SlipBuilderView() {
                   {result.diagnostics.qualifiedMatches === 1 ? 'match' : 'matches'} (
                   {result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs} eligible legs)
                 </span>
-                {result.quota.bestPriceComparison && (
+                {result.request.bandId === '1.50_to_1.55' ? (
                   <span className="text-[var(--accent)] font-semibold">
-                    Best stored bookmaker prices enabled
+                    1.50 to 1.55 real priced band · auto saved to record
                   </span>
+                ) : (
+                  result.quota.bestPriceComparison && (
+                    <span className="text-[var(--accent)] font-semibold">
+                      Best stored bookmaker prices enabled
+                    </span>
+                  )
                 )}
               </div>
 
@@ -1478,31 +1750,36 @@ export default function SlipBuilderView() {
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-                No combination
+                {result.request.bandId === '1.50_to_1.55'
+                  ? 'No priced slip in this band today'
+                  : 'No combination'}
               </h2>
               <p className="text-[12.5px] leading-[1.55] text-[var(--text-2)] max-w-md mx-auto">
-                {result.emptyMessage
+                {result.request.bandId === '1.50_to_1.55'
+                  ? 'At these odds a slip lands about 2 times in 3 at best.'
+                  : result.emptyMessage
                   ? cleanDisplayText(result.emptyMessage)
                   : `Eligible legs: ${
                       result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs
                     }, ${pricedMetricLabel}: ${pricedMetricCount}.`}
               </p>
 
-              {(result.diagnostics.canSuggestModelFair ||
-                (result.request.oddsBasis === 'real' &&
-                  (result.diagnostics.modelFairAvailableMatches ?? 0) >= 2)) && (
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleBuild({ oddsBasis: 'model_fair' })}
-                    disabled={isBuilding}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold whitespace-nowrap touch-press"
-                  >
-                    <Sparkles className="w-4 h-4 shrink-0" />
-                    <span>Include model fair odds</span>
-                  </button>
-                </div>
-              )}
+              {result.request.bandId !== '1.50_to_1.55' &&
+                (result.diagnostics.canSuggestModelFair ||
+                  (result.request.oddsBasis === 'real' &&
+                    (result.diagnostics.modelFairAvailableMatches ?? 0) >= 2)) && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => handleBuild({ oddsBasis: 'model_fair' })}
+                      disabled={isBuilding}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold whitespace-nowrap touch-press"
+                    >
+                      <Sparkles className="w-4 h-4 shrink-0" />
+                      <span>Include model fair odds</span>
+                    </button>
+                  </div>
+                )}
 
               <div className="text-[11px] text-[var(--text-3)] pt-1 tabular-nums">
                 Upcoming games: {result.diagnostics.upcomingFixtures} &middot; {pricedMetricLabel}:{' '}
@@ -1525,6 +1802,50 @@ export default function SlipBuilderView() {
             </p>
           </div>
         )}
+
+        {(() => {
+          const activeBandRecords = result?.bandRecords ?? bandRecords;
+          const visibleBands = activeBandRecords.filter((b) => !b.hiddenSmallSample && b.sampleSize >= 30);
+          if (visibleBands.length === 0) return null;
+          return (
+            <section
+              aria-label="Band record"
+              className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 className="font-display text-[14px] font-bold text-[var(--text)]">
+                  Band record
+                </h2>
+                <span className="text-[10.5px] text-[var(--text-3)]">
+                  Shown for bands with 30+ settled slips
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {visibleBands.map((b) => (
+                  <div
+                    key={b.bandId}
+                    className="rounded-[12px] bg-[var(--surface-2)]/60 border border-[var(--line)] p-3 space-y-1 text-[11.5px] tabular-nums"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[var(--text)]">
+                        {cleanDisplayText(b.bandLabel)}
+                      </span>
+                      <span className="font-bold text-[var(--accent)]">
+                        {b.hitRatePct !== null ? `${b.hitRatePct.toFixed(1)}%` : 'Pending'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--text-2)] flex items-center justify-between gap-2 flex-wrap">
+                      <span>
+                        Slips {b.slips} · Hits {b.hits}
+                      </span>
+                      <span>Sample {b.sampleSize} settled</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          );
+        })()}
 
         {(() => {
           const activeAb = result?.abComparison ?? abComparison;

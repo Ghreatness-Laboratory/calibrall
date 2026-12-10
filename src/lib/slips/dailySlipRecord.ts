@@ -1,10 +1,17 @@
 import { createHash } from 'node:crypto';
+import { serverCache } from '@/lib/cache/serverCache';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { settleGoalRunMarket } from '@/lib/prediction/settlementEngine';
 import { loadStoredFootballPicksBatch } from '@/lib/prediction/footballPickPersistence';
 import { loadAndBuildSlipCandidates } from './candidateBuilder';
+import {
+  buildDailyBestFromCandidates,
+  dailyBestToRecordRow,
+  loadAndBuildDailyBest,
+} from './dailyBest';
 import { searchSlips, searchSlipsWithStats } from './slipSearch';
 import {
+  SLIP_AB_BANDS,
   buildControlSlipForCandidatePool,
   buildSlipAbRecordId,
   classifySlipOddsBand,
@@ -28,16 +35,20 @@ import {
 } from './storage';
 import type {
   BuiltSlip,
+  DailyBestResponse,
   DailySlipLegRecord,
   DailySlipRecordRow,
   SlipAbComparisonSummary,
+  SlipBandRecordCard,
   SlipCalibrationOverTimePoint,
+  SlipCandidateLeg,
   SlipOddsBasis,
   SlipRecordSummary,
 } from './types';
 
 export const DAILY_RECORD_TARGETS = [2.0, 3.0, 4.0] as const;
 export const SMALL_SAMPLE_SLIP_THRESHOLD = 30;
+export const DAILY_RECORD_SUMMARY_CACHE_PREFIX = 'daily_slip_record_summary:';
 
 function round2(v: number): number {
   return Math.round(v * 100) / 100;
@@ -293,13 +304,57 @@ export function computeSlipSettlementFromLegs(legs: DailySlipLegRecord[]): {
   };
 }
 
+export function computeDailyBestSettlementFromLegs(legs: DailySlipLegRecord[]): {
+  status: 'PENDING' | 'WON' | 'LOST' | 'VOID';
+  settledOdds: number | null;
+  activeLegsCount: number;
+  voidedLegsCount: number;
+} {
+  let hasPending = false;
+  let wonCount = 0;
+  let lostCount = 0;
+  let activeLegsCount = 0;
+  let voidedLegsCount = 0;
+
+  for (const leg of legs) {
+    if (leg.legStatus === 'VOID' || leg.legStatus === 'PUSH') {
+      voidedLegsCount++;
+      continue;
+    }
+    activeLegsCount++;
+    if (leg.legStatus === 'PENDING') {
+      hasPending = true;
+    } else if (leg.legStatus === 'WON') {
+      wonCount++;
+    } else if (leg.legStatus === 'LOST') {
+      lostCount++;
+    }
+  }
+
+  if (activeLegsCount === 0) {
+    return { status: 'VOID', settledOdds: 1.0, activeLegsCount: 0, voidedLegsCount };
+  }
+  if (hasPending) {
+    return { status: 'PENDING', settledOdds: null, activeLegsCount, voidedLegsCount };
+  }
+
+  const settledHitPct = round2((wonCount / activeLegsCount) * 100);
+  return {
+    status: wonCount >= lostCount ? 'WON' : 'LOST',
+    settledOdds: settledHitPct,
+    activeLegsCount,
+    voidedLegsCount,
+  };
+}
+
 function builtSlipToRecordRow(
   slip: BuiltSlip,
   recordDate: string,
   targetOdds: number,
   oddsBasis: SlipOddsBasis,
   createdAt: string,
-  recordSource: 'daily_preset' | 'built_slip' = 'daily_preset'
+  recordSource: 'daily_preset' | 'built_slip' = 'daily_preset',
+  rankIndex: number = 1
 ): DailySlipRecordRow {
   const legs: DailySlipLegRecord[] = slip.legs.map((l) => ({
     matchId: l.matchId,
@@ -341,7 +396,10 @@ function builtSlipToRecordRow(
     ? new Date(firstKickoffMs).toISOString()
     : createdAt;
 
-  let id = `dailyslip_${recordDate}_${targetOdds.toFixed(1)}`;
+  let id =
+    Math.abs(targetOdds - 1.53) < 0.015 || rankIndex > 1
+      ? `dailyslip_${recordDate}_${targetOdds.toFixed(2)}_r${rankIndex}`
+      : `dailyslip_${recordDate}_${targetOdds.toFixed(1)}`;
   if (recordSource === 'built_slip') {
     const sortedSigLegs = [...legs]
       .map((l) => `${l.matchId}:${l.marketCode}`)
@@ -357,6 +415,8 @@ function builtSlipToRecordRow(
     recordSource,
     recordDate,
     targetOdds,
+    rankIndex,
+    bandId: Math.abs(targetOdds - 1.53) < 0.025 ? '1.50_to_1.55' : null,
     style: slip.style,
     oddsBasis,
     combinedOdds: slip.combinedOdds,
@@ -577,10 +637,73 @@ export async function trackSlipInRecord(
   return { tracked: true, alreadyTracked: false, record: candidateRow };
 }
 
+export async function ensureDailyBestListSaved(params: {
+  dailyBest: DailyBestResponse;
+  candidates: SlipCandidateLeg[];
+  now?: Date;
+}): Promise<string | null> {
+  const { dailyBest, candidates } = params;
+  if (!dailyBest || dailyBest.picks.length === 0) return null;
+  const now = params.now ?? new Date();
+  const dateIso = dailyBest.recordDate || now.toISOString().slice(0, 10);
+  const existing = await getDailySlipsForDate(dateIso);
+  const targetId = `dailybest_${dateIso}_top${dailyBest.selectedN}`;
+  const found = existing.find(
+    (r) =>
+      r.id === targetId ||
+      (r.style === 'daily_best' && r.legsCount === dailyBest.picks.length)
+  );
+  if (found) return found.id;
+
+  const row = dailyBestToRecordRow(dailyBest, candidates, now.toISOString());
+  if (!row) return null;
+  const existingDailyBestCount = existing.filter((r) => r.style === 'daily_best').length;
+  row.rankIndex = existingDailyBestCount + 1;
+  const saved = await saveDailySlipRecordRows([row]);
+  if (saved > 0) {
+    await serverCache.bust(DAILY_RECORD_SUMMARY_CACHE_PREFIX);
+    return row.id;
+  }
+  return null;
+}
+
+export async function saveBand150SlipsToRecord(
+  slips: BuiltSlip[],
+  now: Date = new Date()
+): Promise<number> {
+  if (!slips || slips.length === 0) return 0;
+  const dateIso = now.toISOString().slice(0, 10);
+  const existingDaily = await getDailySlipsForDate(dateIso);
+  const existingDailyBandSigs = new Set(
+    existingDaily
+      .filter((r) => r.bandId === '1.50_to_1.55' || (r.targetOdds >= 1.49 && r.targetOdds <= 1.56 && r.style !== 'daily_best'))
+      .map((r) => slipLegSignature(r.legs, r.oddsBasis))
+  );
+
+  let savedCount = 0;
+  for (const slip of slips) {
+    if (!slip.legs || slip.legs.length === 0) continue;
+    const normalizedSlip: BuiltSlip = {
+      ...slip,
+      targetOdds: 1.53,
+    };
+    const sig = slipLegSignature(normalizedSlip.legs, 'real');
+    if (existingDailyBandSigs.has(sig)) continue;
+    const res = await trackSlipInRecord(normalizedSlip, 'real', now);
+    if (res.tracked && !res.alreadyTracked) {
+      savedCount++;
+    }
+  }
+  if (savedCount > 0) {
+    await serverCache.bust(DAILY_RECORD_SUMMARY_CACHE_PREFIX);
+  }
+  return savedCount;
+}
+
 /**
- * Generates and stores the fixed public daily slip set (targets 2.0, 3.0, 4.0, Lower risk)
- * once per UTC day before the first kickoff on the day's slate.
- * Strictly real bookmaker prices only (never invents odds or relaxes gates).
+ * Generates and stores the fixed public daily slip set (Daily best list, 1.50 to 1.55 slips,
+ * and targets 2.0, 3.0, 4.0 Lower risk) once per UTC day before kickoff.
+ * Strictly real bookmaker prices only for priced slips (never invents odds or relaxes gates).
  */
 export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
   createdCount: number;
@@ -589,111 +712,158 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
 }> {
   const dateIso = now.toISOString().slice(0, 10);
   const existing = await getDailySlipsForDate(dateIso);
-  if (existing.length > 0) {
+  const hasDailyBest = existing.some((r) => r.style === 'daily_best');
+  const has150Band = existing.some(
+    (r) => r.style !== 'daily_best' && r.targetOdds >= 1.49 && r.targetOdds <= 1.56
+  );
+  const has234Targets = existing.some((r) => r.style !== 'daily_best' && r.targetOdds >= 1.99);
+
+  if (hasDailyBest && has150Band && has234Targets) {
     return { createdCount: 0, existingCount: existing.length };
   }
 
   const nowMs = now.getTime();
-  const buildOut = await loadAndBuildSlipCandidates({
-    day: 'today',
-    sport: 'all',
-    competitionIds: [],
-    markets: [],
-    oddsBasis: 'real',
-    bestPriceComparison: false,
-    nowMs,
-  });
-
-  if (buildOut.candidates.length < 2) {
-    return {
-      createdCount: 0,
-      existingCount: 0,
-      skippedReason: 'Fewer than 2 real priced qualified legs on today slate',
-    };
-  }
-
-  const existingPairs = await listSlipAbPairRows(1000);
-  const abSummary = evaluateSlipAbComparison(existingPairs, { now });
-
   const nowIso = now.toISOString();
   const toSave: DailySlipRecordRow[] = [];
   const abPairsToSave: SlipAbStoredPairRow[] = [];
 
-  for (const targetOdds of DAILY_RECORD_TARGETS) {
-    const builderRes = searchSlipsWithStats(buildOut.candidates, {
-      targetOdds,
-      maxLegs: 4,
-      style: 'safest',
-      maxResults: 1,
-      allowClosestFallback: false,
-      selectionScope: 'builder',
-      nowIso,
+  if (!hasDailyBest) {
+    try {
+      const dbRes = await loadAndBuildDailyBest({ nowMs });
+      if (dbRes.dailyBest.picks.length > 0) {
+        const dbRow = dailyBestToRecordRow(dbRes.dailyBest, dbRes.candidates, nowIso);
+        if (dbRow) {
+          const firstKo = Date.parse(dbRow.firstKickoffUtc);
+          if (!Number.isFinite(firstKo) || nowMs < firstKo) {
+            toSave.push(dbRow);
+          }
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  if (!has150Band || !has234Targets) {
+    const buildOut = await loadAndBuildSlipCandidates({
+      day: 'today',
+      sport: 'all',
+      competitionIds: [],
+      markets: [],
+      oddsBasis: 'real',
+      bestPriceComparison: false,
+      nowMs,
     });
-    const builderTop = builderRes.slips[0] ?? null;
-    const controlTop = builderTop
-      ? buildControlSlipForCandidatePool({
-          builderSlip: builderTop,
-          candidates: buildOut.candidates,
-          searchOptions: {
-            targetOdds,
-            maxLegs: 4,
-            style: 'safest',
-            nowIso,
-          },
-        })
-      : searchSlips(buildOut.candidates, {
+
+    if (!has150Band && buildOut.candidates.length >= 1) {
+      const band150Res = searchSlipsWithStats(buildOut.candidates, {
+        targetOdds: 1.53,
+        bandId: '1.50_to_1.55',
+        minLegs: 1,
+        maxLegs: 3,
+        minCombinedOdds: 1.50,
+        maxCombinedOdds: 1.55,
+        style: 'safest',
+        riskLevel: 'safe',
+        maxResults: 3,
+        allowClosestFallback: false,
+        selectionScope: 'builder',
+        nowIso,
+      });
+      band150Res.slips.forEach((slip, idx) => {
+        const firstKickoffMs = Math.min(
+          ...slip.legs.map((l) => Date.parse(l.kickoffTime)).filter((ms) => Number.isFinite(ms))
+        );
+        if (Number.isFinite(firstKickoffMs) && nowMs < firstKickoffMs) {
+          toSave.push(
+            builtSlipToRecordRow(slip, dateIso, 1.53, 'real', nowIso, 'daily_preset', idx + 1)
+          );
+        }
+      });
+    }
+
+    if (!has234Targets && buildOut.candidates.length >= 2) {
+      const existingPairs = await listSlipAbPairRows(1000);
+      const abSummary = evaluateSlipAbComparison(existingPairs, { now });
+
+      for (const targetOdds of DAILY_RECORD_TARGETS) {
+        const builderRes = searchSlipsWithStats(buildOut.candidates, {
           targetOdds,
           maxLegs: 4,
           style: 'safest',
           maxResults: 1,
           allowClosestFallback: false,
-          selectionScope: 'fixtures_only',
+          selectionScope: 'builder',
           nowIso,
-        })[0] ?? null;
+        });
+        const builderTop = builderRes.slips[0] ?? null;
+        const controlTop = builderTop
+          ? buildControlSlipForCandidatePool({
+              builderSlip: builderTop,
+              candidates: buildOut.candidates,
+              searchOptions: {
+                targetOdds,
+                maxLegs: 4,
+                style: 'safest',
+                nowIso,
+              },
+            })
+          : searchSlips(buildOut.candidates, {
+              targetOdds,
+              maxLegs: 4,
+              style: 'safest',
+              maxResults: 1,
+              allowClosestFallback: false,
+              selectionScope: 'fixtures_only',
+              nowIso,
+            })[0] ?? null;
 
-    const gate = getGateStatusForTargetOdds(targetOdds, abSummary);
-    const served = gate.passesGate ? builderTop ?? controlTop : controlTop ?? builderTop;
+        const gate = getGateStatusForTargetOdds(targetOdds, abSummary);
+        const served = gate.passesGate ? builderTop ?? controlTop : controlTop ?? builderTop;
 
-    if (served) {
-      const firstKickoffMs = Math.min(
-        ...served.legs.map((l) => Date.parse(l.kickoffTime)).filter((ms) => Number.isFinite(ms))
-      );
-      if (Number.isFinite(firstKickoffMs) && nowMs < firstKickoffMs) {
-        const recordRow = builtSlipToRecordRow(
-          served,
-          dateIso,
-          targetOdds,
-          'real',
-          nowIso,
-          'daily_preset'
-        );
-        toSave.push(recordRow);
+        if (served) {
+          const firstKickoffMs = Math.min(
+            ...served.legs.map((l) => Date.parse(l.kickoffTime)).filter((ms) => Number.isFinite(ms))
+          );
+          if (Number.isFinite(firstKickoffMs) && nowMs < firstKickoffMs) {
+            const recordRow = builtSlipToRecordRow(
+              served,
+              dateIso,
+              targetOdds,
+              'real',
+              nowIso,
+              'daily_preset',
+              1
+            );
+            toSave.push(recordRow);
 
-        if (builderTop) {
-          const bandMeta = classifySlipOddsBand(targetOdds);
-          const effCtrl = controlTop ?? builderTop;
-          abPairsToSave.push({
-            id: buildSlipAbRecordId(recordRow.id, dateIso, targetOdds),
-            parentSource: 'daily_preset',
-            recordDate: dateIso,
-            oddsBand: bandMeta.bandId,
-            targetOdds,
-            riskLevel: 'safe',
-            oddsBasis: 'real',
-            servedVariant: gate.passesGate ? 'builder' : 'control',
-            builderCombinedOdds: builderTop.combinedOdds,
-            builderCombinedProbability: builderTop.combinedProbability,
-            builderLegs: builtSlipLegsToLegRecords(builderTop),
-            builderStatus: 'PENDING',
-            builderSettledOdds: null,
-            controlCombinedOdds: effCtrl.combinedOdds,
-            controlCombinedProbability: effCtrl.combinedProbability,
-            controlLegs: builtSlipLegsToLegRecords(effCtrl),
-            controlStatus: 'PENDING',
-            controlSettledOdds: null,
-            createdAt: nowIso,
-            settledAt: null,
-          });
+            if (builderTop) {
+              const bandMeta = classifySlipOddsBand(targetOdds);
+              const effCtrl = controlTop ?? builderTop;
+              abPairsToSave.push({
+                id: buildSlipAbRecordId(recordRow.id, dateIso, targetOdds),
+                parentSource: 'daily_preset',
+                recordDate: dateIso,
+                oddsBand: bandMeta.bandId,
+                targetOdds,
+                riskLevel: 'safe',
+                oddsBasis: 'real',
+                servedVariant: gate.passesGate ? 'builder' : 'control',
+                builderCombinedOdds: builderTop.combinedOdds,
+                builderCombinedProbability: builderTop.combinedProbability,
+                builderLegs: builtSlipLegsToLegRecords(builderTop),
+                builderStatus: 'PENDING',
+                builderSettledOdds: null,
+                controlCombinedOdds: effCtrl.combinedOdds,
+                controlCombinedProbability: effCtrl.combinedProbability,
+                controlLegs: builtSlipLegsToLegRecords(effCtrl),
+                controlStatus: 'PENDING',
+                controlSettledOdds: null,
+                createdAt: nowIso,
+                settledAt: null,
+              });
+            }
+          }
         }
       }
     }
@@ -702,7 +872,7 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
   if (toSave.length === 0) {
     return {
       createdCount: 0,
-      existingCount: 0,
+      existingCount: existing.length,
       skippedReason: 'No daily record target combinations qualified before kickoff',
     };
   }
@@ -711,7 +881,7 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
   for (const ab of abPairsToSave) {
     await saveSlipAbPairRow(ab);
   }
-  return { createdCount: saved, existingCount: 0 };
+  return { createdCount: saved, existingCount: existing.length };
 }
 
 function buildShadowControlLegsFromRow(
@@ -795,7 +965,7 @@ export async function settleDailyRecordSlips(now: Date = new Date()): Promise<{
   settledCount: number;
 }> {
   const [rows, abRows] = await Promise.all([
-    listAllSlipRecordRows(160),
+    listAllSlipRecordRows(1000),
     listSlipAbPairRows(1000),
   ]);
   const pendingRows = rows.filter((r) => r.status === 'PENDING');
@@ -805,6 +975,7 @@ export async function settleDailyRecordSlips(now: Date = new Date()): Promise<{
   const existingAbIds = new Set(abRows.map((a) => a.id));
   const settledRowsMissingAb = rows.filter(
     (r) =>
+      r.style !== 'daily_best' &&
       (r.status === 'WON' || r.status === 'LOST') &&
       !existingAbIds.has(buildSlipAbRecordId(r.id, r.recordDate, r.targetOdds))
   );
@@ -850,7 +1021,10 @@ export async function settleDailyRecordSlips(now: Date = new Date()): Promise<{
       };
     });
 
-    const summary = computeSlipSettlementFromLegs(updatedLegs);
+    const summary =
+      row.style === 'daily_best'
+        ? computeDailyBestSettlementFromLegs(updatedLegs)
+        : computeSlipSettlementFromLegs(updatedLegs);
     if (anyChanged || summary.status !== row.status) {
       await updateDailySlipSettlement({
         id: row.id,
@@ -865,6 +1039,7 @@ export async function settleDailyRecordSlips(now: Date = new Date()): Promise<{
       if (summary.status !== 'PENDING') {
         settledCount++;
         if (
+          row.style !== 'daily_best' &&
           (summary.status === 'WON' || summary.status === 'LOST') &&
           !existingAbIds.has(buildSlipAbRecordId(row.id, row.recordDate, row.targetOdds))
         ) {
@@ -989,8 +1164,66 @@ function round1(v: number): number {
   return Math.round(v * 10) / 10;
 }
 
+function wilson90Interval(hits: number, n: number): [number | null, number | null] {
+  if (n <= 0) return [null, null];
+  const z = 1.6448536269514722;
+  const p = hits / n;
+  const denom = 1 + (z * z) / n;
+  const center = (p + (z * z) / (2 * n)) / denom;
+  const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
+  return [
+    round1(Math.max(0, center - half) * 100),
+    round1(Math.min(1, center + half) * 100),
+  ];
+}
+
+export function buildSlipBandRecordCards(records: DailySlipRecordRow[]): SlipBandRecordCard[] {
+  const buckets = new Map<string, { label: string; rows: DailySlipRecordRow[] }>();
+  buckets.set('daily_best', { label: 'Daily best', rows: [] });
+  for (const band of SLIP_AB_BANDS) {
+    buckets.set(band.bandId, { label: band.bandLabel, rows: [] });
+  }
+
+  for (const r of records) {
+    if (r.style === 'daily_best') {
+      buckets.get('daily_best')!.rows.push(r);
+      continue;
+    }
+    const bandId =
+      r.bandId && buckets.has(r.bandId)
+        ? r.bandId
+        : classifySlipOddsBand(r.targetOdds).bandId;
+    buckets.get(bandId)?.rows.push(r);
+  }
+
+  const cards: SlipBandRecordCard[] = [];
+  for (const [bandId, { label, rows }] of buckets.entries()) {
+    const slips = rows.length;
+    const settledRows = rows.filter((r) => r.status === 'WON' || r.status === 'LOST');
+    const settledSlips = settledRows.length;
+    const hits = settledRows.filter((r) => r.status === 'WON').length;
+    const hitRatePct = settledSlips > 0 ? round1((hits / settledSlips) * 100) : null;
+    const [ci90LowerPct, ci90UpperPct] = wilson90Interval(hits, settledSlips);
+    cards.push({
+      bandId,
+      bandLabel: label,
+      slips,
+      settledSlips,
+      hits,
+      hitRatePct,
+      sampleSize: settledSlips,
+      ci90LowerPct,
+      ci90UpperPct,
+      hiddenSmallSample: settledSlips < SMALL_SAMPLE_SLIP_THRESHOLD,
+    });
+  }
+  return cards;
+}
+
 export async function getDailySlipRecordSummary(): Promise<SlipRecordSummary> {
-  const records = await listAllSlipRecordRows(150);
+  const allRecords = await listAllSlipRecordRows(1000);
+  const bandRecords = buildSlipBandRecordCards(allRecords);
+  const records = allRecords.slice(0, 150);
 
   // Flag pending/upcoming legs whose underlying Fixtures pick changed after the slip was saved/built.
   const pendingFootballIds = Array.from(
@@ -1161,6 +1394,7 @@ export async function getDailySlipRecordSummary(): Promise<SlipRecordSummary> {
     isSmallSample,
     smallSampleCaveat,
     records,
+    bandRecords,
     abComparison,
     generatedAt: new Date().toISOString(),
   };

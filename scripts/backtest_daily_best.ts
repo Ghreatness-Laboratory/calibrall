@@ -329,7 +329,7 @@ async function runSingleLeague(compCode: string, targetSeasons?: Set<string>): P
           leagueCapabilities: cap,
           referee: m.referee ?? undefined,
           refereeAnnounced: Boolean(m.referee),
-          refereeLeagueBaseline: calCfg?.cards?.refereeBaseline,
+          refereeLeagueBaseline: calCfg?.cards?.avgTotalCards,
           dataCoverageScore: 0.9,
           standingsContext: {
             shadowMetrics: {
@@ -406,7 +406,7 @@ async function runSingleLeague(compCode: string, targetSeasons?: Set<string>): P
             legStatus: 'PENDING',
           },
           {
-            matchId: m.id,
+            id: m.id,
             sport: 'football',
             status: 'FINISHED',
             homeScore: m.fthg,
@@ -686,6 +686,14 @@ async function main() {
       fs.writeFileSync(outArg.slice('--out='.length), JSON.stringify(res), 'utf-8');
     }
     console.log(`Done ${comp}: ${res.oosQualified}/${res.oosFixtures} qualified in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+    return;
+  }
+
+  if (process.argv.includes('--aggregate-cached')) {
+    const allFiles = DIVISIONS.map((d) => path.join(CACHE_DIR, `wf_${d.compCode}_all.json`)).filter((f) =>
+      fs.existsSync(f)
+    );
+    await aggregateAndSave(allFiles);
     return;
   }
 

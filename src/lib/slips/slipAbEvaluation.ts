@@ -22,7 +22,8 @@ export const SLIP_AB_BANDS: Array<{
   minOdds: number;
   maxOdds: number | null;
 }> = [
-  { bandId: '1.5_to_2.5', bandLabel: '1.5 to 2.5', minOdds: 1.5, maxOdds: 2.5 },
+  { bandId: '1.50_to_1.55', bandLabel: '1.50 to 1.55', minOdds: 1.5, maxOdds: 1.55 },
+  { bandId: '1.5_to_2.5', bandLabel: '1.55 to 2.5', minOdds: 1.55, maxOdds: 2.5 },
   { bandId: '2.5_to_4.5', bandLabel: '2.5 to 4.5', minOdds: 2.5, maxOdds: 4.5 },
   { bandId: '4.5_to_10', bandLabel: '4.5 to 10', minOdds: 4.5, maxOdds: 10 },
   { bandId: '10_to_50', bandLabel: '10 to 50', minOdds: 10, maxOdds: 50 },
@@ -39,6 +40,12 @@ export function classifySlipOddsBand(targetOdds: number): {
   for (const band of SLIP_AB_BANDS) {
     if (band.maxOdds === null) {
       return band;
+    }
+    if (band.bandId === '1.50_to_1.55') {
+      if (odds <= band.maxOdds + 1e-9) {
+        return band;
+      }
+      continue;
     }
     if (odds < band.maxOdds) {
       return band;

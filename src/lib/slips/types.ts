@@ -78,6 +78,7 @@ export interface SlipCandidateLeg {
   priceAgeLabel: string;
   calibratedProbability: number;
   modelProbability?: number;
+  liftOverBaseRate?: number | null;
   fairProbability?: number | null;
   overround?: number | null;
   probabilitySource?: SlipProbabilitySourceType;
@@ -238,11 +239,79 @@ export interface BuiltSlip {
 export type SlipSelectionMode = 'auto' | 'builder' | 'fixtures';
 
 export type SlipOddsBandId =
+  | '1.50_to_1.55'
   | '1.5_to_2.5'
   | '2.5_to_4.5'
   | '4.5_to_10'
   | '10_to_50'
   | '50_plus';
+
+export interface SlipBandRecordCard {
+  bandId: string;
+  bandLabel: string;
+  slips: number;
+  settledSlips: number;
+  hits: number;
+  hitRatePct: number | null;
+  sampleSize: number;
+  ci90LowerPct: number | null;
+  ci90UpperPct: number | null;
+  hiddenSmallSample: boolean;
+}
+
+export interface DailyBestBacktestRow {
+  n: number;
+  settledPicks: number;
+  wonPicks: number;
+  lostPicks: number;
+  picksTotal: number;
+  activeDays: number;
+  totalMatchdays: number;
+  picksPerDay: number;
+  hitRatePct: number | null;
+  ci90LowerPct: number | null;
+  ci90UpperPct: number | null;
+  hiddenSmallSample: boolean;
+}
+
+export interface DailyBestPick {
+  matchId: string;
+  sport: 'football' | 'basketball';
+  matchLabel: string;
+  competitionId: string;
+  competitionCode: string;
+  competitionName: string;
+  kickoffTime: string;
+  marketCode: string;
+  marketGroup: SlipMarketGroupKey;
+  marketScope?: string;
+  marketName: string;
+  selection: string;
+  line: number | null;
+  calibratedProbability: number;
+  liftOverBaseRate: number;
+  confidenceTier: 'HIGH' | 'MEDIUM';
+  decimalOdds: number | null;
+  oddsSourceType: 'real_bookmaker' | 'model_estimate';
+  bookmakerName: string | null;
+  priceAgeLabel: string | null;
+  oneLineWhy: string;
+}
+
+export interface DailyBestResponse {
+  recordDate: string;
+  defaultN: number;
+  selectedN: number;
+  bestN: number;
+  totalQualifyingToday: number;
+  picks: DailyBestPick[];
+  backtestRows: DailyBestBacktestRow[];
+  oosWindowLabel: string;
+  oosMatchdays: number;
+  savedRecordId: string | null;
+  savedToRecord: boolean;
+  emptyMessage: string | null;
+}
 
 export interface SlipAbBandStats {
   bandId: SlipOddsBandId;
@@ -280,6 +349,7 @@ export interface SlipAbGateStatus {
 
 export interface SlipBuildRequest {
   targetOdds: number;
+  bandId?: '1.50_to_1.55' | null;
   day: SlipDayFilter;
   sport: SlipSportFilter;
   competitionIds: string[];
@@ -379,6 +449,8 @@ export interface SlipBuildResponse {
   };
   abGate?: SlipAbGateStatus;
   abComparison?: SlipAbComparisonSummary;
+  dailyBest?: DailyBestResponse;
+  bandRecords?: SlipBandRecordCard[];
   generatedAt: string;
 }
 
@@ -423,7 +495,9 @@ export interface DailySlipRecordRow {
   recordSource?: 'daily_preset' | 'built_slip';
   recordDate: string;
   targetOdds: number;
-  style: SlipBuildStyle;
+  rankIndex?: number;
+  bandId?: string | null;
+  style: SlipBuildStyle | 'daily_best';
   oddsBasis: SlipOddsBasis;
   combinedOdds: number;
   combinedProbability: number;
@@ -468,6 +542,7 @@ export interface SlipRecordSummary {
   isSmallSample: boolean;
   smallSampleCaveat: string;
   records: DailySlipRecordRow[];
+  bandRecords?: SlipBandRecordCard[];
   abComparison?: SlipAbComparisonSummary;
   generatedAt: string;
 }

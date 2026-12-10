@@ -1,0 +1,122 @@
+{
+  "generatedAt": "2026-12-10T15:57:05.334Z",
+  "oosStartDate": "2024-08-01",
+  "leagues": [
+    "PL",
+    "ELC",
+    "PD",
+    "BL1",
+    "SA",
+    "FL1"
+  ],
+  "seasons": [
+    "2324",
+    "2425",
+    "2526"
+  ],
+  "oosMatchdays": 414,
+  "oosFixturesEvaluated": 4608,
+  "oosQualifiedFixtures": 4318,
+  "bestN": 6,
+  "defaultN": 10,
+  "rows": [
+    {
+      "n": 3,
+      "settledPicks": 826,
+      "wonPicks": 682,
+      "lostPicks": 144,
+      "picksTotal": 1113,
+      "activeDays": 409,
+      "totalMatchdays": 414,
+      "picksPerDay": 2,
+      "hitRatePct": 82.6,
+      "ci90LowerPct": 80.3,
+      "ci90UpperPct": 84.6,
+      "hiddenSmallSample": false
+    },
+    {
+      "n": 4,
+      "settledPicks": 1042,
+      "wonPicks": 855,
+      "lostPicks": 187,
+      "picksTotal": 1395,
+      "activeDays": 409,
+      "totalMatchdays": 414,
+      "picksPerDay": 2.52,
+      "hitRatePct": 82.1,
+      "ci90LowerPct": 80,
+      "ci90UpperPct": 83.9,
+      "hiddenSmallSample": false
+    },
+    {
+      "n": 5,
+      "settledPicks": 1233,
+      "wonPicks": 1021,
+      "lostPicks": 212,
+      "picksTotal": 1641,
+      "activeDays": 409,
+      "totalMatchdays": 414,
+      "picksPerDay": 2.98,
+      "hitRatePct": 82.8,
+      "ci90LowerPct": 81,
+      "ci90UpperPct": 84.5,
+      "hiddenSmallSample": false
+    },
+    {
+      "n": 6,
+      "settledPicks": 1403,
+      "wonPicks": 1167,
+      "lostPicks": 236,
+      "picksTotal": 1844,
+      "activeDays": 409,
+      "totalMatchdays": 414,
+      "picksPerDay": 3.39,
+      "hitRatePct": 83.2,
+      "ci90LowerPct": 81.5,
+      "ci90UpperPct": 84.8,
+      "hiddenSmallSample": false
+    },
+    {
+      "n": 7,
+      "settledPicks": 1550,
+      "wonPicks": 1283,
+      "lostPicks": 267,
+      "picksTotal": 2030,
+      "activeDays": 409,
+      "totalMatchdays": 414,
+      "picksPerDay": 3.74,
+      "hitRatePct": 82.8,
+      "ci90LowerPct": 81.1,
+      "ci90UpperPct": 84.3,
+      "hiddenSmallSample": false
+    },
+    {
+      "n": 8,
+      "settledPicks": 1692,
+      "wonPicks": 1404,
+      "lostPicks": 288,
+      "picksTotal": 2201,
+      "activeDays": 409,
+      "totalMatchdays": 414,
+      "picksPerDay": 4.09,
+      "hitRatePct": 83,
+      "ci90LowerPct": 81.4,
+      "ci90UpperPct": 84.4,
+      "hiddenSmallSample": false
+    },
+    {
+      "n": 10,
+      "settledPicks": 1933,
+      "wonPicks": 1597,
+      "lostPicks": 336,
+      "picksTotal": 2521,
+      "activeDays": 409,
+      "totalMatchdays": 414,
+      "picksPerDay": 4.67,
+      "hitRatePct": 82.6,
+      "ci90LowerPct": 81.2,
+      "ci90UpperPct": 84,
+      "hiddenSmallSample": false
+    }
+  ]
+}

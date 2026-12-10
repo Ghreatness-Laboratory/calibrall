@@ -11,7 +11,7 @@ import type { BuiltSlip, SlipOddsBasis } from '@/lib/slips/types';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-const RECORD_SUMMARY_CACHE_KEY = 'daily_slip_record_summary:v2';
+const RECORD_SUMMARY_CACHE_KEY = 'daily_slip_record_summary:v3';
 
 export async function GET(request: Request) {
   const auth = await requireApiUser(request);

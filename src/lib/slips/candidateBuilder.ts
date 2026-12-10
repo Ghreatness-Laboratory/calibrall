@@ -11,6 +11,7 @@ import { mapDbRowToFixture } from '@/lib/data/fixturesDatabase';
 import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
 import { matchesStore, StoredOddsSnapshot } from '@/lib/data/matchesStore';
 import { EvaluatedFixtureResult, getMarketFamily } from '@/lib/prediction/marketSelection';
+import { getMarketBaseline } from '@/lib/prediction/baselines';
 import { getWalkForwardMarketValidation } from '@/lib/prediction/calibratedParams';
 import type { ContextEvaluationResult } from '@/lib/prediction/contextFactors';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
@@ -800,7 +801,8 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           pick.isSpeculative || pick.qualificationStatus === 'UNQUALIFIED_MARGINAL'
         );
         const isRecommendedByFixtures =
-          pick.qualificationStatus === 'QUALIFIED_PROBABILITY' &&
+          (pick.qualificationStatus === 'QUALIFIED_PROBABILITY' ||
+            pick.qualificationStatus === 'QUALIFIED_VALUE') &&
           !isSpeculative &&
           !isGoalRuns &&
           (pick.confidenceTier === 'HIGH' || pick.confidenceTier === 'MEDIUM');
@@ -977,6 +979,13 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         const checksTotal =
           typeof pick.scorecardTotalChecks === 'number' ? pick.scorecardTotalChecks : null;
 
+        const baseRate = getMarketBaseline(
+          pick.marketCode,
+          fixture.competition?.code,
+          pick.line
+        ).baseRate;
+        const liftOverBaseRate = Math.round((calibratedProbability - baseRate) * 10000) / 10000;
+
         candidates.push({
           matchId: fixture.id,
           sport: 'football',
@@ -1003,6 +1012,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           priceAgeLabel: cleanDisplayText(priceAgeLabel),
           calibratedProbability,
           modelProbability: calibratedProbability,
+          liftOverBaseRate,
           fairProbability,
           overround,
           probabilitySource: 'model_estimate' as SlipProbabilitySourceType,
@@ -1324,6 +1334,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           priceAgeLabel: cleanDisplayText(priceAgeLabel),
           calibratedProbability,
           modelProbability: calibratedProbability,
+          liftOverBaseRate: Math.round((calibratedProbability - 0.5) * 10000) / 10000,
           fairProbability,
           overround,
           probabilitySource: 'model_estimate' as SlipProbabilitySourceType,
@@ -1424,22 +1435,10 @@ function inferTierFromStoredBoardEntry(
       topReasonLower.includes('active match risk flags') ||
       topReasonLower.includes('active risk flags'));
 
-  const isMultiGoals =
-    entry.optionType === 'multi_goals' ||
-    entry.optionType === 'team_multi_goals' ||
-    entry.optionType === 'first_half_multi_goals';
-  const uncertainty =
-    typeof context.uncertaintyScore === 'number' ? context.uncertaintyScore : 0.05;
-  const coverage =
-    typeof context.dataCoverageScore === 'number' ? context.dataCoverageScore : 0.8;
-
-  if (topStructuralLow || uncertainty > 0.085 || coverage < 0.65) {
+  if (topStructuralLow) {
     return 'LOW';
   }
-  if (isMultiGoals) {
-    return calProb >= 0.48 ? 'MEDIUM' : 'LOW';
-  }
-  return calProb >= 0.55 ? 'MEDIUM' : 'LOW';
+  return calProb >= 0.72 ? 'HIGH' : calProb >= 0.56 ? 'MEDIUM' : 'LOW';
 }
 
 export function reconstructFootballEvalFromStoredBundle(

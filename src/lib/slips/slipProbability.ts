@@ -321,6 +321,7 @@ export function buildSlipObject(params: {
   bandTradeoffText?: string | null;
   variant?: SlipVariantKey;
   variantLabel?: 'Safest' | 'Balanced' | 'Max odds';
+  bandId?: '1.50_to_1.55' | null;
   mutationDelta?: BuiltSlip['mutationDelta'];
 }): BuiltSlip {
   const sortedLegs = [...params.legs].sort(
@@ -478,7 +479,10 @@ export function buildSlipObject(params: {
     penaltiesApplied: cal.penaltiesApplied,
     targetOdds: roundOdds(params.targetOdds),
     targetDeltaPct: prox.deltaPct,
-    targetProximityLabel: closestLabel || prox.label,
+    targetProximityLabel:
+      params.bandId === '1.50_to_1.55'
+        ? 'Within 1.50 to 1.55 band'
+        : closestLabel || prox.label,
     isClosestFallback,
     closestLabel,
     closestWarningText: params.closestWarningText ?? null,
@@ -512,11 +516,14 @@ export function buildSlipObject(params: {
         1
       )}%), then applies thin history and uncertainty checks.`
     ),
-    honestNotice: cleanDisplayText(
-      `Every slip carries loss risk. At combined odds of ${combinedOdds.toFixed(
-        2
-      )}, 1 divided by odds implies ${fairChancePct.toFixed(1)}%.`
-    ),
+    honestNotice:
+      params.bandId === '1.50_to_1.55'
+        ? 'At these odds a slip lands about 2 times in 3 at best.'
+        : cleanDisplayText(
+            `Every slip carries loss risk. At combined odds of ${combinedOdds.toFixed(
+              2
+            )}, 1 divided by odds implies ${fairChancePct.toFixed(1)}%.`
+          ),
     responsibleFooter: '18+ · Gamble responsibly',
     createdAt: params.nowIso,
   };
@@ -536,6 +543,10 @@ export function validateSlipAgainstFilters(
     nowMs?: number;
     skipDayFilter?: boolean;
     maxLegsAllowed?: number;
+    minLegsAllowed?: number;
+    minCombinedOdds?: number;
+    maxCombinedOdds?: number;
+    minLegProbabilityOverride?: number;
   }
 ): { valid: boolean; reasons: string[] } {
   const reasons: string[] = [];
@@ -543,15 +554,31 @@ export function validateSlipAgainstFilters(
   const maxAge = request.maxPriceAgeMinutes ?? SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes;
   const risk = normalizeSlipRiskLevel(request.riskLevel);
   const riskCfg = SLIP_RISK_RULES[risk];
+  const minLegProbFloor =
+    typeof options?.minLegProbabilityOverride === 'number'
+      ? options.minLegProbabilityOverride
+      : riskCfg.minCalibratedProbability;
 
-  if (slip.legs.length < SLIP_BUILDER_GLOBAL_BOUNDS.minLegs) {
-    reasons.push(`Fewer than ${SLIP_BUILDER_GLOBAL_BOUNDS.minLegs} leg`);
+  if (slip.legs.length < (options?.minLegsAllowed ?? SLIP_BUILDER_GLOBAL_BOUNDS.minLegs)) {
+    reasons.push(`Fewer than ${options?.minLegsAllowed ?? SLIP_BUILDER_GLOBAL_BOUNDS.minLegs} leg`);
   }
   if (
     typeof options?.maxLegsAllowed === 'number' &&
     slip.legs.length > options.maxLegsAllowed
   ) {
     reasons.push(`Exceeds max legs (${options.maxLegsAllowed})`);
+  }
+  if (
+    typeof options?.minCombinedOdds === 'number' &&
+    slip.combinedOdds < options.minCombinedOdds - 1e-9
+  ) {
+    reasons.push(`Combined odds ${slip.combinedOdds.toFixed(2)} below ${options.minCombinedOdds.toFixed(2)}`);
+  }
+  if (
+    typeof options?.maxCombinedOdds === 'number' &&
+    slip.combinedOdds > options.maxCombinedOdds + 1e-9
+  ) {
+    reasons.push(`Combined odds ${slip.combinedOdds.toFixed(2)} above ${options.maxCombinedOdds.toFixed(2)}`);
   }
 
   const compSet =
@@ -630,7 +657,7 @@ export function validateSlipAgainstFilters(
     }
     if (
       !leg.isAddedBoldLeg &&
-      leg.calibratedProbability < riskCfg.minCalibratedProbability - 1e-9
+      leg.calibratedProbability < minLegProbFloor - 1e-9
     ) {
       reasons.push(
         `Probability ${(leg.calibratedProbability * 100).toFixed(1)}% below ${riskCfg.label} floor`

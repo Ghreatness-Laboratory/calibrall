@@ -156,8 +156,15 @@ function mapDailySlipRow(
     recordSource,
     recordDate: String(raw.record_date || raw.slip_date || ''),
     targetOdds: Number(raw.target_odds),
+    rankIndex:
+      raw.rank_index !== null && raw.rank_index !== undefined
+        ? Number(raw.rank_index)
+        : undefined,
     style:
-      raw.style === 'balanced' || raw.style === 'bold' || raw.style === 'safe'
+      raw.style === 'balanced' ||
+      raw.style === 'bold' ||
+      raw.style === 'safe' ||
+      raw.style === 'daily_best'
         ? raw.style
         : 'safest',
     oddsBasis: raw.odds_basis === 'model_fair' ? 'model_fair' : 'real',
@@ -227,7 +234,7 @@ export async function getDailySlipsForDate(dateIso: string): Promise<DailySlipRe
 }
 
 export async function listDailySlipRecordRows(limit: number = 90): Promise<DailySlipRecordRow[]> {
-  const safeLimit = Math.max(1, Math.min(250, limit));
+  const safeLimit = Math.max(1, Math.min(2000, limit));
   try {
     const backend = persistenceBackendInfo();
     const serviceClient = getSupabaseServiceClient();
@@ -262,7 +269,7 @@ export async function listDailySlipRecordRows(limit: number = 90): Promise<Daily
 }
 
 export async function listBuiltSlipRecordRows(limit: number = 120): Promise<DailySlipRecordRow[]> {
-  const safeLimit = Math.max(1, Math.min(300, limit));
+  const safeLimit = Math.max(1, Math.min(2000, limit));
   try {
     const backend = persistenceBackendInfo();
     const serviceClient = getSupabaseServiceClient();
@@ -318,7 +325,7 @@ export async function saveDailySlipRecordRows(rows: DailySlipRecordRow[]): Promi
       slip_date: r.recordDate,
       sport_scope: 'all',
       target_odds: r.targetOdds,
-      rank_index: idx + 1,
+      rank_index: r.rankIndex ?? idx + 1,
       style: r.style,
       status: r.status,
       combined_odds: r.combinedOdds,

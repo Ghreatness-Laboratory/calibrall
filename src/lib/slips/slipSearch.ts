@@ -43,7 +43,12 @@ export {
 
 export interface SlipSearchOptions {
   targetOdds: number;
+  bandId?: '1.50_to_1.55' | null;
+  minLegs?: number;
   maxLegs?: number;
+  minCombinedOdds?: number;
+  maxCombinedOdds?: number;
+  minLegProbabilityOverride?: number;
   style?: SlipBuildStyle;
   riskLevel?: SlipRiskLevel;
   minTier?: SlipMinTierFilter;
@@ -252,13 +257,24 @@ function appendLegToState(
 function scoreCompletedState(
   state: SearchState,
   risk: SlipRiskLevel,
-  targetOdds: number
+  targetOdds: number,
+  strictBoundsMode: boolean = false
 ): number {
   const legCount = state.legs.length;
   const logTarget = Math.log(targetOdds);
   const logGap = Math.abs(state.logOdds - logTarget);
 
   const corrAdjustedLogProb = state.logProb + Math.log(state.corrMultiplier);
+
+  if (strictBoundsMode) {
+    // Strictly maximize calibrated slip hit chance with the correlation penalty
+    return (
+      corrAdjustedLogProb +
+      state.realPricedCount * 0.001 -
+      state.modelFairCount * 1.0 -
+      logGap * 1e-4
+    );
+  }
 
   const avgOverround = state.overroundCount > 0 ? state.overroundSum / state.overroundCount : 1.045;
   const overroundPenalty = Math.max(0, avgOverround - 1.0) * 1.1;
@@ -408,7 +424,8 @@ function isDistinctFromSelected(
       }
     }
     const minLen = Math.min(candidateLegs.length, prev.length);
-    if (minLen - shared < 2) {
+    const requiredDiff = minLen <= 1 ? 1 : 2;
+    if (minLen - shared < requiredDiff) {
       return false;
     }
   }
@@ -551,13 +568,31 @@ export function searchSlipsWithStats(
       Math.round(Number(options.maxLegs ?? getMaxLegsForTargetOdds(targetOdds, undefined, risk)) || riskCfg.maxLegs)
     )
   );
+  const requestedMinLegs = Math.max(
+    1,
+    Math.min(requestedMaxLegs, Math.round(Number(options.minLegs ?? 1)))
+  );
+  const hasStrictBounds =
+    typeof options.minCombinedOdds === 'number' &&
+    Number.isFinite(options.minCombinedOdds) &&
+    typeof options.maxCombinedOdds === 'number' &&
+    Number.isFinite(options.maxCombinedOdds);
+  const minLegProbFloor =
+    typeof options.minLegProbabilityOverride === 'number' &&
+    Number.isFinite(options.minLegProbabilityOverride)
+      ? options.minLegProbabilityOverride
+      : options.bandId === '1.50_to_1.55'
+      ? Math.min(riskCfg.minCalibratedProbability, 0.60)
+      : riskCfg.minCalibratedProbability;
+  const requireRealOnly = options.bandId === '1.50_to_1.55' || options.filterValidationRequest?.oddsBasis === 'real';
+
   const toleranceRatio =
     options.toleranceRatio ?? SLIP_BUILDER_GLOBAL_BOUNDS.targetToleranceRatio;
   const maxResults = Math.max(1, Math.min(5, options.maxResults ?? 3));
   const beamWidth = Math.max(80, options.beamWidth ?? 160);
   const nowIso = options.nowIso || new Date().toISOString();
   const nowMs = Date.parse(nowIso) || Date.now();
-  const allowClosestFallback = options.allowClosestFallback !== false;
+  const allowClosestFallback = hasStrictBounds ? false : options.allowClosestFallback !== false;
   const effectiveBudgetMs =
     typeof options.timeBudgetMs === 'number' &&
     Number.isFinite(options.timeBudgetMs) &&
@@ -575,6 +610,7 @@ export function searchSlipsWithStats(
   for (let i = 0; i < rawCandidates.length; i++) {
     const c = rawCandidates[i];
     if (isDisabledRecommendationMarket(c)) continue;
+    if (requireRealOnly && c.oddsSourceType !== 'real_bookmaker') continue;
     const kickoffMs = Date.parse(c.kickoffTime);
     if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs) continue;
     if (selectionScope === 'fixtures_only' && hasExplicitTopPickFlag && c.isTopPick !== true) {
@@ -614,7 +650,7 @@ export function searchSlipsWithStats(
         continue;
       }
     }
-    if (c.calibratedProbability < riskCfg.minCalibratedProbability - 1e-9) {
+    if (c.calibratedProbability < minLegProbFloor - 1e-9) {
       rejectedByRiskOrTier++;
       continue;
     }
@@ -643,8 +679,19 @@ export function searchSlipsWithStats(
   const eligibleMatches = byMatch.size;
   const eligibleLegs = validCandidates.length;
 
-  const lowerBound = targetOdds * (1 - toleranceRatio);
-  const upperBound = targetOdds * (1 + toleranceRatio);
+  const lowerBound = hasStrictBounds
+    ? options.minCombinedOdds!
+    : targetOdds * (1 - toleranceRatio);
+  const upperBound = hasStrictBounds
+    ? options.maxCombinedOdds!
+    : targetOdds * (1 + toleranceRatio);
+  const isOddsInBand = (rawOdds: number): boolean => {
+    if (hasStrictBounds) {
+      const rounded = roundOdds(rawOdds);
+      return rounded >= lowerBound - 1e-9 && rounded <= upperBound + 1e-9 && rawOdds >= lowerBound - 1e-4;
+    }
+    return rawOdds >= lowerBound && rawOdds <= upperBound;
+  };
   const logTarget = Math.log(targetOdds);
   const logLower = Math.log(lowerBound);
   const logUpper = Math.log(upperBound);
@@ -667,13 +714,16 @@ export function searchSlipsWithStats(
 
   // Single-match safeguard: allow 1-leg single ONLY if it reaches the target band
   if (eligibleMatches === 1) {
-    const singleHits = validCandidates
-      .filter((l) => l.decimalOdds >= lowerBound && l.decimalOdds <= upperBound)
-      .map((l) => {
-        const st = makeSingleLegState(l);
-        return { state: st, score: scoreCompletedState(st, risk, targetOdds) };
-      })
-      .sort((a, b) => b.score - a.score);
+    const singleHits =
+      requestedMinLegs <= 1
+        ? validCandidates
+            .filter((l) => isOddsInBand(l.decimalOdds))
+            .map((l) => {
+              const st = makeSingleLegState(l);
+              return { state: st, score: scoreCompletedState(st, risk, targetOdds, hasStrictBounds) };
+            })
+            .sort((a, b) => b.score - a.score)
+        : [];
 
     if (singleHits.length > 0 && requestedMaxLegs >= 1) {
       const topState = singleHits[0].state;
@@ -688,6 +738,7 @@ export function searchSlipsWithStats(
         calibrationRows: options.calibrationRows,
         isClosestFallback: false,
         isBestForTarget: true,
+        bandId: options.bandId,
       });
       return {
         slips: [singleSlip],
@@ -970,14 +1021,16 @@ export function searchSlipsWithStats(
   };
 
   // Single-leg combinations in [lowerBound, upperBound]
-  for (let i = 0; i < validCandidates.length; i++) {
-    const leg = validCandidates[i];
-    if (leg.decimalOdds >= lowerBound && leg.decimalOdds <= upperBound) {
-      const singleState = makeSingleLegState(leg);
-      recordInBand({
-        state: singleState,
-        score: scoreCompletedState(singleState, risk, targetOdds),
-      });
+  if (requestedMinLegs <= 1) {
+    for (let i = 0; i < validCandidates.length; i++) {
+      const leg = validCandidates[i];
+      if (isOddsInBand(leg.decimalOdds)) {
+        const singleState = makeSingleLegState(leg);
+        recordInBand({
+          state: singleState,
+          score: scoreCompletedState(singleState, risk, targetOdds, hasStrictBounds),
+        });
+      }
     }
   }
 
@@ -1009,7 +1062,7 @@ export function searchSlipsWithStats(
         frontier.push({
           lastMatchIdx: mIdx,
           state,
-          rankScore: scoreCompletedState(state, risk, targetOdds),
+          rankScore: scoreCompletedState(state, risk, targetOdds, hasStrictBounds),
         });
       }
     }
@@ -1094,8 +1147,8 @@ export function searchSlipsWithStats(
               bucket.marketUppers[lIdx],
               bucket.days[lIdx]
             );
-            const rankScore = scoreCompletedState(nextState, risk, targetOdds);
-            const inTargetBand = nextOdds >= lowerBound && nextOdds <= upperBound;
+            const rankScore = scoreCompletedState(nextState, risk, targetOdds, hasStrictBounds);
+            const inTargetBand = k >= requestedMinLegs && isOddsInBand(nextOdds);
             const canCheckClosest =
               bestClosestState === null || Math.abs(nextLogOdds - logTarget) <= bestClosestGap + 0.5;
 
@@ -1137,9 +1190,9 @@ export function searchSlipsWithStats(
     budgetDeadlineMs: searchDeadlineMs,
   });
 
-  // Pass 2 fallback ONLY when Pass 1 produced 0 multi-leg in-band combinations (e.g. narrow 1-2 market filter)
+  // Pass 2 fallback when Pass 1 produced 0 multi-leg in-band combinations (or strict-band needs more candidates)
   const hasMultiLegInBand = completedInBand.some((e) => e.state.legs.length >= 2);
-  if (!hasMultiLegInBand && canEnforceMarketCap && Date.now() < searchDeadlineMs) {
+  if ((!hasMultiLegInBand || (hasStrictBounds && completedInBand.length < maxResults * 3)) && canEnforceMarketCap && Date.now() < searchDeadlineMs) {
     runBeamPass({
       enforceMarketShareCap: false,
       enforceLeagueMarketCap: canEnforceLeagueMarketCap,
@@ -1147,7 +1200,7 @@ export function searchSlipsWithStats(
     });
   }
   if (
-    completedInBand.length === 0 &&
+    (completedInBand.length === 0 || (hasStrictBounds && completedInBand.length < maxResults)) &&
     canEnforceLeagueMarketCap &&
     Date.now() < searchDeadlineMs
   ) {
@@ -1250,21 +1303,29 @@ export function searchSlipsWithStats(
       isClosestFallback: isClosest,
       closestWarningText: opts?.closestWarningText ?? null,
       isBestForTarget: opts?.isBestForTarget,
+      bandId: options.bandId,
     });
     if (useStrictFullValidation) {
       const check = validateSlipAgainstFilters(built, validationReq, {
         nowMs,
         skipDayFilter: options.skipDayFilterInValidation,
         maxLegsAllowed: effectiveMaxLegs,
+        minLegsAllowed: requestedMinLegs,
+        minCombinedOdds: hasStrictBounds ? lowerBound : undefined,
+        maxCombinedOdds: hasStrictBounds ? upperBound : undefined,
+        minLegProbabilityOverride: minLegProbFloor,
       });
       if (!check.valid) return null;
     } else {
       const seenM = new Set<string>();
       let u60 = 0;
+      if (built.legs.length < requestedMinLegs || built.legs.length > effectiveMaxLegs) return null;
+      if (hasStrictBounds && !isOddsInBand(built.combinedOdds)) return null;
       for (const l of built.legs) {
         if (seenM.has(l.matchId)) return null;
         seenM.add(l.matchId);
-        if (l.calibratedProbability < riskCfg.minCalibratedProbability - 1e-9) return null;
+        if (requireRealOnly && l.oddsSourceType !== 'real_bookmaker') return null;
+        if (l.calibratedProbability < minLegProbFloor - 1e-9) return null;
         if (l.calibratedProbability < SLIP_BUILDER_GLOBAL_BOUNDS.minCalibratedProbability) return null;
         if (l.decimalOdds < SLIP_BUILDER_GLOBAL_BOUNDS.minLegOdds) return null;
         if (minTier === 'HIGH' && l.confidenceTier !== 'HIGH') return null;

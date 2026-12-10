@@ -18,9 +18,15 @@ import {
   incrementSlipBuildUsageToday,
 } from '@/lib/slips/storage';
 import { loadAndBuildSlipCandidates } from '@/lib/slips/candidateBuilder';
+import { loadAndBuildDailyBest } from '@/lib/slips/dailyBest';
 import { searchSlipsWithStats } from '@/lib/slips/slipSearch';
 import { getSlipCalibrationTable } from '@/lib/slips/slipCalibration';
-import { getSlipAbComparisonSummary } from '@/lib/slips/dailySlipRecord';
+import {
+  ensureDailyBestListSaved,
+  getDailySlipRecordSummary,
+  getSlipAbComparisonSummary,
+  saveBand150SlipsToRecord,
+} from '@/lib/slips/dailySlipRecord';
 import { getGateStatusForTargetOdds } from '@/lib/slips/slipAbEvaluation';
 import { getProviderSyncState, recordProviderCall } from '@/lib/data/providerCallLogger';
 import { logApiResponseTime } from '@/lib/data/apiResponseLogger';
@@ -90,13 +96,18 @@ function buildQuotaSummary(params: {
 }
 
 function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
+  const bandId: '1.50_to_1.55' | null =
+    rawBody?.bandId === '1.50_to_1.55' ? '1.50_to_1.55' : null;
   const rawTarget = Number(rawBody?.targetOdds);
-  const targetOdds = Number.isFinite(rawTarget)
-    ? Math.max(
-        SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds,
-        Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds, rawTarget)
-      )
-    : 2.0;
+  const targetOdds =
+    bandId === '1.50_to_1.55'
+      ? 1.53
+      : Number.isFinite(rawTarget)
+      ? Math.max(
+          SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds,
+          Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds, rawTarget)
+        )
+      : 2.0;
 
   const day: SlipDayFilter = rawBody?.day === 'tomorrow' ? 'tomorrow' : 'today';
   const sport: SlipSportFilter =
@@ -122,17 +133,29 @@ function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
   const style = rawBody?.style === 'safest' && riskLevel === 'safe' ? 'safest' : riskLevel;
 
   const rawMaxLegs = Number(rawBody?.maxLegs);
-  const maxLegs = Number.isFinite(rawMaxLegs)
-    ? Math.max(
-        SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,
-        Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs, Math.round(rawMaxLegs))
-      )
-    : getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
+  const maxLegs =
+    bandId === '1.50_to_1.55'
+      ? Number.isFinite(rawMaxLegs)
+        ? Math.max(1, Math.min(3, Math.round(rawMaxLegs)))
+        : 3
+      : Number.isFinite(rawMaxLegs)
+      ? Math.max(
+          SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,
+          Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs, Math.round(rawMaxLegs))
+        )
+      : getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
 
   const minTier: SlipMinTierFilter = rawBody?.minTier === 'HIGH' ? 'HIGH' : 'MEDIUM';
-  const oddsBasis: SlipOddsBasis = rawBody?.oddsBasis === 'model_fair' ? 'model_fair' : 'real';
+  const oddsBasis: SlipOddsBasis =
+    bandId === '1.50_to_1.55'
+      ? 'real'
+      : rawBody?.oddsBasis === 'model_fair'
+      ? 'model_fair'
+      : 'real';
   const selectionMode: SlipSelectionMode =
-    rawBody?.selectionMode === 'builder'
+    bandId === '1.50_to_1.55'
+      ? 'builder'
+      : rawBody?.selectionMode === 'builder'
       ? 'builder'
       : rawBody?.selectionMode === 'fixtures'
       ? 'fixtures'
@@ -140,6 +163,7 @@ function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
 
   return {
     targetOdds: Math.round(targetOdds * 100) / 100,
+    bandId,
     day,
     sport,
     competitionIds,
@@ -170,11 +194,46 @@ export async function GET(request: Request) {
     return auth.errorResponse;
   }
 
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const [usedToday, abComparison] = await Promise.all([
+  const url = new URL(request.url);
+  const rawN = Number(url.searchParams.get('dailyBestN'));
+  const requestedN = Number.isFinite(rawN) && rawN > 0 ? Math.round(rawN) : null;
+  const sportParam = url.searchParams.get('sport');
+  const sport: SlipSportFilter =
+    sportParam === 'basketball'
+      ? 'basketball'
+      : sportParam === 'football'
+      ? 'football'
+      : 'all';
+
+  const nowMs = Date.now();
+  const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+  const [usedToday, abComparison, dailyBestOut] = await Promise.all([
     auth.session.isAdmin ? Promise.resolve(0) : getSlipBuildUsageToday(auth.session.user.id, todayIso),
     getSlipAbComparisonSummary(),
+    loadAndBuildDailyBest({ requestedN, sport, nowMs }).catch(() => null),
   ]);
+
+  let dailyBest = dailyBestOut?.dailyBest;
+  if (dailyBest && dailyBest.picks.length > 0 && dailyBestOut) {
+    try {
+      const savedId = await ensureDailyBestListSaved({
+        dailyBest,
+        candidates: dailyBestOut.candidates,
+        now: new Date(nowMs),
+      });
+      if (savedId) {
+        dailyBest = {
+          ...dailyBest,
+          savedRecordId: savedId,
+          savedToRecord: true,
+        };
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const recordSummary = await getDailySlipRecordSummary().catch(() => null);
   const { quota } = buildQuotaSummary({
     effectiveTier: auth.session.effectiveTier,
     isAdmin: auth.session.isAdmin,
@@ -182,7 +241,12 @@ export async function GET(request: Request) {
   });
 
   return NextResponse.json(
-    { quota, abComparison },
+    {
+      quota,
+      abComparison,
+      dailyBest,
+      bandRecords: recordSummary?.bandRecords ?? [],
+    },
     { headers: { 'Cache-Control': 'no-store, max-age=0' } }
   );
 }
@@ -277,13 +341,17 @@ export async function POST(request: Request) {
       'utf8'
     )
     .digest('hex');
-  const buildCacheKey = `slip_build_res:v3:${reqHash}`;
+  const buildCacheKey = `slip_build_res:v4:${reqHash}`;
   const cachedResponse = await serverCache.get<SlipBuildResponse>(buildCacheKey);
   if (cachedResponse) {
     let nextUsedToday = usedToday;
     if (!isAdmin && Array.isArray(cachedResponse.slips) && cachedResponse.slips.length > 0) {
       nextUsedToday = await incrementSlipBuildUsageToday(session.user.id, todayIso);
     }
+    if (req.bandId === '1.50_to_1.55' && Array.isArray(cachedResponse.slips) && cachedResponse.slips.length > 0) {
+      await saveBand150SlipsToRecord(cachedResponse.slips, new Date(t0)).catch(() => {});
+    }
+    const bandRecords = (await getDailySlipRecordSummary().catch(() => null))?.bandRecords ?? cachedResponse.bandRecords ?? [];
     const { quota: updatedQuota } = buildQuotaSummary({
       effectiveTier: session.effectiveTier,
       isAdmin,
@@ -292,6 +360,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         ...cachedResponse,
+        bandRecords,
         diagnostics: {
           ...cachedResponse.diagnostics,
           searchDurationMs: 0,
@@ -340,23 +409,29 @@ export async function POST(request: Request) {
         maxPriceAgeMinutes: req.maxPriceAgeMinutes,
       };
 
+      const isBand150 = req.bandId === '1.50_to_1.55';
+
       const builderSearchResult = searchSlipsWithStats(candOut.candidates, {
         targetOdds: req.targetOdds,
-        maxLegs: req.maxLegs,
+        bandId: req.bandId,
+        minLegs: 1,
+        maxLegs: isBand150 ? Math.min(3, req.maxLegs) : req.maxLegs,
+        minCombinedOdds: isBand150 ? 1.50 : undefined,
+        maxCombinedOdds: isBand150 ? 1.55 : undefined,
         style: req.style,
         riskLevel: req.riskLevel,
         minTier: req.minTier,
         maxResults: 3,
         nowIso: new Date(nowMs).toISOString(),
         calibrationRows: calibrationTable.byLegCount,
-        allowClosestFallback: true,
+        allowClosestFallback: !isBand150,
         selectionScope: 'builder',
         filterValidationRequest,
         timeBudgetMs: Math.min(480, searchBudgetMs),
       });
 
       const controlSearchResult =
-        desiredVariant === 'control'
+        !isBand150 && desiredVariant === 'control'
           ? searchSlipsWithStats(candOut.candidates, {
               targetOdds: req.targetOdds,
               maxLegs: req.maxLegs,
@@ -378,6 +453,7 @@ export async function POST(request: Request) {
             };
 
       const useBuilderAsServed =
+        isBand150 ||
         desiredVariant === 'builder' ||
         controlSearchResult.slips.length === 0 ||
         (builderSearchResult.slips.length > 0 && req.markets.length > 0);
@@ -391,73 +467,73 @@ export async function POST(request: Request) {
         req.oddsBasis === 'real' && (candOut.diagnostics.realPricedMatches ?? 0) === 0;
       const expectationScope = actualServedVariant === 'builder' ? 'builder' : 'fixtures_only';
 
-      const modeExpectations: SlipModeExpectationSummary[] = (
-        ['safe', 'balanced', 'bold'] as SlipRiskLevel[]
-      ).map((rl) => {
-        const rule = SLIP_RISK_RULES[rl];
-        const modeMaxLegs = getMaxLegsForTargetOdds(req.targetOdds, undefined, rl);
-        if (noFreshRealMode || candOut.candidates.length === 0) {
-          return {
-            riskLevel: rl,
-            label: rule.label,
-            minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
-            maxLegs: modeMaxLegs,
-            ceilingPct,
-            ceilingText,
-            predictedHitChancePct: null,
-            reachableInBand: false,
-          };
-        }
-        if (rl === req.riskLevel) {
-          return {
-            riskLevel: rl,
-            label: rule.label,
-            minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
-            maxLegs: req.maxLegs,
-            ceilingPct,
-            ceilingText,
-            predictedHitChancePct: searchResult.slips[0]?.estimatedHitChancePct ?? null,
-            reachableInBand:
-              searchResult.slips.length > 0 && !searchResult.usedClosestFallback,
-          };
-        }
-        if (Date.now() - t0 >= 1_350) {
-          return {
-            riskLevel: rl,
-            label: rule.label,
-            minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
-            maxLegs: modeMaxLegs,
-            ceilingPct,
-            ceilingText,
-            predictedHitChancePct: null,
-            reachableInBand: false,
-          };
-        }
-        const quickOut = searchSlipsWithStats(candOut.candidates, {
-          targetOdds: req.targetOdds,
-          maxLegs: modeMaxLegs,
-          style: rl,
-          riskLevel: rl,
-          minTier: req.minTier,
-          maxResults: 1,
-          nowIso: new Date(nowMs).toISOString(),
-          calibrationRows: calibrationTable.byLegCount,
-          allowClosestFallback: false,
-          selectionScope: expectationScope,
-          filterValidationRequest: { ...filterValidationRequest, riskLevel: rl },
-          timeBudgetMs: 120,
-        });
-        return {
-          riskLevel: rl,
-          label: rule.label,
-          minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
-          maxLegs: modeMaxLegs,
-          ceilingPct,
-          ceilingText,
-          predictedHitChancePct: quickOut.slips[0]?.estimatedHitChancePct ?? null,
-          reachableInBand: quickOut.slips.length > 0,
-        };
-      });
+      const modeExpectations: SlipModeExpectationSummary[] = isBand150
+        ? []
+        : (['safe', 'balanced', 'bold'] as SlipRiskLevel[]).map((rl) => {
+            const rule = SLIP_RISK_RULES[rl];
+            const modeMaxLegs = getMaxLegsForTargetOdds(req.targetOdds, undefined, rl);
+            if (noFreshRealMode || candOut.candidates.length === 0) {
+              return {
+                riskLevel: rl,
+                label: rule.label,
+                minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
+                maxLegs: modeMaxLegs,
+                ceilingPct,
+                ceilingText,
+                predictedHitChancePct: null,
+                reachableInBand: false,
+              };
+            }
+            if (rl === req.riskLevel) {
+              return {
+                riskLevel: rl,
+                label: rule.label,
+                minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
+                maxLegs: req.maxLegs,
+                ceilingPct,
+                ceilingText,
+                predictedHitChancePct: searchResult.slips[0]?.estimatedHitChancePct ?? null,
+                reachableInBand:
+                  searchResult.slips.length > 0 && !searchResult.usedClosestFallback,
+              };
+            }
+            if (Date.now() - t0 >= 1_350) {
+              return {
+                riskLevel: rl,
+                label: rule.label,
+                minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
+                maxLegs: modeMaxLegs,
+                ceilingPct,
+                ceilingText,
+                predictedHitChancePct: null,
+                reachableInBand: false,
+              };
+            }
+            const quickOut = searchSlipsWithStats(candOut.candidates, {
+              targetOdds: req.targetOdds,
+              maxLegs: modeMaxLegs,
+              style: rl,
+              riskLevel: rl,
+              minTier: req.minTier,
+              maxResults: 1,
+              nowIso: new Date(nowMs).toISOString(),
+              calibrationRows: calibrationTable.byLegCount,
+              allowClosestFallback: false,
+              selectionScope: expectationScope,
+              filterValidationRequest: { ...filterValidationRequest, riskLevel: rl },
+              timeBudgetMs: 120,
+            });
+            return {
+              riskLevel: rl,
+              label: rule.label,
+              minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
+              maxLegs: modeMaxLegs,
+              ceilingPct,
+              ceilingText,
+              predictedHitChancePct: quickOut.slips[0]?.estimatedHitChancePct ?? null,
+              reachableInBand: quickOut.slips.length > 0,
+            };
+          });
 
       return {
         nowMs,
@@ -528,7 +604,26 @@ export async function POST(request: Request) {
     let emptyReasonCode = candOut.diagnostics.emptyReasonCode ?? null;
     let canSuggestModelFair = false;
 
-    if (req.oddsBasis === 'real' && (candOut.diagnostics.realPricedMatches ?? 0) === 0) {
+    const isBand150 = req.bandId === '1.50_to_1.55';
+    if (isBand150) {
+      if ((candOut.diagnostics.realPricedMatches ?? 0) === 0 || finalSlips.length === 0) {
+        finalSlips = [];
+        emptyMessage = 'No priced slip in this band today';
+        errorCode =
+          (candOut.diagnostics.realPricedMatches ?? 0) === 0
+            ? 'NO_FRESH_PRICES'
+            : 'NO_VALID_COMBINATION';
+        emptyReasonCode =
+          (candOut.diagnostics.realPricedMatches ?? 0) === 0
+            ? 'NO_REAL_PRICES'
+            : (candOut.diagnostics.upcomingFixtures ?? 0) === 0
+            ? 'NO_UPCOMING_GAMES'
+            : 'NO_COMBINATIONS_IN_BAND';
+        canSuggestModelFair = false;
+      } else {
+        await saveBand150SlipsToRecord(finalSlips, new Date(nowMs)).catch(() => {});
+      }
+    } else if (req.oddsBasis === 'real' && (candOut.diagnostics.realPricedMatches ?? 0) === 0) {
       finalSlips = [];
       emptyMessage = cleanDisplayText(
         `No fresh live bookmaker prices stored for ${dayText} yet (last updated ${lastUpdatedHHMM}). No slip built without fresh prices.`
@@ -569,7 +664,8 @@ export async function POST(request: Request) {
     }
 
     // Build fixtureAlternatives lookup for Make it safer / Push odds up buttons
-    const variantSlips = errorCode === 'NO_FRESH_PRICES' ? undefined : searchResult.variantSlips;
+    const variantSlips =
+      isBand150 || errorCode === 'NO_FRESH_PRICES' ? undefined : searchResult.variantSlips;
     const activeMatchIds = new Set<string>();
     for (const s of finalSlips) {
       for (const l of s.legs) activeMatchIds.add(l.matchId);
@@ -599,15 +695,23 @@ export async function POST(request: Request) {
       isAdmin,
       buildsUsedToday: nextUsedToday,
     });
+    const bandRecords =
+      (await getDailySlipRecordSummary().catch(() => null))?.bandRecords ?? [];
 
     const response: SlipBuildResponse = {
       slips: finalSlips,
       variantSlips,
       fixtureAlternatives,
-      bestByLegCount: errorCode === 'NO_FRESH_PRICES' ? undefined : searchResult.bestByLegCount,
-      bandTradeoffText: errorCode === 'NO_FRESH_PRICES' ? null : (searchResult.bandTradeoffText ?? null),
+      bestByLegCount:
+        isBand150 || errorCode === 'NO_FRESH_PRICES'
+          ? undefined
+          : searchResult.bestByLegCount,
+      bandTradeoffText:
+        isBand150 || errorCode === 'NO_FRESH_PRICES'
+          ? null
+          : searchResult.bandTradeoffText ?? null,
       modeExpectations,
-      boldCandidates: searchResult.boldCandidates,
+      boldCandidates: isBand150 ? [] : searchResult.boldCandidates,
       emptyMessage,
       noticeMessage,
       errorCode,
@@ -640,6 +744,7 @@ export async function POST(request: Request) {
         servedVariant: actualServedVariant,
       },
       abComparison,
+      bandRecords,
       generatedAt: new Date(nowMs).toISOString(),
     };
 
