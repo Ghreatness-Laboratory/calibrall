@@ -129,6 +129,7 @@ async function handleSync(request: Request) {
       mode,
       maxCalls,
       resetCursor,
+      persistShadow: requestedStep === 'recompute',
       timeBudgetMs: 42_000,
     });
     results.stepRun = stepOut;
@@ -189,6 +190,7 @@ async function handleSync(request: Request) {
     const recOut = await runSyncStep('recompute', {
       sport: sportParam,
       mode,
+      persistShadow: true,
       timeBudgetMs: Math.max(8_000, 44_000 - elapsedAfterResults),
     });
     stepOutcomes.recompute = recOut;

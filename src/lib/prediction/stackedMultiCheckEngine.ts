@@ -7,6 +7,7 @@
  */
 import artifacts from './stackerArtifacts.json';
 import conflictArtifacts from './conflictFormArtifacts.json';
+import shadowFavRecalibration from './shadowFavRecalibration.json';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 import type { ConfidenceTier } from '@/types';
 
@@ -538,6 +539,14 @@ export function predictStackedProbability(input: StackerFeatureInputs): StackedP
     }
   }
 
+  pOut = applyShadowFavRecalibration({
+    marketCode: input.marketCode,
+    league: input.league,
+    prob: pOut,
+    pMarket: input.pMarket,
+    usedMarketOdds,
+  });
+
   const effectiveN = Math.max(8, Math.min(input.homeMatches, input.awayMatches) * 2);
   const samplingSe = Math.sqrt((pOut * (1 - pOut)) / effectiveN);
   const signalSpread = Math.abs(pGoals - pShots) * 0.5;
@@ -552,6 +561,67 @@ export function predictStackedProbability(input: StackerFeatureInputs): StackedP
     usedMarketOdds,
     familyKey: key,
   };
+}
+
+const SHADOW_FAV_RECAL_SCOPES = new Set([
+  '1X2_HOME',
+  '1X2_DRAW',
+  '1X2_AWAY',
+  'DC_1X',
+  'DC_X2',
+  'DC_12',
+]);
+
+type ShadowRecalCell = { a: number; b: number; n: number; source: string };
+
+export function getShadowLeagueGroup(leagueCode: string): 'ENG' | 'SW_EU' | 'CENT_EU' {
+  const lg = String(leagueCode || '').toUpperCase();
+  if (lg === 'PL' || lg === 'ELC') return 'ENG';
+  if (lg === 'PD' || lg === 'FL1') return 'SW_EU';
+  return 'CENT_EU';
+}
+
+export function applyShadowFavRecalibration(params: {
+  marketCode: string;
+  league: string;
+  prob: number;
+  pMarket?: number | null;
+  usedMarketOdds?: boolean;
+  tableMode?: 'withMarket' | 'noMarket';
+}): number {
+  const code = String(params.marketCode || '').toUpperCase();
+  if (!SHADOW_FAV_RECAL_SCOPES.has(code)) return params.prob;
+
+  const hasMarketRef =
+    typeof params.pMarket === 'number' &&
+    Number.isFinite(params.pMarket) &&
+    params.pMarket > 0.01 &&
+    params.pMarket < 0.99;
+
+  // When market odds are unavailable, noMarket probabilities are already unbiased along raw pNo;
+  // market-band recalibration requires a market probability reference to avoid band misalignment.
+  if (!hasMarketRef && params.tableMode !== 'noMarket') {
+    return params.prob;
+  }
+
+  const mode: 'withMarket' | 'noMarket' =
+    params.tableMode ?? (params.usedMarketOdds ? 'withMarket' : 'noMarket');
+  const tables = shadowFavRecalibration.tables as unknown as Record<
+    'withMarket' | 'noMarket',
+    Record<string, ShadowRecalCell>
+  >;
+  const table = tables?.[mode];
+  if (!table) return params.prob;
+
+  const family = code.startsWith('DC_') ? 'double_chance' : 'result';
+  const group = getShadowLeagueGroup(params.league);
+  const band = getPriceBand(hasMarketRef ? params.pMarket! : params.prob);
+  const fit =
+    table[`${group}|${family}|${band}`] ??
+    table[`POOLED|${family}|${band}`];
+  if (!fit) return params.prob;
+
+  return Math.max(0.01, Math.min(0.99, sigmoid(fit.a + fit.b * logit(params.prob))));
 }
 
 function getPriceBand(p: number): string {

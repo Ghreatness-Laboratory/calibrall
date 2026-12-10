@@ -4,9 +4,43 @@ import { redirect } from 'next/navigation';
 import { ArrowLeft, Activity, AlertTriangle, CheckCircle2, Layers, ShieldCheck } from 'lucide-react';
 import { getServerAuthSession } from '@/lib/supabase/serverAuth';
 import artifacts from '@/lib/prediction/stackerArtifacts.json';
+import shadowFavRecalibration from '@/lib/prediction/shadowFavRecalibration.json';
 import { shadowLearningLoop } from '@/lib/prediction/shadowLearningLoop';
 
 export const dynamic = 'force-dynamic';
+
+function fmtUnsigned(n: number, dp = 4): string {
+  if (!Number.isFinite(n)) return 'N/A';
+  return n < 0 ? `\u2212${Math.abs(n).toFixed(dp)}` : n.toFixed(dp);
+}
+
+function fmtSigned(n: number, dp = 4): string {
+  if (!Number.isFinite(n)) return 'N/A';
+  if (n < 0) return `\u2212${Math.abs(n).toFixed(dp)}`;
+  if (n > 0) return `+${n.toFixed(dp)}`;
+  return n.toFixed(dp);
+}
+
+function fmtCi(ci: number[] | null | undefined, dp = 4): string {
+  if (!ci || ci.length < 2) return 'N/A';
+  return `[${fmtUnsigned(ci[0], dp)}, ${fmtUnsigned(ci[1], dp)}]`;
+}
+
+function fmtUtcTimestamp(iso: string | null | undefined): string {
+  if (!iso) return 'None';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).replace(/[-_]/g, '/');
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${y}/${m}/${day} ${hh}:${mm} UTC`;
+}
+
+function cleanBandLabel(raw: string): string {
+  return raw.replace(/(\d)-(\d)/g, '$1 to $2').replace(/[_-]/g, ' ');
+}
 
 export default async function AdminModelAuditPage() {
   const session = await getServerAuthSession();
@@ -15,6 +49,18 @@ export default async function AdminModelAuditPage() {
   }
 
   const shadow = await shadowLearningLoop.loadSummaryFromDb();
+  const storageLabel =
+    shadow.storageSource === 'supabase'
+      ? 'Supabase'
+      : shadow.storageSource === 'sqlite'
+      ? 'Local SQLite'
+      : 'in memory fallback';
+
+  const noMktEval = shadowFavRecalibration.walkForwardEval.noMarketFull2326;
+  const withMktEval = shadowFavRecalibration.walkForwardEval.withMarketHoldout55;
+  const withMktByKey = new Map(
+    withMktEval.worstSegments.map((s) => [`${s.market}|${s.league}|${s.band}`, s])
+  );
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
@@ -29,7 +75,7 @@ export default async function AdminModelAuditPage() {
           </Link>
           <h1 className="text-[20px] font-bold text-[var(--text)]">Model miss audit and staged promotion</h1>
           <p className="text-[12.5px] text-[var(--text-2)]">
-            {artifacts.source} ({artifacts.totalMatchesLoaded} matches, {artifacts.totalSamples} walk forward rows; closing odds excluded). Shadow store: {shadow.storageSource === 'supabase' ? 'Supabase' : 'in memory fallback'} ({shadow.estimatedMbPerMonth ?? 0.6} MB per month est., 120 day retention).
+            {artifacts.source.replace(/[-_]/g, ' ')} ({artifacts.totalMatchesLoaded} matches, {artifacts.totalSamples} walk forward rows; closing odds excluded). Shadow store: {storageLabel} ({shadow.totalRowsStored} rows, oldest {fmtUtcTimestamp(shadow.oldestTimestamp)}, newest {fmtUtcTimestamp(shadow.newestTimestamp)}).
           </p>
         </div>
         <div className="px-3 py-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--accent)]">
@@ -52,7 +98,7 @@ export default async function AdminModelAuditPage() {
           <ul className="space-y-1 text-[12.5px] text-[var(--text)]">
             {shadow.rollbackAlerts.map((a) => (
               <li key={a.family}>
-                <span className="font-semibold">{a.label}:</span> {a.message}
+                <span className="font-semibold">{a.label}:</span> {a.message.replace(/[-_]/g, ' ')}
               </li>
             ))}
           </ul>
@@ -70,12 +116,12 @@ export default async function AdminModelAuditPage() {
         </div>
       </section>
 
-      {/* Per-Market-Family Staged Promotion & Automatic Rollback Table */}
+      {/* Per-Market-Family Shadow Recording, Stored/Settled Counts & Promotion Status */}
       <section className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3 overflow-x-auto">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--text)]">
             <Activity className="w-4 h-4 text-[var(--accent)]" />
-            <span>Per market family promotion status</span>
+            <span>Shadow recording and market family status</span>
           </div>
           <span className="text-[11.5px] text-[var(--text-3)]">
             Promote: OOS 95% CI above 0 and 40 settled shadow picks. Rollback: rolling 50 Brier worse by more than 0.005.
@@ -86,11 +132,13 @@ export default async function AdminModelAuditPage() {
             <tr className="border-b border-[var(--border)] text-[var(--text-2)]">
               <th className="py-2 pr-3">Family</th>
               <th className="py-2 pr-3">Status</th>
-              <th className="py-2 pr-3">Backtest gain (95% CI)</th>
+              <th className="py-2 pr-3">Shadow stored</th>
               <th className="py-2 pr-3">Shadow settled</th>
+              <th className="py-2 pr-3">Oldest</th>
+              <th className="py-2 pr-3">Newest</th>
+              <th className="py-2 pr-3">Backtest gain (95% CI)</th>
               <th className="py-2 pr-3">v2.5 Brier</th>
               <th className="py-2 pr-3">Stacked Brier</th>
-              <th className="py-2 pr-3">Rolling 50</th>
             </tr>
           </thead>
           <tbody>
@@ -109,32 +157,91 @@ export default async function AdminModelAuditPage() {
                       {fam.statusLabel}
                     </span>
                   </td>
+                  <td className="py-2 pr-3 font-mono tabular-nums">{fam.shadowStoredCount}</td>
+                  <td className="py-2 pr-3 font-mono tabular-nums">
+                    {fam.shadowSettledTotalCount} ({fam.shadowSettledCount} / {fam.minShadowRequired} paired)
+                  </td>
+                  <td className="py-2 pr-3 font-mono tabular-nums text-[11px] text-[var(--text-2)]">
+                    {fmtUtcTimestamp(fam.oldestTimestamp)}
+                  </td>
+                  <td className="py-2 pr-3 font-mono tabular-nums text-[11px] text-[var(--text-2)]">
+                    {fmtUtcTimestamp(fam.newestTimestamp)}
+                  </td>
                   <td className="py-2 pr-3 font-mono tabular-nums">
                     <span className={fam.backtest.passesBacktestGate ? 'text-emerald-300' : 'text-amber-300'}>
-                      {fam.backtest.brierGain >= 0 ? '+' : ''}
-                      {fam.backtest.brierGain.toFixed(4)}
+                      {fmtSigned(fam.backtest.brierGain, 4)}
                     </span>{' '}
                     <span className="text-[11px] text-[var(--text-3)]">
-                      [{fam.backtest.ciLo.toFixed(4)}, {fam.backtest.ciHi.toFixed(4)}]
+                      {fmtCi([fam.backtest.ciLo, fam.backtest.ciHi], 4)}
                     </span>
                   </td>
                   <td className="py-2 pr-3 font-mono tabular-nums">
-                    {fam.shadowSettledCount} / {fam.minShadowRequired}
+                    {fam.shadowCurrentBrier !== null ? fmtUnsigned(fam.shadowCurrentBrier, 4) : 'Pending'}
                   </td>
                   <td className="py-2 pr-3 font-mono tabular-nums">
-                    {fam.shadowCurrentBrier !== null ? fam.shadowCurrentBrier.toFixed(4) : 'Pending'}
+                    {fam.shadowNewBrier !== null ? fmtUnsigned(fam.shadowNewBrier, 4) : 'Pending'}
                   </td>
-                  <td className="py-2 pr-3 font-mono tabular-nums">
-                    {fam.shadowNewBrier !== null ? fam.shadowNewBrier.toFixed(4) : 'Pending'}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+
+      {/* Check 2: Walk-Forward Favourite & Underdog Recalibration (Shadow Only) */}
+      <section className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3 overflow-x-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--text)]">
+            <ShieldCheck className="w-4 h-4 text-[var(--accent)]" />
+            <span>Walk forward favourite recalibration (1X2 and Double Chance, shadow only)</span>
+          </div>
+          <span className="text-[11.5px] text-[var(--text-3)]">
+            L2 regularised Platt per band and league group (pooled fallback when N below {shadowFavRecalibration.minGroupN}). Not promoted live.
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
+          <div className="p-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)]">
+            <div className="font-semibold text-[var(--text)]">No market overall (N={noMktEval.overall.n})</div>
+            <div className="font-mono tabular-nums text-[var(--text-2)] mt-1">
+              {fmtUnsigned(noMktEval.overall.brierBefore)} {fmtCi(noMktEval.overall.brierBeforeCI)} to {fmtUnsigned(noMktEval.overall.brierAfter)} {fmtCi(noMktEval.overall.brierAfterCI)} (gain {fmtSigned(noMktEval.overall.brierGain)} {fmtCi(noMktEval.overall.brierGainCI)})
+            </div>
+          </div>
+          <div className="p-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)]">
+            <div className="font-semibold text-[var(--text)]">With market strict 55% holdout (N={withMktEval.overall.n})</div>
+            <div className="font-mono tabular-nums text-[var(--text-2)] mt-1">
+              {fmtUnsigned(withMktEval.overall.brierBefore)} {fmtCi(withMktEval.overall.brierBeforeCI)} to {fmtUnsigned(withMktEval.overall.brierAfter)} {fmtCi(withMktEval.overall.brierAfterCI)} (gain {fmtSigned(withMktEval.overall.brierGain)} {fmtCi(withMktEval.overall.brierGainCI)})
+            </div>
+          </div>
+        </div>
+        <table className="w-full text-left text-[12px] border-collapse">
+          <thead>
+            <tr className="border-b border-[var(--border)] text-[var(--text-2)]">
+              <th className="py-2 pr-3">Market</th>
+              <th className="py-2 pr-3">League</th>
+              <th className="py-2 pr-3">Band</th>
+              <th className="py-2 pr-3">No mkt N</th>
+              <th className="py-2 pr-3">No mkt Brier before to after (gain 95% CI)</th>
+              <th className="py-2 pr-3">With mkt Brier before to after (gain 95% CI)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {noMktEval.worstSegments.map((seg, idx) => {
+              const wm = withMktByKey.get(`${seg.market}|${seg.league}|${seg.band}`);
+              return (
+                <tr key={idx} className="border-b border-[var(--border)]/50 text-[var(--text)]">
+                  <td className="py-1.5 pr-3 font-medium">{seg.market.replace(/_/g, ' ')}</td>
+                  <td className="py-1.5 pr-3">{seg.league}</td>
+                  <td className="py-1.5 pr-3">{cleanBandLabel(seg.band)}</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">{seg.n}</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums text-[11.5px]">
+                    {seg.inScope && seg.brierBefore !== null && seg.brierAfter !== null
+                      ? `${fmtUnsigned(seg.brierBefore)} to ${fmtUnsigned(seg.brierAfter)} (gain ${fmtSigned(seg.brierGain ?? 0)} ${fmtCi(seg.brierGainCI)})`
+                      : 'Outside 1X2 and DC scope'}
                   </td>
-                  <td className="py-2 pr-3 font-mono tabular-nums text-[11px] text-[var(--text-2)]">
-                    {fam.status === 'SHADOW'
-                      ? 'Starts when live'
-                      : `${fam.rollingWindowCount}/${fam.rollingWindowSize} (${
-                          fam.rollingBrierDegradation !== null
-                            ? `${fam.rollingBrierDegradation > 0 ? '+' : ''}${fam.rollingBrierDegradation.toFixed(4)}`
-                            : 'pending'
-                        })`}
+                  <td className="py-1.5 pr-3 font-mono tabular-nums text-[11.5px]">
+                    {wm && wm.inScope && wm.brierBefore !== null && wm.brierAfter !== null
+                      ? `${fmtUnsigned(wm.brierBefore)} to ${fmtUnsigned(wm.brierAfter)} (N=${wm.n}, ${fmtCi(wm.brierGainCI)})`
+                      : 'Outside 1X2 and DC scope'}
                   </td>
                 </tr>
               );
@@ -166,12 +273,12 @@ export default async function AdminModelAuditPage() {
               <tr key={idx} className="border-b border-[var(--border)]/50 text-[var(--text)]">
                 <td className="py-1.5 pr-3 font-medium">{w.market.replace(/_/g, ' ')}</td>
                 <td className="py-1.5 pr-3">{w.league}</td>
-                <td className="py-1.5 pr-3">{w.band.replace(/[_-]/g, ' ')}</td>
+                <td className="py-1.5 pr-3">{cleanBandLabel(w.band)}</td>
                 <td className="py-1.5 pr-3">{w.n}</td>
                 <td className="py-1.5 pr-3">{(w.predicted * 100).toFixed(1)}%</td>
                 <td className="py-1.5 pr-3">{(w.actual * 100).toFixed(1)}%</td>
                 <td className={`py-1.5 pr-3 font-semibold ${w.gap > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                  {w.gap > 0 ? '+' : ''}{(w.gap * 100).toFixed(1)}pp
+                  {fmtSigned(w.gap * 100, 1)}pp
                 </td>
               </tr>
             ))}
@@ -198,11 +305,11 @@ export default async function AdminModelAuditPage() {
           <tbody>
             {artifacts.ablationResults.map((a) => (
               <tr key={a.feature} className="border-b border-[var(--border)]/50 text-[var(--text)]">
-                <td className="py-1.5 pr-3 font-medium capitalize">{a.feature}</td>
+                <td className="py-1.5 pr-3 font-medium capitalize">{a.feature.replace(/[-_]/g, ' ')}</td>
                 <td className="py-1.5 pr-3">{a.n}</td>
-                <td className="py-1.5 pr-3">{a.brierGain >= 0 ? '+' : ''}{a.brierGain.toFixed(5)}</td>
-                <td className="py-1.5 pr-3">[{a.ciLo.toFixed(5)}, {a.ciHi.toFixed(5)}]</td>
-                <td className="py-1.5 pr-3 font-semibold">{a.status}</td>
+                <td className="py-1.5 pr-3">{fmtSigned(a.brierGain, 5)}</td>
+                <td className="py-1.5 pr-3">{fmtCi([a.ciLo, a.ciHi], 5)}</td>
+                <td className="py-1.5 pr-3 font-semibold">{a.status.replace(/[-_]/g, ' ')}</td>
               </tr>
             ))}
           </tbody>
@@ -231,10 +338,10 @@ export default async function AdminModelAuditPage() {
               <tr key={c.market} className="border-b border-[var(--border)]/50 text-[var(--text)]">
                 <td className="py-1.5 pr-3 font-medium">{c.market.replace(/_/g, ' ')}</td>
                 <td className="py-1.5 pr-3">{c.n}</td>
-                <td className="py-1.5 pr-3">{c.current.brier.toFixed(4)}</td>
-                <td className="py-1.5 pr-3">{c.stackNoMkt.brier.toFixed(4)}</td>
-                <td className="py-1.5 pr-3">{c.stackWithMkt ? c.stackWithMkt.brier.toFixed(4) : 'vs base only'}</td>
-                <td className="py-1.5 pr-3">{c.marketOnly ? c.marketOnly.brier.toFixed(4) : 'no CSV odds'}</td>
+                <td className="py-1.5 pr-3">{fmtUnsigned(c.current.brier, 4)}</td>
+                <td className="py-1.5 pr-3">{fmtUnsigned(c.stackNoMkt.brier, 4)}</td>
+                <td className="py-1.5 pr-3">{c.stackWithMkt ? fmtUnsigned(c.stackWithMkt.brier, 4) : 'vs base only'}</td>
+                <td className="py-1.5 pr-3">{c.marketOnly ? fmtUnsigned(c.marketOnly.brier, 4) : 'no CSV odds'}</td>
               </tr>
             ))}
           </tbody>

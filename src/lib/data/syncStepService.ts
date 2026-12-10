@@ -24,6 +24,7 @@ import {
   syncRecentResultsAndCompleteness,
 } from './resultsIngestion';
 import { queryFootballForwardRecord } from '@/lib/prediction/footballForwardRecord';
+import { shadowLearningLoop } from '@/lib/prediction/shadowLearningLoop';
 import {
   BASKETBALL_SYNC_ENABLED,
   getLeaguePriorityTier,
@@ -1058,9 +1059,10 @@ export async function runSyncStep(
     } else if (step === 'settlement') {
       if (sport === 'all' || sport === 'football') {
         try {
-          const [fbRecord, staleAudit3h] = await Promise.all([
+          const [fbRecord, staleAudit3h, shadowSettled] = await Promise.all([
             queryFootballForwardRecord({ page: 1, pageSize: 1 }),
             getStaleFixturesAudit(3),
+            shadowLearningLoop.settlePendingShadowPicksInDb(),
           ]);
           results.football = {
             totalPicks: fbRecord.summary.totalPicks,
@@ -1074,7 +1076,8 @@ export async function runSyncStep(
             settledTodayCount: fbRecord.summary.settledTodayCount,
             unsettledOver3hCount: staleAudit3h.count,
           };
-          processedItems += fbRecord.summary.settledCount;
+          results.shadow = shadowSettled;
+          processedItems += fbRecord.summary.settledCount + shadowSettled.settledRows + shadowSettled.voidedRows;
           totalItems += fbRecord.summary.totalPicks;
         } catch (e: any) {
           errors.push(`Football settlement audit: ${e?.message || 'failed'}`);

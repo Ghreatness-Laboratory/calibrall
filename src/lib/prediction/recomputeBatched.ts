@@ -958,6 +958,9 @@ export async function runFootballRecomputeBatch(options?: {
       job.persistedPicksCount += persistedInBatch;
       await serverCache.bust('live_fixtures:');
     }
+    if (options?.persistShadow) {
+      await shadowLearningLoop.flushPendingWrites();
+    }
   }
 
   const batchProcessed = Math.max(0, nextIdx - job.cursor);

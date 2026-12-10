@@ -13,9 +13,10 @@
  *
  * Zero fake data: backtest CIs come strictly from stackerArtifacts.json.
  */
-import type { ConfidenceTier } from '@/types';
-import { persistenceBackendInfo, supabase } from '@/lib/supabase/client';
+import type { ConfidenceTier, Fixture, MarketPrediction, MatchStatus } from '@/types';
+import { isSupabaseConfigured, persistenceBackendInfo, supabase } from '@/lib/supabase/client';
 import { serverCache } from '@/lib/cache/serverCache';
+import { extractMatchStats, settleMarketPrediction } from './settlementEngine';
 import artifacts from './stackerArtifacts.json';
 import pooledRecal from './pooledRecalibration.json';
 
@@ -23,6 +24,8 @@ export const PROMOTION_MIN_SHADOW_SETTLED = 40;
 export const ROLLBACK_WINDOW_SIZE = 50;
 export const ROLLBACK_BRIER_MARGIN = 0.005;
 export const SHADOW_RETENTION_DAYS = 120;
+/** Keep all families strictly in shadow until explicitly approved for live promotion. */
+export const SHADOW_PROMOTION_LOCKED = true;
 /** ~110 bytes row + ~90 bytes index overhead = ~200 bytes/row; 1,500 fixtures/mo x 2 engines = ~0.60 MB/mo */
 export const ESTIMATED_SHADOW_BYTES_PER_ROW = 200;
 export const ESTIMATED_SHADOW_MB_PER_MONTH = 0.6;
@@ -59,6 +62,12 @@ export interface FamilyPromotionState {
   statusLabel: string;
   activeEngine: 'v2.5' | 'stacked';
   backtest: FamilyBacktestGate;
+  shadowStoredCount: number;
+  shadowSettledTotalCount: number;
+  v25StoredCount: number;
+  v25SettledCount: number;
+  oldestTimestamp: string | null;
+  newestTimestamp: string | null;
   shadowSettledCount: number;
   minShadowRequired: number;
   shadowCurrentBrier: number | null;
@@ -141,6 +150,10 @@ export interface ShadowComparisonSummary {
   liveFamiliesCount: number;
   rolledBackFamiliesCount: number;
   totalFixturesLogged: number;
+  totalRecorded: number;
+  totalRowsStored: number;
+  oldestTimestamp: string | null;
+  newestTimestamp: string | null;
   settledPairs: number;
   currentEngine: {
     picks: number;
@@ -162,7 +175,7 @@ export interface ShadowComparisonSummary {
   rollbackAlerts: FamilyRollbackAlert[];
   immediateGuardrails: ImmediateGuardrailsStatus;
   flaggedSegments: LiveSegmentHealth[];
-  storageSource?: 'supabase' | 'memory';
+  storageSource?: 'supabase' | 'sqlite' | 'memory';
   estimatedMbPerMonth?: number;
   recentRows?: Array<{
     fixture_id: string;
@@ -340,6 +353,7 @@ class ShadowLearningLoopStore {
   private downgradedSegments = new Set<string>();
   private cachedHealth: LiveSegmentHealth[] = [];
   private lifecycle = new Map<PromotionFamilyKey, MutableFamilyLifecycle>();
+  private pendingWrites = new Set<Promise<unknown>>();
 
   constructor() {
     this.initLifecycle();
@@ -448,6 +462,7 @@ class ShadowLearningLoopStore {
     const gate = FAMILY_BACKTEST_GATES[family];
 
     if (lc.status === 'SHADOW') {
+      if (SHADOW_PROMOTION_LOCKED) return;
       if (!gate.passesBacktestGate) return;
       const allPairs = this.getSettledShadowPairsForFamily(family);
       if (allPairs.length < PROMOTION_MIN_SHADOW_SETTLED) return;
@@ -480,15 +495,69 @@ class ShadowLearningLoopStore {
   }
 
   public isFamilyLive(marketCode: string): boolean {
+    if (SHADOW_PROMOTION_LOCKED) return false;
     const fam = resolvePromotionFamily(marketCode);
     return this.lifecycle.get(fam)?.status === 'LIVE';
   }
 
   public getFamilyPromotionStates(): FamilyPromotionState[] {
     this.initLifecycle();
+    const rowStats = new Map<
+      PromotionFamilyKey,
+      {
+        shadowStored: number;
+        shadowSettled: number;
+        v25Stored: number;
+        v25Settled: number;
+        oldest: string | null;
+        newest: string | null;
+      }
+    >();
+    const touchTs = (
+      entry: { oldest: string | null; newest: string | null },
+      ts: string | null | undefined
+    ) => {
+      if (!ts) return;
+      if (!entry.oldest || ts < entry.oldest) entry.oldest = ts;
+      if (!entry.newest || ts > entry.newest) entry.newest = ts;
+    };
+    for (const r of this.records.values()) {
+      if (r.shadowPick) {
+        const fam = resolvePromotionFamily(r.shadowPick.marketCode);
+        const st = rowStats.get(fam) ?? {
+          shadowStored: 0,
+          shadowSettled: 0,
+          v25Stored: 0,
+          v25Settled: 0,
+          oldest: null,
+          newest: null,
+        };
+        st.shadowStored++;
+        if (r.settled && typeof r.settled.shadowOutcome === 'number') st.shadowSettled++;
+        touchTs(st, r.recordedAt);
+        rowStats.set(fam, st);
+      }
+      if (r.currentPick) {
+        const fam = resolvePromotionFamily(r.currentPick.marketCode);
+        const st = rowStats.get(fam) ?? {
+          shadowStored: 0,
+          shadowSettled: 0,
+          v25Stored: 0,
+          v25Settled: 0,
+          oldest: null,
+          newest: null,
+        };
+        st.v25Stored++;
+        if (r.settled && typeof r.settled.currentOutcome === 'number') st.v25Settled++;
+        touchTs(st, r.recordedAt);
+        rowStats.set(fam, st);
+      }
+    }
+
     return FAMILY_META.map((meta) => {
       const gate = FAMILY_BACKTEST_GATES[meta.family];
       const lc = this.lifecycle.get(meta.family)!;
+      const st = rowStats.get(meta.family);
       const shadowPairs = this.getSettledShadowPairsForFamily(meta.family);
       const sCount = shadowPairs.length;
       const sOld =
@@ -523,6 +592,12 @@ class ShadowLearningLoopStore {
         statusLabel,
         activeEngine: lc.status === 'LIVE' ? 'stacked' : 'v2.5',
         backtest: gate,
+        shadowStoredCount: st?.shadowStored ?? 0,
+        shadowSettledTotalCount: st?.shadowSettled ?? 0,
+        v25StoredCount: st?.v25Stored ?? 0,
+        v25SettledCount: st?.v25Settled ?? 0,
+        oldestTimestamp: st?.oldest ?? null,
+        newestTimestamp: st?.newest ?? null,
         shadowSettledCount: sCount,
         minShadowRequired: PROMOTION_MIN_SHADOW_SETTLED,
         shadowCurrentBrier: sOld,
@@ -668,12 +743,27 @@ class ShadowLearningLoopStore {
     const rollbackAlerts = this.getRollbackAlerts();
     const liveFamiliesCount = families.filter((f) => f.status === 'LIVE').length;
     const rolledBackFamiliesCount = rollbackAlerts.length;
+    let oldestTimestamp: string | null = null;
+    let newestTimestamp: string | null = null;
+    let totalRowsStored = 0;
+    for (const r of all) {
+      if (r.currentPick) totalRowsStored++;
+      if (r.shadowPick) totalRowsStored++;
+      if (r.recordedAt) {
+        if (!oldestTimestamp || r.recordedAt < oldestTimestamp) oldestTimestamp = r.recordedAt;
+        if (!newestTimestamp || r.recordedAt > newestTimestamp) newestTimestamp = r.recordedAt;
+      }
+    }
 
     return {
       mode: liveFamiliesCount > 0 ? 'STAGED_LIVE' : 'SHADOW_ONLY',
       liveFamiliesCount,
       rolledBackFamiliesCount,
       totalFixturesLogged: all.length,
+      totalRecorded: all.length,
+      totalRowsStored,
+      oldestTimestamp,
+      newestTimestamp,
       settledPairs,
       currentEngine: {
         picks: curPicks,
@@ -743,92 +833,356 @@ class ShadowLearningLoopStore {
     return out.slice(0, limit);
   }
 
-  /**
-   * Persists a paired v2.5 + stacked record into Supabase `public.shadow_picks`
-   * when remote Supabase is configured. Compact rows (~200 bytes incl. indexes).
-   */
-  public async persistShadowPairToDb(record: ShadowPickRecord): Promise<{ written: number }> {
+  private isDbAvailable(): boolean {
     const backend = persistenceBackendInfo();
-    if (!backend.isRemoteSupabase || !supabase) return { written: 0 };
-
-    const family =
-      record.family ??
-      resolvePromotionFamily(
-        record.shadowPick?.marketCode ?? record.currentPick?.marketCode ?? '1X2_HOME'
-      );
-    const rows: Record<string, unknown>[] = [];
-    if (record.currentPick) {
-      rows.push({
-        fixture_id: record.fixtureId,
-        league: record.league || '',
-        market: record.currentPick.marketCode,
-        family,
-        engine_version: 'v2.5',
-        probability: Number(record.currentPick.probability.toFixed(4)),
-        is_pick: true,
-        tier: record.currentPick.tier,
-        checks_passed: null,
-        market_probability: record.currentPick.marketProbability ?? null,
-        price: record.currentPick.price ?? null,
-        created_at: record.recordedAt,
-      });
-    }
-    if (record.shadowPick) {
-      rows.push({
-        fixture_id: record.fixtureId,
-        league: record.league || '',
-        market: record.shadowPick.marketCode,
-        family,
-        engine_version: 'stacked',
-        probability: Number(record.shadowPick.probability.toFixed(4)),
-        is_pick: record.shadowPick.tier !== 'ABSTAIN',
-        tier: record.shadowPick.tier,
-        checks_passed: record.shadowPick.checksPassed,
-        market_probability: record.shadowPick.marketProbability ?? null,
-        price: record.shadowPick.price ?? null,
-        created_at: record.recordedAt,
-      });
-    }
-    if (rows.length === 0) return { written: 0 };
-
-    try {
-      const { error } = await (supabase as any)
-        .from('shadow_picks')
-        .upsert(rows, { onConflict: 'fixture_id,market,engine_version' });
-      if (error) return { written: 0 };
-      return { written: rows.length };
-    } catch {
-      return { written: 0 };
-    }
+    return backend.backend !== 'misconfigured' && isSupabaseConfigured && Boolean(supabase);
   }
 
-  /** Updates settled outcomes for a fixture inside Supabase `public.shadow_picks`. */
+  /** Awaits all pending asynchronous shadow DB writes in the current batch/request. */
+  public async flushPendingWrites(): Promise<void> {
+    if (this.pendingWrites.size === 0) return;
+    const batch = Array.from(this.pendingWrites);
+    await Promise.allSettled(batch);
+  }
+
+  /**
+   * Persists a paired v2.5 + stacked record into `shadow_picks` (Supabase or local SQLite).
+   * Stamps each engine row with its own market family and tracks write completion.
+   */
+  public persistShadowPairToDb(record: ShadowPickRecord): Promise<{ written: number }> {
+    const run = async (): Promise<{ written: number }> => {
+      if (!this.isDbAvailable() || !supabase) return { written: 0 };
+
+      const rows: Record<string, unknown>[] = [];
+      if (record.currentPick) {
+        rows.push({
+          fixture_id: record.fixtureId,
+          league: record.league || '',
+          market: record.currentPick.marketCode,
+          family: resolvePromotionFamily(record.currentPick.marketCode),
+          engine_version: 'v2.5',
+          probability: Number(record.currentPick.probability.toFixed(4)),
+          is_pick: true,
+          tier: record.currentPick.tier,
+          checks_passed: null,
+          market_probability: record.currentPick.marketProbability ?? null,
+          price: record.currentPick.price ?? null,
+          created_at: record.recordedAt,
+        });
+      }
+      if (record.shadowPick) {
+        rows.push({
+          fixture_id: record.fixtureId,
+          league: record.league || '',
+          market: record.shadowPick.marketCode,
+          family: resolvePromotionFamily(record.shadowPick.marketCode),
+          engine_version: 'stacked',
+          probability: Number(record.shadowPick.probability.toFixed(4)),
+          is_pick: record.shadowPick.tier !== 'ABSTAIN',
+          tier: record.shadowPick.tier,
+          checks_passed: record.shadowPick.checksPassed,
+          market_probability: record.shadowPick.marketProbability ?? null,
+          price: record.shadowPick.price ?? null,
+          created_at: record.recordedAt,
+        });
+      }
+      if (rows.length === 0) return { written: 0 };
+
+      try {
+        const { error } = await (supabase as any)
+          .from('shadow_picks')
+          .upsert(rows, { onConflict: 'fixture_id,market,engine_version' });
+        if (error) return { written: 0 };
+        await serverCache.bust('shadow_summary_db:v1');
+        return { written: rows.length };
+      } catch {
+        return { written: 0 };
+      }
+    };
+
+    const promise = run().finally(() => {
+      this.pendingWrites.delete(promise);
+    });
+    this.pendingWrites.add(promise);
+    return promise;
+  }
+
+  /** Updates settled outcomes for a fixture inside `shadow_picks`. */
   public async settleShadowPicksInDb(
     fixtureId: string,
-    outcomesByMarket: Record<string, number>,
+    outcomesByMarket: Record<string, number | null>,
     settledAtIso?: string
-  ): Promise<void> {
-    const backend = persistenceBackendInfo();
-    if (!backend.isRemoteSupabase || !supabase) return;
+  ): Promise<number> {
+    if (!this.isDbAvailable() || !supabase) return 0;
     const settledAt = settledAtIso ?? new Date().toISOString();
+    let updated = 0;
     try {
       for (const [market, outcome] of Object.entries(outcomesByMarket)) {
-        await (supabase as any)
+        const { data, error } = await (supabase as any)
           .from('shadow_picks')
           .update({ outcome, settled_at: settledAt })
           .eq('fixture_id', fixtureId)
           .eq('market', market)
-          .is('settled_at', null);
+          .is('settled_at', null)
+          .select('id');
+        if (!error && Array.isArray(data)) {
+          updated += data.length;
+        }
+      }
+      if (updated > 0) {
+        await serverCache.bust('shadow_summary_db:v1');
       }
     } catch {
       // Non-blocking
     }
+    return updated;
+  }
+
+  /**
+   * Settles all unsettled rows in `shadow_picks` (`settled_at IS NULL`) by joining
+   * `fixtures` (and enriching with `matches` for HT/corner/card stats when missing).
+   */
+  public async settlePendingShadowPicksInDb(options?: {
+    batchSize?: number;
+  }): Promise<{
+    checkedRows: number;
+    settledRows: number;
+    voidedRows: number;
+    skippedPending: number;
+  }> {
+    if (!this.isDbAvailable() || !supabase) {
+      return { checkedRows: 0, settledRows: 0, voidedRows: 0, skippedPending: 0 };
+    }
+
+    const batchSize = Math.max(50, Math.min(2000, options?.batchSize ?? 1000));
+    const unsettledRows: any[] = [];
+    for (let offset = 0; offset < 25_000; offset += batchSize) {
+      const { data, error } = await (supabase as any)
+        .from('shadow_picks')
+        .select('id, fixture_id, market, engine_version')
+        .is('settled_at', null)
+        .order('created_at', { ascending: true })
+        .range(offset, offset + batchSize - 1);
+      if (error || !Array.isArray(data) || data.length === 0) break;
+      unsettledRows.push(...data);
+      if (data.length < batchSize) break;
+    }
+
+    if (unsettledRows.length === 0) {
+      return { checkedRows: 0, settledRows: 0, voidedRows: 0, skippedPending: 0 };
+    }
+
+    const fixtureIds = Array.from(new Set(unsettledRows.map((r) => String(r.fixture_id))));
+    const fixtureById = new Map<string, any>();
+    for (let i = 0; i < fixtureIds.length; i += 200) {
+      const chunk = fixtureIds.slice(i, i + 200);
+      const { data: fixRows } = await (supabase as any)
+        .from('fixtures')
+        .select(
+          'id, provider_id, status, competition_code, competition_id, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, home_score, away_score, payload_json'
+        )
+        .in('id', chunk);
+      if (Array.isArray(fixRows)) {
+        for (const f of fixRows) fixtureById.set(String(f.id), f);
+      }
+    }
+
+    // Fetch matching rows from `matches` for fixtures needing HT/corner/card enrichment
+    const providerIds = Array.from(
+      new Set(
+        Array.from(fixtureById.values())
+          .map((f) => (f?.provider_id ? String(f.provider_id) : ''))
+          .filter(Boolean)
+      )
+    );
+    const matchByProviderId = new Map<string, any>();
+    for (let i = 0; i < providerIds.length; i += 200) {
+      const chunk = providerIds.slice(i, i + 200);
+      const { data: mRows } = await (supabase as any)
+        .from('matches')
+        .select(
+          'provider_id, status, home_score, away_score, home_half_time_score, away_half_time_score, home_corners, away_corners, home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards'
+        )
+        .in('provider_id', chunk);
+      if (Array.isArray(mRows)) {
+        for (const m of mRows) {
+          if (m?.provider_id) matchByProviderId.set(String(m.provider_id), m);
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    let settledRows = 0;
+    let voidedRows = 0;
+    let skippedPending = 0;
+
+    for (const row of unsettledRows) {
+      const fid = String(row.fixture_id);
+      const fixRow = fixtureById.get(fid);
+      if (!fixRow) {
+        skippedPending++;
+        continue;
+      }
+
+      let payload: Record<string, any> = {};
+      if (typeof fixRow.payload_json === 'string' && fixRow.payload_json.trim()) {
+        try {
+          payload = JSON.parse(fixRow.payload_json);
+        } catch {
+          payload = {};
+        }
+      } else if (fixRow.payload_json && typeof fixRow.payload_json === 'object') {
+        payload = fixRow.payload_json;
+      }
+
+      const mRow = fixRow.provider_id ? matchByProviderId.get(String(fixRow.provider_id)) : undefined;
+      const rawStatus = String(fixRow.status || mRow?.status || payload?.status || 'SCHEDULED').toUpperCase();
+      const status: MatchStatus =
+        rawStatus === 'FINISHED' ||
+        rawStatus === 'POSTPONED' ||
+        rawStatus === 'CANCELED' ||
+        rawStatus === 'IN_PLAY' ||
+        rawStatus === 'PAUSED' ||
+        rawStatus === 'TIMED'
+          ? (rawStatus as MatchStatus)
+          : 'SCHEDULED';
+
+      const pickNum = (...vals: unknown[]): number | undefined => {
+        for (const v of vals) {
+          if (v !== null && v !== undefined && Number.isFinite(Number(v))) return Number(v);
+        }
+        return undefined;
+      };
+
+      const homeScore = pickNum(fixRow.home_score, payload?.homeScore, mRow?.home_score);
+      const awayScore = pickNum(fixRow.away_score, payload?.awayScore, mRow?.away_score);
+
+      if (status === 'FINISHED' && (homeScore === undefined || awayScore === undefined)) {
+        skippedPending++;
+        continue;
+      }
+      if (status !== 'FINISHED' && status !== 'POSTPONED' && status !== 'CANCELED') {
+        skippedPending++;
+        continue;
+      }
+
+      const fixtureObj: Fixture = {
+        id: fid,
+        providerId: String(fixRow.provider_id || fid),
+        competitionId: String(fixRow.competition_id || fixRow.competition_code || 'PL'),
+        competition: {
+          id: String(fixRow.competition_id || 'comp'),
+          code: String(fixRow.competition_code || payload?.competition?.code || 'PL'),
+          name: String(payload?.competition?.name || fixRow.competition_code || 'Football'),
+          country: '',
+          emblemUrl: '',
+          tier: 1,
+          avgGoalsPerGame: 2.6,
+          avgCornersPerGame: 9.5,
+          avgCardsPerGame: 3.8,
+          isActive: true,
+        },
+        seasonYear: String(payload?.seasonYear || ''),
+        homeTeam: {
+          id: String(fixRow.home_team_id || 'home'),
+          name: String(fixRow.home_team_name || payload?.homeTeam?.name || 'Home'),
+          shortName: String(fixRow.home_team_name || 'Home'),
+          tla: 'HOM',
+          crestUrl: '',
+        },
+        awayTeam: {
+          id: String(fixRow.away_team_id || 'away'),
+          name: String(fixRow.away_team_name || payload?.awayTeam?.name || 'Away'),
+          shortName: String(fixRow.away_team_name || 'Away'),
+          tla: 'AWY',
+          crestUrl: '',
+        },
+        kickoffTime: String(fixRow.kickoff_time || nowIso),
+        matchday: Number(payload?.matchday || 1),
+        status,
+        homeScore,
+        awayScore,
+        homeHalfTimeScore: pickNum(payload?.homeHalfTimeScore, mRow?.home_half_time_score),
+        awayHalfTimeScore: pickNum(payload?.awayHalfTimeScore, mRow?.away_half_time_score),
+        homeCorners: pickNum(payload?.homeCorners, mRow?.home_corners),
+        awayCorners: pickNum(payload?.awayCorners, mRow?.away_corners),
+        homeYellowCards: pickNum(payload?.homeYellowCards, mRow?.home_yellow_cards),
+        awayYellowCards: pickNum(payload?.awayYellowCards, mRow?.away_yellow_cards),
+        homeRedCards: pickNum(payload?.homeRedCards, mRow?.home_red_cards),
+        awayRedCards: pickNum(payload?.awayRedCards, mRow?.away_red_cards),
+        goalEvents: Array.isArray(payload?.goalEvents) ? payload.goalEvents : undefined,
+        dataFreshness: nowIso,
+      };
+
+      const stats = extractMatchStats(fixtureObj);
+      const marketCode = String(row.market);
+      const settled = settleMarketPrediction(
+        {
+          id: String(row.id || `${fid}_${marketCode}`),
+          fixtureId: fid,
+          marketCode,
+          optionType: 'over_under_goals',
+          marketCategory: 'total_goals',
+          marketName: marketCode,
+          selection: marketCode,
+          period: 'FULL_MATCH',
+          settlementRule: 'Standard 90 minutes',
+          modelProbability: 0.5,
+          calibratedProbability: 0.5,
+          confidenceTier: 'LOW',
+          confidenceReason: '',
+          reasoning: [],
+          isTopPick: false,
+          isValidated: true,
+        } as unknown as MarketPrediction,
+        stats
+      );
+
+      let numericOutcome: number | null | undefined;
+      if (settled.settlementStatus === 'WON') numericOutcome = 1;
+      else if (settled.settlementStatus === 'HALF_WON') numericOutcome = 0.75;
+      else if (settled.settlementStatus === 'PUSH') numericOutcome = 0.5;
+      else if (settled.settlementStatus === 'HALF_LOST') numericOutcome = 0.25;
+      else if (settled.settlementStatus === 'LOST') numericOutcome = 0;
+      else if (settled.settlementStatus === 'VOID') numericOutcome = null;
+      else {
+        skippedPending++;
+        continue;
+      }
+
+      const updateQuery = (supabase as any)
+        .from('shadow_picks')
+        .update({ outcome: numericOutcome, settled_at: nowIso });
+      const filteredQuery = row.id
+        ? updateQuery.eq('id', row.id).is('settled_at', null)
+        : updateQuery
+            .eq('fixture_id', fid)
+            .eq('market', marketCode)
+            .eq('engine_version', String(row.engine_version))
+            .is('settled_at', null);
+
+      const { error: updErr } = await filteredQuery;
+      if (!updErr) {
+        if (numericOutcome === null) voidedRows++;
+        else settledRows++;
+      }
+    }
+
+    if (settledRows > 0 || voidedRows > 0) {
+      await serverCache.bust('shadow_summary_db:v1');
+    }
+
+    return {
+      checkedRows: unsettledRows.length,
+      settledRows,
+      voidedRows,
+      skippedPending,
+    };
   }
 
   /** Prunes `shadow_picks` rows older than `retentionDays` (default 120) to protect the 500 MB cap. */
   public async pruneOldShadowPicksInDb(retentionDays = SHADOW_RETENTION_DAYS): Promise<number> {
-    const backend = persistenceBackendInfo();
-    if (!backend.isRemoteSupabase || !supabase) return 0;
+    if (!this.isDbAvailable() || !supabase) return 0;
     try {
       const cutoff = new Date(Date.now() - retentionDays * 86_400_000).toISOString();
       const { data, error } = await (supabase as any)
@@ -837,6 +1191,9 @@ class ShadowLearningLoopStore {
         .lt('created_at', cutoff)
         .select('id');
       if (error || !Array.isArray(data)) return 0;
+      if (data.length > 0) {
+        await serverCache.bust('shadow_summary_db:v1');
+      }
       return data.length;
     } catch {
       return 0;
@@ -844,8 +1201,8 @@ class ShadowLearningLoopStore {
   }
 
   /**
-   * Loads last 120 days of `shadow_picks` from Supabase when available and computes
-   * the authoritative per-family promotion & automatic rollback summary.
+   * Loads `shadow_picks` from Supabase/SQLite when available and computes
+   * per-family stored/settled counts, timestamps, promotion status, and Brier comparison.
    */
   public async loadSummaryFromDb(): Promise<ShadowComparisonSummary> {
     const cacheKey = 'shadow_summary_db:v1';
@@ -855,32 +1212,79 @@ class ShadowLearningLoopStore {
     }
 
     const backend = persistenceBackendInfo();
-    if (!backend.isRemoteSupabase || !supabase) {
+    if (!this.isDbAvailable() || !supabase) {
       return this.getSummary();
     }
     try {
-      const cutoff = new Date(Date.now() - SHADOW_RETENTION_DAYS * 86_400_000).toISOString();
-      const { data, error } = await (supabase as any)
-        .from('shadow_picks')
-        .select(
-          'fixture_id, league, market, family, engine_version, probability, is_pick, tier, checks_passed, market_probability, price, created_at, outcome, settled_at'
-        )
-        .gte('created_at', cutoff)
-        .order('created_at', { ascending: true })
-        .limit(12000);
+      const allRows: any[] = [];
+      const pageSize = 1000;
+      for (let offset = 0; offset < 100_000; offset += pageSize) {
+        const { data, error } = await (supabase as any)
+          .from('shadow_picks')
+          .select(
+            'fixture_id, league, market, family, engine_version, probability, is_pick, tier, checks_passed, market_probability, price, created_at, outcome, settled_at'
+          )
+          .order('created_at', { ascending: true })
+          .range(offset, offset + pageSize - 1);
 
-      if (error || !Array.isArray(data)) {
-        return this.getSummary();
+        if (error) {
+          return this.getSummary();
+        }
+        if (!Array.isArray(data) || data.length === 0) break;
+        allRows.push(...data);
+        if (data.length < pageSize) break;
       }
 
       const hydrated = ShadowLearningLoopStore.createIsolated();
       const byFixture = new Map<string, { cur?: any; stk?: any }>();
-      for (const row of data) {
+      const rowStats = new Map<
+        PromotionFamilyKey,
+        {
+          shadowStored: number;
+          shadowSettled: number;
+          v25Stored: number;
+          v25Settled: number;
+          oldest: string | null;
+          newest: string | null;
+        }
+      >();
+      let globalOldest: string | null = null;
+      let globalNewest: string | null = null;
+
+      for (const row of allRows) {
         const key = String(row.fixture_id);
         const entry = byFixture.get(key) ?? {};
         if (row.engine_version === 'v2.5') entry.cur = row;
         else if (row.engine_version === 'stacked') entry.stk = row;
         byFixture.set(key, entry);
+
+        const fam = row.market
+          ? resolvePromotionFamily(String(row.market))
+          : ((row.family as PromotionFamilyKey) || 'result');
+        const st = rowStats.get(fam) ?? {
+          shadowStored: 0,
+          shadowSettled: 0,
+          v25Stored: 0,
+          v25Settled: 0,
+          oldest: null,
+          newest: null,
+        };
+        const ts = row.created_at ? String(row.created_at) : null;
+        if (ts) {
+          if (!globalOldest || ts < globalOldest) globalOldest = ts;
+          if (!globalNewest || ts > globalNewest) globalNewest = ts;
+          if (!st.oldest || ts < st.oldest) st.oldest = ts;
+          if (!st.newest || ts > st.newest) st.newest = ts;
+        }
+        const isSettled = Boolean(row.settled_at) && typeof row.outcome === 'number';
+        if (row.engine_version === 'stacked') {
+          st.shadowStored++;
+          if (isSettled) st.shadowSettled++;
+        } else if (row.engine_version === 'v2.5') {
+          st.v25Stored++;
+          if (isSettled) st.v25Settled++;
+        }
+        rowStats.set(fam, st);
       }
 
       for (const [fixtureId, pair] of byFixture.entries()) {
@@ -889,7 +1293,7 @@ class ShadowLearningLoopStore {
         hydrated.recordShadowPair({
           fixtureId,
           league: String(ref.league || ''),
-          family: (ref.family as PromotionFamilyKey) || resolvePromotionFamily(ref.market),
+          family: resolvePromotionFamily(String(ref.market || '1X2_HOME')),
           recordedAt: String(ref.created_at),
           currentPick: pair.cur
             ? {
@@ -923,11 +1327,31 @@ class ShadowLearningLoopStore {
       }
 
       const summary = hydrated.getSummary();
+      const families = summary.families.map((fam) => {
+        const st = rowStats.get(fam.family);
+        return {
+          ...fam,
+          shadowStoredCount: st?.shadowStored ?? 0,
+          shadowSettledTotalCount: st?.shadowSettled ?? 0,
+          v25StoredCount: st?.v25Stored ?? 0,
+          v25SettledCount: st?.v25Settled ?? 0,
+          oldestTimestamp: st?.oldest ?? null,
+          newestTimestamp: st?.newest ?? null,
+        };
+      });
+
       const result: ShadowComparisonSummary = {
         ...summary,
-        storageSource: 'supabase',
+        families,
+        totalRowsStored: allRows.length,
+        oldestTimestamp: globalOldest,
+        newestTimestamp: globalNewest,
+        storageSource: backend.isRemoteSupabase ? 'supabase' : 'sqlite',
         estimatedMbPerMonth: ESTIMATED_SHADOW_MB_PER_MONTH,
-        recentRows: data.slice(-10).reverse(),
+        recentRows: allRows.slice(-10).reverse().map((r) => ({
+          ...r,
+          is_pick: Boolean(r.is_pick),
+        })),
       };
       await serverCache.set(cacheKey, result, 120);
       return result;

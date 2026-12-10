@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAdminApiUser } from '@/lib/supabase/serverAuth';
 import artifacts from '@/lib/prediction/stackerArtifacts.json';
 import pooledRecalibration from '@/lib/prediction/pooledRecalibration.json';
+import shadowFavRecalibration from '@/lib/prediction/shadowFavRecalibration.json';
 import { shadowLearningLoop } from '@/lib/prediction/shadowLearningLoop';
 
 export const dynamic = 'force-dynamic';
@@ -19,6 +20,7 @@ export async function GET(request: Request) {
     {
       artifacts,
       pooledRecalibration,
+      shadowFavRecalibration,
       shadowComparison,
       lastLiveAuditAt: shadowLearningLoop.getLastAuditAt(),
     },
