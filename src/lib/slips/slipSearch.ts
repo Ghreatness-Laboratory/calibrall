@@ -13,7 +13,9 @@ import {
   addBoldLegToSlip,
   buildSlipObject,
   formatOddsNumber,
+  makeSlipSafer,
   pickBestBoldLegToAdd,
+  pushSlipOddsUp,
   removeBoldLegsFromSlip,
   roundOdds,
   validateSlipAgainstFilters,
@@ -25,12 +27,16 @@ import type {
   SlipCandidateLeg,
   SlipLegCountOption,
   SlipMinTierFilter,
+  SlipVariantKey,
+  SlipVariantTabEntry,
 } from './types';
 
 export {
   addBoldLegToSlip,
   buildSlipObject,
+  makeSlipSafer,
   pickBestBoldLegToAdd,
+  pushSlipOddsUp,
   removeBoldLegsFromSlip,
   validateSlipAgainstFilters,
 };
@@ -59,6 +65,7 @@ export interface SlipSearchOptions {
 
 export interface SlipSearchResultWithStats {
   slips: BuiltSlip[];
+  variantSlips?: SlipVariantTabEntry[];
   bestByLegCount?: SlipLegCountOption[];
   bandTradeoffText?: string | null;
   combinationsInBand: number;
@@ -568,6 +575,8 @@ export function searchSlipsWithStats(
   for (let i = 0; i < rawCandidates.length; i++) {
     const c = rawCandidates[i];
     if (isDisabledRecommendationMarket(c)) continue;
+    const kickoffMs = Date.parse(c.kickoffTime);
+    if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs) continue;
     if (selectionScope === 'fixtures_only' && hasExplicitTopPickFlag && c.isTopPick !== true) {
       continue;
     }
@@ -1364,6 +1373,182 @@ export function searchSlipsWithStats(
     );
   };
 
+  const buildVariantSlipsFromInBand = (
+    fallbackPrimary?: BuiltSlip | null
+  ): SlipVariantTabEntry[] => {
+    const pool = [...completedInBand];
+    if (pool.length === 0) {
+      if (!fallbackPrimary) {
+        return [
+          { variant: 'safest', label: 'Safest', slip: null, unavailableReason: 'No combination reached the target band.' },
+          { variant: 'balanced', label: 'Balanced', slip: null, unavailableReason: 'No combination reached the target band.' },
+          { variant: 'max_odds', label: 'Max odds', slip: null, unavailableReason: 'No combination reached the target band.' },
+        ];
+      }
+      const mkVariant = (
+        v: SlipVariantKey,
+        label: 'Safest' | 'Balanced' | 'Max odds',
+        st: SlipBuildStyle
+      ): BuiltSlip =>
+        buildSlipObject({
+          legs: fallbackPrimary.legs,
+          rank: v === 'safest' ? 1 : v === 'balanced' ? 2 : 3,
+          targetOdds: fallbackPrimary.targetOdds,
+          style: st,
+          riskLevel: fallbackPrimary.riskLevel,
+          minTier: fallbackPrimary.minTier,
+          nowIso,
+          calibrationRows: options.calibrationRows,
+          isClosestFallback: fallbackPrimary.isClosestFallback,
+          closestWarningText: fallbackPrimary.closestWarningText,
+          isBestForTarget: v === 'safest',
+          bandTradeoffText: fallbackPrimary.bandTradeoffText,
+          variant: v,
+          variantLabel: label,
+        });
+      return [
+        { variant: 'safest', label: 'Safest', slip: mkVariant('safest', 'Safest', 'safest') },
+        { variant: 'balanced', label: 'Balanced', slip: mkVariant('balanced', 'Balanced', 'balanced') },
+        { variant: 'max_odds', label: 'Max odds', slip: mkVariant('max_odds', 'Max odds', 'bold') },
+      ];
+    }
+
+    const sigOf = (legs: SlipCandidateLeg[]) =>
+      legs
+        .map((l) => `${l.matchId}:${l.marketCode}`)
+        .sort()
+        .join('|');
+
+    const dedupedBySig = new Map<string, { state: SearchState; score: number }>();
+    for (const item of pool) {
+      const sig = sigOf(item.state.legs);
+      const prev = dedupedBySig.get(sig);
+      if (!prev || item.score > prev.score) {
+        dedupedBySig.set(sig, item);
+      }
+    }
+    const uniquePool = Array.from(dedupedBySig.values());
+
+    // Build candidate BuiltSlips bounded to top candidates by probability, odds, and score
+    const byProb = [...uniquePool].sort(
+      (a, b) =>
+        b.state.combinedProb * b.state.corrMultiplier -
+          a.state.combinedProb * a.state.corrMultiplier ||
+        a.state.legs.length - b.state.legs.length
+    );
+    const byOddsDesc = [...uniquePool].sort(
+      (a, b) =>
+        b.state.combinedOdds - a.state.combinedOdds ||
+        b.state.combinedProb * b.state.corrMultiplier -
+          a.state.combinedProb * a.state.corrMultiplier
+    );
+    const byScore = [...uniquePool].sort((a, b) => b.score - a.score);
+
+    const shortlist = new Map<string, SearchState>();
+    for (const arr of [byProb.slice(0, 15), byOddsDesc.slice(0, 20), byScore.slice(0, 15)]) {
+      for (const e of arr) {
+        const s = sigOf(e.state.legs);
+        if (!shortlist.has(s)) shortlist.set(s, e.state);
+      }
+    }
+
+    const validatedSlips: Array<{ sig: string; slip: BuiltSlip }> = [];
+    for (const [sig, st] of shortlist.entries()) {
+      const built = finalizeAndValidate(st.legs, 1, false);
+      if (built) {
+        validatedSlips.push({ sig, slip: built });
+      }
+    }
+
+    if (validatedSlips.length === 0) {
+      return buildVariantSlipsFromInBand(fallbackPrimary ?? null);
+    }
+
+    // 1. Safest: max estimated hit chance in band
+    const safestPick = [...validatedSlips].sort(
+      (a, b) =>
+        b.slip.estimatedHitChancePct - a.slip.estimatedHitChancePct ||
+        a.slip.legsCount - b.slip.legsCount ||
+        Math.abs(a.slip.combinedOdds - targetOdds) - Math.abs(b.slip.combinedOdds - targetOdds)
+    )[0];
+
+    const safestHitPct = safestPick.slip.estimatedHitChancePct;
+    const minHitForMaxOdds = safestHitPct * 0.5;
+
+    // 2. Max odds: highest combined odds with hit chance >= 0.5 * safestHitPct
+    const eligibleForMaxOdds = validatedSlips.filter(
+      (x) => x.slip.estimatedHitChancePct >= minHitForMaxOdds - 1e-6
+    );
+    const maxOddsPick =
+      eligibleForMaxOdds.sort(
+        (a, b) =>
+          b.slip.combinedOdds - a.slip.combinedOdds ||
+          b.slip.estimatedHitChancePct - a.slip.estimatedHitChancePct ||
+          (a.sig !== safestPick.sig ? -1 : 1)
+      )[0] || safestPick;
+
+    // 3. Balanced: best balance between hit chance and proximity/odds
+    const maxProb = Math.max(...validatedSlips.map((x) => x.slip.estimatedHitChancePct), 1);
+    const maxOddsVal = Math.max(...validatedSlips.map((x) => x.slip.combinedOdds), 1.01);
+    const bandWidth = Math.max(0.2, upperBound - lowerBound);
+    const scoredBalanced = [...validatedSlips].sort((a, b) => {
+      const scoreFn = (x: { sig: string; slip: BuiltSlip }) => {
+        const probNorm = x.slip.estimatedHitChancePct / maxProb;
+        const proxNorm = Math.max(
+          0,
+          1 - Math.abs(x.slip.combinedOdds - targetOdds) / bandWidth
+        );
+        const oddsNorm = x.slip.combinedOdds / maxOddsVal;
+        const distinctBonus =
+          x.sig !== safestPick.sig && x.sig !== maxOddsPick.sig ? 0.08 : 0;
+        return 0.55 * probNorm + 0.30 * proxNorm + 0.15 * oddsNorm + distinctBonus;
+      };
+      return scoreFn(b) - scoreFn(a);
+    });
+    const balancedPick = scoredBalanced[0] || safestPick;
+
+    const toVariantBuilt = (
+      entry: { sig: string; slip: BuiltSlip },
+      variant: SlipVariantKey,
+      label: 'Safest' | 'Balanced' | 'Max odds',
+      rankNum: number,
+      styleVal: SlipBuildStyle
+    ): BuiltSlip =>
+      buildSlipObject({
+        legs: entry.slip.legs,
+        rank: rankNum,
+        targetOdds: entry.slip.targetOdds,
+        style: styleVal,
+        riskLevel: entry.slip.riskLevel,
+        minTier: entry.slip.minTier,
+        nowIso,
+        calibrationRows: options.calibrationRows,
+        isClosestFallback: false,
+        isBestForTarget: variant === 'safest',
+        bandTradeoffText: entry.slip.bandTradeoffText,
+        variant,
+        variantLabel: label,
+      });
+
+    return [
+      {
+        variant: 'safest',
+        label: 'Safest',
+        slip: toVariantBuilt(safestPick, 'safest', 'Safest', 1, 'safest'),
+      },
+      {
+        variant: 'balanced',
+        label: 'Balanced',
+        slip: toVariantBuilt(balancedPick, 'balanced', 'Balanced', 2, 'balanced'),
+      },
+      {
+        variant: 'max_odds',
+        label: 'Max odds',
+        slip: toVariantBuilt(maxOddsPick, 'max_odds', 'Max odds', 3, 'bold'),
+      },
+    ];
+  };
+
   if (completedInBand.length > 0) {
     completedInBand.sort((a, b) => {
       if (Math.abs(b.score - a.score) > 1e-6) return b.score - a.score;
@@ -1396,8 +1581,13 @@ export function searchSlipsWithStats(
       for (const s of results) {
         s.bandTradeoffText = bandTradeoffText;
       }
+      const variantSlips = buildVariantSlipsFromInBand(results[0]);
+      for (const v of variantSlips) {
+        if (v.slip) v.slip.bandTradeoffText = bandTradeoffText;
+      }
       return {
         slips: results,
+        variantSlips,
         bestByLegCount,
         bandTradeoffText,
         combinationsInBand: completedInBand.length,

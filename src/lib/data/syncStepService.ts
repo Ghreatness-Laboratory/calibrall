@@ -51,6 +51,7 @@ import {
 import { pruneOldBasketballOddsSnapshots } from '@/lib/basketball/oddsService';
 import { bustBasketballSlateCache } from '@/lib/basketball/readService';
 import { ensureDailyRecordSlips, settleDailyRecordSlips } from '@/lib/slips/dailySlipRecord';
+import { precomputeDailySlipCandidates } from '@/lib/slips/candidateBuilder';
 
 export type SyncStepName = 'fixtures' | 'results' | 'recompute' | 'settlement';
 export const ALL_SYNC_STEPS: SyncStepName[] = ['fixtures', 'results', 'recompute', 'settlement'];
@@ -1042,6 +1043,13 @@ export async function runSyncStep(
             if (bbRec.errors.length > 0) errors.push(...bbRec.errors);
           }
           try {
+            results.precomputedCandidates = await precomputeDailySlipCandidates();
+          } catch (e: any) {
+            results.precomputedCandidates = {
+              error: e?.message || 'Daily candidate precompute warning',
+            };
+          }
+          try {
             results.dailySlips = await ensureDailyRecordSlips();
           } catch (e: any) {
             results.dailySlips = { error: e?.message || 'Daily slips ensure warning' };
@@ -1050,6 +1058,9 @@ export async function runSyncStep(
           nextStatus = 'COMPLETED';
         }
       } else if (fbFinishedChunk) {
+        try {
+          results.precomputedCandidates = await precomputeDailySlipCandidates();
+        } catch {}
         try {
           results.dailySlips = await ensureDailyRecordSlips();
         } catch {}

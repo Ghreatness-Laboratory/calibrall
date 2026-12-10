@@ -873,6 +873,22 @@ export function getLocalDatabase(): any {
           first_kickoff_utc TEXT,
           settled_at TEXT
         );
+        CREATE TABLE IF NOT EXISTS daily_slip_candidates (
+          id TEXT PRIMARY KEY,
+          candidate_date TEXT NOT NULL,
+          sport TEXT NOT NULL,
+          fixture_id TEXT NOT NULL,
+          competition_id TEXT NOT NULL,
+          market_code TEXT NOT NULL,
+          market_group TEXT NOT NULL,
+          kickoff_time TEXT NOT NULL,
+          odds_basis TEXT NOT NULL,
+          best_price_comparison INTEGER NOT NULL DEFAULT 0,
+          leg_json TEXT NOT NULL,
+          computed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_daily_slip_candidates_lookup
+          ON daily_slip_candidates (candidate_date, odds_basis, best_price_comparison, kickoff_time);
         CREATE TABLE IF NOT EXISTS slip_ab_records (
           id TEXT PRIMARY KEY,
           parent_source TEXT NOT NULL DEFAULT 'built_slip',

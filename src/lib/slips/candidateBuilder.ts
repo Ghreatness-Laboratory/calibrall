@@ -43,7 +43,11 @@ import {
 import { SLIP_BUILDER_GLOBAL_BOUNDS } from '@/lib/tiers';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 import { serverCache } from '@/lib/cache/serverCache';
-import { getFlaggedExplanationFixtureIds } from './storage';
+import {
+  getFlaggedExplanationFixtureIds,
+  readDailySlipCandidates,
+  upsertDailySlipCandidates,
+} from './storage';
 import type {
   SlipBookmakerQuote,
   SlipBuildDiagnostics,
@@ -1031,6 +1035,10 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           oneLineWhy: cleanDisplayText(oneLineSummaryText),
           bookmakerQuotes,
           bestQuoteApplied,
+          uncertaintySpread:
+            typeof pick.uncertaintySpread === 'number' && Number.isFinite(pick.uncertaintySpread)
+              ? pick.uncertaintySpread
+              : null,
         });
 
         matchAddedLeg = true;
@@ -1348,6 +1356,12 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           oneLineWhy: cleanDisplayText(expl.oneLineSummary),
           bookmakerQuotes,
           bestQuoteApplied,
+          uncertaintySpread:
+            pick.modelConfidence === 'LOW'
+              ? 0.08
+              : (evaluation.projection?.gameTotalStd ?? 0) >= 22
+              ? 0.065
+              : 0.04,
         });
 
         matchAddedLeg = true;
@@ -1575,53 +1589,123 @@ export function reconstructFootballEvalFromStoredBundle(
   };
 }
 
-/**
- * Loads upcoming evaluated slates and stored odds snapshots ONLY from local/Supabase DB
- * for the requested day in a single bounded query. Zero live Odds API calls are triggered.
- */
-export async function loadAndBuildSlipCandidates(
-  input: CandidateBuilderInput
-): Promise<CandidateBuildOutput> {
-  const nowMs = input.nowMs ?? Date.now();
-  const nowIso = new Date(nowMs).toISOString();
-  const dayBounds = getDayUtcBounds(input.day, nowMs);
-  const compSet = normalizeCompetitionFilterSet(input.competitionIds || []);
-  const candidateDeadlineMs = input.candidateDeadlineMs ?? Infinity;
+function getCandidateDateKey(day: SlipDayFilter, nowMs: number): string {
+  const baseDate = new Date(nowMs);
+  const dayOffset = day === 'tomorrow' ? 1 : 0;
+  const target = new Date(
+    Date.UTC(baseDate.getUTCFullYear(), baseDate.getUTCMonth(), baseDate.getUTCDate()) +
+      dayOffset * 86_400_000
+  );
+  return target.toISOString().slice(0, 10);
+}
 
-  const compKey = compSet && compSet.size > 0 ? Array.from(compSet).sort().join(',') : 'all';
-  const marketsKey =
-    input.markets && input.markets.length > 0 ? [...input.markets].sort().join(',') : 'all';
-  const candidateCacheKey = `slip_candidates_pool:v2:${input.day}:${input.sport}:${compKey}:${marketsKey}:${input.oddsBasis}:${input.bestPriceComparison ? 1 : 0}:${input.maxPriceAgeMinutes ?? 'def'}`;
-  if (!input.nowMs) {
-    const cachedPool = await serverCache.get<CandidateBuildOutput>(candidateCacheKey);
-    if (cachedPool) {
-      return cachedPool;
+function filterPrecomputedCandidates(params: {
+  allCandidates: SlipCandidateLeg[];
+  input: CandidateBuilderInput;
+  nowMs: number;
+  flaggedFixtureIds?: Set<string>;
+}): CandidateBuildOutput {
+  const { allCandidates, input, nowMs, flaggedFixtureIds } = params;
+  const maxPriceAgeMinutes =
+    input.maxPriceAgeMinutes ?? SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes;
+  const compSet = normalizeCompetitionFilterSet(input.competitionIds || []);
+  const marketSet =
+    input.markets && input.markets.length > 0 ? new Set<SlipMarketGroupKey>(input.markets) : null;
+
+  const filtered: SlipCandidateLeg[] = [];
+  const upcomingMatchIds = new Set<string>();
+  const qualifiedMatchIds = new Set<string>();
+  const realMatchIds = new Set<string>();
+  const fairMatchIds = new Set<string>();
+  let realPricedLegs = 0;
+  let modelFairLegs = 0;
+  let rejectedStalePrices = 0;
+  let latestObservedMs = -Infinity;
+
+  for (const leg of allCandidates) {
+    if (input.sport !== 'all' && leg.sport !== input.sport) continue;
+    if (compSet && !compSet.has(leg.competitionId.toLowerCase())) continue;
+    if (!matchesDayFilter(leg.kickoffTime, input.day)) continue;
+    if (flaggedFixtureIds && flaggedFixtureIds.has(leg.matchId)) continue;
+
+    const kickoffMs = Date.parse(leg.kickoffTime);
+    if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs) continue;
+    upcomingMatchIds.add(leg.matchId);
+
+    if (marketSet && !marketSet.has(leg.marketGroup)) continue;
+
+    if (leg.oddsSourceType === 'real_bookmaker') {
+      if (leg.observedAt) {
+        const obsMs = Date.parse(leg.observedAt);
+        if (Number.isFinite(obsMs) && obsMs <= nowMs + 120_000 && obsMs > latestObservedMs) {
+          latestObservedMs = obsMs;
+        }
+        if (!isPriceFresh(leg.observedAt, kickoffMs, nowMs, maxPriceAgeMinutes)) {
+          rejectedStalePrices++;
+          if (input.oddsBasis === 'real') continue;
+        }
+      }
+      realMatchIds.add(leg.matchId);
+      realPricedLegs++;
+    } else {
+      if (input.oddsBasis === 'real') continue;
+      modelFairLegs++;
     }
+
+    fairMatchIds.add(leg.matchId);
+    qualifiedMatchIds.add(leg.matchId);
+    filtered.push(leg);
   }
+
+  return {
+    candidates: filtered,
+    diagnostics: {
+      fixturesScanned: upcomingMatchIds.size,
+      upcomingFixtures: upcomingMatchIds.size,
+      qualifiedMatches: qualifiedMatchIds.size,
+      candidateLegs: filtered.length,
+      realPricedLegs,
+      modelFairLegs,
+      rejectedStalePrices,
+      rejectedFlaggedExplanations: 0,
+      rejectedAbstainedOrThin: 0,
+      rejectedLowOddsOrProb: 0,
+      searchDurationMs: 0,
+      realPricedMatches: realMatchIds.size,
+      modelFairAvailableMatches: fairMatchIds.size,
+      latestOddsObservedAt: Number.isFinite(latestObservedMs)
+        ? new Date(latestObservedMs).toISOString()
+        : null,
+    },
+  };
+}
+
+async function computeUnfilteredCandidatePoolForDay(params: {
+  day: SlipDayFilter;
+  oddsBasis: SlipOddsBasis;
+  bestPriceComparison: boolean;
+  maxPriceAgeMinutes?: number;
+  nowMs: number;
+  candidateDeadlineMs?: number;
+}): Promise<{ output: CandidateBuildOutput; partialResults: boolean }> {
+  const { day, oddsBasis, bestPriceComparison, maxPriceAgeMinutes, nowMs } = params;
+  const nowIso = new Date(nowMs).toISOString();
+  const dayBounds = getDayUtcBounds(day, nowMs);
+  const candidateDeadlineMs = params.candidateDeadlineMs ?? Infinity;
 
   const footballEntries: EvaluatedFootballSlateEntry[] = [];
   const basketballEntries: EvaluatedBasketballSlateEntry[] = [];
 
-  const footballNeeded = input.sport === 'football' || input.sport === 'all';
-  const basketballNeeded = input.sport === 'basketball' || input.sport === 'all';
-
-  // Fetch day-scoped football rows in one bounded DB query + flagged IDs in parallel
   const fetchUpcomingDayFootball = async (): Promise<Fixture[]> => {
-    if (!footballNeeded || !isSupabaseConfigured || !supabase) return [];
-    let query = supabase
+    if (!isSupabaseConfigured || !supabase) return [];
+    const { data, error } = await supabase
       .from('fixtures')
       .select('*')
       .neq('competition_id', 'comp_nba')
       .gte('kickoff_time', dayBounds.startIso)
       .lt('kickoff_time', dayBounds.endIso)
       .gt('kickoff_time', nowIso)
-      .in('status', ['TIMED', 'SCHEDULED']);
-
-    if (compSet && compSet.size > 0) {
-      query = query.in('competition_id', Array.from(compSet));
-    }
-
-    const { data, error } = await query
+      .in('status', ['TIMED', 'SCHEDULED'])
       .order('kickoff_time', { ascending: true })
       .limit(250);
 
@@ -1636,7 +1720,7 @@ export async function loadAndBuildSlipCandidates(
       if (NON_UPCOMING_STATUSES.has(String(mapped.status || '').toUpperCase())) continue;
       const kMs = Date.parse(mapped.kickoffTime);
       if (!Number.isFinite(kMs) || kMs <= nowMs) continue;
-      if (!matchesDayFilter(mapped.kickoffTime, input.day)) continue;
+      if (!matchesDayFilter(mapped.kickoffTime, day)) continue;
       fixtures.push(mapped);
     }
     return fixtures;
@@ -1647,8 +1731,6 @@ export async function loadAndBuildSlipCandidates(
     fetchUpcomingDayFootball(),
   ]);
 
-  let partialResults = false;
-
   if (upcomingFootball.length > 0) {
     const fixtureIds = upcomingFootball.map((f) => f.id);
     const [pickBundles, quotesByMatch] = await Promise.all([
@@ -1657,7 +1739,6 @@ export async function loadAndBuildSlipCandidates(
       matchesStore.preloadForFixtures(upcomingFootball),
     ]);
 
-    // Prioritize fixtures with stored picks or real stored odds before falling back to live compute
     const orderedFootball = [...upcomingFootball].sort((a, b) => {
       const hasPickA = pickBundles.has(a.id) ? 1 : 0;
       const hasPickB = pickBundles.has(b.id) ? 1 : 0;
@@ -1712,10 +1793,10 @@ export async function loadAndBuildSlipCandidates(
     }
   }
 
-  if (basketballNeeded && Date.now() < candidateDeadlineMs) {
+  if (Date.now() < candidateDeadlineMs) {
     const bb = await getBasketballFixturesAndEvaluations({
       status: 'SCHEDULED',
-      day: input.day,
+      day,
     });
 
     const bbGameIds = bb.fixtures.map((f) => f.id);
@@ -1766,15 +1847,159 @@ export async function loadAndBuildSlipCandidates(
   }
 
   const output = buildSlipCandidatesFromEvaluatedSlates({
-    input: { ...input, nowMs },
+    input: {
+      day,
+      sport: 'all',
+      competitionIds: [],
+      markets: [],
+      oddsBasis,
+      bestPriceComparison,
+      maxPriceAgeMinutes,
+      nowMs,
+    },
     footballEntries,
     basketballEntries,
     flaggedFixtureIds,
   });
-  if (partialResults) {
-    output.diagnostics.partialResults = true;
-  } else if (!input.nowMs && output.candidates.length > 0) {
-    await serverCache.set(candidateCacheKey, output, 120);
-  }
-  return output;
+
+  return { output, partialResults: false };
 }
+
+/**
+ * Precomputes and stores daily candidate legs in `daily_slip_candidates`
+ * so Slip Builder requests read precomputed candidate pools without live model runs.
+ */
+export async function precomputeDailySlipCandidates(options?: {
+  days?: SlipDayFilter[];
+  nowMs?: number;
+}): Promise<{ rowsStored: number; daysProcessed: number }> {
+  const nowMs = options?.nowMs ?? Date.now();
+  const days = options?.days ?? (['today', 'tomorrow'] as SlipDayFilter[]);
+  const bases: SlipOddsBasis[] = ['real', 'model_fair'];
+  let rowsStored = 0;
+
+  for (const day of days) {
+    const candidateDate = getCandidateDateKey(day, nowMs);
+    for (const oddsBasis of bases) {
+      try {
+        const { output } = await computeUnfilteredCandidatePoolForDay({
+          day,
+          oddsBasis,
+          bestPriceComparison: false,
+          nowMs,
+        });
+        const stored = await upsertDailySlipCandidates({
+          candidateDate,
+          oddsBasis,
+          bestPriceComparison: false,
+          candidates: output.candidates,
+          computedAt: new Date(nowMs).toISOString(),
+        });
+        rowsStored += stored;
+      } catch {
+        // Non-fatal per basis
+      }
+    }
+  }
+
+  return { rowsStored, daysProcessed: days.length };
+}
+
+/**
+ * Reads upcoming candidate legs from the precomputed daily table (`daily_slip_candidates`)
+ * when fresh, avoiding live fixture/model evaluation on build requests (<2s budget).
+ */
+export async function loadAndBuildSlipCandidates(
+  input: CandidateBuilderInput
+): Promise<CandidateBuildOutput> {
+  const nowMs = input.nowMs ?? Date.now();
+  const compSet = normalizeCompetitionFilterSet(input.competitionIds || []);
+  const compKey = compSet && compSet.size > 0 ? Array.from(compSet).sort().join(',') : 'all';
+  const marketsKey =
+    input.markets && input.markets.length > 0 ? [...input.markets].sort().join(',') : 'all';
+  const candidateCacheKey = `slip_candidates_pool:v3:${input.day}:${input.sport}:${compKey}:${marketsKey}:${input.oddsBasis}:${input.bestPriceComparison ? 1 : 0}:${input.maxPriceAgeMinutes ?? 'def'}`;
+
+  if (!input.nowMs) {
+    const cachedPool = await serverCache.get<CandidateBuildOutput>(candidateCacheKey);
+    if (cachedPool) {
+      return filterPrecomputedCandidates({
+        allCandidates: cachedPool.candidates,
+        input,
+        nowMs,
+      });
+    }
+  }
+
+  const candidateDate = getCandidateDateKey(input.day, nowMs);
+
+  // Primary fast path: precomputed daily table (`daily_slip_candidates`)
+  const precomputed = await readDailySlipCandidates({
+    candidateDate,
+    oddsBasis: input.oddsBasis,
+    bestPriceComparison: false,
+    maxStalenessMinutes: 20,
+    nowMs,
+  });
+
+  if (precomputed) {
+    const flaggedIds = await getFlaggedExplanationFixtureIds();
+    const out = filterPrecomputedCandidates({
+      allCandidates: precomputed.candidates,
+      input,
+      nowMs,
+      flaggedFixtureIds: flaggedIds,
+    });
+    if (!input.nowMs && out.candidates.length > 0) {
+      await serverCache.set(candidateCacheKey, out, 120);
+    }
+    return out;
+  }
+
+  // Cold-start fallback: compute once for the day, persist into daily_slip_candidates, then filter
+  const { output: unfilteredPool } = await computeUnfilteredCandidatePoolForDay({
+    day: input.day,
+    oddsBasis: input.oddsBasis,
+    bestPriceComparison: input.bestPriceComparison,
+    maxPriceAgeMinutes: input.maxPriceAgeMinutes,
+    nowMs,
+    candidateDeadlineMs: input.candidateDeadlineMs,
+  });
+
+  if (unfilteredPool.candidates.length > 0) {
+    void upsertDailySlipCandidates({
+      candidateDate,
+      oddsBasis: input.oddsBasis,
+      bestPriceComparison: false,
+      candidates: unfilteredPool.candidates,
+      computedAt: new Date(nowMs).toISOString(),
+    }).catch(() => {});
+  }
+
+  const filtered = filterPrecomputedCandidates({
+    allCandidates: unfilteredPool.candidates,
+    input,
+    nowMs,
+  });
+
+  // Preserve granular diagnostic rejection counts on cold compute
+  filtered.diagnostics.fixturesScanned = Math.max(
+    filtered.diagnostics.fixturesScanned,
+    unfilteredPool.diagnostics.fixturesScanned
+  );
+  filtered.diagnostics.rejectedFlaggedExplanations =
+    unfilteredPool.diagnostics.rejectedFlaggedExplanations;
+  filtered.diagnostics.rejectedAbstainedOrThin =
+    unfilteredPool.diagnostics.rejectedAbstainedOrThin;
+  filtered.diagnostics.rejectedLowOddsOrProb =
+    unfilteredPool.diagnostics.rejectedLowOddsOrProb;
+  filtered.diagnostics.rejectedStalePrices = Math.max(
+    filtered.diagnostics.rejectedStalePrices,
+    unfilteredPool.diagnostics.rejectedStalePrices
+  );
+
+  if (!input.nowMs && filtered.candidates.length > 0) {
+    await serverCache.set(candidateCacheKey, filtered, 120);
+  }
+  return filtered;
+}
+

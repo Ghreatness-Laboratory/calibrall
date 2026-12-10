@@ -20,8 +20,8 @@ import {
 import { loadAndBuildSlipCandidates } from '@/lib/slips/candidateBuilder';
 import { searchSlipsWithStats } from '@/lib/slips/slipSearch';
 import { getSlipCalibrationTable } from '@/lib/slips/slipCalibration';
-import { getSlipAbComparisonSummary, recordBuiltSlip } from '@/lib/slips/dailySlipRecord';
-import { buildControlSlipForCandidatePool, getGateStatusForTargetOdds } from '@/lib/slips/slipAbEvaluation';
+import { getSlipAbComparisonSummary } from '@/lib/slips/dailySlipRecord';
+import { getGateStatusForTargetOdds } from '@/lib/slips/slipAbEvaluation';
 import { getProviderSyncState, recordProviderCall } from '@/lib/data/providerCallLogger';
 import { logApiResponseTime } from '@/lib/data/apiResponseLogger';
 import { cleanDisplayText } from '@/lib/utils/formatText';
@@ -30,6 +30,7 @@ import {
   type SlipApiErrorCode,
   type SlipBuildRequest,
   type SlipBuildResponse,
+  type SlipCandidateLeg,
   type SlipDayFilter,
   type SlipMarketGroupKey,
   type SlipMinTierFilter,
@@ -44,9 +45,9 @@ export const revalidate = 0;
 export const maxDuration = 55;
 
 const ALLOWED_MARKET_KEYS = new Set<SlipMarketGroupKey>(SLIP_MARKET_OPTIONS.map((m) => m.key));
-const ROUTE_TIME_BUDGET_MS = 18_000;
-const CANDIDATE_BUDGET_MS = 9_000;
-const SEARCH_BUDGET_MS = 3_500;
+const ROUTE_TIME_BUDGET_MS = 8_000;
+const CANDIDATE_BUDGET_MS = 1_200;
+const SEARCH_BUDGET_MS = 650;
 const SLIP_BUILD_CACHE_TTL_SEC = 600;
 
 class SlipBuildTimeoutError extends Error {
@@ -351,51 +352,37 @@ export async function POST(request: Request) {
         allowClosestFallback: true,
         selectionScope: 'builder',
         filterValidationRequest,
-        timeBudgetMs: Math.max(800, searchBudgetMs - 700),
+        timeBudgetMs: Math.min(480, searchBudgetMs),
       });
 
-      const controlSearchResult = searchSlipsWithStats(candOut.candidates, {
-        targetOdds: req.targetOdds,
-        maxLegs: req.maxLegs,
-        style: req.style,
-        riskLevel: req.riskLevel,
-        minTier: req.minTier,
-        maxResults: 3,
-        nowIso: new Date(nowMs).toISOString(),
-        calibrationRows: calibrationTable.byLegCount,
-        allowClosestFallback: true,
-        selectionScope: 'fixtures_only',
-        filterValidationRequest,
-        timeBudgetMs: 900,
-      });
+      const controlSearchResult =
+        desiredVariant === 'control'
+          ? searchSlipsWithStats(candOut.candidates, {
+              targetOdds: req.targetOdds,
+              maxLegs: req.maxLegs,
+              style: req.style,
+              riskLevel: req.riskLevel,
+              minTier: req.minTier,
+              maxResults: 3,
+              nowIso: new Date(nowMs).toISOString(),
+              calibrationRows: calibrationTable.byLegCount,
+              allowClosestFallback: true,
+              selectionScope: 'fixtures_only',
+              filterValidationRequest,
+              timeBudgetMs: 260,
+            })
+          : {
+              ...builderSearchResult,
+              slips: [],
+              variantSlips: [],
+            };
 
       const useBuilderAsServed =
         desiredVariant === 'builder' ||
-        (controlSearchResult.slips.length === 0 &&
-          builderSearchResult.slips.length > 0 &&
-          req.markets.length > 0);
+        controlSearchResult.slips.length === 0 ||
+        (builderSearchResult.slips.length > 0 && req.markets.length > 0);
       const searchResult = useBuilderAsServed ? builderSearchResult : controlSearchResult;
       const actualServedVariant: 'builder' | 'control' = useBuilderAsServed ? 'builder' : 'control';
-
-      const shadowControlSlip =
-        controlSearchResult.slips[0] ??
-        (builderSearchResult.slips[0]
-          ? buildControlSlipForCandidatePool({
-              builderSlip: builderSearchResult.slips[0],
-              candidates: candOut.candidates,
-              searchOptions: {
-                targetOdds: req.targetOdds,
-                maxLegs: req.maxLegs,
-                style: req.style,
-                riskLevel: req.riskLevel,
-                minTier: req.minTier,
-                nowIso: new Date(nowMs).toISOString(),
-                calibrationRows: calibrationTable.byLegCount,
-                filterValidationRequest,
-                timeBudgetMs: 600,
-              },
-            })
-          : null);
 
       // Compute honest per-mode expectations across Safe, Balanced, and Risky
       const ceilingPct = Math.round(getTargetOddsCeilingPct(req.targetOdds) * 10) / 10;
@@ -434,6 +421,18 @@ export async function POST(request: Request) {
               searchResult.slips.length > 0 && !searchResult.usedClosestFallback,
           };
         }
+        if (Date.now() - t0 >= 1_350) {
+          return {
+            riskLevel: rl,
+            label: rule.label,
+            minLegProbPct: Math.round(rule.minCalibratedProbability * 100),
+            maxLegs: modeMaxLegs,
+            ceilingPct,
+            ceilingText,
+            predictedHitChancePct: null,
+            reachableInBand: false,
+          };
+        }
         const quickOut = searchSlipsWithStats(candOut.candidates, {
           targetOdds: req.targetOdds,
           maxLegs: modeMaxLegs,
@@ -446,7 +445,7 @@ export async function POST(request: Request) {
           allowClosestFallback: false,
           selectionScope: expectationScope,
           filterValidationRequest: { ...filterValidationRequest, riskLevel: rl },
-          timeBudgetMs: 250,
+          timeBudgetMs: 120,
         });
         return {
           riskLevel: rl,
@@ -466,8 +465,6 @@ export async function POST(request: Request) {
         calibrationTable,
         searchStartMs,
         searchResult,
-        builderTopSlip: builderSearchResult.slips[0] ?? null,
-        shadowControlSlip,
         actualServedVariant,
         modeExpectations,
       };
@@ -483,8 +480,6 @@ export async function POST(request: Request) {
       calibrationTable,
       searchStartMs,
       searchResult,
-      builderTopSlip,
-      shadowControlSlip,
       actualServedVariant,
       modeExpectations,
     } = await Promise.race([buildWork(), routeTimeoutPromise]);
@@ -573,17 +568,26 @@ export async function POST(request: Request) {
         req.oddsBasis === 'real' && (candOut.diagnostics.modelFairAvailableMatches ?? 0) >= 2;
     }
 
-    // Track every built slip and shadow A/B pair through settlement in the Slip record
-    if (finalSlips.length > 0 && errorCode !== 'NO_FRESH_PRICES') {
-      try {
-        await recordBuiltSlip(finalSlips[0], req.oddsBasis, new Date(nowMs), {
-          builderSlip: builderTopSlip ?? finalSlips[0],
-          controlSlip: shadowControlSlip,
-          servedVariant: actualServedVariant,
-        });
-      } catch {
-        // Non-fatal: recording failure never blocks returning built slips
+    // Build fixtureAlternatives lookup for Make it safer / Push odds up buttons
+    const variantSlips = errorCode === 'NO_FRESH_PRICES' ? undefined : searchResult.variantSlips;
+    const activeMatchIds = new Set<string>();
+    for (const s of finalSlips) {
+      for (const l of s.legs) activeMatchIds.add(l.matchId);
+    }
+    if (variantSlips) {
+      for (const v of variantSlips) {
+        if (v.slip) {
+          for (const l of v.slip.legs) activeMatchIds.add(l.matchId);
+        }
       }
+    }
+    const fixtureAlternatives: Record<string, SlipCandidateLeg[]> = {};
+    for (const cand of candOut.candidates) {
+      if (!activeMatchIds.has(cand.matchId)) continue;
+      if (!fixtureAlternatives[cand.matchId]) {
+        fixtureAlternatives[cand.matchId] = [];
+      }
+      fixtureAlternatives[cand.matchId].push(cand);
     }
 
     let nextUsedToday = usedToday;
@@ -598,6 +602,8 @@ export async function POST(request: Request) {
 
     const response: SlipBuildResponse = {
       slips: finalSlips,
+      variantSlips,
+      fixtureAlternatives,
       bestByLegCount: errorCode === 'NO_FRESH_PRICES' ? undefined : searchResult.bestByLegCount,
       bandTradeoffText: errorCode === 'NO_FRESH_PRICES' ? null : (searchResult.bandTradeoffText ?? null),
       modeExpectations,

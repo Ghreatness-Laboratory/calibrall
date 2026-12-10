@@ -13,8 +13,10 @@ import {
   type SlipAbStoredPairRow,
 } from './slipAbEvaluation';
 import {
+  getBuiltSlipRecordById,
   getDailySlipsForDate,
   listAllSlipRecordRows,
+  listBuiltSlipRecordRows,
   listSlipAbPairRows,
   loadSettlementScoresForMatchIds,
   saveBuiltSlipRecordRow,
@@ -341,9 +343,11 @@ function builtSlipToRecordRow(
 
   let id = `dailyslip_${recordDate}_${targetOdds.toFixed(1)}`;
   if (recordSource === 'built_slip') {
-    const sig = `${slip.style}|${oddsBasis}|${targetOdds.toFixed(2)}|${legs
+    const sortedSigLegs = [...legs]
       .map((l) => `${l.matchId}:${l.marketCode}`)
-      .join(',')}`;
+      .sort()
+      .join(',');
+    const sig = `${slip.style}|${oddsBasis}|${targetOdds.toFixed(2)}|${sortedSigLegs}`;
     const hash12 = createHash('sha256').update(sig).digest('hex').slice(0, 12);
     id = `builtslip_${recordDate}_${hash12}`;
   }
@@ -499,6 +503,78 @@ export async function recordBuiltSlip(
   }
 
   return saved ? row : null;
+}
+
+function slipLegSignature(
+  legs: Array<{ matchId: string; marketCode: string }>,
+  oddsBasis: SlipOddsBasis
+): string {
+  const legKey = [...legs]
+    .map((l) => `${l.matchId}:${l.marketCode}`)
+    .sort()
+    .join('|');
+  return `${oddsBasis}::${legKey}`;
+}
+
+/**
+ * Explicitly saves a slip to built_slip_records when the user taps "Track this slip".
+ * Idempotent: prevents duplicate rows if tapped twice or already tracked on the same slate.
+ */
+export async function trackSlipInRecord(
+  slip: BuiltSlip,
+  oddsBasis: SlipOddsBasis,
+  now: Date = new Date()
+): Promise<{
+  tracked: boolean;
+  alreadyTracked: boolean;
+  record: DailySlipRecordRow | null;
+}> {
+  if (!slip || !Array.isArray(slip.legs) || slip.legs.length === 0) {
+    return { tracked: false, alreadyTracked: false, record: null };
+  }
+
+  const nowIso = now.toISOString();
+  const recordDate = nowIso.slice(0, 10);
+  const candidateRow = builtSlipToRecordRow(
+    slip,
+    recordDate,
+    slip.targetOdds,
+    oddsBasis,
+    nowIso,
+    'built_slip'
+  );
+
+  const existingById = await getBuiltSlipRecordById(candidateRow.id);
+  if (existingById) {
+    return { tracked: true, alreadyTracked: true, record: existingById };
+  }
+
+  const targetSig = slipLegSignature(slip.legs, oddsBasis);
+  const recentBuilt = await listBuiltSlipRecordRows(120);
+  const existingSameLegs = recentBuilt.find(
+    (r) => r.recordDate === recordDate && slipLegSignature(r.legs, r.oddsBasis) === targetSig
+  );
+  if (existingSameLegs) {
+    return { tracked: true, alreadyTracked: true, record: existingSameLegs };
+  }
+
+  const saved = await saveBuiltSlipRecordRow(candidateRow);
+  if (!saved) {
+    return { tracked: false, alreadyTracked: false, record: null };
+  }
+
+  // Opportunistically settle if any fixtures already finished
+  try {
+    const settleRes = await settleDailyRecordSlips(now);
+    if (settleRes.settledCount > 0) {
+      const refreshed = await getBuiltSlipRecordById(candidateRow.id);
+      return { tracked: true, alreadyTracked: false, record: refreshed ?? candidateRow };
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  return { tracked: true, alreadyTracked: false, record: candidateRow };
 }
 
 /**

@@ -115,6 +115,7 @@ export interface SlipCandidateLeg {
   oneLineWhy: string;
   bookmakerQuotes: SlipBookmakerQuote[];
   bestQuoteApplied: boolean;
+  uncertaintySpread?: number | null;
 }
 
 export type SlipCalibrationStatus = 'calibrated' | 'uncalibrated_small_sample';
@@ -211,6 +212,23 @@ export interface BuiltSlip {
   averageMarketEdge: number | null;
   weakestLegMatchId: string;
   weakestLegMarketCode: string;
+  weakestLegLabel?: string;
+  variant?: 'safest' | 'balanced' | 'max_odds';
+  variantLabel?: 'Safest' | 'Balanced' | 'Max odds';
+  hitChanceRangePct?: [number, number];
+  firstKickoffUtc?: string;
+  locksAtText?: string;
+  startsSoonNotice?: string | null;
+  summaryLine?: string;
+  mutationDelta?: {
+    action: 'make_safer' | 'push_odds_up';
+    beforeHitChancePct: number;
+    afterHitChancePct: number;
+    beforeOdds: number;
+    afterOdds: number;
+    fromLabel: string;
+    toLabel: string;
+  } | null;
   independenceNote: string;
   honestNotice: string;
   responsibleFooter: string;
@@ -321,8 +339,19 @@ export type SlipApiErrorCode =
   | 'TIER_STYLE_RESTRICTED'
   | 'TIER_RESTRICTED';
 
+export type SlipVariantKey = 'safest' | 'balanced' | 'max_odds';
+
+export interface SlipVariantTabEntry {
+  variant: SlipVariantKey;
+  label: 'Safest' | 'Balanced' | 'Max odds';
+  slip: BuiltSlip | null;
+  unavailableReason?: string | null;
+}
+
 export interface SlipBuildResponse {
   slips: BuiltSlip[];
+  variantSlips?: SlipVariantTabEntry[];
+  fixtureAlternatives?: Record<string, SlipCandidateLeg[]>;
   bestByLegCount?: SlipLegCountOption[];
   bandTradeoffText?: string | null;
   modeExpectations?: SlipModeExpectationSummary[];

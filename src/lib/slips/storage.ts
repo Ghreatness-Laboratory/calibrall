@@ -6,7 +6,13 @@ import {
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
 import type { SlipRiskLevel } from '@/lib/tiers';
 import type { SlipAbStoredPairRow } from './slipAbEvaluation';
-import { DailySlipLegRecord, DailySlipRecordRow, SlipOddsBandId } from './types';
+import {
+  DailySlipLegRecord,
+  DailySlipRecordRow,
+  SlipCandidateLeg,
+  SlipOddsBasis,
+  SlipOddsBandId,
+} from './types';
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
   if (typeof raw === 'string') {
@@ -913,4 +919,200 @@ export async function updateSlipAbPairSettlement(params: {
     // Non-fatal
   }
 }
+
+export async function getBuiltSlipRecordById(id: string): Promise<DailySlipRecordRow | null> {
+  if (!id) return null;
+  try {
+    const backend = persistenceBackendInfo();
+    const serviceClient = getSupabaseServiceClient();
+    if (backend.isRemoteSupabase && serviceClient) {
+      const { data, error } = await serviceClient
+        .from('built_slip_records')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (!error && data) {
+        return mapDailySlipRow(data, 'built_slip');
+      }
+      return null;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        const row = db
+          .prepare('SELECT * FROM built_slip_records WHERE id = ?')
+          .get(id);
+        return row ? mapDailySlipRow(row, 'built_slip') : null;
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  return null;
+}
+
+export async function readDailySlipCandidates(params: {
+  candidateDate: string;
+  oddsBasis: SlipOddsBasis;
+  bestPriceComparison: boolean;
+  maxStalenessMinutes?: number;
+  nowMs?: number;
+}): Promise<{ candidates: SlipCandidateLeg[]; computedAt: string | null } | null> {
+  const maxStaleMs = (params.maxStalenessMinutes ?? 20) * 60_000;
+  const nowMs = params.nowMs ?? Date.now();
+  const bestFlag = params.bestPriceComparison ? 1 : 0;
+
+  try {
+    const backend = persistenceBackendInfo();
+    const serviceClient = getSupabaseServiceClient();
+
+    let rawRows: any[] = [];
+    if (backend.isRemoteSupabase && serviceClient) {
+      const { data, error } = await serviceClient
+        .from('daily_slip_candidates')
+        .select('leg_json, computed_at')
+        .eq('candidate_date', params.candidateDate)
+        .eq('odds_basis', params.oddsBasis)
+        .eq('best_price_comparison', bestFlag)
+        .order('kickoff_time', { ascending: true });
+      if (error || !Array.isArray(data) || data.length === 0) {
+        return null;
+      }
+      rawRows = data;
+    } else if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (!db) return null;
+      rawRows = db
+        .prepare(
+          `SELECT leg_json, computed_at
+           FROM daily_slip_candidates
+           WHERE candidate_date = ? AND odds_basis = ? AND best_price_comparison = ?
+           ORDER BY kickoff_time ASC`
+        )
+        .all(params.candidateDate, params.oddsBasis, bestFlag) as any[];
+      if (!rawRows || rawRows.length === 0) {
+        return null;
+      }
+    } else {
+      return null;
+    }
+
+    let newestComputedMs = 0;
+    let newestComputedAt: string | null = null;
+    const candidates: SlipCandidateLeg[] = [];
+    for (const r of rawRows) {
+      const cMs = r.computed_at ? Date.parse(String(r.computed_at)) : 0;
+      if (Number.isFinite(cMs) && cMs > newestComputedMs) {
+        newestComputedMs = cMs;
+        newestComputedAt = String(r.computed_at);
+      }
+      const leg = safeJsonParse<SlipCandidateLeg | null>(r.leg_json, null);
+      if (leg && leg.matchId && leg.marketCode) {
+        candidates.push(leg);
+      }
+    }
+
+    if (candidates.length === 0 || !newestComputedMs || nowMs - newestComputedMs > maxStaleMs) {
+      return null;
+    }
+
+    return { candidates, computedAt: newestComputedAt };
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertDailySlipCandidates(params: {
+  candidateDate: string;
+  oddsBasis: SlipOddsBasis;
+  bestPriceComparison: boolean;
+  candidates: SlipCandidateLeg[];
+  computedAt?: string;
+}): Promise<number> {
+  const bestFlag = params.bestPriceComparison ? 1 : 0;
+  const computedAt = params.computedAt || new Date().toISOString();
+
+  try {
+    const rows = params.candidates.map((leg) => ({
+      id: `${params.candidateDate}:${params.oddsBasis}:${bestFlag}:${leg.matchId}:${leg.marketCode}`,
+      candidate_date: params.candidateDate,
+      sport: leg.sport,
+      fixture_id: leg.matchId,
+      competition_id: leg.competitionId,
+      market_code: leg.marketCode,
+      market_group: leg.marketGroup,
+      kickoff_time: leg.kickoffTime,
+      odds_basis: params.oddsBasis,
+      best_price_comparison: bestFlag,
+      leg_json: JSON.stringify(leg),
+      computed_at: computedAt,
+    }));
+
+    const backend = persistenceBackendInfo();
+    const serviceClient = getSupabaseServiceClient();
+    if (backend.isRemoteSupabase && serviceClient) {
+      await serviceClient
+        .from('daily_slip_candidates')
+        .delete()
+        .eq('candidate_date', params.candidateDate)
+        .eq('odds_basis', params.oddsBasis)
+        .eq('best_price_comparison', bestFlag);
+      if (rows.length > 0) {
+        const { error } = await serviceClient
+          .from('daily_slip_candidates')
+          .upsert(rows, { onConflict: 'id' });
+        if (error) return 0;
+      }
+      return rows.length;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (!db) return 0;
+      db.exec('BEGIN');
+      try {
+        db.prepare(
+          `DELETE FROM daily_slip_candidates
+           WHERE candidate_date = ? AND odds_basis = ? AND best_price_comparison = ?`
+        ).run(params.candidateDate, params.oddsBasis, bestFlag);
+
+        if (rows.length > 0) {
+          const stmt = db.prepare(`
+            INSERT INTO daily_slip_candidates (
+              id, candidate_date, sport, fixture_id, competition_id,
+              market_code, market_group, kickoff_time, odds_basis,
+              best_price_comparison, leg_json, computed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `);
+          for (const p of rows) {
+            stmt.run(
+              p.id,
+              p.candidate_date,
+              p.sport,
+              p.fixture_id,
+              p.competition_id,
+              p.market_code,
+              p.market_group,
+              p.kickoff_time,
+              p.odds_basis,
+              p.best_price_comparison,
+              p.leg_json,
+              p.computed_at
+            );
+          }
+        }
+        db.exec('COMMIT');
+        return rows.length;
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+  return 0;
+}
+
 

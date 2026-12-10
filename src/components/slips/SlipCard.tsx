@@ -15,13 +15,18 @@ import {
   PlusCircle,
   RotateCcw,
   ExternalLink,
+  Shield,
+  TrendingUp,
+  CheckCircle2,
 } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { BOLD_LEG_CONFIG } from '@/lib/tiers';
 import {
   addBoldLegToSlip,
   formatOddsNumber,
+  makeSlipSafer,
   pickBestBoldLegToAdd,
+  pushSlipOddsUp,
   removeBoldLegsFromSlip,
 } from '@/lib/slips/slipProbability';
 import type { BuiltSlip, SlipCalibrationLegRow, SlipCandidateLeg } from '@/lib/slips/types';
@@ -31,9 +36,13 @@ interface SlipCardProps {
   bestPriceComparison: boolean;
   isSaved: boolean;
   onSaveSlip: (slip: BuiltSlip) => void;
+  isTracked?: boolean;
+  isTracking?: boolean;
+  onTrackSlip?: (slip: BuiltSlip) => void;
+  fixtureAlternatives?: SlipCandidateLeg[];
   boldCandidates?: SlipCandidateLeg[];
   calibrationRows?: SlipCalibrationLegRow[];
-  onUpdateSlip?: (updated: BuiltSlip) => void;
+  onUpdateSlip?: (updated: BuiltSlip, previousSlipId?: string) => void;
 }
 
 function formatLocalKickoff(iso: string): string {
@@ -80,12 +89,26 @@ function formatBuilderComparisonLine(leg: SlipCandidateLeg, targetOdds: number):
 
 export function formatSlipAsPlainText(slip: BuiltSlip): string {
   const lines: string[] = [];
-  lines.push(`Calibrall Slip ${slip.rank} (${getRiskLabel(slip)})`);
+  const variantTag = slip.variantLabel ? ` [${slip.variantLabel}]` : '';
+  lines.push(`Calibrall Slip ${slip.rank}${variantTag} (${getRiskLabel(slip)})`);
+  if (slip.summaryLine) {
+    lines.push(cleanDisplayText(slip.summaryLine));
+  }
+  const rangeTxt =
+    slip.hitChanceRangePct && slip.hitChanceRangePct.length === 2
+      ? ` (${slip.hitChanceRangePct[0].toFixed(1)}% to ${slip.hitChanceRangePct[1].toFixed(1)}%)`
+      : '';
   lines.push(
-    `Combined odds: ${formatOddsNumber(slip.combinedOdds)} | Estimated hit chance: ${slip.estimatedHitChancePct.toFixed(
+    `Combined odds: ${formatOddsNumber(slip.combinedOdds)} | Hit chance: ${slip.estimatedHitChancePct.toFixed(
       slip.estimatedHitChancePct < 1 ? 2 : 1
-    )}% | ${slip.legsCount} legs`
+    )}%${rangeTxt} | ${slip.legsCount} ${slip.legsCount === 1 ? 'leg' : 'legs'}`
   );
+  if (slip.locksAtText) {
+    lines.push(cleanDisplayText(slip.locksAtText));
+  }
+  if (slip.startsSoonNotice) {
+    lines.push(cleanDisplayText(slip.startsSoonNotice));
+  }
   if (slip.bandTradeoffText) {
     lines.push(`Band trade off: ${cleanDisplayText(slip.bandTradeoffText)}`);
   }
@@ -204,6 +227,10 @@ export default function SlipCard({
   bestPriceComparison,
   isSaved,
   onSaveSlip,
+  isTracked = false,
+  isTracking = false,
+  onTrackSlip,
+  fixtureAlternatives = [],
   boldCandidates = [],
   calibrationRows,
   onUpdateSlip,
@@ -225,22 +252,41 @@ export default function SlipCard({
       ? pickBestBoldLegToAdd(slip, boldCandidates)
       : null;
 
+  const saferPreview =
+    onUpdateSlip && fixtureAlternatives.length > 0
+      ? makeSlipSafer(slip, fixtureAlternatives, calibrationRows, slip.createdAt)
+      : null;
+  const pushOddsPreview =
+    onUpdateSlip && fixtureAlternatives.length > 0
+      ? pushSlipOddsUp(slip, fixtureAlternatives, calibrationRows, slip.createdAt)
+      : null;
+
+  const handleMakeSafer = () => {
+    if (!onUpdateSlip || !saferPreview) return;
+    onUpdateSlip(saferPreview, slip.slipId);
+  };
+
+  const handlePushOddsUp = () => {
+    if (!onUpdateSlip || !pushOddsPreview) return;
+    onUpdateSlip(pushOddsPreview, slip.slipId);
+  };
+
   const handleAddBoldLeg = () => {
     if (!onUpdateSlip) return;
     const updated = addBoldLegToSlip(slip, boldCandidates, calibrationRows);
     if (!updated) {
-      setBoldNote('No matching bold leg (50% to 62%) available under active filters');
+      setBoldNote('No matching risky leg (50% to 62%) available under active filters');
       return;
     }
     setBoldNote(updated.boldDeltaText ?? null);
-    onUpdateSlip(updated);
+    onUpdateSlip(updated, slip.slipId);
   };
 
   const handleRemoveBoldLegs = () => {
     if (!onUpdateSlip) return;
     const updated = removeBoldLegsFromSlip(slip, calibrationRows);
     setBoldNote(null);
-    onUpdateSlip(updated);
+    onUpdateSlip(updated, slip.slipId);
   };
 
   const handleCopy = async () => {
@@ -277,12 +323,19 @@ export default function SlipCard({
 
   return (
     <article className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3.5">
+      {/* Plain-English top summary line */}
+      {slip.summaryLine && (
+        <div className="rounded-[12px] px-3 py-2 bg-[var(--accent-soft)]/50 border border-[var(--accent)]/30 text-[12.5px] font-semibold text-[var(--text)] leading-[1.4]">
+          {cleanDisplayText(slip.summaryLine)}
+        </div>
+      )}
+
       {/* Header summary */}
       <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--line)]">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-display text-[15px] font-bold text-[var(--text)]">
-              Slip {slip.rank}
+              {slip.variantLabel ? cleanDisplayText(slip.variantLabel) : `Slip ${slip.rank}`}
             </span>
             <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
               {getRiskLabel(slip)}
@@ -301,13 +354,31 @@ export default function SlipCard({
               </span>
             )}
           </div>
+
           <div className="text-[12px] text-[var(--text-2)] flex items-center gap-x-2.5 gap-y-0.5 flex-wrap">
             <span className="font-semibold text-[var(--accent)] tabular-nums">
-              Estimated hit chance{' '}
+              Hit chance{' '}
               {slip.estimatedHitChancePct.toFixed(slip.estimatedHitChancePct < 1 ? 2 : 1)}%
+              {slip.hitChanceRangePct && slip.hitChanceRangePct.length === 2
+                ? ` (${slip.hitChanceRangePct[0].toFixed(1)}% to ${slip.hitChanceRangePct[1].toFixed(1)}%)`
+                : ''}
             </span>
             <span>{cleanDisplayText(slip.targetProximityLabel)}</span>
           </div>
+
+          {slip.locksAtText && (
+            <div className="text-[11px] font-medium text-[var(--text-2)] flex items-center gap-1.5 tabular-nums">
+              <Clock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span>{cleanDisplayText(slip.locksAtText)}</span>
+            </div>
+          )}
+
+          {slip.weakestLegLabel && (
+            <div className="text-[11px] text-[var(--text-3)]">
+              Weakest leg: <span className="font-semibold text-[var(--text-2)]">{cleanDisplayText(slip.weakestLegLabel)}</span>
+            </div>
+          )}
+
           {slip.bandTradeoffText && (
             <div className="text-[11px] font-medium text-[var(--text-2)] tabular-nums">
               Trade off: {cleanDisplayText(slip.bandTradeoffText)}
@@ -327,13 +398,21 @@ export default function SlipCard({
 
         <div className="text-right shrink-0">
           <div className="text-[10.5px] uppercase tracking-wide text-[var(--text-3)] font-semibold">
-            Combined odds
+            Total odds
           </div>
           <div className="font-display text-[22px] font-bold text-[var(--text)] tabular-nums leading-tight">
             {formatOddsNumber(slip.combinedOdds)}
           </div>
         </div>
       </div>
+
+      {/* Kickoff within 30 minutes warning notice */}
+      {slip.startsSoonNotice && (
+        <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/45 flex items-start gap-2 text-[12px] font-semibold text-[var(--text)]">
+          <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+          <span>{cleanDisplayText(slip.startsSoonNotice)}</span>
+        </div>
+      )}
 
       {/* High target / lottery warning banner */}
       {(slip.winFrequencyNote || slip.lotteryWarning || slip.bookmakerCapNote) && (
@@ -358,6 +437,55 @@ export default function SlipCard({
         <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
           <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
           <span className="leading-[1.45]">{slip.modelFairWarning}</span>
+        </div>
+      )}
+
+      {/* Adjust this slip: Make it safer / Push odds up */}
+      {onUpdateSlip && (
+        <div className="rounded-[12px] p-2.5 bg-[var(--surface-2)] border border-[var(--line)] space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleMakeSafer}
+              disabled={!saferPreview}
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[9px] border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] text-[11.5px] font-semibold disabled:opacity-45 touch-press"
+            >
+              <Shield className="w-3.5 h-3.5 shrink-0" />
+              <span>Make it safer</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handlePushOddsUp}
+              disabled={!pushOddsPreview}
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[9px] border border-[var(--line)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--bg)] text-[11.5px] font-semibold disabled:opacity-45 touch-press"
+            >
+              <TrendingUp className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
+              <span>Push odds up</span>
+            </button>
+          </div>
+
+          {slip.mutationDelta ? (
+            <div className="text-[11px] font-medium text-[var(--text)] tabular-nums leading-[1.4]">
+              {cleanDisplayText(
+                `${
+                  slip.mutationDelta.action === 'make_safer' ? 'Made safer' : 'Pushed odds up'
+                } (${slip.mutationDelta.fromLabel} to ${slip.mutationDelta.toLabel}): Hit chance ${slip.mutationDelta.beforeHitChancePct.toFixed(
+                  1
+                )}% to ${slip.mutationDelta.afterHitChancePct.toFixed(
+                  1
+                )}%, odds ${formatOddsNumber(slip.mutationDelta.beforeOdds)} to ${formatOddsNumber(
+                  slip.mutationDelta.afterOdds
+                )} (correlation updated)`
+              )}
+            </div>
+          ) : (
+            <div className="text-[10.5px] text-[var(--text-3)]">
+              {saferPreview || pushOddsPreview
+                ? 'Swap a leg on the same match to shift hit chance or total odds with correlation recalculated.'
+                : 'No stronger or higher odds alternative available on the same fixtures under active filters.'}
+            </div>
+          )}
         </div>
       )}
 
@@ -602,7 +730,23 @@ export default function SlipCard({
       </div>
 
       {/* Actions */}
-      <div className="grid grid-cols-3 gap-2 pt-0.5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5">
+        {onTrackSlip && (
+          <button
+            type="button"
+            onClick={() => onTrackSlip(slip)}
+            disabled={isTracked || isTracking}
+            className={`min-h-[44px] px-2.5 rounded-[12px] border text-[12px] font-bold flex items-center justify-center gap-1.5 touch-press sm:col-span-1 ${
+              isTracked
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)]'
+                : 'bg-[var(--accent-fill)] border-transparent text-[var(--accent-ink)] hover:opacity-95 disabled:opacity-60'
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span>{isTracked ? 'Tracked' : isTracking ? 'Saving...' : 'Track this slip'}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={handleCopy}
@@ -636,7 +780,7 @@ export default function SlipCard({
           className={`min-h-[44px] px-2.5 rounded-[12px] border text-[12px] font-semibold flex items-center justify-center gap-1.5 touch-press ${
             isSaved
               ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
-              : 'bg-[var(--accent-fill)] border-transparent text-[var(--accent-ink)]'
+              : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:bg-[var(--bg)]'
           }`}
         >
           <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-[var(--accent)]' : ''}`} />

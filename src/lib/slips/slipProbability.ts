@@ -16,6 +16,7 @@ import type {
   SlipCalibrationStatus,
   SlipCandidateLeg,
   SlipMinTierFilter,
+  SlipVariantKey,
 } from './types';
 
 import { SLIP_MODEL_CONFIG } from './slipModelConfig';
@@ -49,6 +50,62 @@ export function formatOddsNumber(val: number): string {
     return Math.round(n).toLocaleString('en-US');
   }
   return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function formatSlipKickoffUtcLabel(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return 'upcoming kickoff';
+  const d = new Date(ms);
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  const month = months[d.getUTCMonth()] || 'UTC';
+  const day = d.getUTCDate();
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return cleanDisplayText(`${day} ${month} ${hh}:${mm} UTC`);
+}
+
+function computeHitChanceRangePct(
+  legs: SlipCandidateLeg[],
+  estimatedHitChancePct: number
+): [number, number] {
+  if (legs.length === 0) {
+    return [estimatedHitChancePct, estimatedHitChancePct];
+  }
+  let relVarSum = 0;
+  for (const l of legs) {
+    const p = Math.max(0.05, Math.min(0.985, Number(l.calibratedProbability) || 0.5));
+    const sampleN = Math.max(12, Number(l.sampleMatchesCount ?? 20));
+    const spreadHalf =
+      typeof l.uncertaintySpread === 'number' && Number.isFinite(l.uncertaintySpread) && l.uncertaintySpread > 0
+        ? Math.min(0.14, Math.max(0.015, l.uncertaintySpread * 0.5))
+        : Math.min(0.11, Math.max(0.015, 1.28 * Math.sqrt((p * (1 - p)) / sampleN)));
+    const rel = spreadHalf / p;
+    relVarSum += rel * rel;
+  }
+  const jointRelHalf = Math.min(0.55, Math.max(0.03, Math.sqrt(relVarSum)));
+  const round1Pct = (v: number) => Math.round(v * 10) / 10;
+  const lowPct = Math.min(
+    estimatedHitChancePct,
+    round1Pct(Math.max(0.1, estimatedHitChancePct * (1 - jointRelHalf)))
+  );
+  const highPct = Math.max(
+    estimatedHitChancePct,
+    round1Pct(Math.min(99.0, estimatedHitChancePct * (1 + jointRelHalf)))
+  );
+  return [lowPct, highPct];
 }
 
 export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
@@ -262,6 +319,9 @@ export function buildSlipObject(params: {
   boldLegsAddedCount?: number;
   boldDeltaText?: string | null;
   bandTradeoffText?: string | null;
+  variant?: SlipVariantKey;
+  variantLabel?: 'Safest' | 'Balanced' | 'Max odds';
+  mutationDelta?: BuiltSlip['mutationDelta'];
 }): BuiltSlip {
   const sortedLegs = [...params.legs].sort(
     (a, b) => new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime()
@@ -353,6 +413,38 @@ export function buildSlipObject(params: {
       : null;
 
   const fairChancePct = Math.round((1 / Math.max(1.01, combinedOdds)) * 1000) / 10;
+  const hitChanceRangePct = computeHitChanceRangePct(sortedLegs, cal.estimatedHitChancePct);
+
+  const firstKickoffUtc = sortedLegs[0]?.kickoffTime || params.nowIso;
+  const locksAtText = cleanDisplayText(
+    `Slip locks at ${formatSlipKickoffUtcLabel(firstKickoffUtc)}`
+  );
+
+  const nowMsParsed = Date.parse(params.nowIso);
+  const refNowMs = Number.isFinite(nowMsParsed) ? nowMsParsed : Date.now();
+  const soonLeg = sortedLegs.find((l) => {
+    const kMs = Date.parse(l.kickoffTime);
+    return Number.isFinite(kMs) && kMs > refNowMs && kMs - refNowMs <= 30 * 60_000;
+  });
+  let startsSoonNotice: string | null = null;
+  if (soonLeg) {
+    const kMs = Date.parse(soonLeg.kickoffTime);
+    const mins = Math.max(1, Math.ceil((kMs - refNowMs) / 60_000));
+    startsSoonNotice = cleanDisplayText(
+      `Kickoff notice: ${soonLeg.matchLabel} starts in ${mins} ${mins === 1 ? 'minute' : 'minutes'}.`
+    );
+  }
+
+  const weakestLegLabel = cleanDisplayText(
+    `${weakestLeg.matchLabel} ${weakestLeg.selection}`
+  );
+  const summaryPctNum =
+    cal.estimatedHitChancePct >= 1
+      ? Math.round(cal.estimatedHitChancePct)
+      : Number(cal.estimatedHitChancePct.toFixed(1));
+  const summaryLine = cleanDisplayText(
+    `${sortedLegs.length} ${sortedLegs.length === 1 ? 'leg' : 'legs'}, ${summaryPctNum}% chance. Weakest leg: ${weakestLegLabel}.`
+  );
 
   return {
     slipId: `slip_${params.rank}_${sortedLegs
@@ -372,6 +464,7 @@ export function buildSlipObject(params: {
     correlationBreakdownText: cal.correlationBreakdownText,
     combinedProbability: cal.calibratedProbability,
     estimatedHitChancePct: cal.estimatedHitChancePct,
+    hitChanceRangePct,
     jointFairProbability,
     impliedOddsProbability,
     totalMarginCostPct,
@@ -402,6 +495,14 @@ export function buildSlipObject(params: {
     averageMarketEdge,
     weakestLegMatchId: weakestLeg.matchId,
     weakestLegMarketCode: weakestLeg.marketCode,
+    weakestLegLabel,
+    variant: params.variant,
+    variantLabel: params.variantLabel,
+    firstKickoffUtc,
+    locksAtText,
+    startsSoonNotice,
+    summaryLine,
+    mutationDelta: params.mutationDelta ?? null,
     independenceNote: cleanDisplayText(
       `Combined hit chance starts from joint product (${(cal.rawJointProbability * 100).toFixed(
         1
@@ -670,3 +771,229 @@ export function removeBoldLegsFromSlip(
   updated.slipId = slip.slipId;
   return updated;
 }
+
+function isCandidateEligibleForMutation(
+  cand: SlipCandidateLeg,
+  currentLeg: SlipCandidateLeg,
+  slip: BuiltSlip,
+  nowMs: number
+): boolean {
+  if (cand.matchId !== currentLeg.matchId) return false;
+  if (cand.marketCode === currentLeg.marketCode && cand.selection === currentLeg.selection) {
+    return false;
+  }
+  if (isDisabledRecommendationMarket(cand)) return false;
+  const kMs = Date.parse(cand.kickoffTime);
+  if (Number.isFinite(kMs) && kMs <= nowMs) return false;
+  if (
+    !Number.isFinite(cand.decimalOdds) ||
+    cand.decimalOdds < SLIP_BUILDER_GLOBAL_BOUNDS.minLegOdds
+  ) {
+    return false;
+  }
+  if (
+    !Number.isFinite(cand.calibratedProbability) ||
+    cand.calibratedProbability < SLIP_BUILDER_GLOBAL_BOUNDS.minCalibratedProbability
+  ) {
+    return false;
+  }
+  if (slip.minTier === 'HIGH' && cand.confidenceTier !== 'HIGH') {
+    return false;
+  }
+  const risk = normalizeSlipRiskLevel(slip.riskLevel);
+  const riskCfg = SLIP_RISK_RULES[risk];
+  if (risk !== 'bold') {
+    if (
+      cand.confidenceTier === 'LOW' ||
+      cand.isSpeculative === true ||
+      cand.isExperimental === true ||
+      cand.marketGroup === 'goal_runs' ||
+      cand.passedBacktest === false ||
+      cand.isRecommendedByFixtures === false
+    ) {
+      return false;
+    }
+  }
+  if (cand.calibratedProbability < riskCfg.minCalibratedProbability - 1e-9) {
+    return false;
+  }
+  const under60IfReplaced = slip.legs.reduce(
+    (cnt, l) =>
+      cnt +
+      ((l.matchId === currentLeg.matchId ? cand.calibratedProbability : l.calibratedProbability) <
+      0.6
+        ? 1
+        : 0),
+    0
+  );
+  if (under60IfReplaced > riskCfg.maxUnder60Legs) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Replaces the weakest leg on the slip with the best higher-probability alternative
+ * for that same fixture, recomputing correlation and hit chance range.
+ */
+export function makeSlipSafer(
+  slip: BuiltSlip,
+  candidatePoolForFixtures: SlipCandidateLeg[],
+  calibrationRows?: SlipCalibrationLegRow[],
+  nowIso?: string
+): BuiltSlip | null {
+  if (!slip || slip.legs.length === 0) return null;
+  const effNowIso = nowIso || slip.createdAt || new Date().toISOString();
+  const nowMs = Date.parse(effNowIso) || Date.now();
+
+  const weakestLeg =
+    slip.legs.find(
+      (l) =>
+        l.matchId === slip.weakestLegMatchId &&
+        l.marketCode === slip.weakestLegMarketCode
+    ) ||
+    [...slip.legs].sort((a, b) => a.calibratedProbability - b.calibratedProbability)[0];
+
+  if (!weakestLeg) return null;
+
+  const alternatives = candidatePoolForFixtures.filter(
+    (cand) =>
+      isCandidateEligibleForMutation(cand, weakestLeg, slip, nowMs) &&
+      cand.calibratedProbability > weakestLeg.calibratedProbability + 0.001
+  );
+
+  if (alternatives.length === 0) return null;
+
+  alternatives.sort((a, b) => {
+    const probDiff = b.calibratedProbability - a.calibratedProbability;
+    if (Math.abs(probDiff) > 0.002) return probDiff;
+    if (a.oddsSourceType !== b.oddsSourceType) {
+      return a.oddsSourceType === 'real_bookmaker' ? -1 : 1;
+    }
+    return b.decimalOdds - a.decimalOdds;
+  });
+
+  const bestAlt = alternatives[0];
+  const beforeHitChancePct = slip.estimatedHitChancePct;
+  const beforeOdds = slip.combinedOdds;
+
+  const nextLegs = slip.legs.map((l) =>
+    l.matchId === weakestLeg.matchId && l.marketCode === weakestLeg.marketCode
+      ? bestAlt
+      : l
+  );
+
+  const updated = buildSlipObject({
+    legs: nextLegs,
+    rank: slip.rank,
+    targetOdds: slip.targetOdds,
+    style: slip.style,
+    riskLevel: slip.riskLevel,
+    minTier: slip.minTier,
+    nowIso: effNowIso,
+    calibrationRows,
+    isClosestFallback: slip.isClosestFallback,
+    closestWarningText: slip.closestWarningText,
+    isBestForTarget: slip.isBestForTarget,
+    variant: slip.variant,
+    variantLabel: slip.variantLabel,
+    mutationDelta: {
+      action: 'make_safer',
+      beforeHitChancePct,
+      afterHitChancePct: 0,
+      beforeOdds,
+      afterOdds: 0,
+      fromLabel: cleanDisplayText(weakestLeg.selection),
+      toLabel: cleanDisplayText(bestAlt.selection),
+    },
+  });
+
+  updated.slipId = `${slip.slipId}_safer`;
+  if (updated.mutationDelta) {
+    updated.mutationDelta.afterHitChancePct = updated.estimatedHitChancePct;
+    updated.mutationDelta.afterOdds = updated.combinedOdds;
+  }
+  return updated;
+}
+
+/**
+ * Reverse of makeSlipSafer: swaps a leg with a higher-odds alternative for that same
+ * fixture (picking the option with highest hit chance per odds boost) and recomputes correlation.
+ */
+export function pushSlipOddsUp(
+  slip: BuiltSlip,
+  candidatePoolForFixtures: SlipCandidateLeg[],
+  calibrationRows?: SlipCalibrationLegRow[],
+  nowIso?: string
+): BuiltSlip | null {
+  if (!slip || slip.legs.length === 0) return null;
+  const effNowIso = nowIso || slip.createdAt || new Date().toISOString();
+  const nowMs = Date.parse(effNowIso) || Date.now();
+
+  let bestSwap: {
+    oldLeg: SlipCandidateLeg;
+    newLeg: SlipCandidateLeg;
+    score: number;
+  } | null = null;
+
+  for (const currentLeg of slip.legs) {
+    const alts = candidatePoolForFixtures.filter(
+      (cand) =>
+        isCandidateEligibleForMutation(cand, currentLeg, slip, nowMs) &&
+        cand.decimalOdds > currentLeg.decimalOdds + 0.01
+    );
+
+    for (const alt of alts) {
+      const probRatio = alt.calibratedProbability / Math.max(0.05, currentLeg.calibratedProbability);
+      const oddsGain = alt.decimalOdds / Math.max(1.01, currentLeg.decimalOdds);
+      // Prefer strong probability retention paired with a clear odds lift
+      const swapScore = probRatio * 2.0 + Math.min(1.5, oddsGain - 1.0) * 0.5;
+      if (!bestSwap || swapScore > bestSwap.score) {
+        bestSwap = { oldLeg: currentLeg, newLeg: alt, score: swapScore };
+      }
+    }
+  }
+
+  if (!bestSwap) return null;
+
+  const beforeHitChancePct = slip.estimatedHitChancePct;
+  const beforeOdds = slip.combinedOdds;
+  const nextLegs = slip.legs.map((l) =>
+    l.matchId === bestSwap!.oldLeg.matchId && l.marketCode === bestSwap!.oldLeg.marketCode
+      ? bestSwap!.newLeg
+      : l
+  );
+
+  const updated = buildSlipObject({
+    legs: nextLegs,
+    rank: slip.rank,
+    targetOdds: slip.targetOdds,
+    style: slip.style,
+    riskLevel: slip.riskLevel,
+    minTier: slip.minTier,
+    nowIso: effNowIso,
+    calibrationRows,
+    isClosestFallback: slip.isClosestFallback,
+    closestWarningText: slip.closestWarningText,
+    isBestForTarget: slip.isBestForTarget,
+    variant: slip.variant,
+    variantLabel: slip.variantLabel,
+    mutationDelta: {
+      action: 'push_odds_up',
+      beforeHitChancePct,
+      afterHitChancePct: 0,
+      beforeOdds,
+      afterOdds: 0,
+      fromLabel: cleanDisplayText(bestSwap.oldLeg.selection),
+      toLabel: cleanDisplayText(bestSwap.newLeg.selection),
+    },
+  });
+
+  updated.slipId = `${slip.slipId}_oddsup`;
+  if (updated.mutationDelta) {
+    updated.mutationDelta.afterHitChancePct = updated.estimatedHitChancePct;
+    updated.mutationDelta.afterOdds = updated.combinedOdds;
+  }
+  return updated;
+}
+

@@ -29,7 +29,7 @@ import {
 } from '@/lib/tiers';
 import type { CountryCompetitionGroup } from '@/lib/data/competitionSearch';
 import { cleanDisplayText } from '@/lib/utils/formatText';
-import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
+import { bustClientFetchCache, cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
   getStoredSavedSlips,
   saveSlipToStorage,
@@ -46,6 +46,7 @@ import {
   SLIP_MARKET_OPTIONS,
   SlipAbComparisonSummary,
   SlipBuildResponse,
+  SlipCandidateLeg,
   SlipDayFilter,
   SlipLegCountOption,
   SlipMarketGroupKey,
@@ -53,6 +54,7 @@ import {
   SlipOddsBasis,
   SlipSelectionMode,
   SlipSportFilter,
+  SlipVariantKey,
 } from '@/lib/slips/types';
 import SlipCard from './SlipCard';
 import SlipFiltersSheet from './SlipFiltersSheet';
@@ -124,9 +126,13 @@ export default function SlipBuilderView() {
   const [abComparison, setAbComparison] = useState<SlipAbComparisonSummary | null>(null);
   const [selectionMode, setSelectionMode] = useState<SlipSelectionMode>('auto');
   const [selectedLegOption, setSelectedLegOption] = useState<1 | 2 | 3 | 4 | null>(null);
+  const [activeVariantTab, setActiveVariantTab] = useState<SlipVariantKey>('safest');
   const [isBuilding, setIsBuilding] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [savedSlipIds, setSavedSlipIds] = useState<Set<string>>(new Set());
+  const [trackedSlipSigs, setTrackedSlipSigs] = useState<Set<string>>(new Set());
+  const [trackingSlipSig, setTrackingSlipSig] = useState<string | null>(null);
+  const [trackFeedback, setTrackFeedback] = useState<string | null>(null);
   const [manualLegs, setManualLegs] = useState<StoredManualSlipLeg[]>([]);
 
   const effectiveMaxLegs =
@@ -296,6 +302,8 @@ export default function SlipBuilderView() {
       maxLegsOverride ?? getMaxLegsForTargetOdds(parsedTarget, undefined, riskLevel);
 
     setSelectedLegOption(null);
+    setActiveVariantTab('safest');
+    setTrackFeedback(null);
     setIsFormCollapsed(true);
     setIsBuilding(true);
     scrollResultsIntoView();
@@ -371,6 +379,8 @@ export default function SlipBuilderView() {
 
       const data = json as SlipBuildResponse;
       setResult(data);
+      const firstAvailVariant = data.variantSlips?.find((v) => v.slip)?.variant ?? 'safest';
+      setActiveVariantTab(firstAvailVariant);
       if (data.quota) setQuota(data.quota);
       if (data.abComparison) setAbComparison(data.abComparison);
       scrollResultsIntoView();
@@ -382,14 +392,80 @@ export default function SlipBuilderView() {
     }
   };
 
-  const handleSlipUpdated = (updatedSlip: BuiltSlip) => {
+  const getSlipLegSig = (slip: BuiltSlip): string =>
+    slip.legs
+      .map((l) => `${l.matchId}:${l.marketCode}`)
+      .sort()
+      .join('|');
+
+  const getAlternativesForSlip = (slip: BuiltSlip): SlipCandidateLeg[] => {
+    const map = result?.fixtureAlternatives;
+    if (!map) return [];
+    const out: SlipCandidateLeg[] = [];
+    const seenIds = new Set<string>();
+    for (const l of slip.legs) {
+      if (seenIds.has(l.matchId)) continue;
+      seenIds.add(l.matchId);
+      const alts = map[l.matchId];
+      if (Array.isArray(alts)) {
+        out.push(...alts);
+      }
+    }
+    return out;
+  };
+
+  const handleTrackSlip = async (slip: BuiltSlip) => {
+    const sig = getSlipLegSig(slip);
+    if (trackedSlipSigs.has(sig) || trackingSlipSig) return;
+    setTrackingSlipSig(sig);
+    setTrackFeedback(null);
+    try {
+      const res = await fetch('/api/v1/slips/record', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slip,
+          oddsBasis: result?.request.oddsBasis ?? oddsBasis,
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        setTrackedSlipSigs((prev) => {
+          const next = new Set(prev);
+          next.add(sig);
+          return next;
+        });
+        bustClientFetchCache('/api/v1/slips/record');
+        setTrackFeedback(
+          json?.alreadyTracked
+            ? 'Already in your Slip record (duplicate skipped).'
+            : 'Saved to your Slip record and will settle automatically from final scores.'
+        );
+      } else {
+        setTrackFeedback('Could not track slip right now. Please try again.');
+      }
+    } catch {
+      setTrackFeedback('Could not track slip right now. Please try again.');
+    } finally {
+      setTrackingSlipSig(null);
+    }
+  };
+
+  const handleSlipUpdated = (updatedSlip: BuiltSlip, previousSlipId?: string) => {
+    const matchTargetId = previousSlipId || updatedSlip.slipId;
     setResult((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
-        slips: prev.slips.map((s) => (s.slipId === updatedSlip.slipId ? updatedSlip : s)),
+        slips: prev.slips.map((s) => (s.slipId === matchTargetId ? updatedSlip : s)),
+        variantSlips: prev.variantSlips?.map((v) =>
+          (v.slip && v.slip.slipId === matchTargetId) ||
+          (updatedSlip.variant && v.variant === updatedSlip.variant)
+            ? { ...v, slip: updatedSlip }
+            : v
+        ),
         bestByLegCount: prev.bestByLegCount?.map((opt) =>
-          opt.slip && opt.slip.slipId === updatedSlip.slipId ? { ...opt, slip: updatedSlip } : opt
+          opt.slip && opt.slip.slipId === matchTargetId ? { ...opt, slip: updatedSlip } : opt
         ),
       };
     });
@@ -1261,23 +1337,136 @@ export default function SlipBuilderView() {
                 </div>
               )}
 
-              {(selectedLegOption !== null
-                ? result.bestByLegCount
-                    ?.filter((o) => o.legsCount === selectedLegOption && o.slip)
-                    .map((o) => o.slip as BuiltSlip) ?? result.slips
-                : result.slips
-              ).map((slip) => (
-                <SlipCard
-                  key={`${slip.slipId}_${slip.legsCount}`}
-                  slip={slip}
-                  bestPriceComparison={result.quota.bestPriceComparison}
-                  isSaved={savedSlipIds.has(slip.slipId)}
-                  onSaveSlip={handleToggleSaveSlip}
-                  boldCandidates={result.boldCandidates || []}
-                  calibrationRows={result.calibrationTableSummary?.byLegCount}
-                  onUpdateSlip={handleSlipUpdated}
-                />
-              ))}
+              {/* 3 Slip Variant Tabs: Safest | Balanced | Max odds */}
+              {selectedLegOption === null &&
+                result.variantSlips &&
+                result.variantSlips.length > 0 && (
+                  <div className="space-y-2">
+                    <div
+                      role="tablist"
+                      aria-label="Slip options for target"
+                      className="grid grid-cols-3 gap-1.5 bg-[var(--surface-2)] p-1 rounded-[14px] border border-[var(--line)]"
+                    >
+                      {result.variantSlips.map((tab) => {
+                        const isActive = activeVariantTab === tab.variant;
+                        return (
+                          <button
+                            key={tab.variant}
+                            role="tab"
+                            type="button"
+                            aria-selected={isActive}
+                            onClick={() => setActiveVariantTab(tab.variant)}
+                            className={`rounded-[10px] px-2.5 py-2 text-left transition-colors border ${
+                              isActive
+                                ? 'bg-[var(--surface)] border-[var(--accent)]/45 shadow-sm'
+                                : 'border-transparent hover:bg-[var(--surface)]/50'
+                            }`}
+                          >
+                            <div
+                              className={`text-[12px] font-bold ${
+                                isActive ? 'text-[var(--accent)]' : 'text-[var(--text)]'
+                              }`}
+                            >
+                              {cleanDisplayText(tab.label)}
+                            </div>
+                            {tab.slip ? (
+                              <div className="text-[10.5px] tabular-nums text-[var(--text-2)] mt-0.5">
+                                {formatOddsNumber(tab.slip.combinedOdds)} ·{' '}
+                                {tab.slip.estimatedHitChancePct.toFixed(
+                                  tab.slip.estimatedHitChancePct < 1 ? 2 : 1
+                                )}
+                                %
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-[var(--text-3)] mt-0.5">
+                                Unavailable
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {trackFeedback && (
+                      <div className="rounded-[12px] px-3 py-2 bg-[var(--accent-soft)] border border-[var(--accent)]/35 flex items-center justify-between gap-2 text-[11.5px] text-[var(--text)]">
+                        <span>{cleanDisplayText(trackFeedback)}</span>
+                        <Link
+                          href="/performance"
+                          className="font-bold text-[var(--accent)] hover:underline shrink-0"
+                        >
+                          View Record
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+              {(() => {
+                if (
+                  selectedLegOption === null &&
+                  result.variantSlips &&
+                  result.variantSlips.length > 0
+                ) {
+                  const activeTabEntry =
+                    result.variantSlips.find((v) => v.variant === activeVariantTab) ||
+                    result.variantSlips[0];
+                  if (!activeTabEntry?.slip) {
+                    return (
+                      <div className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)] p-4 text-[12.5px] text-[var(--text-2)]">
+                        {cleanDisplayText(
+                          activeTabEntry?.unavailableReason ||
+                            'No combination available for this option.'
+                        )}
+                      </div>
+                    );
+                  }
+                  const activeSlip = activeTabEntry.slip;
+                  const activeSig = getSlipLegSig(activeSlip);
+                  return (
+                    <SlipCard
+                      key={`${activeSlip.slipId}_${activeTabEntry.variant}`}
+                      slip={activeSlip}
+                      bestPriceComparison={result.quota.bestPriceComparison}
+                      isSaved={savedSlipIds.has(activeSlip.slipId)}
+                      onSaveSlip={handleToggleSaveSlip}
+                      isTracked={trackedSlipSigs.has(activeSig)}
+                      isTracking={trackingSlipSig === activeSig}
+                      onTrackSlip={handleTrackSlip}
+                      fixtureAlternatives={getAlternativesForSlip(activeSlip)}
+                      boldCandidates={result.boldCandidates || []}
+                      calibrationRows={result.calibrationTableSummary?.byLegCount}
+                      onUpdateSlip={handleSlipUpdated}
+                    />
+                  );
+                }
+
+                const list =
+                  selectedLegOption !== null
+                    ? result.bestByLegCount
+                        ?.filter((o) => o.legsCount === selectedLegOption && o.slip)
+                        .map((o) => o.slip as BuiltSlip) ?? result.slips
+                    : result.slips;
+
+                return list.map((slip) => {
+                  const sig = getSlipLegSig(slip);
+                  return (
+                    <SlipCard
+                      key={`${slip.slipId}_${slip.legsCount}`}
+                      slip={slip}
+                      bestPriceComparison={result.quota.bestPriceComparison}
+                      isSaved={savedSlipIds.has(slip.slipId)}
+                      onSaveSlip={handleToggleSaveSlip}
+                      isTracked={trackedSlipSigs.has(sig)}
+                      isTracking={trackingSlipSig === sig}
+                      onTrackSlip={handleTrackSlip}
+                      fixtureAlternatives={getAlternativesForSlip(slip)}
+                      boldCandidates={result.boldCandidates || []}
+                      calibrationRows={result.calibrationTableSummary?.byLegCount}
+                      onUpdateSlip={handleSlipUpdated}
+                    />
+                  );
+                });
+              })()}
 
               <p className="text-[11px] text-[var(--text-3)] px-1 leading-[1.45]">
                 Note: bookmakers cap maximum legs and maximum payouts on large accumulators.

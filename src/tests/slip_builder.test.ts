@@ -16,6 +16,8 @@ import {
 import {
   addBoldLegToSlip,
   buildBoldCandidatesPool,
+  makeSlipSafer,
+  pushSlipOddsUp,
   removeBoldLegsFromSlip,
   searchSlips,
   searchSlipsWithStats,
@@ -27,8 +29,14 @@ import {
   computeSlipSettlementFromLegs,
   getDailySlipRecordSummary,
   recordBuiltSlip,
+  settleDailyRecordSlips,
   settleSingleLeg,
+  trackSlipInRecord,
 } from '../lib/slips/dailySlipRecord';
+import {
+  readDailySlipCandidates,
+  upsertDailySlipCandidates,
+} from '../lib/slips/storage';
 import {
   buildControlSlipForCandidatePool,
   evaluateSlipAbComparison,
@@ -690,9 +698,9 @@ async function runTests() {
     },
   ];
 
-  const safeDiv = searchSlips(divergenceSlate, { targetOdds: 2.2, maxLegs: 4, riskLevel: 'safe' });
-  const balDiv = searchSlips(divergenceSlate, { targetOdds: 2.2, maxLegs: 4, riskLevel: 'balanced' });
-  const riskyDiv = searchSlips(divergenceSlate, { targetOdds: 2.2, maxLegs: 4, riskLevel: 'bold' });
+  const safeDiv = searchSlips(divergenceSlate, { targetOdds: 2.2, maxLegs: 4, riskLevel: 'safe', nowIso: new Date(nowMs).toISOString() });
+  const balDiv = searchSlips(divergenceSlate, { targetOdds: 2.2, maxLegs: 4, riskLevel: 'balanced', nowIso: new Date(nowMs).toISOString() });
+  const riskyDiv = searchSlips(divergenceSlate, { targetOdds: 2.2, maxLegs: 4, riskLevel: 'bold', nowIso: new Date(nowMs).toISOString() });
   assert.ok(safeDiv.length >= 1 && balDiv.length >= 1 && riskyDiv.length >= 1, 'Lower risk, Balanced and Risky all return slips');
   assert.ok(
     safeDiv[0].combinedProbability >= balDiv[0].combinedProbability,
@@ -842,7 +850,7 @@ async function runTests() {
     line: 1.5,
     oneLineWhy: 'Goals test leg.',
   };
-  const blockedSlips = searchSlips([cardUnderCandidate, goalsLeg], { targetOdds: 2.0, maxLegs: 4, style: 'safest' });
+  const blockedSlips = searchSlips([cardUnderCandidate, goalsLeg], { targetOdds: 2.0, maxLegs: 4, style: 'safest', nowIso: new Date(nowMs).toISOString() });
   assert.equal(blockedSlips.length, 0, 'Disabled CARDS_U45 candidate must be excluded from searchSlips');
 
   const historicalCardsUnderSettlement = settleSingleLeg(
@@ -916,10 +924,10 @@ async function runTests() {
   }
 
   const t0 = performance.now();
-  const benchSafe = searchSlips(largeSlate, { targetOdds: 4.0, maxLegs: 8, riskLevel: 'safe' });
-  const benchBalanced = searchSlips(largeSlate, { targetOdds: 5.0, maxLegs: 8, riskLevel: 'balanced' });
-  const benchHigh100 = searchSlips(largeSlate, { targetOdds: 100.0, maxLegs: 10, riskLevel: 'balanced' });
-  const benchHigh1000 = searchSlips(largeSlate, { targetOdds: 1000.0, maxLegs: 15, riskLevel: 'bold' });
+  const benchSafe = searchSlips(largeSlate, { targetOdds: 4.0, maxLegs: 8, riskLevel: 'safe', nowIso: new Date(nowMs).toISOString() });
+  const benchBalanced = searchSlips(largeSlate, { targetOdds: 5.0, maxLegs: 8, riskLevel: 'balanced', nowIso: new Date(nowMs).toISOString() });
+  const benchHigh100 = searchSlips(largeSlate, { targetOdds: 100.0, maxLegs: 10, riskLevel: 'balanced', nowIso: new Date(nowMs).toISOString() });
+  const benchHigh1000 = searchSlips(largeSlate, { targetOdds: 1000.0, maxLegs: 15, riskLevel: 'bold', nowIso: new Date(nowMs).toISOString() });
   const elapsedMs = performance.now() - t0;
   assert.ok(benchSafe.length >= 1, '220-game slate returns Safe slip at 4.0');
   assert.ok(benchBalanced.length >= 1, '220-game slate returns Balanced slip at 5.0');
@@ -1584,6 +1592,282 @@ async function runTests() {
   assert.equal(winGate.statusLabel, 'Default (proven)');
 
   console.log('Builder beam search, variety caps, real-price preference, & A/B 90% bootstrap gate verified.');
+
+  console.log('\n=== 11. SLIP BUILDER UPGRADES (VARIANTS, MUTATIONS, KICKOFF, TRACKING, PRECOMPUTED) ===');
+  const upgradeNowMs = filterNowMs;
+  const upgradeNowIso = new Date(upgradeNowMs).toISOString();
+  const koPast = new Date(upgradeNowMs - 10 * 60_000).toISOString();
+  const ko15m = new Date(upgradeNowMs + 15 * 60_000).toISOString();
+  const ko90m = new Date(upgradeNowMs + 90 * 60_000).toISOString();
+  const ko180m = new Date(upgradeNowMs + 180 * 60_000).toISOString();
+  const ko240m = new Date(upgradeNowMs + 240 * 60_000).toISOString();
+
+  // Mix of started match + 4 future fixtures (with safer and higher-odds alternatives per fixture)
+  const upgradePool: SlipCandidateLeg[] = [
+    makePoolLeg({
+      matchId: 'upg_started',
+      competitionId: 'comp_pl',
+      kickoffTime: koPast,
+      marketCode: 'TOTAL_GOALS_O15',
+      decimalOdds: 1.45,
+      calibratedProbability: 0.78,
+    }),
+    makePoolLeg({
+      matchId: 'upg_m1',
+      competitionId: 'comp_pl',
+      kickoffTime: ko180m,
+      marketCode: 'TOTAL_GOALS_O15',
+      selection: 'Over 1.5 goals',
+      decimalOdds: 1.28,
+      calibratedProbability: 0.86,
+      uncertaintySpread: 0.04,
+      confidenceTier: 'HIGH',
+    }),
+    makePoolLeg({
+      matchId: 'upg_m1',
+      competitionId: 'comp_pl',
+      kickoffTime: ko180m,
+      marketCode: 'TOTAL_GOALS_O25',
+      selection: 'Over 2.5 goals',
+      decimalOdds: 1.58,
+      calibratedProbability: 0.73,
+      uncertaintySpread: 0.06,
+      confidenceTier: 'MEDIUM',
+    }),
+    makePoolLeg({
+      matchId: 'upg_m2',
+      competitionId: 'comp_pd',
+      kickoffTime: ko15m,
+      marketCode: 'BTTS_NO',
+      selection: 'BTTS No',
+      decimalOdds: 1.32,
+      calibratedProbability: 0.84,
+      uncertaintySpread: 0.03,
+      confidenceTier: 'HIGH',
+    }),
+    makePoolLeg({
+      matchId: 'upg_m2',
+      competitionId: 'comp_pd',
+      kickoffTime: ko15m,
+      marketCode: 'TOTAL_GOALS_O25',
+      selection: 'Over 2.5 goals',
+      decimalOdds: 1.62,
+      calibratedProbability: 0.73,
+      uncertaintySpread: 0.05,
+      confidenceTier: 'MEDIUM',
+    }),
+    makePoolLeg({
+      matchId: 'upg_m3',
+      competitionId: 'comp_sa',
+      kickoffTime: ko90m,
+      marketCode: 'TOTAL_GOALS_U35',
+      selection: 'Under 3.5 goals',
+      decimalOdds: 1.30,
+      calibratedProbability: 0.85,
+      uncertaintySpread: 0.03,
+      confidenceTier: 'HIGH',
+    }),
+    makePoolLeg({
+      matchId: 'upg_m3',
+      competitionId: 'comp_sa',
+      kickoffTime: ko90m,
+      marketCode: '1X2_HOME',
+      marketGroup: '1x2',
+      selection: 'Home Win',
+      decimalOdds: 1.64,
+      calibratedProbability: 0.72,
+      uncertaintySpread: 0.05,
+      confidenceTier: 'MEDIUM',
+    }),
+    makePoolLeg({
+      matchId: 'upg_m4',
+      competitionId: 'comp_bl1',
+      kickoffTime: ko240m,
+      marketCode: 'DOUBLE_CHANCE_1X',
+      marketGroup: 'double_chance',
+      selection: 'Home or Draw',
+      decimalOdds: 1.24,
+      calibratedProbability: 0.87,
+      uncertaintySpread: 0.03,
+      confidenceTier: 'HIGH',
+    }),
+    makePoolLeg({
+      matchId: 'upg_m4',
+      competitionId: 'comp_bl1',
+      kickoffTime: ko240m,
+      marketCode: 'BTTS_YES',
+      marketGroup: 'btts',
+      selection: 'BTTS Yes',
+      decimalOdds: 1.60,
+      calibratedProbability: 0.73,
+      uncertaintySpread: 0.05,
+      confidenceTier: 'MEDIUM',
+    }),
+  ];
+
+  const tUpgStart = performance.now();
+  const upgSearch = searchSlipsWithStats(upgradePool, {
+    targetOdds: 2.2,
+    maxLegs: 4,
+    riskLevel: 'balanced',
+    minTier: 'MEDIUM',
+    nowIso: upgradeNowIso,
+    calibrationRows: calTable.byLegCount,
+  });
+  const tUpgElapsed = performance.now() - tUpgStart;
+  assert.ok(tUpgElapsed < 2000, `Slip search responded in ${tUpgElapsed.toFixed(1)}ms (< 2000ms)`);
+  assert.ok(upgSearch.variantSlips && upgSearch.variantSlips.length === 3, 'Returns 3 variant tabs (Safest, Balanced, Max odds)');
+
+  const safestTab = upgSearch.variantSlips!.find((v) => v.variant === 'safest');
+  const balancedTab = upgSearch.variantSlips!.find((v) => v.variant === 'balanced');
+  const maxOddsTab = upgSearch.variantSlips!.find((v) => v.variant === 'max_odds');
+  assert.ok(safestTab?.slip && balancedTab?.slip && maxOddsTab?.slip, 'All 3 variant tabs have a populated slip');
+  assert.ok(
+    maxOddsTab!.slip!.estimatedHitChancePct >= safestTab!.slip!.estimatedHitChancePct * 0.5 - 1e-6,
+    `Max odds hit chance (${maxOddsTab!.slip!.estimatedHitChancePct}%) >= half Safest (${safestTab!.slip!.estimatedHitChancePct}%)`
+  );
+  assert.ok(
+    maxOddsTab!.slip!.combinedOdds >= safestTab!.slip!.combinedOdds - 1e-6,
+    'Max odds combinedOdds >= Safest combinedOdds'
+  );
+
+  for (const tab of upgSearch.variantSlips!) {
+    const slip = tab.slip!;
+    assert.ok(slip.legs.every((l) => l.matchId !== 'upg_started'), 'Started match excluded from slip');
+    // Chronological order by kickoff
+    for (let i = 1; i < slip.legs.length; i++) {
+      assert.ok(
+        Date.parse(slip.legs[i - 1].kickoffTime) <= Date.parse(slip.legs[i].kickoffTime),
+        'Slip legs ordered chronologically by kickoff'
+      );
+    }
+    assert.ok(slip.hitChanceRangePct, 'Hit chance range present');
+    assert.ok(
+      slip.hitChanceRangePct![0] <= slip.estimatedHitChancePct + 0.1 &&
+        slip.hitChanceRangePct![1] >= slip.estimatedHitChancePct - 0.1,
+      'Hit chance range brackets estimatedHitChancePct'
+    );
+    assert.ok(slip.locksAtText?.startsWith('Slip locks at '), `locksAtText formatted: ${slip.locksAtText}`);
+    assert.ok(slip.summaryLine?.includes('chance. Weakest leg:'), `summaryLine formatted: ${slip.summaryLine}`);
+    assert.ok(slip.weakestLegLabel && slip.weakestLegLabel.length > 0, 'weakestLegLabel populated');
+    assertCleanText(slip.summaryLine!, 'slip.summaryLine');
+    assertCleanText(slip.locksAtText!, 'slip.locksAtText');
+    assert.ok(!/\b(edge|value)\b/i.test(slip.summaryLine!), 'No edge/value wording in summaryLine');
+    if (slip.startsSoonNotice) {
+      assertCleanText(slip.startsSoonNotice, 'slip.startsSoonNotice');
+      assert.ok(!/\b(edge|value)\b/i.test(slip.startsSoonNotice), 'No edge/value wording in startsSoonNotice');
+    }
+    if (slip.legs.some((l) => l.matchId === 'upg_m2')) {
+      assert.ok(
+        slip.startsSoonNotice &&
+          slip.startsSoonNotice.includes('Kickoff notice:') &&
+          slip.startsSoonNotice.includes('starts in 15 minutes'),
+        `Notice shown when leg starts within 30 minutes (got: ${slip.startsSoonNotice})`
+      );
+    }
+  }
+
+  // Test Push odds up and Make it safer mutations with correlation recomputation
+  const baseSafeSlip = safestTab!.slip!;
+  const pushedSlip = pushSlipOddsUp(
+    baseSafeSlip,
+    upgradePool,
+    calTable.byLegCount,
+    upgradeNowIso
+  );
+  assert.ok(pushedSlip !== null, 'Push odds up succeeded');
+  assert.ok(pushedSlip!.combinedOdds > baseSafeSlip.combinedOdds, 'Push odds up increased combined odds');
+  assert.ok(pushedSlip!.combinedProbability <= baseSafeSlip.combinedProbability, 'Push odds up adjusted hit chance');
+  assert.ok(pushedSlip!.mutationDelta?.action === 'push_odds_up', 'mutationDelta records push_odds_up');
+  assert.equal(pushedSlip!.mutationDelta?.beforeOdds, baseSafeSlip.combinedOdds);
+  assert.equal(pushedSlip!.mutationDelta?.afterOdds, pushedSlip!.combinedOdds);
+
+  const madeSaferSlip = makeSlipSafer(
+    pushedSlip!,
+    upgradePool,
+    calTable.byLegCount,
+    upgradeNowIso
+  );
+  assert.ok(madeSaferSlip !== null, 'Make it safer succeeded on pushed slip');
+  assert.ok(madeSaferSlip!.combinedOdds < pushedSlip!.combinedOdds, 'Make it safer lowered odds');
+  assert.ok(madeSaferSlip!.combinedProbability > pushedSlip!.combinedProbability, 'Make it safer increased hit chance');
+  assert.ok(madeSaferSlip!.mutationDelta?.action === 'make_safer', 'mutationDelta records make_safer');
+
+  // Test precomputed daily_slip_candidates upsert + read + cleanup
+  const testPreDate = '2099-12-31';
+  const insertedCands = await upsertDailySlipCandidates({
+    candidateDate: testPreDate,
+    oddsBasis: 'real',
+    bestPriceComparison: false,
+    candidates: upgradePool.filter((c) => c.matchId !== 'upg_started'),
+    computedAt: upgradeNowIso,
+  });
+  assert.equal(insertedCands, 8, 'Precomputed candidates persisted to daily_slip_candidates');
+  const readBackCands = await readDailySlipCandidates({
+    candidateDate: testPreDate,
+    oddsBasis: 'real',
+    bestPriceComparison: false,
+    maxStalenessMinutes: 20,
+    nowMs: upgradeNowMs,
+  });
+  assert.ok(readBackCands && readBackCands.candidates.length === 8, 'Precomputed candidates read back fresh');
+  if (localDb) {
+    localDb.prepare('DELETE FROM daily_slip_candidates WHERE candidate_date = ?').run(testPreDate);
+  }
+
+  // Test Track this slip idempotency + automatic settlement + cleanup
+  const trackNow = new Date('2099-06-15T10:00:00.000Z');
+  const trackFix1 = 'test_track_m1';
+  const trackFix2 = 'test_track_m2';
+  const trackSlip = upgSearch.variantSlips![0].slip!;
+  const trackSlipPatched = {
+    ...trackSlip,
+    legs: [
+      { ...trackSlip.legs[0], matchId: trackFix1, marketCode: 'TOTAL_GOALS_O15', selection: 'Over 1.5 goals', line: 1.5, decimalOdds: 1.35 },
+      { ...trackSlip.legs[1] ?? trackSlip.legs[0], matchId: trackFix2, marketCode: 'BTTS_NO', selection: 'BTTS No', line: null, decimalOdds: 1.45 },
+    ],
+  };
+
+  if (localDb) {
+    localDb
+      .prepare(
+        `INSERT OR REPLACE INTO matches (id, provider_id, competition_code, season, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, source)
+         VALUES (?, ?, 'PL', '2026', 'h1', 'a1', 'Home 1', 'Away 1', ?, 'FINISHED', 2, 0, 'test'),
+                (?, ?, 'PD', '2026', 'h2', 'a2', 'Home 2', 'Away 2', ?, 'FINISHED', 3, 0, 'test')`
+      )
+      .run(
+        trackFix1,
+        `prov_${trackFix1}`,
+        '2099-06-15T12:00:00.000Z',
+        trackFix2,
+        `prov_${trackFix2}`,
+        '2099-06-15T14:00:00.000Z'
+      );
+  }
+
+  const firstTrack = await trackSlipInRecord(trackSlipPatched, 'real', trackNow);
+  assert.equal(firstTrack.tracked, true, 'First trackSlipInRecord call saves slip');
+  assert.equal(firstTrack.alreadyTracked, false);
+  const secondTrack = await trackSlipInRecord(trackSlipPatched, 'real', trackNow);
+  assert.equal(secondTrack.tracked, true);
+  assert.equal(secondTrack.alreadyTracked, true, 'Second tap prevents duplicate row');
+  assert.equal(secondTrack.record?.id, firstTrack.record?.id);
+
+  if (localDb && firstTrack.record?.id) {
+    // Check automatic settlement settled it to WON from final scores (2-0 and 3-0)
+    await settleDailyRecordSlips(trackNow);
+    const settledRow = localDb
+      .prepare('SELECT status, settled_odds FROM built_slip_records WHERE id = ?')
+      .get(firstTrack.record.id) as { status: string; settled_odds: number | null } | undefined;
+    assert.equal(settledRow?.status, 'WON', 'Tracked slip settled automatically from final scores');
+
+    // Cleanup synthetic test records
+    localDb.prepare('DELETE FROM built_slip_records WHERE id = ?').run(firstTrack.record.id);
+    localDb.prepare('DELETE FROM slip_ab_records WHERE record_date = ?').run('2099-06-15');
+    localDb.prepare('DELETE FROM matches WHERE id IN (?, ?)').run(trackFix1, trackFix2);
+  }
+
+  console.log('Slip builder variants, Make it safer / Push odds up, kickoff checks, tracking & precomputed table verified.');
   console.log('\nALL SLIP BUILDER TESTS PASSED!');
 }
 
