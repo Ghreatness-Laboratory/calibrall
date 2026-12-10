@@ -1292,7 +1292,7 @@ export default function SlipStage2Results({
                           </div>
                         </div>
                         <div className="min-w-0">
-                          <div className="text-[10.5px] text-[var(--text-3)]">Value vs price</div>
+                          <div className="text-[10.5px] text-[var(--text-3)]">Return vs price</div>
                           <div
                             className={`font-mono font-semibold tabular-nums truncate ${
                               eff.ev !== null && eff.ev >= 0

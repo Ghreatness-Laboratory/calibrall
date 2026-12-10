@@ -532,7 +532,7 @@ export default function FixtureCard({
               activeExplanation?.oneLineSummary ||
                 (noRecommendationReason && noRecommendationReason !== 'Not enough data'
                   ? noRecommendationReason
-                  : `${homeName} and ${awayName} lack qualifying predictive edge above the 70.0% calibration threshold.`)
+                  : `${homeName} and ${awayName} lack qualifying predictive lift above the 70.0% calibration threshold.`)
             )}
           </p>
           {activeExplanation && (

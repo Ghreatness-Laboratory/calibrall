@@ -949,7 +949,7 @@ export default function MarketComparisonTable({
       <div className="p-3 bg-[var(--surface)] border border-[var(--line)] rounded-[14px] text-[11.5px] text-[var(--text-2)] flex items-center gap-2">
         <Info className="w-4 h-4 text-[var(--text-3)] shrink-0" />
         <span>
-          Statistical estimates derived from Dixon Coles parameters; outcomes are never guaranteed.
+          Statistical estimates derived from Dixon Coles parameters; outcomes are never certain.
         </span>
       </div>
     </div>

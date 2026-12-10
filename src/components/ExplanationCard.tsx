@@ -459,7 +459,7 @@ export default function ExplanationCard({ prediction, noRecommendationReason }: 
                 </div>
                 <div className="text-[11px] text-[var(--text-2)]">
                   {substituteOption.edgeOverBaseline !== undefined
-                    ? `+${(substituteOption.edgeOverBaseline * 100).toFixed(1)}% edge`
+                    ? `+${(substituteOption.edgeOverBaseline * 100).toFixed(1)}% lift`
                     : substituteOption.odds
                     ? `@${substituteOption.odds.toFixed(2)}`
                     : ''}

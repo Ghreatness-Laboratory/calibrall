@@ -559,7 +559,7 @@ function deriveFootballHeadlineReason(
       return cleanDisplayText(
         `Selected ahead of higher probability alternates because verified market odds (${topPick.marketOdds!.toFixed(
           2
-        )}) generate +${evPct}% expected value.`
+        )}) generate +${evPct}% expected return.`
       );
     }
     const baseRef = Math.max(0.05, topPick.competitionBaseRate ?? topPick.baselineProbability ?? 0.5);
@@ -1308,7 +1308,7 @@ export function generateFootballExplanation(params: {
       );
     } else {
       sentence1 = cleanDisplayText(
-        `No qualified pick for ${home} vs ${away} because evaluated lines stayed below probability and edge thresholds.`
+        `No qualified pick for ${home} vs ${away} because evaluated lines stayed below probability and lift thresholds.`
       );
     }
   }
@@ -1870,7 +1870,7 @@ export function generateFootballExplanation(params: {
     sentence4Market = cleanDisplayText(`${marketBody}.`);
   } else {
     sentence4Market = cleanDisplayText(
-      'All candidate lines were checked against walk forward validation, calibrated probability hurdles, and value gates before abstaining.'
+      'All candidate lines were checked against walk forward validation, calibrated probability hurdles, and evidence gates before abstaining.'
     );
   }
 
@@ -1912,7 +1912,7 @@ export function generateFootballExplanation(params: {
     marketEvidenceFamily: family,
     marketScope: topMarketScope || null,
     status: topPick ? 'recommended' : 'abstain',
-    ...(topPick ? {} : { reason: rawAbstainText || 'No evaluated market cleared calibrated probability and value gates' }),
+    ...(topPick ? {} : { reason: rawAbstainText || 'No evaluated market cleared calibrated probability and evidence gates' }),
     homeTeam: home,
     awayTeam: away,
     homeSampleMatches: homeSamples,
@@ -2698,7 +2698,7 @@ export function generateBasketballExplanation(params: {
         ? cleanDisplayText(`only ${plural(homeGames, 'recent game', 'recent games')} for ${home}`)
         : awayGames !== null && awayGames < 10
         ? cleanDisplayText(`only ${plural(awayGames, 'recent game', 'recent games')} for ${away}`)
-        : cleanDisplayText('small edge or elevated total variance')
+        : cleanDisplayText('small lift or elevated total variance')
       : undefined;
 
   const bbTiles: ExplanationDriverTile[] = [];

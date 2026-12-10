@@ -44,7 +44,7 @@ export default function manifest(): MetadataRoute.Manifest {
       {
         name: 'Top picks',
         short_name: 'Picks',
-        description: 'Daily verified expected value opportunities',
+        description: 'Daily calibrated probability picks and price checks',
         url: '/predictions',
         icons: [{ src: '/icons/icon-192x192.png', sizes: '192x192' }],
       },

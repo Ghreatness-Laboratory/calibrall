@@ -1026,7 +1026,7 @@ function evaluateFixtureMarketCandidate(params: {
     boardEntry.selection || variant.label
   );
 
-  if (scorecard.recommendedTier === 'ABSTAIN') {
+  if (!isDataFresh) {
     return {
       exclusionReason: buildHumanExclusionReason({
         boardEntry,
@@ -1053,7 +1053,8 @@ function evaluateFixtureMarketCandidate(params: {
       ? 'MEDIUM'
       : 'LOW';
 
-  let effectiveTier: ConfidenceTier = minTierOf(storedTier, scorecard.recommendedTier);
+  // Strict SSOT: preserve stored Fixtures confidence tier without scorecard downgrade/re-abstention
+  let effectiveTier: ConfidenceTier = storedTier;
   if (gate.tierMode === 'SPECULATIVE_ONLY') {
     effectiveTier = 'LOW';
   }

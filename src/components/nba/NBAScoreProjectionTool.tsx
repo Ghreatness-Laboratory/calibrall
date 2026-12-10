@@ -751,7 +751,7 @@ export default function NBAScoreProjectionTool() {
         <span className="flex items-center gap-2">
           <Info className="w-4 h-4 text-[var(--medium)] shrink-0" strokeWidth={1.75} />
           <span>
-            <strong className="text-[var(--text)] font-semibold">Responsible use:</strong> Statistical estimate, not a guaranteed outcome.
+            <strong className="text-[var(--text)] font-semibold">Responsible use:</strong> Statistical estimate, not a certain outcome.
           </span>
         </span>
         <span className="text-[10.5px] text-[var(--text-3)] hidden sm:inline">NBA Efficiency v1.0</span>

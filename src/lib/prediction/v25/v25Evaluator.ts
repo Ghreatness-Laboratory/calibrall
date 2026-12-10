@@ -983,7 +983,7 @@ export class DixonColesV25Evaluator {
           ? `Below ${candThresholdPct}% confidence threshold (${(calProb * 100).toFixed(1)}% calibrated).`
           : cand.marketOdds
           ? `Cleared ${candThresholdPct}% threshold (${(calProb * 100).toFixed(1)}%) with real price @${cand.marketOdds.toFixed(2)} (devigged ${((deviggedMarketProb ?? 0) * 100).toFixed(1)}%, EV ${(ev ?? 0) >= 0 ? '+' : ''}${((ev ?? 0) * 100).toFixed(1)}%).`
-          : `Cleared ${candThresholdPct}% threshold (${(calProb * 100).toFixed(1)}% vs ${(baseRate * 100).toFixed(1)}% baseline, +${(edgeOverBaseline * 100).toFixed(1)}% edge); no bookmaker odds stored so no EV claimed.`
+          : `Cleared ${candThresholdPct}% threshold (${(calProb * 100).toFixed(1)}% vs ${(baseRate * 100).toFixed(1)}% baseline, +${(edgeOverBaseline * 100).toFixed(1)}% lift); no bookmaker odds stored so no price claim made.`
       );
 
       const evidence: PickEvidence = {

@@ -1016,7 +1016,7 @@ export default function PredictionsPage() {
                 onClick={() => setOnlyValuePicks(false)}
                 className="inline-flex items-center gap-1 h-[28px] px-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[11.5px] font-medium touch-press"
               >
-                <span>{isBasketball ? 'Priced value' : 'Calibrated'}</span>
+                <span>{isBasketball ? 'Priced lines' : 'Calibrated'}</span>
                 <X className="w-3 h-3" aria-hidden="true" />
               </button>
             )}
@@ -1056,7 +1056,7 @@ export default function PredictionsPage() {
             {visibleGameCount} {visibleGameCount === 1 ? 'game' : 'games'}
           </span>
           <span className="text-[11.5px] text-[var(--text-3)]">
-            {!isBasketball ? 'Ranked by lift and value' : 'Ranked by probability'}
+            {!isBasketball ? 'Ranked by lift over base rate' : 'Ranked by probability'}
           </span>
         </div>
       </div>
@@ -1432,7 +1432,7 @@ export default function PredictionsPage() {
           />
           <span>
             {isBasketball
-              ? 'Only priced value lines (EV > 0)'
+              ? 'Only priced positive lines (EV > 0)'
               : 'Only calibrated lines (Data coverage ≥ 80%)'}
           </span>
         </label>

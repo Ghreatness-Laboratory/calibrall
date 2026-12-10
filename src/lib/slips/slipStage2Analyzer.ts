@@ -633,7 +633,7 @@ function selectBoardAlternatives(params: {
       }
     } else if (hasRealPrice && finalOdds !== null && item.beProb !== null) {
       const evClause =
-        item.ev !== null ? ` (${formatSignedPct(item.ev)} value)` : '';
+        item.ev !== null ? ` (${formatSignedPct(item.ev)} return vs price)` : '';
       reason = cleanDisplayText(
         `${formatPct(item.prob)} model vs ${formatPct(
           item.beProb
