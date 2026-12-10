@@ -7,13 +7,17 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Info,
   Layers,
   Lock,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import TeamCrest from '@/components/TeamCrest';
 import { cleanDisplayText } from '@/lib/utils/formatText';
@@ -28,6 +32,7 @@ import type {
   MarketFinderResponse,
   MarketFinderRow,
   MarketFinderSort,
+  MarketFinderViewMode,
 } from '@/lib/markets/marketFinderService';
 import {
   addManualSlipLeg,
@@ -37,6 +42,7 @@ import {
 } from '@/lib/storage/userStorage';
 
 const CLIENT_CACHE_TTL_MS = 120_000;
+const PAGE_SIZE = 20;
 
 function formatKickoffDisplay(iso: string): string {
   const ts = Date.parse(iso);
@@ -93,12 +99,16 @@ export default function MarketFinderPage() {
   const router = useRouter();
   const fallbackCatalog = useMemo(() => getMarketFinderCatalog(), []);
 
+  const [viewMode, setViewMode] = useState<MarketFinderViewMode>('top_picks');
   const [familyId, setFamilyId] = useState<string>('goals');
   const [marketCode, setMarketCode] = useState<string>('TOTAL_GOALS_O15');
   const [day, setDay] = useState<MarketFinderDay>('today');
   const [league, setLeague] = useState<string>('ALL');
   const [minTier, setMinTier] = useState<MarketFinderMinTier>('MEDIUM');
-  const [sort, setSort] = useState<MarketFinderSort>('confidence');
+  const [sort, setSort] = useState<MarketFinderSort>('lift');
+  const [searchInput, setSearchInput] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
+  const [page, setPage] = useState<number>(1);
 
   const [data, setData] = useState<MarketFinderResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -118,18 +128,36 @@ export default function MarketFinderPage() {
     setAddedSlipKeys(new Set(legs.map((l) => `${l.matchId}::${l.marketCode}`)));
 
     if (typeof window !== 'undefined') {
-      const requestedFamily = new URLSearchParams(window.location.search).get('family');
+      const params = new URLSearchParams(window.location.search);
+      const requestedFamily = params.get('family');
+      const requestedMarket = params.get('market');
       if (requestedFamily) {
         const matched = fallbackCatalog.find((f) => f.id === requestedFamily);
         if (matched) {
+          setViewMode('by_market');
+          setSort('confidence');
           setFamilyId(matched.id);
           setMarketCode(
-            matched.defaultMarketCode || matched.variants[0]?.marketCode || 'TOTAL_GOALS_O15'
+            requestedMarket ||
+              matched.defaultMarketCode ||
+              matched.variants[0]?.marketCode ||
+              'TOTAL_GOALS_O15'
           );
         }
+      } else if (requestedMarket) {
+        setViewMode('by_market');
+        setSort('confidence');
+        setMarketCode(requestedMarket);
       }
     }
   }, [fallbackCatalog]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
   const catalog: MarketFinderFamily[] = data?.catalog || fallbackCatalog;
 
@@ -143,23 +171,48 @@ export default function MarketFinderPage() {
 
   const activeVariants = activeFamily?.variants || [];
 
+  const handleViewModeChange = (nextMode: MarketFinderViewMode) => {
+    setViewMode(nextMode);
+    setPage(1);
+    setShowExcluded(false);
+    if (nextMode === 'top_picks' && sort === 'confidence') {
+      setSort('lift');
+    } else if (nextMode === 'by_market' && sort === 'lift') {
+      setSort('confidence');
+    }
+  };
+
   const handleFamilyChange = (nextFamilyId: string) => {
     const nextFamily =
       catalog.find((f) => f.id === nextFamilyId) || fallbackCatalog[0];
+    setViewMode('by_market');
     setFamilyId(nextFamily.id);
-    setMarketCode(nextFamily.defaultMarketCode || nextFamily.variants[0]?.marketCode || 'TOTAL_GOALS_O15');
+    setMarketCode(
+      nextFamily.defaultMarketCode || nextFamily.variants[0]?.marketCode || 'TOTAL_GOALS_O15'
+    );
+    if (sort === 'lift') setSort('confidence');
+    setPage(1);
     setShowExcluded(false);
   };
 
   const fetchMarketFinder = useCallback(async () => {
     const qs = new URLSearchParams({
-      family: familyId,
-      market: marketCode,
+      view: viewMode,
       day,
       league,
       minTier,
       sort,
+      page: String(page),
+      pageSize: String(PAGE_SIZE),
     });
+    if (viewMode === 'by_market') {
+      qs.set('family', familyId);
+      qs.set('market', marketCode);
+    }
+    if (debouncedSearch) {
+      qs.set('q', debouncedSearch);
+    }
+
     const cacheKey = qs.toString();
     const cached = clientCacheRef.current.get(cacheKey);
     const now = Date.now();
@@ -194,7 +247,7 @@ export default function MarketFinderPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [familyId, marketCode, day, league, minTier, sort]);
+  }, [viewMode, familyId, marketCode, day, league, minTier, sort, debouncedSearch, page]);
 
   useEffect(() => {
     fetchMarketFinder();
@@ -256,9 +309,43 @@ export default function MarketFinderPage() {
     }));
   };
 
+  const handleRelaxFilters = () => {
+    setSearchInput('');
+    setDebouncedSearch('');
+    setLeague('ALL');
+    setMinTier('LOW');
+    if (day === 'today' || day === 'tomorrow') {
+      setDay('next7');
+    }
+    setPage(1);
+    setShowExcluded(false);
+  };
+
   const manualLegCount = addedSlipKeys.size;
-  const rows = data?.rows || [];
+  // Instant client-side filter as user types, backed by debounced server query across all pages
+  const qLower = searchInput.trim().toLowerCase();
+  const rows = useMemo(() => {
+    const serverRows = data?.rows || [];
+    if (!qLower) return serverRows;
+    return serverRows.filter((row) =>
+      [
+        row.homeTeamName,
+        row.awayTeamName,
+        row.homeTeamAbbr || '',
+        row.awayTeamAbbr || '',
+        row.competitionName,
+        row.competitionCode,
+      ].some((v) => v.toLowerCase().includes(qLower))
+    );
+  }, [data?.rows, qLower]);
   const excluded = data?.excluded || [];
+  const pagination = data?.pagination || {
+    page,
+    pageSize: PAGE_SIZE,
+    totalRows: rows.length,
+    totalPages: 1,
+  };
+  const agreementStats = data?.marketAgreementStats;
 
   return (
     <div className="space-y-4 py-1 max-w-4xl mx-auto">
@@ -297,20 +384,28 @@ export default function MarketFinderPage() {
                 <Search className="w-5 h-5 text-[var(--accent)] shrink-0" />
                 <span>Market finder</span>
               </h1>
-              {data?.evidence && (
-                <span
-                  className={`px-2.5 py-1 rounded-[9px] border text-[11px] font-semibold ${
-                    data.evidence.hasMarketPriceBenchmark
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35'
-                      : 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35'
-                  }`}
-                >
-                  {cleanDisplayText(data.evidence.badge)}
+              {viewMode === 'top_picks' ? (
+                <span className="px-2.5 py-1 rounded-[9px] border text-[11px] font-semibold bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35">
+                  Top picks today
                 </span>
+              ) : (
+                data?.evidence && (
+                  <span
+                    className={`px-2.5 py-1 rounded-[9px] border text-[11px] font-semibold ${
+                      data.evidence.hasMarketPriceBenchmark
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35'
+                        : 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35'
+                    }`}
+                  >
+                    {cleanDisplayText(data.evidence.badge)}
+                  </span>
+                )
               )}
             </div>
             <p className="text-[12.5px] text-[var(--text-2)] leading-[1.45]">
-              {data?.evidence
+              {viewMode === 'top_picks'
+                ? 'Best qualifying pick per fixture ranked by lift over league base rate, capped at 30% from one market and 2 per league.'
+                : data?.evidence
                 ? cleanDisplayText(data.evidence.detail)
                 : 'Pick one market and see every upcoming game where stored model evidence qualifies, ranked best first.'}
             </p>
@@ -328,11 +423,81 @@ export default function MarketFinderPage() {
         </div>
       </header>
 
-      {/* Filter Controls */}
+      {/* View Switch & Search + Filters */}
       <section
         aria-label="Market finder filters"
         className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 space-y-3"
       >
+        {/* Top Picks Today | By Market Mode + Search Box */}
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Market finder mode"
+            className="grid grid-cols-2 p-1 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] gap-1 sm:w-[270px] shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'top_picks'}
+              onClick={() => handleViewModeChange('top_picks')}
+              className={`min-h-[38px] px-2.5 rounded-[9px] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+                viewMode === 'top_picks'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
+                  : 'text-[var(--text-2)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>Top picks today</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'by_market'}
+              onClick={() => handleViewModeChange('by_market')}
+              className={`min-h-[38px] px-2.5 rounded-[9px] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+                viewMode === 'by_market'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
+                  : 'text-[var(--text-2)] hover:text-[var(--text)]'
+              }`}
+            >
+              <span>By market</span>
+            </button>
+          </div>
+
+          <div className="relative flex-1 min-w-0">
+            <label htmlFor="mf-search" className="sr-only">
+              Search team or league
+            </label>
+            <Search className="w-4 h-4 text-[var(--text-3)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="mf-search"
+              type="search"
+              value={searchInput}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search team or league..."
+              className="w-full min-h-[46px] pl-9 pr-9 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-medium text-[var(--text)] placeholder:text-[var(--text-3)] focus:outline-none focus:border-[var(--accent)]"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearchInput('');
+                  setDebouncedSearch('');
+                  setPage(1);
+                }}
+                className="w-7 h-7 rounded-[7px] text-[var(--text-2)] hover:text-[var(--text)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* All Filters Stay Available Below */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {/* 1. Market Family */}
           <div className="space-y-1 min-w-0">
@@ -368,7 +533,10 @@ export default function MarketFinderPage() {
               id="mf-variant"
               value={marketCode}
               onChange={(e) => {
+                setViewMode('by_market');
                 setMarketCode(e.target.value);
+                if (sort === 'lift') setSort('confidence');
+                setPage(1);
                 setShowExcluded(false);
               }}
               className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
@@ -395,6 +563,7 @@ export default function MarketFinderPage() {
               onChange={(e) => {
                 setDay(e.target.value as MarketFinderDay);
                 setLeague('ALL');
+                setPage(1);
                 setShowExcluded(false);
               }}
               className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
@@ -416,7 +585,10 @@ export default function MarketFinderPage() {
             <select
               id="mf-league"
               value={league}
-              onChange={(e) => setLeague(e.target.value)}
+              onChange={(e) => {
+                setLeague(e.target.value);
+                setPage(1);
+              }}
               className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               <option value="ALL">All leagues</option>
@@ -439,7 +611,10 @@ export default function MarketFinderPage() {
             <select
               id="mf-min-tier"
               value={minTier}
-              onChange={(e) => setMinTier(e.target.value as MarketFinderMinTier)}
+              onChange={(e) => {
+                setMinTier(e.target.value as MarketFinderMinTier);
+                setPage(1);
+              }}
               className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               <option value="HIGH">High only</option>
@@ -459,9 +634,13 @@ export default function MarketFinderPage() {
             <select
               id="mf-sort"
               value={sort}
-              onChange={(e) => setSort(e.target.value as MarketFinderSort)}
+              onChange={(e) => {
+                setSort(e.target.value as MarketFinderSort);
+                setPage(1);
+              }}
               className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
+              <option value="lift">Lift over base rate</option>
               <option value="confidence">Confidence and checks</option>
               <option value="probability">Highest probability</option>
               <option value="kickoff">Earliest kickoff</option>
@@ -540,6 +719,31 @@ export default function MarketFinderPage() {
             </div>
           )}
 
+          {agreementStats?.showStats &&
+            agreementStats.agree.hitRatePct !== null &&
+            agreementStats.disagree.hitRatePct !== null && (
+              <div
+                aria-label="Bookmaker agreement historical reliability"
+                className="rounded-[14px] p-3 bg-[var(--surface)] border border-[var(--line)] space-y-1 text-[12px]"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-semibold text-[var(--text)]">
+                    Bookmaker agreement settled history
+                  </span>
+                  <span className="text-[var(--text-2)] tabular-nums">
+                    Market agrees: {agreementStats.agree.hitRatePct.toFixed(1)}% ({agreementStats.agree.sampleSize} picks)
+                    {' · '}
+                    Market disagrees: {agreementStats.disagree.hitRatePct.toFixed(1)}% ({agreementStats.disagree.sampleSize} picks)
+                  </span>
+                </div>
+                {agreementStats.explainerSupported && agreementStats.explainerText && (
+                  <p className="text-[11.5px] text-[var(--text-2)]">
+                    {cleanDisplayText(agreementStats.explainerText)}
+                  </p>
+                )}
+              </div>
+            )}
+
           {data.sameMarketRepetitionNote && (
             <div className="rounded-[14px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
               <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
@@ -596,7 +800,7 @@ export default function MarketFinderPage() {
             ))}
           </div>
         ) : rows.length === 0 ? (
-          <div className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-6 text-center space-y-2.5">
+          <div className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-6 text-center space-y-3">
             <div className="w-10 h-10 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] mx-auto flex items-center justify-center text-[var(--text-2)]">
               <ShieldCheck className="w-5 h-5" />
             </div>
@@ -605,10 +809,22 @@ export default function MarketFinderPage() {
             </h2>
             <p className="text-[12.5px] text-[var(--text-2)] max-w-md mx-auto leading-[1.5]">
               {cleanDisplayText(
-                data?.emptyMessage ||
-                  'No game qualifies for this market today. The model abstains when evidence is weak.'
+                qLower
+                  ? `No qualifying picks match "${searchInput.trim()}". Try clearing your search or relaxing filters.`
+                  : data?.emptyMessage ||
+                      'No game qualifies right now. The model abstains when evidence is weak.'
               )}
             </p>
+            <div className="pt-1 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={handleRelaxFilters}
+                className="min-h-[44px] px-4 rounded-[11px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold inline-flex items-center gap-1.5 touch-press"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>Relax filters</span>
+              </button>
+            </div>
           </div>
         ) : (
           rows.map((row) => {
@@ -640,7 +856,18 @@ export default function MarketFinderPage() {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    {row.marketAgreementLabel && (
+                      <span
+                        className={`px-2 py-0.5 rounded-[8px] border text-[11px] font-semibold ${
+                          row.marketAgreement === 'agrees'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35'
+                            : 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35'
+                        }`}
+                      >
+                        {cleanDisplayText(row.marketAgreementLabel)}
+                      </span>
+                    )}
                     {row.checksPassed !== null && (
                       <span className="px-2 py-0.5 rounded-[8px] bg-[var(--surface-2)] border border-[var(--line)] text-[11px] font-semibold text-[var(--text-2)] tabular-nums">
                         {row.checksPassed} of {row.totalChecks} checks
@@ -692,9 +919,16 @@ export default function MarketFinderPage() {
                 {/* Plain Pick, Probability + Interval, Price */}
                 <div className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-3 space-y-2">
                   <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                    <span className="text-[13.5px] font-bold text-[var(--text)]">
-                      {cleanDisplayText(row.selectionPlain)}
-                    </span>
+                    <div className="flex items-center gap-2 flex-wrap min-w-0">
+                      <span className="text-[13.5px] font-bold text-[var(--text)]">
+                        {cleanDisplayText(row.selectionPlain)}
+                      </span>
+                      {viewMode === 'top_picks' && (
+                        <span className="px-2 py-0.5 rounded-[7px] bg-[var(--surface)] border border-[var(--line)] text-[10.5px] font-semibold text-[var(--text-2)]">
+                          {cleanDisplayText(row.marketName)}
+                        </span>
+                      )}
+                    </div>
                     <span className="text-[13px] font-bold text-[var(--accent)] tabular-nums">
                       {(row.calibratedProbability * 100).toFixed(1)}%{' '}
                       <span className="text-[11px] font-medium text-[var(--text-2)]">
@@ -878,6 +1112,44 @@ export default function MarketFinderPage() {
               </article>
             );
           })
+        )}
+
+        {/* Pagination Controls (20 rows per page) */}
+        {!isLoading && pagination.totalPages > 1 && (
+          <nav
+            aria-label="Market finder pagination"
+            className="rounded-[14px] bg-[var(--surface)] border border-[var(--line)] p-3 flex items-center justify-between gap-2"
+          >
+            <button
+              type="button"
+              disabled={pagination.page <= 1}
+              onClick={() => {
+                setPage((p) => Math.max(1, p - 1));
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[12.5px] font-semibold text-[var(--text)] disabled:opacity-40 inline-flex items-center gap-1.5"
+            >
+              <ChevronLeft className="w-4 h-4 shrink-0" />
+              <span>Previous</span>
+            </button>
+
+            <span className="text-[12px] font-semibold text-[var(--text-2)] tabular-nums">
+              Page {pagination.page} of {pagination.totalPages} ({pagination.totalRows} picks)
+            </span>
+
+            <button
+              type="button"
+              disabled={pagination.page >= pagination.totalPages}
+              onClick={() => {
+                setPage((p) => Math.min(pagination.totalPages, p + 1));
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[12.5px] font-semibold text-[var(--text)] disabled:opacity-40 inline-flex items-center gap-1.5"
+            >
+              <span>Next</span>
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            </button>
+          </nav>
         )}
       </section>
     </div>

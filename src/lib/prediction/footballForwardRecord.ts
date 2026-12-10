@@ -365,7 +365,7 @@ function computeCalibrationBuckets(
   return buckets;
 }
 
-function hydrateFootballPickItem(row: any, fixRow: any): FootballForwardPickItem | null {
+export function hydrateFootballPickItem(row: any, fixRow: any): FootballForwardPickItem | null {
   if (!row || !row.fixture_id || !row.market_code) return null;
   const kickoffTime = String(fixRow?.kickoff_time || row.kickoff_time || '');
   const recordedAt = String(row.recorded_at || '');
@@ -779,7 +779,7 @@ function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: s
   };
 }
 
-async function loadRawFootballPickAndFixtureRows(): Promise<{
+export async function loadRawFootballPickAndFixtureRows(): Promise<{
   picks: any[];
   fixturesById: Map<string, any>;
 }> {

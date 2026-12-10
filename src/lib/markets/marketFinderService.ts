@@ -32,19 +32,15 @@ import {
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 import { getLocalDatabase, isProductionRuntime, isSupabaseConfigured, persistenceBackendInfo, supabase } from '@/lib/supabase/client';
 import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
-import {
-  findMarketFinderVariant,
-  getMarketEvidenceSummary,
-  getMarketFinderCatalog,
-  isHiddenOrUnsupportedMarketCode,
-  type MarketEvidenceSummary,
-  type MarketFinderFamily,
-  type MarketFinderVariant,
-} from './marketFinderCatalog';
+import { findMarketFinderVariant, getMarketEvidenceSummary, getMarketFinderCatalog, isHiddenOrUnsupportedMarketCode, type MarketEvidenceSummary, type MarketFinderFamily, type MarketFinderVariant } from './marketFinderCatalog';
+import { demarginOdds } from '@/lib/prediction/marketPrimaryProbability';
+import { hydrateFootballPickItem, loadRawFootballPickAndFixtureRows } from '@/lib/prediction/footballForwardRecord';
 
 export type MarketFinderDay = 'today' | 'tomorrow' | 'next7';
 export type MarketFinderMinTier = 'HIGH' | 'MEDIUM' | 'LOW';
-export type MarketFinderSort = 'confidence' | 'probability' | 'kickoff';
+export type MarketFinderViewMode = 'top_picks' | 'by_market';
+export type MarketFinderSort = 'lift' | 'confidence' | 'probability' | 'kickoff';
+export type MarketAgreementKind = 'agrees' | 'disagrees';
 
 export interface MarketFinderBookmakerPrice {
   bookmaker: string;
@@ -80,6 +76,11 @@ export interface MarketFinderRow {
   marketName: string;
   selectionPlain: string;
   calibratedProbability: number;
+  baseRate?: number;
+  liftOverBaseRate?: number;
+  demarginedMarketProbability?: number | null;
+  marketAgreement?: MarketAgreementKind | null;
+  marketAgreementLabel?: 'Market agrees' | 'Market disagrees' | null;
   uncertaintyLow: number;
   uncertaintyHigh: number;
   tier: ConfidenceTier;
@@ -111,23 +112,44 @@ export interface MarketFinderLeagueOption {
   fixtureCount: number;
 }
 
+export interface MarketAgreementBucketStats {
+  sampleSize: number;
+  wins: number;
+  hitRatePct: number | null;
+}
+
+export interface MarketAgreementStats {
+  agree: MarketAgreementBucketStats;
+  disagree: MarketAgreementBucketStats;
+  minSampleRequired: number;
+  showStats: boolean;
+  explainerSupported: boolean;
+  explainerText: string | null;
+}
+
 export interface MarketFinderQuery {
+  view?: MarketFinderViewMode;
   family?: string;
   market?: string;
   day?: MarketFinderDay;
   league?: string;
   minTier?: MarketFinderMinTier;
   sort?: MarketFinderSort;
+  q?: string;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface MarketFinderResponse {
   query: {
+    view: MarketFinderViewMode;
     familyId: string;
     marketCode: string;
     day: MarketFinderDay;
     league: string;
     minTier: MarketFinderMinTier;
     sort: MarketFinderSort;
+    q: string;
   };
   selectedFamily: MarketFinderFamily;
   selectedVariant: MarketFinderVariant;
@@ -142,6 +164,13 @@ export interface MarketFinderResponse {
     excludedCount: number;
     hiddenByTierCap: number;
   };
+  pagination: {
+    page: number;
+    pageSize: number;
+    totalRows: number;
+    totalPages: number;
+  };
+  marketAgreementStats: MarketAgreementStats;
   summaryLine: string;
   sameMarketRepetitionNote: string | null;
   rows: MarketFinderRow[];
@@ -368,6 +397,202 @@ function extractFreshQuotes(params: {
   return arr;
 }
 
+function getSiblingMarketGroup(marketCode: string): string[] {
+  const c = canonicalizeMarketCode(marketCode);
+  if (c === '1X2_HOME' || c === '1X2_DRAW' || c === '1X2_AWAY') {
+    return ['1X2_HOME', '1X2_DRAW', '1X2_AWAY'];
+  }
+  if (c === 'DC_1X' || c === 'DC_X2' || c === 'DC_12') {
+    return ['DC_1X', 'DC_X2', 'DC_12'];
+  }
+  if (c === 'BTTS_YES' || c === 'BTTS_NO') {
+    return ['BTTS_YES', 'BTTS_NO'];
+  }
+  if (c === 'GIBH_YES' || c === 'GIBH_NO') {
+    return ['GIBH_YES', 'GIBH_NO'];
+  }
+  if (c === 'ANY_TEAM_2PLUS_YES' || c === 'ANY_TEAM_2PLUS_NO') {
+    return ['ANY_TEAM_2PLUS_YES', 'ANY_TEAM_2PLUS_NO'];
+  }
+  if (c === 'ANY_TEAM_3PLUS_YES' || c === 'ANY_TEAM_3PLUS_NO') {
+    return ['ANY_TEAM_3PLUS_YES', 'ANY_TEAM_3PLUS_NO'];
+  }
+  if (c === 'CORNERS_1X2_HOME' || c === 'CORNERS_1X2_DRAW' || c === 'CORNERS_1X2_AWAY') {
+    return ['CORNERS_1X2_HOME', 'CORNERS_1X2_DRAW', 'CORNERS_1X2_AWAY'];
+  }
+  if (c === 'GOAL_RUN_2_YES' || c === 'GOAL_RUN_2_NO') {
+    return ['GOAL_RUN_2_YES', 'GOAL_RUN_2_NO'];
+  }
+  if (c === 'GOAL_RUN_3_YES' || c === 'GOAL_RUN_3_NO') {
+    return ['GOAL_RUN_3_YES', 'GOAL_RUN_3_NO'];
+  }
+  const ouMatch = c.match(/^(TOTAL_GOALS|CORNERS|FH_GOALS|TEAM_GOALS_HOME|TEAM_GOALS_AWAY)_([OU])(\d+)$/);
+  if (ouMatch) {
+    const [, prefix, dir, lineDigits] = ouMatch;
+    const opp = dir === 'O' ? 'U' : 'O';
+    return [`${prefix}_${dir}${lineDigits}`, `${prefix}_${opp}${lineDigits}`];
+  }
+  const ahMatch = c.match(/^AH_(HOME|AWAY)_(P|M)(\d+(?:_\d+)?)$/);
+  if (ahMatch) {
+    const [, side, signChar, mag] = ahMatch;
+    const oppSide = side === 'HOME' ? 'AWAY' : 'HOME';
+    const oppSign = mag === '0' ? 'P' : signChar === 'M' ? 'P' : 'M';
+    return [c, `AH_${oppSide}_${oppSign}${mag}`];
+  }
+  return [c];
+}
+
+export function resolveMarketAgreement(
+  calibratedProbability: number,
+  demarginedMarketProbability: number | null
+): {
+  marketAgreement: MarketAgreementKind | null;
+  marketAgreementLabel: 'Market agrees' | 'Market disagrees' | null;
+} {
+  if (
+    demarginedMarketProbability === null ||
+    !Number.isFinite(demarginedMarketProbability) ||
+    !Number.isFinite(calibratedProbability)
+  ) {
+    return { marketAgreement: null, marketAgreementLabel: null };
+  }
+  const diffPp = Math.abs(calibratedProbability - demarginedMarketProbability) * 100;
+  if (diffPp <= 5 + 1e-9) {
+    return { marketAgreement: 'agrees', marketAgreementLabel: 'Market agrees' };
+  }
+  if (diffPp > 10 + 1e-9) {
+    return { marketAgreement: 'disagrees', marketAgreementLabel: 'Market disagrees' };
+  }
+  return { marketAgreement: null, marketAgreementLabel: null };
+}
+
+export const AGREEMENT_RELIABILITY_MIN_SAMPLE = 30;
+export const AGREEMENT_EXPLAINER_SENTENCE =
+  'When the bookmaker agrees, the pick has historically been more reliable.';
+
+export function emptyAgreementStats(): MarketAgreementStats {
+  return {
+    agree: { sampleSize: 0, wins: 0, hitRatePct: null },
+    disagree: { sampleSize: 0, wins: 0, hitRatePct: null },
+    minSampleRequired: AGREEMENT_RELIABILITY_MIN_SAMPLE,
+    showStats: false,
+    explainerSupported: false,
+    explainerText: null,
+  };
+}
+
+export function computeAgreementReliabilityStats(
+  items: Array<{
+    calibratedProbability: number;
+    demarginedMarketProbability: number | null;
+    won: number;
+  }>,
+  minSampleRequired: number = AGREEMENT_RELIABILITY_MIN_SAMPLE
+): MarketAgreementStats {
+  let agreeN = 0;
+  let agreeWins = 0;
+  let disagreeN = 0;
+  let disagreeWins = 0;
+
+  for (const item of items) {
+    if (
+      item.demarginedMarketProbability === null ||
+      !Number.isFinite(item.demarginedMarketProbability) ||
+      !Number.isFinite(item.calibratedProbability) ||
+      !Number.isFinite(item.won)
+    ) {
+      continue;
+    }
+    const { marketAgreement } = resolveMarketAgreement(
+      item.calibratedProbability,
+      item.demarginedMarketProbability
+    );
+    if (marketAgreement === 'agrees') {
+      agreeN += 1;
+      agreeWins += item.won;
+    } else if (marketAgreement === 'disagrees') {
+      disagreeN += 1;
+      disagreeWins += item.won;
+    }
+  }
+
+  const agreeReady = agreeN >= minSampleRequired;
+  const disagreeReady = disagreeN >= minSampleRequired;
+  const showStats = agreeReady && disagreeReady;
+  const agreeHitRatePct = agreeReady
+    ? Math.round((agreeWins / agreeN) * 1000) / 10
+    : null;
+  const disagreeHitRatePct = disagreeReady
+    ? Math.round((disagreeWins / disagreeN) * 1000) / 10
+    : null;
+  const explainerSupported =
+    showStats &&
+    agreeHitRatePct !== null &&
+    disagreeHitRatePct !== null &&
+    agreeHitRatePct > disagreeHitRatePct;
+
+  return {
+    agree: {
+      sampleSize: agreeN,
+      wins: Number(agreeWins.toFixed(1)),
+      hitRatePct: agreeHitRatePct,
+    },
+    disagree: {
+      sampleSize: disagreeN,
+      wins: Number(disagreeWins.toFixed(1)),
+      hitRatePct: disagreeHitRatePct,
+    },
+    minSampleRequired,
+    showStats,
+    explainerSupported,
+    explainerText: explainerSupported ? AGREEMENT_EXPLAINER_SENTENCE : null,
+  };
+}
+
+function computeDemarginedMarketProbability(params: {
+  fixture: Fixture;
+  marketCode: string;
+  primaryQuote: MarketFinderBookmakerPrice | null;
+  snapshots: StoredOddsSnapshot[];
+  kickoffMs: number;
+  nowMs: number;
+  maxPriceAgeMinutes: number;
+}): number | null {
+  const { fixture, marketCode, primaryQuote, snapshots, kickoffMs, nowMs, maxPriceAgeMinutes } = params;
+  if (!primaryQuote || !Number.isFinite(primaryQuote.decimalOdds) || primaryQuote.decimalOdds <= 1.01) {
+    return null;
+  }
+  const siblings = getSiblingMarketGroup(marketCode);
+  const targetBkLower = primaryQuote.bookmaker.toLowerCase();
+  const siblingOdds: number[] = [];
+
+  if (siblings.length >= 2) {
+    for (const sibCode of siblings) {
+      if (sibCode === canonicalizeMarketCode(marketCode)) {
+        siblingOdds.push(primaryQuote.decimalOdds);
+        continue;
+      }
+      const quotes = extractFreshQuotes({
+        fixture,
+        marketCode: sibCode,
+        snapshots,
+        kickoffMs,
+        nowMs,
+        maxPriceAgeMinutes,
+      });
+      const sameBk = quotes.find((q) => q.bookmaker.toLowerCase() === targetBkLower);
+      const chosen = sameBk ?? quotes[0];
+      if (chosen && Number.isFinite(chosen.decimalOdds) && chosen.decimalOdds > 1.01) {
+        siblingOdds.push(chosen.decimalOdds);
+      }
+    }
+  }
+
+  const allOutcomeOdds = siblingOdds.length === siblings.length && siblings.length >= 2 ? siblingOdds : null;
+  const { demargined } = demarginOdds(primaryQuote.decimalOdds, allOutcomeOdds);
+  return Number(demargined.toFixed(4));
+}
+
 function resolveStoredBoardEntry(
   bundle: StoredFootballPickBundle,
   variant: MarketFinderVariant,
@@ -590,6 +815,708 @@ function buildHumanExclusionReason(params: {
   return 'Did not clear evidence and scorecard checks';
 }
 
+interface EvaluatedFixtureMarketResult {
+  qualifying?: {
+    row: MarketFinderRow;
+    confidenceRank: number;
+    liftOverBaseRate: number;
+  };
+  exclusionReason?: string;
+}
+
+function evaluateFixtureMarketCandidate(params: {
+  fixture: Fixture;
+  homeClean: string;
+  awayClean: string;
+  compId: string;
+  compCode: string;
+  compName: string;
+  kickoffMs: number;
+  bundle?: StoredFootballPickBundle;
+  snapshots: StoredOddsSnapshot[];
+  isFlagged: boolean;
+  variant: MarketFinderVariant;
+  minTier: MarketFinderMinTier;
+  nowMs: number;
+}): EvaluatedFixtureMarketResult {
+  const {
+    fixture,
+    homeClean,
+    awayClean,
+    compId,
+    compCode,
+    compName,
+    kickoffMs,
+    bundle,
+    snapshots,
+    isFlagged,
+    variant,
+    minTier,
+    nowMs,
+  } = params;
+
+  if (isFlagged || !bundle || !bundle.writtenExplanation) {
+    return {
+      exclusionReason: buildHumanExclusionReason({
+        boardEntry: null,
+        bundle,
+        isFlagged,
+        compCode,
+        variant,
+        minTier,
+      }),
+    };
+  }
+
+  const expl = bundle.writtenExplanation;
+  const reasoning = (expl.reasoning || {}) as Record<string, any>;
+  if (reasoning.status === 'abstain' || reasoning.status === 'thin_history') {
+    return {
+      exclusionReason: buildHumanExclusionReason({
+        boardEntry: null,
+        bundle,
+        isFlagged: false,
+        compCode,
+        variant,
+        minTier,
+      }),
+    };
+  }
+
+  const boardEntry = resolveStoredBoardEntry(bundle, variant, homeClean, awayClean);
+  if (!boardEntry || !Number.isFinite(Number(boardEntry.calibratedProbability))) {
+    return {
+      exclusionReason: buildHumanExclusionReason({
+        boardEntry: null,
+        bundle,
+        isFlagged: false,
+        compCode,
+        variant,
+        minTier,
+      }),
+    };
+  }
+
+  if (
+    isDisabledRecommendationMarket({
+      marketCode: boardEntry.marketCode,
+      optionType: boardEntry.optionType,
+      marketCategory: boardEntry.marketCategory,
+      selection: boardEntry.selection,
+    })
+  ) {
+    return { exclusionReason: 'Market disabled by model policy' };
+  }
+
+  const fam = getMarketFamily(
+    (boardEntry.optionType || variant.optionType) as SupportedOptionType,
+    variant.marketCode,
+    (boardEntry.marketCategory || variant.marketCategory) as MarketCategory
+  );
+  const gate = checkMarketGating(fam, compCode, 30, variant.multiGoalsScope);
+  if (!gate.isAllowed || gate.tierMode === 'DISABLED') {
+    return {
+      exclusionReason: buildHumanExclusionReason({
+        boardEntry,
+        bundle,
+        isFlagged: false,
+        compCode,
+        variant,
+        minTier,
+        gateStatusText: gate.statusText,
+      }),
+    };
+  }
+
+  if (boardEntry.recommended === false) {
+    return {
+      exclusionReason: buildHumanExclusionReason({
+        boardEntry,
+        bundle,
+        isFlagged: false,
+        compCode,
+        variant,
+        minTier,
+      }),
+    };
+  }
+
+  const freshQuotes = extractFreshQuotes({
+    fixture,
+    marketCode: variant.marketCode,
+    snapshots,
+    kickoffMs,
+    nowMs,
+    maxPriceAgeMinutes: SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes,
+  });
+  const primaryQuote = freshQuotes[0] ?? null;
+
+  const calProb = Math.max(
+    0.01,
+    Math.min(0.99, Number(boardEntry.calibratedProbability))
+  );
+  const baseline = getMarketBaseline(
+    variant.marketCode,
+    compCode,
+    boardEntry.line ?? variant.line
+  );
+  const demarginedMarketProb = computeDemarginedMarketProbability({
+    fixture,
+    marketCode: variant.marketCode,
+    primaryQuote,
+    snapshots,
+    kickoffMs,
+    nowMs,
+    maxPriceAgeMinutes: SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes,
+  });
+  const pMarket = demarginedMarketProb;
+  const { marketAgreement, marketAgreementLabel } = resolveMarketAgreement(
+    calProb,
+    demarginedMarketProb
+  );
+
+  const serverStats = bundle.serverStats || expl.reasoning?._meta?.serverStats;
+  const homeMatches = Number(
+    serverStats?.homeSampleMatches ?? reasoning.homeSampleCount ?? 15
+  );
+  const awayMatches = Number(
+    serverStats?.awaySampleMatches ?? reasoning.awaySampleCount ?? 15
+  );
+  const hXg = Number(reasoning.homeXg ?? serverStats?.homeXg);
+  const aXg = Number(reasoning.awayXg ?? serverStats?.awayXg);
+  const hScored = Number(reasoning.homeAvgScored);
+  const hConceded = Number(reasoning.homeAvgConceded);
+  const aScored = Number(reasoning.awayAvgScored);
+  const aConceded = Number(reasoning.awayAvgConceded);
+
+  const formDiff =
+    Number.isFinite(hScored) &&
+    Number.isFinite(hConceded) &&
+    Number.isFinite(aScored) &&
+    Number.isFinite(aConceded)
+      ? Math.max(-1, Math.min(1, (hScored - hConceded - (aScored - aConceded)) / 3))
+      : undefined;
+  const venueDiff =
+    Number.isFinite(hXg) && Number.isFinite(aXg)
+      ? Math.max(-1, Math.min(1, (hXg - aXg) / 3))
+      : undefined;
+  const isDataFresh =
+    !fixture.insufficientData &&
+    !serverStats?.insufficientData &&
+    !reasoning.isStaleData;
+
+  const scorecard = evaluateMultiCheckScorecard(
+    {
+      marketCode: variant.marketCode,
+      league: compCode,
+      homeTeamName: homeClean,
+      awayTeamName: awayClean,
+      pGoals: calProb,
+      pShots: Number.isFinite(hXg) && Number.isFinite(aXg) ? calProb : undefined,
+      pMarket,
+      bookmakerOdds: primaryQuote ? primaryQuote.decimalOdds : null,
+      pBase: baseline.baseRate,
+      formDiff,
+      venueDiff,
+      h2hCount: Number(reasoning.h2hMeetingsCount ?? expl.h2hPanel?.meetingsCount ?? 0),
+      homeMatches,
+      awayMatches,
+      isDataFresh,
+    },
+    boardEntry.selection || variant.label
+  );
+
+  if (scorecard.recommendedTier === 'ABSTAIN') {
+    return {
+      exclusionReason: buildHumanExclusionReason({
+        boardEntry,
+        bundle,
+        isFlagged: false,
+        compCode,
+        variant,
+        checksPassed: scorecard.checksPassed,
+        scorecardTier: scorecard.recommendedTier,
+        minTier,
+        isDataFresh,
+      }),
+    };
+  }
+
+  const storedTier: ConfidenceTier =
+    boardEntry.confidenceTier === 'HIGH' ||
+    boardEntry.confidenceTier === 'MEDIUM' ||
+    boardEntry.confidenceTier === 'LOW'
+      ? boardEntry.confidenceTier
+      : calProb >= 0.72
+      ? 'HIGH'
+      : calProb >= 0.56
+      ? 'MEDIUM'
+      : 'LOW';
+
+  let effectiveTier: ConfidenceTier = minTierOf(storedTier, scorecard.recommendedTier);
+  if (gate.tierMode === 'SPECULATIVE_ONLY') {
+    effectiveTier = 'LOW';
+  }
+
+  if (!tierMeetsMinimum(effectiveTier, minTier)) {
+    return {
+      exclusionReason: buildHumanExclusionReason({
+        boardEntry,
+        bundle,
+        isFlagged: false,
+        compCode,
+        variant,
+        checksPassed: scorecard.checksPassed,
+        scorecardTier: scorecard.recommendedTier,
+        effectiveTier,
+        minTier,
+      }),
+    };
+  }
+
+  const storedUnc = Number(serverStats?.uncertaintyScore);
+  const halfWidth =
+    Number.isFinite(storedUnc) && storedUnc > 0
+      ? Math.min(0.18, Math.max(scorecard.stacked.halfWidth, storedUnc))
+      : scorecard.stacked.halfWidth;
+  const uncertaintyLow = Number(Math.max(0.01, calProb - halfWidth).toFixed(4));
+  const uncertaintyHigh = Number(Math.min(0.99, calProb + halfWidth).toFixed(4));
+
+  const plainPick = cleanDisplayText(boardEntry.selection || variant.label);
+
+  const whyLine = buildFactualWhyLine({
+    variant,
+    homeName: homeClean,
+    awayName: awayClean,
+    probability: calProb,
+    baseRate: baseline.baseRate,
+    bundle,
+    freshPrice: primaryQuote,
+    checksPassed: scorecard.checksPassed,
+  });
+
+  const alts: MarketFinderAlternativeRow[] = (expl.marketBoard || [])
+    .filter(
+      (m) =>
+        canonicalizeMarketCode(m.marketCode, m.selection) !==
+          canonicalizeMarketCode(variant.marketCode) &&
+        Boolean(m.recommended) &&
+        Number.isFinite(Number(m.calibratedProbability)) &&
+        !isDisabledRecommendationMarket(m)
+    )
+    .sort((a, b) => Number(b.calibratedProbability || 0) - Number(a.calibratedProbability || 0))
+    .slice(0, 3)
+    .map((m) => ({
+      marketCode: canonicalizeMarketCode(m.marketCode, m.selection),
+      marketName: cleanDisplayText(m.marketName),
+      selection: cleanDisplayText(m.selection),
+      probability: Number(m.calibratedProbability),
+      confidenceTier: (m.confidenceTier || 'MEDIUM') as ConfidenceTier,
+    }));
+
+  const liftOverBaseRate = Number((calProb - baseline.baseRate).toFixed(4));
+
+  const fullRow: MarketFinderRow = {
+    fixtureId: fixture.id,
+    homeTeamId: String(fixture.homeTeam?.id || ''),
+    awayTeamId: String(fixture.awayTeam?.id || ''),
+    homeTeamName: homeClean,
+    awayTeamName: awayClean,
+    homeTeamAbbr: fixture.homeTeam?.tla || fixture.homeTeam?.shortName,
+    awayTeamAbbr: fixture.awayTeam?.tla || fixture.awayTeam?.shortName,
+    homeCrestUrl: fixture.homeTeam?.crestUrl,
+    awayCrestUrl: fixture.awayTeam?.crestUrl,
+    competitionId: compId,
+    competitionCode: compCode,
+    competitionName: compName,
+    kickoffTime: fixture.kickoffTime,
+    marketCode: variant.marketCode,
+    marketName: cleanDisplayText(boardEntry.marketName || variant.label),
+    selectionPlain: plainPick,
+    calibratedProbability: Number(calProb.toFixed(4)),
+    baseRate: Number(baseline.baseRate.toFixed(4)),
+    liftOverBaseRate,
+    demarginedMarketProbability: demarginedMarketProb,
+    marketAgreement,
+    marketAgreementLabel,
+    uncertaintyLow,
+    uncertaintyHigh,
+    tier: effectiveTier,
+    checksPassed: scorecard.checksPassed,
+    totalChecks: scorecard.totalChecks,
+    scorecardChecks: scorecard.checks.map((c) => ({
+      ...c,
+      label: cleanDisplayText(c.label),
+      reason: cleanDisplayText(c.reason),
+    })),
+    oneLineWhy: whyLine,
+    priceStatus: primaryQuote ? 'priced' : 'probability_only',
+    priceDisplay: primaryQuote
+      ? cleanDisplayText(
+          `${primaryQuote.decimalOdds.toFixed(2)} at ${primaryQuote.bookmaker} (${primaryQuote.ageLabel})`
+        )
+      : 'probability only, no market price',
+    primaryPrice: primaryQuote || undefined,
+    bestOdds: freshQuotes.length > 0 ? freshQuotes : undefined,
+    alternatives: alts,
+    isTopPick: Boolean(boardEntry.isTopPick),
+  };
+
+  const confidenceRank =
+    TIER_WEIGHT[effectiveTier] * 1000 +
+    scorecard.checksPassed * 40 +
+    Math.max(0, liftOverBaseRate) * 100 +
+    calProb * 10 +
+    (primaryQuote ? 1 : 0);
+
+  return {
+    qualifying: {
+      row: fullRow,
+      confidenceRank,
+      liftOverBaseRate,
+    },
+  };
+}
+
+function redactRowForTier(
+  row: MarketFinderRow,
+  tierPolicy: MarketFinderTierPolicy
+): MarketFinderRow {
+  const redacted: MarketFinderRow = {
+    fixtureId: row.fixtureId,
+    homeTeamId: row.homeTeamId,
+    awayTeamId: row.awayTeamId,
+    homeTeamName: row.homeTeamName,
+    awayTeamName: row.awayTeamName,
+    homeTeamAbbr: row.homeTeamAbbr,
+    awayTeamAbbr: row.awayTeamAbbr,
+    homeCrestUrl: row.homeCrestUrl,
+    awayCrestUrl: row.awayCrestUrl,
+    competitionId: row.competitionId,
+    competitionCode: row.competitionCode,
+    competitionName: row.competitionName,
+    kickoffTime: row.kickoffTime,
+    marketCode: row.marketCode,
+    marketName: row.marketName,
+    selectionPlain: row.selectionPlain,
+    calibratedProbability: row.calibratedProbability,
+    baseRate: row.baseRate,
+    liftOverBaseRate: row.liftOverBaseRate,
+    demarginedMarketProbability: tierPolicy.showPrices
+      ? row.demarginedMarketProbability ?? null
+      : undefined,
+    marketAgreement: row.marketAgreement ?? null,
+    marketAgreementLabel: row.marketAgreementLabel ?? null,
+    uncertaintyLow: row.uncertaintyLow,
+    uncertaintyHigh: row.uncertaintyHigh,
+    tier: row.tier,
+    checksPassed: row.checksPassed,
+    totalChecks: row.totalChecks,
+    isTopPick: row.isTopPick,
+    priceStatus: tierPolicy.showPrices
+      ? row.priceStatus
+      : row.primaryPrice
+      ? 'tier_locked'
+      : 'probability_only',
+    priceDisplay: tierPolicy.showPrices
+      ? row.priceDisplay
+      : row.primaryPrice
+      ? 'Premium required for live market price'
+      : 'probability only, no market price',
+  };
+
+  if (tierPolicy.showOneLineWhy && row.oneLineWhy) {
+    redacted.oneLineWhy = row.oneLineWhy;
+  }
+  if (tierPolicy.showScorecard && row.scorecardChecks) {
+    redacted.scorecardChecks = row.scorecardChecks;
+  }
+  if (tierPolicy.showAlternatives && row.alternatives) {
+    redacted.alternatives = row.alternatives;
+  }
+  if (tierPolicy.showPrices && row.primaryPrice) {
+    redacted.primaryPrice = row.primaryPrice;
+  }
+  if (tierPolicy.showBestOdds && row.bestOdds) {
+    redacted.bestOdds = row.bestOdds;
+  }
+  return redacted;
+}
+
+function rowMatchesSearchQuery(row: Pick<MarketFinderRow, 'homeTeamName' | 'awayTeamName' | 'homeTeamAbbr' | 'awayTeamAbbr' | 'competitionName' | 'competitionCode'>, qLower: string): boolean {
+  if (!qLower) return true;
+  const haystacks = [
+    row.homeTeamName,
+    row.awayTeamName,
+    row.homeTeamAbbr || '',
+    row.awayTeamAbbr || '',
+    row.competitionName,
+    row.competitionCode,
+  ];
+  return haystacks.some((val) => val.toLowerCase().includes(qLower));
+}
+
+interface ScoredCandidateRow {
+  row: MarketFinderRow;
+  sortWeight: number;
+  liftOverBaseRate: number;
+}
+
+function sortCandidateRows(
+  items: ScoredCandidateRow[],
+  sort: MarketFinderSort
+): void {
+  items.sort((a, b) => {
+    if (sort === 'lift') {
+      if (b.liftOverBaseRate !== a.liftOverBaseRate) {
+        return b.liftOverBaseRate - a.liftOverBaseRate;
+      }
+      if (b.sortWeight !== a.sortWeight) return b.sortWeight - a.sortWeight;
+      return b.row.calibratedProbability - a.row.calibratedProbability;
+    }
+    if (sort === 'probability') {
+      if (b.row.calibratedProbability !== a.row.calibratedProbability) {
+        return b.row.calibratedProbability - a.row.calibratedProbability;
+      }
+      return b.sortWeight - a.sortWeight;
+    }
+    if (sort === 'kickoff') {
+      const ka = Date.parse(a.row.kickoffTime);
+      const kb = Date.parse(b.row.kickoffTime);
+      if (ka !== kb) return ka - kb;
+      return b.sortWeight - a.sortWeight;
+    }
+    if (b.sortWeight !== a.sortWeight) return b.sortWeight - a.sortWeight;
+    return b.row.calibratedProbability - a.row.calibratedProbability;
+  });
+}
+
+function applyTopPicksDiversityCaps(sorted: ScoredCandidateRow[]): {
+  kept: ScoredCandidateRow[];
+  droppedCount: number;
+} {
+  // Step 1: Maximum 2 per league
+  const perLeagueCounter = new Map<string, number>();
+  const leagueCapped: ScoredCandidateRow[] = [];
+  for (const item of sorted) {
+    const count = perLeagueCounter.get(item.row.competitionId) ?? 0;
+    if (count >= 2) continue;
+    perLeagueCounter.set(item.row.competitionId, count + 1);
+    leagueCapped.push(item);
+  }
+
+  if (leagueCapped.length === 0) {
+    return { kept: [], droppedCount: 0 };
+  }
+
+  // Step 2: Capped at 30% from one market
+  // Find largest slate size K such that each market appears at most floor(K * 0.30) times (for K >= 4),
+  // or at most 1 time when K <= 3 (unless only 1 distinct market exists, where we keep 1 pick).
+  for (let targetK = leagueCapped.length; targetK >= 1; targetK -= 1) {
+    const capPerMarket = targetK >= 4 ? Math.max(1, Math.floor(targetK * 0.30)) : 1;
+    const perMarketCounter = new Map<string, number>();
+    const chosen: ScoredCandidateRow[] = [];
+    for (const item of leagueCapped) {
+      const mc = item.row.marketCode;
+      const cur = perMarketCounter.get(mc) ?? 0;
+      if (cur >= capPerMarket) continue;
+      perMarketCounter.set(mc, cur + 1);
+      chosen.push(item);
+      if (chosen.length === targetK) break;
+    }
+    if (chosen.length === targetK) {
+      return {
+        kept: chosen,
+        droppedCount: Math.max(0, sorted.length - chosen.length),
+      };
+    }
+  }
+
+  return {
+    kept: leagueCapped.slice(0, 1),
+    droppedCount: Math.max(0, sorted.length - 1),
+  };
+}
+
+function finalizeMarketFinderResponse(params: {
+  view: MarketFinderViewMode;
+  day: MarketFinderDay;
+  leagueFilterLower: string;
+  requestedLeague: string;
+  minTier: MarketFinderMinTier;
+  sort: MarketFinderSort;
+  searchQuery: string;
+  page: number;
+  pageSize: number;
+  selectedFamily: MarketFinderFamily;
+  selectedVariant: MarketFinderVariant;
+  catalog: MarketFinderFamily[];
+  availableLeagues: MarketFinderLeagueOption[];
+  windowFixturesCount: number;
+  qualifyingCandidates: ScoredCandidateRow[];
+  excluded: MarketFinderExcludedRow[];
+  tierPolicy: MarketFinderTierPolicy;
+  marketAgreementStats?: MarketAgreementStats;
+  nowMs: number;
+}): MarketFinderResponse {
+  const {
+    view,
+    day,
+    leagueFilterLower,
+    requestedLeague,
+    minTier,
+    sort,
+    searchQuery,
+    page: rawPage,
+    pageSize: rawPageSize,
+    selectedFamily,
+    selectedVariant,
+    catalog,
+    availableLeagues,
+    windowFixturesCount,
+    qualifyingCandidates,
+    excluded,
+    tierPolicy,
+    marketAgreementStats,
+    nowMs,
+  } = params;
+
+  const pageSize = Math.max(1, Math.min(50, Math.floor(rawPageSize || 20)));
+  const qLower = searchQuery.trim().toLowerCase();
+
+  const sortedCandidates = [...qualifyingCandidates];
+  sortCandidateRows(sortedCandidates, sort);
+
+  // Filter by search query (team or league) before diversity caps / pagination
+  const matchedCandidates = qLower
+    ? sortedCandidates.filter((item) => rowMatchesSearchQuery(item.row, qLower))
+    : sortedCandidates;
+  const filteredExcluded = qLower
+    ? excluded.filter((ex) => {
+        const hay = `${ex.homeTeamName} ${ex.awayTeamName} ${ex.competitionName}`.toLowerCase();
+        return hay.includes(qLower);
+      })
+    : excluded;
+
+  const qualifyingTotal = matchedCandidates.length;
+
+  let sameMarketRepetitionNote: string | null = null;
+  if (view === 'by_market' && qualifyingTotal >= 4) {
+    const heavyFavs = matchedCandidates.filter((x) => x.row.calibratedProbability >= 0.65).length;
+    if (heavyFavs / qualifyingTotal >= 0.6) {
+      sameMarketRepetitionNote = cleanDisplayText(
+        `${heavyFavs} of ${qualifyingTotal} qualifying fixtures are heavy favourites clustering in this market (${selectedVariant.label}). Diversify across uncorrelated leagues or markets when combining legs.`
+      );
+    } else if (qualifyingTotal >= 6) {
+      sameMarketRepetitionNote = cleanDisplayText(
+        `All ${qualifyingTotal} games share the same market (${selectedVariant.label}), so outcomes cluster in similar match scripts.`
+      );
+    }
+  }
+
+  let selectedAfterCaps: ScoredCandidateRow[] = [];
+  let hiddenByTierCap = 0;
+
+  if (view === 'top_picks') {
+    const capped = applyTopPicksDiversityCaps(matchedCandidates);
+    selectedAfterCaps = capped.kept;
+    hiddenByTierCap = 0;
+  } else {
+    const maxPerLeague = tierPolicy.maxPerLeague;
+    const perLeagueCounter = new Map<string, number>();
+    for (const item of matchedCandidates) {
+      if (maxPerLeague !== null) {
+        const count = perLeagueCounter.get(item.row.competitionId) ?? 0;
+        if (count >= maxPerLeague) {
+          hiddenByTierCap += 1;
+          continue;
+        }
+        perLeagueCounter.set(item.row.competitionId, count + 1);
+      }
+      selectedAfterCaps.push(item);
+    }
+  }
+
+  const totalRows = selectedAfterCaps.length;
+  const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
+  const page = Math.max(1, Math.min(Math.floor(rawPage || 1), totalPages));
+  const start = (page - 1) * pageSize;
+  const pagedRows = selectedAfterCaps
+    .slice(start, start + pageSize)
+    .map((item) => redactRowForTier(item.row, tierPolicy));
+
+  const dayPhrase = formatDayWindowLabel(day);
+  const excludedCount = filteredExcluded.length;
+  const summaryLine =
+    view === 'top_picks'
+      ? cleanDisplayText(
+          `${windowFixturesCount} ${
+            windowFixturesCount === 1 ? 'fixture' : 'fixtures'
+          } ${dayPhrase}, ${totalRows} top ${
+            totalRows === 1 ? 'pick' : 'picks'
+          } shown, ${excludedCount} below the minimum or abstained`
+        )
+      : cleanDisplayText(
+          `${windowFixturesCount} ${
+            windowFixturesCount === 1 ? 'fixture' : 'fixtures'
+          } ${dayPhrase}, ${qualifyingTotal} qualify, ${excludedCount} below the minimum or abstained`
+        );
+
+  const emptyMessage =
+    totalRows === 0
+      ? cleanDisplayText(
+          qLower
+            ? `No qualifying picks match "${searchQuery.trim()}". Try clearing the search or relaxing filters.`
+            : day === 'today'
+            ? view === 'top_picks'
+              ? 'No game qualifies for top picks today. The model abstains when evidence is weak.'
+              : 'No game qualifies for this market today. The model abstains when evidence is weak.'
+            : view === 'top_picks'
+            ? `No game qualifies for top picks ${dayPhrase}. The model abstains when evidence is weak.`
+            : `No game qualifies for this market ${dayPhrase}. The model abstains when evidence is weak.`
+        )
+      : null;
+
+  return {
+    query: {
+      view,
+      familyId: selectedFamily.id,
+      marketCode: selectedVariant.marketCode,
+      day,
+      league: leagueFilterLower === 'ALL' ? 'ALL' : requestedLeague,
+      minTier,
+      sort,
+      q: searchQuery.trim(),
+    },
+    selectedFamily,
+    selectedVariant,
+    evidence: getMarketEvidenceSummary(selectedVariant.marketCode),
+    catalog,
+    availableLeagues,
+    tierPolicy,
+    counts: {
+      windowFixtures: windowFixturesCount,
+      qualifyingTotal,
+      qualifyingShown: selectedAfterCaps.length,
+      excludedCount,
+      hiddenByTierCap,
+    },
+    pagination: {
+      page,
+      pageSize,
+      totalRows,
+      totalPages,
+    },
+    marketAgreementStats: marketAgreementStats ?? emptyAgreementStats(),
+    summaryLine,
+    sameMarketRepetitionNote,
+    rows: pagedRows,
+    excluded: filteredExcluded,
+    emptyMessage,
+    generatedAt: new Date(nowMs).toISOString(),
+  };
+}
+
 export function evaluateMarketFinderSlate(params: {
   fixtures: Fixture[];
   pickBundles: Map<string, StoredFootballPickBundle>;
@@ -597,6 +1524,7 @@ export function evaluateMarketFinderSlate(params: {
   flaggedFixtureIds: Set<string>;
   query: MarketFinderQuery;
   tierPolicy: MarketFinderTierPolicy;
+  marketAgreementStats?: MarketAgreementStats;
   nowMs?: number;
 }): MarketFinderResponse {
   const nowMs = params.nowMs ?? Date.now();
@@ -606,19 +1534,35 @@ export function evaluateMarketFinderSlate(params: {
       : params.query.day === 'next7'
       ? 'next7'
       : 'today';
+  const view: MarketFinderViewMode =
+    params.query.view === 'by_market'
+      ? 'by_market'
+      : params.query.view === 'top_picks'
+      ? 'top_picks'
+      : params.query.market || params.query.family
+      ? 'by_market'
+      : 'top_picks';
   const minTier: MarketFinderMinTier =
     params.query.minTier === 'HIGH' || params.query.minTier === 'LOW'
       ? params.query.minTier
       : 'MEDIUM';
   const sort: MarketFinderSort =
-    params.query.sort === 'probability' || params.query.sort === 'kickoff'
+    params.query.sort === 'lift' ||
+    params.query.sort === 'confidence' ||
+    params.query.sort === 'probability' ||
+    params.query.sort === 'kickoff'
       ? params.query.sort
+      : view === 'top_picks'
+      ? 'lift'
       : 'confidence';
   const requestedLeague = String(params.query.league || 'ALL').trim();
   const leagueFilterLower =
     requestedLeague && requestedLeague.toUpperCase() !== 'ALL'
       ? requestedLeague.toLowerCase()
       : 'ALL';
+  const searchQuery = String(params.query.q || '').trim();
+  const page = Math.max(1, Math.floor(Number(params.query.page) || 1));
+  const pageSize = Math.max(1, Math.min(50, Math.floor(Number(params.query.pageSize) || 20)));
 
   const catalog = getMarketFinderCatalog();
   const safeRequestedMarket =
@@ -629,9 +1573,7 @@ export function evaluateMarketFinderSlate(params: {
     safeRequestedMarket,
     params.query.family
   );
-  const evidence = getMarketEvidenceSummary(selectedVariant.marketCode);
 
-  // Build available leagues dropdown from all upcoming football fixtures in window
   const leagueMap = new Map<string, MarketFinderLeagueOption>();
   for (const fx of params.fixtures) {
     const cid = getFixtureCanonicalCompetitionId(fx).toLowerCase();
@@ -649,7 +1591,6 @@ export function evaluateMarketFinderSlate(params: {
     (a, b) => b.fixtureCount - a.fixtureCount || a.name.localeCompare(b.name)
   );
 
-  // Filter fixtures to selected league (if not ALL)
   const scopedFixtures = params.fixtures.filter((fx) => {
     if (leagueFilterLower === 'ALL') return true;
     const cid = getFixtureCanonicalCompetitionId(fx).toLowerCase();
@@ -657,11 +1598,9 @@ export function evaluateMarketFinderSlate(params: {
     return cid === leagueFilterLower || code === leagueFilterLower;
   });
 
-  const qualifyingFull: Array<{
-    row: MarketFinderRow;
-    sortWeight: number;
-  }> = [];
+  const qualifyingFull: ScoredCandidateRow[] = [];
   const excluded: MarketFinderExcludedRow[] = [];
+  const allVariants = catalog.flatMap((fam) => fam.variants);
 
   for (const fixture of scopedFixtures) {
     const homeClean = cleanDisplayText(displayName(fixture.homeTeam));
@@ -672,519 +1611,124 @@ export function evaluateMarketFinderSlate(params: {
       CANONICAL_COMPETITIONS_CATALOG[compId]?.name || fixture.competition?.name || compCode
     );
     const kickoffMs = Date.parse(fixture.kickoffTime);
-
     const bundle = params.pickBundles.get(fixture.id);
     const isFlagged =
       params.flaggedFixtureIds.has(fixture.id) ||
       Boolean(bundle?.isHidden || bundle?.voidedReason);
-
-    if (isFlagged || !bundle || !bundle.writtenExplanation) {
-      excluded.push({
-        fixtureId: fixture.id,
-        homeTeamName: homeClean,
-        awayTeamName: awayClean,
-        competitionName: compName,
-        kickoffTime: fixture.kickoffTime,
-        reason: buildHumanExclusionReason({
-          boardEntry: null,
-          bundle,
-          isFlagged,
-          compCode,
-          variant: selectedVariant,
-          minTier,
-        }),
-      });
-      continue;
-    }
-
-    const expl = bundle.writtenExplanation;
-    const reasoning = (expl.reasoning || {}) as Record<string, any>;
-    if (reasoning.status === 'abstain' || reasoning.status === 'thin_history') {
-      excluded.push({
-        fixtureId: fixture.id,
-        homeTeamName: homeClean,
-        awayTeamName: awayClean,
-        competitionName: compName,
-        kickoffTime: fixture.kickoffTime,
-        reason: buildHumanExclusionReason({
-          boardEntry: null,
-          bundle,
-          isFlagged: false,
-          compCode,
-          variant: selectedVariant,
-          minTier,
-        }),
-      });
-      continue;
-    }
-
-    const boardEntry = resolveStoredBoardEntry(bundle, selectedVariant, homeClean, awayClean);
-    if (!boardEntry || !Number.isFinite(Number(boardEntry.calibratedProbability))) {
-      excluded.push({
-        fixtureId: fixture.id,
-        homeTeamName: homeClean,
-        awayTeamName: awayClean,
-        competitionName: compName,
-        kickoffTime: fixture.kickoffTime,
-        reason: buildHumanExclusionReason({
-          boardEntry: null,
-          bundle,
-          isFlagged: false,
-          compCode,
-          variant: selectedVariant,
-          minTier,
-        }),
-      });
-      continue;
-    }
-
-    if (
-      isDisabledRecommendationMarket({
-        marketCode: boardEntry.marketCode,
-        optionType: boardEntry.optionType,
-        marketCategory: boardEntry.marketCategory,
-        selection: boardEntry.selection,
-      })
-    ) {
-      excluded.push({
-        fixtureId: fixture.id,
-        homeTeamName: homeClean,
-        awayTeamName: awayClean,
-        competitionName: compName,
-        kickoffTime: fixture.kickoffTime,
-        reason: 'Market disabled by model policy',
-      });
-      continue;
-    }
-
-    // Walk-forward evidence gate
-    const fam = getMarketFamily(
-      (boardEntry.optionType || selectedVariant.optionType) as SupportedOptionType,
-      selectedVariant.marketCode,
-      (boardEntry.marketCategory || selectedVariant.marketCategory) as MarketCategory
-    );
-    const gate = checkMarketGating(fam, compCode, 30, selectedVariant.multiGoalsScope);
-    if (!gate.isAllowed || gate.tierMode === 'DISABLED') {
-      excluded.push({
-        fixtureId: fixture.id,
-        homeTeamName: homeClean,
-        awayTeamName: awayClean,
-        competitionName: compName,
-        kickoffTime: fixture.kickoffTime,
-        reason: buildHumanExclusionReason({
-          boardEntry,
-          bundle,
-          isFlagged: false,
-          compCode,
-          variant: selectedVariant,
-          minTier,
-          gateStatusText: gate.statusText,
-        }),
-      });
-      continue;
-    }
-
-    // Check board recommendation & experimental speculative blocks
-    if (boardEntry.recommended === false) {
-      excluded.push({
-        fixtureId: fixture.id,
-        homeTeamName: homeClean,
-        awayTeamName: awayClean,
-        competitionName: compName,
-        kickoffTime: fixture.kickoffTime,
-        reason: buildHumanExclusionReason({
-          boardEntry,
-          bundle,
-          isFlagged: false,
-          compCode,
-          variant: selectedVariant,
-          minTier,
-        }),
-      });
-      continue;
-    }
-
     const snapshots = params.quotesByMatch[fixture.id] || [];
-    const freshQuotes = extractFreshQuotes({
-      fixture,
-      marketCode: selectedVariant.marketCode,
-      snapshots,
-      kickoffMs,
-      nowMs,
-      maxPriceAgeMinutes: SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes,
-    });
-    const primaryQuote = freshQuotes[0] ?? null;
 
-    const calProb = Math.max(
-      0.01,
-      Math.min(0.99, Number(boardEntry.calibratedProbability))
-    );
-    const baseline = getMarketBaseline(
-      selectedVariant.marketCode,
-      compCode,
-      boardEntry.line ?? selectedVariant.line
-    );
-    const pMarket = primaryQuote
-      ? Math.max(0.02, Math.min(0.98, 1 / primaryQuote.decimalOdds / 1.045))
-      : null;
-
-    const serverStats = bundle.serverStats || expl.reasoning?._meta?.serverStats;
-    const homeMatches = Number(
-      serverStats?.homeSampleMatches ?? reasoning.homeSampleCount ?? 15
-    );
-    const awayMatches = Number(
-      serverStats?.awaySampleMatches ?? reasoning.awaySampleCount ?? 15
-    );
-    const hXg = Number(reasoning.homeXg ?? serverStats?.homeXg);
-    const aXg = Number(reasoning.awayXg ?? serverStats?.awayXg);
-    const hScored = Number(reasoning.homeAvgScored);
-    const hConceded = Number(reasoning.homeAvgConceded);
-    const aScored = Number(reasoning.awayAvgScored);
-    const aConceded = Number(reasoning.awayAvgConceded);
-
-    const formDiff =
-      Number.isFinite(hScored) &&
-      Number.isFinite(hConceded) &&
-      Number.isFinite(aScored) &&
-      Number.isFinite(aConceded)
-        ? Math.max(-1, Math.min(1, (hScored - hConceded - (aScored - aConceded)) / 3))
-        : undefined;
-    const venueDiff =
-      Number.isFinite(hXg) && Number.isFinite(aXg)
-        ? Math.max(-1, Math.min(1, (hXg - aXg) / 3))
-        : undefined;
-    const isDataFresh =
-      !fixture.insufficientData &&
-      !serverStats?.insufficientData &&
-      !reasoning.isStaleData;
-
-    const scorecard = evaluateMultiCheckScorecard(
-      {
-        marketCode: selectedVariant.marketCode,
-        league: compCode,
-        homeTeamName: homeClean,
-        awayTeamName: awayClean,
-        pGoals: calProb,
-        pShots: Number.isFinite(hXg) && Number.isFinite(aXg) ? calProb : undefined,
-        pMarket,
-        bookmakerOdds: primaryQuote ? primaryQuote.decimalOdds : null,
-        pBase: baseline.baseRate,
-        formDiff,
-        venueDiff,
-        h2hCount: Number(reasoning.h2hMeetingsCount ?? expl.h2hPanel?.meetingsCount ?? 0),
-        homeMatches,
-        awayMatches,
-        isDataFresh,
-      },
-      boardEntry.selection || selectedVariant.label
-    );
-
-    if (scorecard.recommendedTier === 'ABSTAIN') {
-      excluded.push({
-        fixtureId: fixture.id,
-        homeTeamName: homeClean,
-        awayTeamName: awayClean,
-        competitionName: compName,
-        kickoffTime: fixture.kickoffTime,
-        reason: buildHumanExclusionReason({
-          boardEntry,
-          bundle,
-          isFlagged: false,
-          compCode,
-          variant: selectedVariant,
-          checksPassed: scorecard.checksPassed,
-          scorecardTier: scorecard.recommendedTier,
-          minTier,
-          isDataFresh,
-        }),
+    if (view === 'by_market') {
+      const evaluated = evaluateFixtureMarketCandidate({
+        fixture,
+        homeClean,
+        awayClean,
+        compId,
+        compCode,
+        compName,
+        kickoffMs,
+        bundle,
+        snapshots,
+        isFlagged,
+        variant: selectedVariant,
+        minTier,
+        nowMs,
       });
-      continue;
-    }
+      if (evaluated.qualifying) {
+        qualifyingFull.push({
+          row: evaluated.qualifying.row,
+          sortWeight: evaluated.qualifying.confidenceRank,
+          liftOverBaseRate: evaluated.qualifying.liftOverBaseRate,
+        });
+      } else {
+        excluded.push({
+          fixtureId: fixture.id,
+          homeTeamName: homeClean,
+          awayTeamName: awayClean,
+          competitionName: compName,
+          kickoffTime: fixture.kickoffTime,
+          reason: evaluated.exclusionReason || 'Did not clear evidence and scorecard checks',
+        });
+      }
+    } else {
+      // top_picks: evaluate all enabled variants on fixture and select highest lift over base rate
+      let bestCandidate: ScoredCandidateRow | null = null;
+      let fallbackReason = 'No market cleared confidence and scorecard checks';
 
-    const storedTier: ConfidenceTier =
-      boardEntry.confidenceTier === 'HIGH' ||
-      boardEntry.confidenceTier === 'MEDIUM' ||
-      boardEntry.confidenceTier === 'LOW'
-        ? boardEntry.confidenceTier
-        : calProb >= 0.72
-        ? 'HIGH'
-        : calProb >= 0.56
-        ? 'MEDIUM'
-        : 'LOW';
-
-    let effectiveTier: ConfidenceTier = minTierOf(storedTier, scorecard.recommendedTier);
-    if (gate.tierMode === 'SPECULATIVE_ONLY') {
-      effectiveTier = 'LOW';
-    }
-
-    if (!tierMeetsMinimum(effectiveTier, minTier)) {
-      excluded.push({
-        fixtureId: fixture.id,
-        homeTeamName: homeClean,
-        awayTeamName: awayClean,
-        competitionName: compName,
-        kickoffTime: fixture.kickoffTime,
-        reason: buildHumanExclusionReason({
-          boardEntry,
-          bundle,
-          isFlagged: false,
+      for (const variant of allVariants) {
+        const evaluated = evaluateFixtureMarketCandidate({
+          fixture,
+          homeClean,
+          awayClean,
+          compId,
           compCode,
-          variant: selectedVariant,
-          checksPassed: scorecard.checksPassed,
-          scorecardTier: scorecard.recommendedTier,
-          effectiveTier,
+          compName,
+          kickoffMs,
+          bundle,
+          snapshots,
+          isFlagged,
+          variant,
           minTier,
-        }),
-      });
-      continue;
-    }
-
-    const storedUnc = Number(serverStats?.uncertaintyScore);
-    const halfWidth =
-      Number.isFinite(storedUnc) && storedUnc > 0
-        ? Math.min(0.18, Math.max(scorecard.stacked.halfWidth, storedUnc))
-        : scorecard.stacked.halfWidth;
-    const uncertaintyLow = Number(Math.max(0.01, calProb - halfWidth).toFixed(4));
-    const uncertaintyHigh = Number(Math.min(0.99, calProb + halfWidth).toFixed(4));
-
-    const plainPick = cleanDisplayText(
-      boardEntry.selection || selectedVariant.label
-    );
-
-    const whyLine = buildFactualWhyLine({
-      variant: selectedVariant,
-      homeName: homeClean,
-      awayName: awayClean,
-      probability: calProb,
-      baseRate: baseline.baseRate,
-      bundle,
-      freshPrice: primaryQuote,
-      checksPassed: scorecard.checksPassed,
-    });
-
-    const alts: MarketFinderAlternativeRow[] = (expl.marketBoard || [])
-      .filter(
-        (m) =>
-          canonicalizeMarketCode(m.marketCode, m.selection) !==
-            canonicalizeMarketCode(selectedVariant.marketCode) &&
-          Boolean(m.recommended) &&
-          Number.isFinite(Number(m.calibratedProbability)) &&
-          !isDisabledRecommendationMarket(m)
-      )
-      .sort((a, b) => Number(b.calibratedProbability || 0) - Number(a.calibratedProbability || 0))
-      .slice(0, 3)
-      .map((m) => ({
-        marketCode: canonicalizeMarketCode(m.marketCode, m.selection),
-        marketName: cleanDisplayText(m.marketName),
-        selection: cleanDisplayText(m.selection),
-        probability: Number(m.calibratedProbability),
-        confidenceTier: (m.confidenceTier || 'MEDIUM') as ConfidenceTier,
-      }));
-
-    // Build full row before tier redaction
-    const fullRow: MarketFinderRow = {
-      fixtureId: fixture.id,
-      homeTeamId: String(fixture.homeTeam?.id || ''),
-      awayTeamId: String(fixture.awayTeam?.id || ''),
-      homeTeamName: homeClean,
-      awayTeamName: awayClean,
-      homeTeamAbbr: fixture.homeTeam?.tla || fixture.homeTeam?.shortName,
-      awayTeamAbbr: fixture.awayTeam?.tla || fixture.awayTeam?.shortName,
-      homeCrestUrl: fixture.homeTeam?.crestUrl,
-      awayCrestUrl: fixture.awayTeam?.crestUrl,
-      competitionId: compId,
-      competitionCode: compCode,
-      competitionName: compName,
-      kickoffTime: fixture.kickoffTime,
-      marketCode: selectedVariant.marketCode,
-      marketName: cleanDisplayText(boardEntry.marketName || selectedFamily.label),
-      selectionPlain: plainPick,
-      calibratedProbability: Number(calProb.toFixed(4)),
-      uncertaintyLow,
-      uncertaintyHigh,
-      tier: effectiveTier,
-      checksPassed: scorecard.checksPassed,
-      totalChecks: scorecard.totalChecks,
-      scorecardChecks: scorecard.checks.map((c) => ({
-        ...c,
-        label: cleanDisplayText(c.label),
-        reason: cleanDisplayText(c.reason),
-      })),
-      oneLineWhy: whyLine,
-      priceStatus: primaryQuote ? 'priced' : 'probability_only',
-      priceDisplay: primaryQuote
-        ? cleanDisplayText(
-            `${primaryQuote.decimalOdds.toFixed(2)} at ${primaryQuote.bookmaker} (${primaryQuote.ageLabel})`
-          )
-        : 'probability only, no market price',
-      primaryPrice: primaryQuote || undefined,
-      bestOdds: freshQuotes.length > 0 ? freshQuotes : undefined,
-      alternatives: alts,
-      isTopPick: Boolean(boardEntry.isTopPick),
-    };
-
-    const confidenceRank =
-      TIER_WEIGHT[effectiveTier] * 1000 +
-      scorecard.checksPassed * 40 +
-      Math.max(0, calProb - baseline.baseRate) * 100 +
-      calProb * 10 +
-      (primaryQuote ? 1 : 0);
-
-    qualifyingFull.push({ row: fullRow, sortWeight: confidenceRank });
-  }
-
-  // Sort best first according to chosen sort
-  qualifyingFull.sort((a, b) => {
-    if (sort === 'probability') {
-      if (b.row.calibratedProbability !== a.row.calibratedProbability) {
-        return b.row.calibratedProbability - a.row.calibratedProbability;
+          nowMs,
+        });
+        if (evaluated.qualifying) {
+          const candidate: ScoredCandidateRow = {
+            row: evaluated.qualifying.row,
+            sortWeight: evaluated.qualifying.confidenceRank,
+            liftOverBaseRate: evaluated.qualifying.liftOverBaseRate,
+          };
+          if (
+            !bestCandidate ||
+            candidate.liftOverBaseRate > bestCandidate.liftOverBaseRate + 1e-6 ||
+            (Math.abs(candidate.liftOverBaseRate - bestCandidate.liftOverBaseRate) <= 1e-6 &&
+              candidate.sortWeight > bestCandidate.sortWeight)
+          ) {
+            bestCandidate = candidate;
+          }
+        } else if (
+          fallbackReason === 'No market cleared confidence and scorecard checks' &&
+          evaluated.exclusionReason &&
+          evaluated.exclusionReason !== 'Market not present on stored pre match board'
+        ) {
+          fallbackReason = evaluated.exclusionReason;
+        }
       }
-      return b.sortWeight - a.sortWeight;
-    }
-    if (sort === 'kickoff') {
-      const ka = Date.parse(a.row.kickoffTime);
-      const kb = Date.parse(b.row.kickoffTime);
-      if (ka !== kb) return ka - kb;
-      return b.sortWeight - a.sortWeight;
-    }
-    if (b.sortWeight !== a.sortWeight) return b.sortWeight - a.sortWeight;
-    return b.row.calibratedProbability - a.row.calibratedProbability;
-  });
 
-  const qualifyingTotal = qualifyingFull.length;
-
-  // Same-market / favourite repetition notice (computed on full qualifying slate before tier cap)
-  let sameMarketRepetitionNote: string | null = null;
-  if (qualifyingTotal >= 4) {
-    const heavyFavs = qualifyingFull.filter((x) => x.row.calibratedProbability >= 0.65).length;
-    if (heavyFavs / qualifyingTotal >= 0.6) {
-      sameMarketRepetitionNote = cleanDisplayText(
-        `${heavyFavs} of ${qualifyingTotal} qualifying fixtures are heavy favourites clustering in this market (${selectedVariant.label}). Diversify across uncorrelated leagues or markets when combining legs.`
-      );
-    } else if (qualifyingTotal >= 6) {
-      sameMarketRepetitionNote = cleanDisplayText(
-        `All ${qualifyingTotal} games share the same market (${selectedVariant.label}), so outcomes cluster in similar match scripts.`
-      );
-    }
-  }
-
-  // Apply server-side tier limits & strip restricted fields BEFORE returning JSON
-  const maxPerLeague = params.tierPolicy.maxPerLeague;
-  const perLeagueCounter = new Map<string, number>();
-  const keptRows: MarketFinderRow[] = [];
-  let hiddenByTierCap = 0;
-
-  for (const item of qualifyingFull) {
-    if (maxPerLeague !== null) {
-      const count = perLeagueCounter.get(item.row.competitionId) ?? 0;
-      if (count >= maxPerLeague) {
-        hiddenByTierCap += 1;
-        continue;
+      if (bestCandidate) {
+        qualifyingFull.push(bestCandidate);
+      } else {
+        excluded.push({
+          fixtureId: fixture.id,
+          homeTeamName: homeClean,
+          awayTeamName: awayClean,
+          competitionName: compName,
+          kickoffTime: fixture.kickoffTime,
+          reason: fallbackReason,
+        });
       }
-      perLeagueCounter.set(item.row.competitionId, count + 1);
     }
-
-    const row = item.row;
-    const redacted: MarketFinderRow = {
-      fixtureId: row.fixtureId,
-      homeTeamId: row.homeTeamId,
-      awayTeamId: row.awayTeamId,
-      homeTeamName: row.homeTeamName,
-      awayTeamName: row.awayTeamName,
-      homeTeamAbbr: row.homeTeamAbbr,
-      awayTeamAbbr: row.awayTeamAbbr,
-      homeCrestUrl: row.homeCrestUrl,
-      awayCrestUrl: row.awayCrestUrl,
-      competitionId: row.competitionId,
-      competitionCode: row.competitionCode,
-      competitionName: row.competitionName,
-      kickoffTime: row.kickoffTime,
-      marketCode: row.marketCode,
-      marketName: row.marketName,
-      selectionPlain: row.selectionPlain,
-      calibratedProbability: row.calibratedProbability,
-      uncertaintyLow: row.uncertaintyLow,
-      uncertaintyHigh: row.uncertaintyHigh,
-      tier: row.tier,
-      checksPassed: row.checksPassed,
-      totalChecks: row.totalChecks,
-      isTopPick: row.isTopPick,
-      priceStatus: params.tierPolicy.showPrices
-        ? row.priceStatus
-        : row.primaryPrice
-        ? 'tier_locked'
-        : 'probability_only',
-      priceDisplay: params.tierPolicy.showPrices
-        ? row.priceDisplay
-        : row.primaryPrice
-        ? 'Premium required for live market price'
-        : 'probability only, no market price',
-    };
-
-    if (params.tierPolicy.showOneLineWhy && row.oneLineWhy) {
-      redacted.oneLineWhy = row.oneLineWhy;
-    }
-    if (params.tierPolicy.showScorecard && row.scorecardChecks) {
-      redacted.scorecardChecks = row.scorecardChecks;
-    }
-    if (params.tierPolicy.showAlternatives && row.alternatives) {
-      redacted.alternatives = row.alternatives;
-    }
-    if (params.tierPolicy.showPrices && row.primaryPrice) {
-      redacted.primaryPrice = row.primaryPrice;
-    }
-    if (params.tierPolicy.showBestOdds && row.bestOdds) {
-      redacted.bestOdds = row.bestOdds;
-    }
-
-    keptRows.push(redacted);
   }
 
-  const windowCount = scopedFixtures.length;
-  const excludedCount = excluded.length;
-  const dayPhrase = formatDayWindowLabel(day);
-  const summaryLine = cleanDisplayText(
-    `${windowCount} ${windowCount === 1 ? 'fixture' : 'fixtures'} ${dayPhrase}, ${qualifyingTotal} qualify, ${excludedCount} below the minimum or abstained`
-  );
-
-  const emptyMessage =
-    qualifyingTotal === 0
-      ? cleanDisplayText(
-          day === 'today'
-            ? 'No game qualifies for this market today. The model abstains when evidence is weak.'
-            : `No game qualifies for this market ${dayPhrase}. The model abstains when evidence is weak.`
-        )
-      : null;
-
-  return {
-    query: {
-      familyId: selectedFamily.id,
-      marketCode: selectedVariant.marketCode,
-      day,
-      league: leagueFilterLower === 'ALL' ? 'ALL' : requestedLeague,
-      minTier,
-      sort,
-    },
+  return finalizeMarketFinderResponse({
+    view,
+    day,
+    leagueFilterLower,
+    requestedLeague,
+    minTier,
+    sort,
+    searchQuery,
+    page,
+    pageSize,
     selectedFamily,
     selectedVariant,
-    evidence,
     catalog,
     availableLeagues,
-    tierPolicy: params.tierPolicy,
-    counts: {
-      windowFixtures: windowCount,
-      qualifyingTotal,
-      qualifyingShown: keptRows.length,
-      excludedCount,
-      hiddenByTierCap,
-    },
-    summaryLine,
-    sameMarketRepetitionNote,
-    rows: keptRows,
+    windowFixturesCount: scopedFixtures.length,
+    qualifyingCandidates: qualifyingFull,
     excluded,
-    emptyMessage,
-    generatedAt: new Date(nowMs).toISOString(),
-  };
+    tierPolicy: params.tierPolicy,
+    marketAgreementStats: params.marketAgreementStats,
+    nowMs,
+  });
 }
 
 async function loadUpcomingWindowFootballFixtures(
@@ -1261,7 +1805,478 @@ async function loadUpcomingWindowFootballFixtures(
   return [];
 }
 
+const AGREEMENT_STATS_CACHE_KEY = 'market_finder:agreement_stats:v1';
+const AGREEMENT_STATS_TTL_SEC = 300;
+
+export async function loadSettledAgreementStats(): Promise<MarketAgreementStats> {
+  const cached = await serverCache.get<MarketAgreementStats>(AGREEMENT_STATS_CACHE_KEY);
+  if (cached) return cached;
+
+  const observations: Array<{
+    calibratedProbability: number;
+    demarginedMarketProbability: number | null;
+    won: number;
+  }> = [];
+
+  try {
+    const { picks, fixturesById } = await loadRawFootballPickAndFixtureRows();
+    const seenPickKeys = new Set<string>();
+    for (const row of picks) {
+      const item = hydrateFootballPickItem(row, fixturesById.get(String(row.fixture_id)) || null);
+      if (!item) continue;
+      if (
+        item.settlementStatus !== 'WON' &&
+        item.settlementStatus !== 'HALF_WON' &&
+        item.settlementStatus !== 'LOST'
+      ) {
+        continue;
+      }
+      const mktProb =
+        typeof item.impliedProbability === 'number' &&
+        item.impliedProbability > 0.01 &&
+        item.impliedProbability < 0.99
+          ? item.impliedProbability
+          : item.hasRealPrice && item.bookmakerOdds && item.bookmakerOdds > 1.01
+          ? demarginOdds(item.bookmakerOdds).demargined
+          : null;
+      if (mktProb === null) continue;
+      seenPickKeys.add(`${item.fixtureId}::${canonicalizeMarketCode(item.marketCode)}`);
+      observations.push({
+        calibratedProbability: item.calibratedProbability,
+        demarginedMarketProbability: mktProb,
+        won: item.settlementStatus === 'WON' ? 1 : item.settlementStatus === 'HALF_WON' ? 0.5 : 0,
+      });
+    }
+
+    // Also include settled shadow picks with stored market probability if forward picks are sparse
+    if (observations.length < AGREEMENT_RELIABILITY_MIN_SAMPLE * 2 && typeof window === 'undefined' && !isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        const shadowRows = db
+          .prepare(
+            `SELECT fixture_id, market, probability, market_probability, outcome
+             FROM shadow_picks
+             WHERE is_pick = 1
+               AND settled_at IS NOT NULL
+               AND outcome IS NOT NULL
+               AND market_probability IS NOT NULL
+               AND market_probability > 0.01
+               AND market_probability < 0.99`
+          )
+          .all() as any[];
+        for (const s of shadowRows) {
+          const key = `${String(s.fixture_id)}::${canonicalizeMarketCode(String(s.market || ''))}`;
+          if (seenPickKeys.has(key)) continue;
+          const outcomeNum = Number(s.outcome);
+          const calP = Number(s.probability);
+          const mktP = Number(s.market_probability);
+          if (!Number.isFinite(outcomeNum) || !Number.isFinite(calP) || !Number.isFinite(mktP)) continue;
+          if (outcomeNum !== 0 && outcomeNum !== 1 && outcomeNum !== 0.5) continue;
+          observations.push({
+            calibratedProbability: calP,
+            demarginedMarketProbability: mktP,
+            won: outcomeNum,
+          });
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: fail closed with insufficient sample stats
+  }
+
+  const stats = computeAgreementReliabilityStats(observations, AGREEMENT_RELIABILITY_MIN_SAMPLE);
+  await serverCache.set(AGREEMENT_STATS_CACHE_KEY, stats, AGREEMENT_STATS_TTL_SEC);
+  return stats;
+}
+
+interface MarketFinderPoolMetaPayload {
+  windowFixtures: number;
+  availableLeagues: MarketFinderLeagueOption[];
+  fixtureSummaries: Array<{
+    fixtureId: string;
+    homeTeamName: string;
+    awayTeamName: string;
+    competitionId: string;
+    competitionCode: string;
+    competitionName: string;
+    kickoffTime: string;
+    blockedReason: string | null;
+  }>;
+}
+
+interface MarketFinderPoolCandidatePayload {
+  row: MarketFinderRow;
+  confidenceRank: number;
+  liftOverBaseRate: number;
+}
+
+interface StoredPoolRecord {
+  id: string;
+  pool_date: string;
+  day_window: MarketFinderDay;
+  fixture_id: string;
+  competition_id: string;
+  market_code: string;
+  kickoff_time: string;
+  is_fixture_top_pick: number;
+  lift_over_base: number;
+  row_json: string;
+  computed_at: string;
+}
+
+const POOL_STALE_MS = 20 * 60_000;
 const MARKET_FINDER_CACHE_TTL_SEC = 120;
+
+async function writeMarketFinderPoolRows(
+  poolDate: string,
+  dayWindow: MarketFinderDay,
+  records: StoredPoolRecord[]
+): Promise<void> {
+  const isRemote = persistenceBackendInfo().isRemoteSupabase;
+  if (isSupabaseConfigured && supabase && isRemote) {
+    await supabase
+      .from('market_finder_pool')
+      .delete()
+      .eq('pool_date', poolDate)
+      .eq('day_window', dayWindow);
+    if (records.length > 0) {
+      await supabase
+        .from('market_finder_pool')
+        .upsert(records, { onConflict: 'id' });
+    }
+    return;
+  }
+
+  if (typeof window === 'undefined' && !isProductionRuntime()) {
+    const db = getLocalDatabase();
+    if (!db) return;
+    db.exec('BEGIN');
+    try {
+      db.prepare('DELETE FROM market_finder_pool WHERE pool_date = ? AND day_window = ?').run(
+        poolDate,
+        dayWindow
+      );
+      const insertStmt = db.prepare(
+        `INSERT INTO market_finder_pool (
+          id, pool_date, day_window, fixture_id, competition_id, market_code,
+          kickoff_time, is_fixture_top_pick, lift_over_base, row_json, computed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          fixture_id = excluded.fixture_id,
+          competition_id = excluded.competition_id,
+          market_code = excluded.market_code,
+          kickoff_time = excluded.kickoff_time,
+          is_fixture_top_pick = excluded.is_fixture_top_pick,
+          lift_over_base = excluded.lift_over_base,
+          row_json = excluded.row_json,
+          computed_at = excluded.computed_at`
+      );
+      for (const r of records) {
+        insertStmt.run(
+          r.id,
+          r.pool_date,
+          r.day_window,
+          r.fixture_id,
+          r.competition_id,
+          r.market_code,
+          r.kickoff_time,
+          r.is_fixture_top_pick,
+          r.lift_over_base,
+          r.row_json,
+          r.computed_at
+        );
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {}
+      throw err;
+    }
+  }
+}
+
+async function readSingleQueryMarketFinderPool(
+  poolDate: string,
+  dayWindow: MarketFinderDay
+): Promise<StoredPoolRecord[] | null> {
+  const isRemote = persistenceBackendInfo().isRemoteSupabase;
+  if (isSupabaseConfigured && supabase && isRemote) {
+    const { data, error } = await supabase
+      .from('market_finder_pool')
+      .select('id,pool_date,day_window,fixture_id,competition_id,market_code,kickoff_time,is_fixture_top_pick,lift_over_base,row_json,computed_at')
+      .eq('pool_date', poolDate)
+      .eq('day_window', dayWindow)
+      .order('lift_over_base', { ascending: false })
+      .limit(2000);
+    if (error || !Array.isArray(data)) return null;
+    return data as StoredPoolRecord[];
+  }
+
+  if (typeof window === 'undefined' && !isProductionRuntime()) {
+    const db = getLocalDatabase();
+    if (!db) return null;
+    try {
+      const rows = db
+        .prepare(
+          `SELECT id, pool_date, day_window, fixture_id, competition_id, market_code,
+                  kickoff_time, is_fixture_top_pick, lift_over_base, row_json, computed_at
+           FROM market_finder_pool
+           WHERE pool_date = ? AND day_window = ?
+           ORDER BY lift_over_base DESC, kickoff_time ASC`
+        )
+        .all(poolDate, dayWindow) as StoredPoolRecord[];
+      return rows;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function buildPoolRecordsForDayWindow(params: {
+  poolDate: string;
+  dayWindow: MarketFinderDay;
+  fixtures: Fixture[];
+  pickBundles: Map<string, StoredFootballPickBundle>;
+  quotesByMatch: Record<string, StoredOddsSnapshot[]>;
+  flaggedFixtureIds: Set<string>;
+  allVariants: MarketFinderVariant[];
+  nowMs: number;
+}): StoredPoolRecord[] {
+  const {
+    poolDate,
+    dayWindow,
+    fixtures,
+    pickBundles,
+    quotesByMatch,
+    flaggedFixtureIds,
+    allVariants,
+    nowMs,
+  } = params;
+  const computedAt = new Date(nowMs).toISOString();
+
+  const leagueMap = new Map<string, MarketFinderLeagueOption>();
+  for (const fx of fixtures) {
+    const cid = getFixtureCanonicalCompetitionId(fx).toLowerCase();
+    const code = cleanDisplayText(fx.competition?.code || cid.toUpperCase());
+    const canonicalName = CANONICAL_COMPETITIONS_CATALOG[cid]?.name;
+    const name = cleanDisplayText(canonicalName || fx.competition?.name || code);
+    const existing = leagueMap.get(cid);
+    if (existing) existing.fixtureCount += 1;
+    else leagueMap.set(cid, { id: cid, code, name, fixtureCount: 1 });
+  }
+  const availableLeagues = Array.from(leagueMap.values()).sort(
+    (a, b) => b.fixtureCount - a.fixtureCount || a.name.localeCompare(b.name)
+  );
+
+  const fixtureSummaries: MarketFinderPoolMetaPayload['fixtureSummaries'] = [];
+  const records: StoredPoolRecord[] = [];
+
+  for (const fixture of fixtures) {
+    const homeClean = cleanDisplayText(displayName(fixture.homeTeam));
+    const awayClean = cleanDisplayText(displayName(fixture.awayTeam));
+    const compId = getFixtureCanonicalCompetitionId(fixture).toLowerCase();
+    const compCode = cleanDisplayText(fixture.competition?.code || compId.toUpperCase());
+    const compName = cleanDisplayText(
+      CANONICAL_COMPETITIONS_CATALOG[compId]?.name || fixture.competition?.name || compCode
+    );
+    const kickoffMs = Date.parse(fixture.kickoffTime);
+    const bundle = pickBundles.get(fixture.id);
+    const isFlagged =
+      flaggedFixtureIds.has(fixture.id) ||
+      Boolean(bundle?.isHidden || bundle?.voidedReason);
+    const snapshots = quotesByMatch[fixture.id] || [];
+
+    const fixtureCandidates: Array<{
+      marketCode: string;
+      row: MarketFinderRow;
+      confidenceRank: number;
+      liftOverBaseRate: number;
+    }> = [];
+    let blockedReason: string | null = null;
+
+    if (isFlagged || !bundle || !bundle.writtenExplanation) {
+      blockedReason = buildHumanExclusionReason({
+        boardEntry: null,
+        bundle,
+        isFlagged,
+        compCode,
+        variant: allVariants[0],
+        minTier: 'LOW',
+      });
+    } else {
+      const status = (bundle.writtenExplanation.reasoning as any)?.status;
+      if (status === 'abstain' || status === 'thin_history') {
+        blockedReason = buildHumanExclusionReason({
+          boardEntry: null,
+          bundle,
+          isFlagged: false,
+          compCode,
+          variant: allVariants[0],
+          minTier: 'LOW',
+        });
+      }
+    }
+
+    if (!blockedReason) {
+      for (const variant of allVariants) {
+        const evaluated = evaluateFixtureMarketCandidate({
+          fixture,
+          homeClean,
+          awayClean,
+          compId,
+          compCode,
+          compName,
+          kickoffMs,
+          bundle,
+          snapshots,
+          isFlagged: false,
+          variant,
+          minTier: 'LOW',
+          nowMs,
+        });
+        if (evaluated.qualifying) {
+          fixtureCandidates.push({
+            marketCode: variant.marketCode,
+            row: evaluated.qualifying.row,
+            confidenceRank: evaluated.qualifying.confidenceRank,
+            liftOverBaseRate: evaluated.qualifying.liftOverBaseRate,
+          });
+        }
+      }
+    }
+
+    fixtureSummaries.push({
+      fixtureId: fixture.id,
+      homeTeamName: homeClean,
+      awayTeamName: awayClean,
+      competitionId: compId,
+      competitionCode: compCode,
+      competitionName: compName,
+      kickoffTime: fixture.kickoffTime,
+      blockedReason:
+        blockedReason ||
+        (fixtureCandidates.length === 0 ? 'No market cleared confidence and scorecard checks' : null),
+    });
+
+    if (fixtureCandidates.length > 0) {
+      fixtureCandidates.sort((a, b) => {
+        if (b.liftOverBaseRate !== a.liftOverBaseRate) {
+          return b.liftOverBaseRate - a.liftOverBaseRate;
+        }
+        return b.confidenceRank - a.confidenceRank;
+      });
+      fixtureCandidates.forEach((cand, idx) => {
+        const payload: MarketFinderPoolCandidatePayload = {
+          row: cand.row,
+          confidenceRank: cand.confidenceRank,
+          liftOverBaseRate: cand.liftOverBaseRate,
+        };
+        records.push({
+          id: `${poolDate}:${dayWindow}:${fixture.id}:${cand.marketCode}`,
+          pool_date: poolDate,
+          day_window: dayWindow,
+          fixture_id: fixture.id,
+          competition_id: compId,
+          market_code: cand.marketCode,
+          kickoff_time: fixture.kickoffTime,
+          is_fixture_top_pick: idx === 0 ? 1 : 0,
+          lift_over_base: cand.liftOverBaseRate,
+          row_json: JSON.stringify(payload),
+          computed_at: computedAt,
+        });
+      });
+    }
+  }
+
+  const metaPayload: MarketFinderPoolMetaPayload = {
+    windowFixtures: fixtures.length,
+    availableLeagues,
+    fixtureSummaries,
+  };
+  records.unshift({
+    id: `meta:${poolDate}:${dayWindow}`,
+    pool_date: poolDate,
+    day_window: dayWindow,
+    fixture_id: '__META__',
+    competition_id: '__META__',
+    market_code: '__META__',
+    kickoff_time: '',
+    is_fixture_top_pick: 0,
+    lift_over_base: 999,
+    row_json: JSON.stringify(metaPayload),
+    computed_at: computedAt,
+  });
+
+  return records;
+}
+
+export async function precomputeMarketFinderPool(
+  nowMs: number = Date.now(),
+  targetDays: MarketFinderDay[] = ['today', 'tomorrow', 'next7']
+): Promise<{ poolDate: string; daysComputed: number; rowsStored: number }> {
+  const poolDate = new Date(nowMs).toISOString().slice(0, 10);
+  const catalog = getMarketFinderCatalog();
+  const allVariants = catalog.flatMap((f) => f.variants);
+
+  // Load widest window ('next7') once, then slice fixtures by exact day bounds
+  const widestFixtures = await loadUpcomingWindowFootballFixtures('next7', nowMs);
+  const fixtureIds = widestFixtures.map((f) => f.id);
+  const [pickBundles, quotesByMatch, flaggedFixtureIds] =
+    fixtureIds.length > 0
+      ? await Promise.all([
+          loadStoredFootballPicksBatch(fixtureIds),
+          matchesStore.getBookmakerQuotesForMatches(fixtureIds),
+          getFlaggedExplanationFixtureIds(),
+        ])
+      : [
+          new Map<string, StoredFootballPickBundle>(),
+          {} as Record<string, StoredOddsSnapshot[]>,
+          new Set<string>(),
+        ];
+
+  let totalStored = 0;
+  for (const dayWindow of targetDays) {
+    const bounds = getMarketFinderDayBounds(dayWindow, nowMs);
+    const dayFixtures = widestFixtures.filter((fx) => {
+      const kMs = Date.parse(fx.kickoffTime);
+      return (
+        fx.kickoffTime >= bounds.startIso &&
+        fx.kickoffTime < bounds.endIso &&
+        Number.isFinite(kMs) &&
+        kMs > nowMs
+      );
+    });
+    const records = buildPoolRecordsForDayWindow({
+      poolDate,
+      dayWindow,
+      fixtures: dayFixtures,
+      pickBundles,
+      quotesByMatch,
+      flaggedFixtureIds,
+      allVariants,
+      nowMs,
+    });
+    await writeMarketFinderPoolRows(poolDate, dayWindow, records);
+    totalStored += records.length;
+  }
+
+  return {
+    poolDate,
+    daysComputed: targetDays.length,
+    rowsStored: totalStored,
+  };
+}
+
+function isPoolFresh(records: StoredPoolRecord[] | null, nowMs: number): records is StoredPoolRecord[] {
+  if (!records || records.length === 0) return false;
+  const metaRow = records.find((r) => r.fixture_id === '__META__');
+  if (!metaRow) return false;
+  const ts = Date.parse(metaRow.computed_at);
+  if (!Number.isFinite(ts)) return false;
+  return nowMs - ts <= POOL_STALE_MS;
+}
 
 export async function queryMarketFinder(params: {
   query: MarketFinderQuery;
@@ -1275,15 +2290,37 @@ export async function queryMarketFinder(params: {
       : params.query.day === 'next7'
       ? 'next7'
       : 'today';
+  const view: MarketFinderViewMode =
+    params.query.view === 'by_market'
+      ? 'by_market'
+      : params.query.view === 'top_picks'
+      ? 'top_picks'
+      : params.query.market || params.query.family
+      ? 'by_market'
+      : 'top_picks';
   const minTier: MarketFinderMinTier =
     params.query.minTier === 'HIGH' || params.query.minTier === 'LOW'
       ? params.query.minTier
       : 'MEDIUM';
   const sort: MarketFinderSort =
-    params.query.sort === 'probability' || params.query.sort === 'kickoff'
+    params.query.sort === 'lift' ||
+    params.query.sort === 'confidence' ||
+    params.query.sort === 'probability' ||
+    params.query.sort === 'kickoff'
       ? params.query.sort
+      : view === 'top_picks'
+      ? 'lift'
       : 'confidence';
-  const leagueKey = String(params.query.league || 'ALL').trim().toLowerCase() || 'all';
+  const requestedLeague = String(params.query.league || 'ALL').trim();
+  const leagueFilterLower =
+    requestedLeague && requestedLeague.toUpperCase() !== 'ALL'
+      ? requestedLeague.toLowerCase()
+      : 'ALL';
+  const searchQuery = String(params.query.q || '').trim();
+  const page = Math.max(1, Math.floor(Number(params.query.page) || 1));
+  const pageSize = Math.max(1, Math.min(50, Math.floor(Number(params.query.pageSize) || 20)));
+
+  const catalog = getMarketFinderCatalog();
   const safeRequestedMarket =
     params.query.market && isHiddenOrUnsupportedMarketCode(params.query.market)
       ? undefined
@@ -1295,13 +2332,17 @@ export async function queryMarketFinder(params: {
 
   const cacheKey = [
     'market_finder',
-    'v1',
+    'v2',
+    view,
     family.id,
     variant.marketCode,
     day,
-    leagueKey,
+    leagueFilterLower,
     minTier,
     sort,
+    searchQuery.toLowerCase(),
+    page,
+    pageSize,
     params.tierPolicy.tier,
     params.tierPolicy.isAdmin ? 'admin' : 'std',
   ].join(':');
@@ -1311,9 +2352,156 @@ export async function queryMarketFinder(params: {
     return cached;
   }
 
+  const poolDate = new Date(nowMs).toISOString().slice(0, 10);
+  const marketAgreementStats = await loadSettledAgreementStats();
+  let poolRecords = await readSingleQueryMarketFinderPool(poolDate, day);
+
+  if (!isPoolFresh(poolRecords, nowMs)) {
+    // Fallback compute & store if schedule has not populated pool yet
+    try {
+      await precomputeMarketFinderPool(nowMs, [day]);
+      poolRecords = await readSingleQueryMarketFinderPool(poolDate, day);
+    } catch {
+      poolRecords = null;
+    }
+  }
+
+  if (poolRecords && poolRecords.length > 0) {
+    const metaRec = poolRecords.find((r) => r.fixture_id === '__META__');
+    let meta: MarketFinderPoolMetaPayload = {
+      windowFixtures: 0,
+      availableLeagues: [],
+      fixtureSummaries: [],
+    };
+    if (metaRec) {
+      try {
+        meta = JSON.parse(metaRec.row_json) as MarketFinderPoolMetaPayload;
+      } catch {}
+    }
+
+    // Reconstruct active upcoming fixture summaries (excluding started matches)
+    const activeSummaries = meta.fixtureSummaries.filter((fx) => {
+      const kMs = Date.parse(fx.kickoffTime);
+      return Number.isFinite(kMs) && kMs > nowMs;
+    });
+
+    const leagueCountMap = new Map<string, MarketFinderLeagueOption>();
+    for (const fx of activeSummaries) {
+      const existing = leagueCountMap.get(fx.competitionId);
+      if (existing) existing.fixtureCount += 1;
+      else {
+        leagueCountMap.set(fx.competitionId, {
+          id: fx.competitionId,
+          code: fx.competitionCode,
+          name: fx.competitionName,
+          fixtureCount: 1,
+        });
+      }
+    }
+    const availableLeagues = Array.from(leagueCountMap.values()).sort(
+      (a, b) => b.fixtureCount - a.fixtureCount || a.name.localeCompare(b.name)
+    );
+
+    const scopedSummaries = activeSummaries.filter((fx) => {
+      if (leagueFilterLower === 'ALL') return true;
+      return (
+        fx.competitionId === leagueFilterLower ||
+        fx.competitionCode.toLowerCase() === leagueFilterLower
+      );
+    });
+    const scopedFixtureIds = new Set(scopedSummaries.map((fx) => fx.fixtureId));
+
+    const qualifyingByFixture = new Map<string, ScoredCandidateRow>();
+    const qualifyingForMarket: ScoredCandidateRow[] = [];
+    const targetMarketCode = canonicalizeMarketCode(variant.marketCode);
+
+    for (const rec of poolRecords) {
+      if (rec.fixture_id === '__META__') continue;
+      if (!scopedFixtureIds.has(rec.fixture_id)) continue;
+      const kMs = Date.parse(rec.kickoff_time);
+      if (!Number.isFinite(kMs) || kMs <= nowMs) continue;
+
+      let parsed: MarketFinderPoolCandidatePayload | null = null;
+      try {
+        parsed = JSON.parse(rec.row_json) as MarketFinderPoolCandidatePayload;
+      } catch {
+        continue;
+      }
+      if (!parsed || !parsed.row) continue;
+      if (!tierMeetsMinimum(parsed.row.tier, minTier)) continue;
+
+      const cand: ScoredCandidateRow = {
+        row: parsed.row,
+        sortWeight: parsed.confidenceRank,
+        liftOverBaseRate: parsed.liftOverBaseRate,
+      };
+
+      if (view === 'top_picks') {
+        const prev = qualifyingByFixture.get(rec.fixture_id);
+        if (
+          !prev ||
+          cand.liftOverBaseRate > prev.liftOverBaseRate + 1e-6 ||
+          (Math.abs(cand.liftOverBaseRate - prev.liftOverBaseRate) <= 1e-6 &&
+            cand.sortWeight > prev.sortWeight)
+        ) {
+          qualifyingByFixture.set(rec.fixture_id, cand);
+        }
+      } else if (canonicalizeMarketCode(rec.market_code) === targetMarketCode) {
+        qualifyingForMarket.push(cand);
+      }
+    }
+
+    const qualifyingCandidates =
+      view === 'top_picks'
+        ? Array.from(qualifyingByFixture.values())
+        : qualifyingForMarket;
+    const qualifyingFixtureSet = new Set(qualifyingCandidates.map((c) => c.row.fixtureId));
+
+    const excluded: MarketFinderExcludedRow[] = scopedSummaries
+      .filter((fx) => !qualifyingFixtureSet.has(fx.fixtureId))
+      .map((fx) => ({
+        fixtureId: fx.fixtureId,
+        homeTeamName: fx.homeTeamName,
+        awayTeamName: fx.awayTeamName,
+        competitionName: fx.competitionName,
+        kickoffTime: fx.kickoffTime,
+        reason: cleanDisplayText(
+          fx.blockedReason ||
+            (view === 'top_picks'
+              ? 'No market cleared confidence and minimum tier filters'
+              : 'Market below minimum tier or did not clear scorecard checks')
+        ),
+      }));
+
+    const response = finalizeMarketFinderResponse({
+      view,
+      day,
+      leagueFilterLower,
+      requestedLeague,
+      minTier,
+      sort,
+      searchQuery,
+      page,
+      pageSize,
+      selectedFamily: family,
+      selectedVariant: variant,
+      catalog,
+      availableLeagues,
+      windowFixturesCount: scopedSummaries.length,
+      qualifyingCandidates,
+      excluded,
+      tierPolicy: params.tierPolicy,
+      marketAgreementStats,
+      nowMs,
+    });
+
+    await serverCache.set(cacheKey, response, MARKET_FINDER_CACHE_TTL_SEC);
+    return response;
+  }
+
+  // Fallback direct evaluation if pool storage is unavailable
   const upcomingFixtures = await loadUpcomingWindowFootballFixtures(day, nowMs);
   const fixtureIds = upcomingFixtures.map((f) => f.id);
-
   const [pickBundles, quotesByMatch, flaggedFixtureIds] =
     fixtureIds.length > 0
       ? await Promise.all([
@@ -1333,14 +2521,19 @@ export async function queryMarketFinder(params: {
     quotesByMatch,
     flaggedFixtureIds,
     query: {
+      view,
       family: family.id,
       market: variant.marketCode,
       day,
       league: params.query.league || 'ALL',
       minTier,
       sort,
+      q: searchQuery,
+      page,
+      pageSize,
     },
     tierPolicy: params.tierPolicy,
+    marketAgreementStats,
     nowMs,
   });
 

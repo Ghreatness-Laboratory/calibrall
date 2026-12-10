@@ -889,6 +889,21 @@ export function getLocalDatabase(): any {
         );
         CREATE INDEX IF NOT EXISTS idx_daily_slip_candidates_lookup
           ON daily_slip_candidates (candidate_date, odds_basis, best_price_comparison, kickoff_time);
+        CREATE TABLE IF NOT EXISTS market_finder_pool (
+          id TEXT PRIMARY KEY,
+          pool_date TEXT NOT NULL,
+          day_window TEXT NOT NULL,
+          fixture_id TEXT NOT NULL,
+          competition_id TEXT NOT NULL,
+          market_code TEXT NOT NULL,
+          kickoff_time TEXT NOT NULL,
+          is_fixture_top_pick INTEGER NOT NULL DEFAULT 0,
+          lift_over_base REAL NOT NULL DEFAULT 0,
+          row_json TEXT NOT NULL,
+          computed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_market_finder_pool_lookup
+          ON market_finder_pool (pool_date, day_window, lift_over_base DESC, kickoff_time ASC);
         CREATE TABLE IF NOT EXISTS slip_ab_records (
           id TEXT PRIMARY KEY,
           parent_source TEXT NOT NULL DEFAULT 'built_slip',

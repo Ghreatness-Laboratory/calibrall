@@ -7,6 +7,7 @@ import {
   type MarketFinderDay,
   type MarketFinderMinTier,
   type MarketFinderSort,
+  type MarketFinderViewMode,
 } from '@/lib/markets/marketFinderService';
 import { isHiddenOrUnsupportedMarketCode } from '@/lib/markets/marketFinderCatalog';
 
@@ -38,6 +39,16 @@ export async function GET(request: Request) {
       );
     }
 
+    const rawView = String(url.searchParams.get('view') || '').toLowerCase();
+    const view: MarketFinderViewMode =
+      rawView === 'by_market'
+        ? 'by_market'
+        : rawView === 'top_picks'
+        ? 'top_picks'
+        : rawMarket || family
+        ? 'by_market'
+        : 'top_picks';
+
     const rawDay = String(url.searchParams.get('day') || 'today').toLowerCase();
     const day: MarketFinderDay =
       rawDay === 'tomorrow' ? 'tomorrow' : rawDay === 'next7' ? 'next7' : 'today';
@@ -45,19 +56,34 @@ export async function GET(request: Request) {
     const rawTier = String(url.searchParams.get('minTier') || 'MEDIUM').toUpperCase();
     const minTier: MarketFinderMinTier =
       rawTier === 'HIGH' ? 'HIGH' : rawTier === 'LOW' ? 'LOW' : 'MEDIUM';
-    const rawSort = String(url.searchParams.get('sort') || 'confidence').toLowerCase();
+    const rawSort = String(
+      url.searchParams.get('sort') || (view === 'top_picks' ? 'lift' : 'confidence')
+    ).toLowerCase();
     const sort: MarketFinderSort =
-      rawSort === 'probability' ? 'probability' : rawSort === 'kickoff' ? 'kickoff' : 'confidence';
+      rawSort === 'lift'
+        ? 'lift'
+        : rawSort === 'probability'
+        ? 'probability'
+        : rawSort === 'kickoff'
+        ? 'kickoff'
+        : 'confidence';
+    const q = url.searchParams.get('q') || '';
+    const pageRaw = Number(url.searchParams.get('page') || 1);
+    const page = Number.isFinite(pageRaw) && pageRaw >= 1 ? Math.floor(pageRaw) : 1;
 
     const tierPolicy = resolveMarketFinderPolicyFromSession(auth.session);
     const payload = await queryMarketFinder({
       query: {
+        view,
         family,
         market: rawMarket,
         day,
         league,
         minTier,
         sort,
+        q,
+        page,
+        pageSize: 20,
       },
       tierPolicy,
     });
