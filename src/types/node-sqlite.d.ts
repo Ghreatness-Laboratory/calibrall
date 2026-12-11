@@ -1,12 +1,12 @@
 declare module 'node:sqlite' {
-  export class StatementSync {
+  export interface StatementSync {
     run(...params: any[]): { changes: number | bigint; lastInsertRowid: number | bigint };
     get(...params: any[]): any;
     all(...params: any[]): any[];
   }
 
   export class DatabaseSync {
-    constructor(path: string, options?: Record<string, any>);
+    constructor(path: string, options?: { open?: boolean; readOnly?: boolean });
     exec(sql: string): void;
     prepare(sql: string): StatementSync;
     close(): void;

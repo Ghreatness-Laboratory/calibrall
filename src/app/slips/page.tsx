@@ -1,5 +1,11 @@
 import React from 'react';
-import SlipBuilderView from '@/components/slips/SlipBuilderView';
+import nextDynamic from 'next/dynamic';
+import LogoLoader from '@/components/LogoLoader';
+
+const SlipBuilderView = nextDynamic(() => import('@/components/slips/SlipBuilderView'), {
+  ssr: false,
+  loading: () => <LogoLoader fullScreen size={44} label="Loading slip builder" />,
+});
 
 export const metadata = {
   title: 'Slip Builder · Calibrall',

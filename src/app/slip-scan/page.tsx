@@ -1,5 +1,11 @@
 import React from 'react';
-import SlipScannerClient from '@/components/slips/SlipScannerClient';
+import nextDynamic from 'next/dynamic';
+import LogoLoader from '@/components/LogoLoader';
+
+const SlipScannerClient = nextDynamic(() => import('@/components/slips/SlipScannerClient'), {
+  ssr: false,
+  loading: () => <LogoLoader fullScreen size={44} label="Loading slip scanner" />,
+});
 
 export const metadata = {
   title: 'Bet Slip Scanner · Calibrall',

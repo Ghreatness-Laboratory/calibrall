@@ -233,6 +233,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon\\.ico|favicon-32x32\\.png|apple-touch-icon\\.png|icons/|assets/|crests/|sw\\.js|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|login$|login/|signup$|signup/|how-it-works$|how-it-works/|support$|support/|auth/callback$|auth/callback/|about$|about/|creators$|creators/|terms$|terms/|privacy$|privacy/|forgot-password$|forgot-password/|reset-password$|reset-password/|offline$|offline/).+)',
+    '/((?!_next/static|_next/image|favicon\\.ico|favicon-32x32\\.png|apple-touch-icon\\.png|icons/|assets/|crests/|sw\\.js|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|login$|login/|signup$|signup/|how-it-works$|how-it-works/|support$|support/|auth/callback$|auth/callback/|about$|about/|creators$|creators/|terms$|terms/|privacy$|privacy/|forgot-password$|forgot-password/|reset-password$|reset-password/|offline$|offline/|.*\\.(?:png|jpg|jpeg|gif|webp|svg|ico|woff2?|ttf|eot|css|js|map)$).+)',
   ],
 };

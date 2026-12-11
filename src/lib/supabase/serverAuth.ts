@@ -78,7 +78,9 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
         const { supabase } = await import('@/lib/supabase/client');
         const { data } = await supabase
           .from('profiles')
-          .select('*')
+          .select(
+            'id, email, display_name, role, tier, tier_expires_at, pending_tier, pending_tier_effective_at, cancel_at_period_end, renewal_reminder_sent_at, trial_started_at, trial_ends_at, trial_reminder_5d_sent_at, trial_ended_email_sent_at, suspended, suspended_at, suspended_reason, created_at'
+          )
           .eq('id', payload.userId)
           .limit(1);
         if (Array.isArray(data) && data.length > 0) {
@@ -130,13 +132,26 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
       return buildServerAuthSessionFromUserAndProfile(user, profileResult.value);
     }
 
-    // 2. Standard cookie-based session via Next.js cookies()
+    // 2. Fast-path: if the request carries no Supabase auth cookies (sb-*), skip network/client creation
+    if (request) {
+      const rawCookie = request.headers.get('cookie') || '';
+      if (!rawCookie.includes('sb-')) {
+        return null;
+      }
+    }
+
     const cookieStore = cookies();
+    const requestCookies = cookieStore.getAll();
+    if (!requestCookies.some((c) => c.name.startsWith('sb-'))) {
+      return null;
+    }
+
+    // 3. Standard cookie-based session via Next.js cookies()
     const supabase = createServerClient(url, anonKey, {
       global: { fetch: createFetchWithTimeout(AUTH_CALL_TIMEOUT_MS) },
       cookies: {
         getAll() {
-          return cookieStore.getAll();
+          return requestCookies;
         },
         setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
           try {
