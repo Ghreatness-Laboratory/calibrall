@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getFootballDataProvider } from '@/lib/data/provider';
 import { syncActiveWindowLineups } from '@/lib/data/lineupsService';
+import { CACHE_TAGS, invalidateCacheTags } from '@/lib/cache/nextDataCache';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,6 +55,9 @@ export async function POST(req: NextRequest) {
     const fixtures = liveResult.fixtures || [];
 
     const syncReport = await syncActiveWindowLineups(fixtures);
+    if (syncReport.polledCount > 0 || syncReport.confirmedCount > 0) {
+      invalidateCacheTags([CACHE_TAGS.fixtures, CACHE_TAGS.picks]);
+    }
 
     return NextResponse.json({
       success: true,

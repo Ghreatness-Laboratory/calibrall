@@ -1146,6 +1146,7 @@ export function getLocalDatabase(): any {
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_comp_kickoff ON football_picks(competition_code, kickoff_time DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_tier ON football_picks(confidence_tier);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_market_kickoff ON football_picks(market_code, kickoff_time DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_hidden_kickoff ON football_picks(is_hidden, kickoff_time DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_matches_comp_kickoff ON matches(competition_code, kickoff_time DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_odds_snapshots_match_obs ON odds_snapshots(match_id, snapshot_type, observed_at DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_odds_snapshots_obs ON odds_snapshots(observed_at DESC);'); } catch (_) {}
@@ -1154,6 +1155,7 @@ export function getLocalDatabase(): any {
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_games_league_date ON bb_games(league, game_date DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_games_kickoff ON bb_games(kickoff_utc);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_game_top ON bb_picks(game_id, is_top_pick);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_top_kickoff ON bb_picks(is_top_pick, kickoff_utc DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_kickoff ON bb_picks(kickoff_utc);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_league_kickoff ON bb_picks(league, kickoff_utc DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_market ON bb_picks(market_category, kickoff_utc DESC);'); } catch (_) {}

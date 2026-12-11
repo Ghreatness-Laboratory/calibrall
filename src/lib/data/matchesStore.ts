@@ -5502,6 +5502,163 @@ class MatchesStore {
     }));
   }
 
+  getHealthSummaryFast(): {
+    storeStats: {
+      totalMatches: number;
+      earliestDate: string | null;
+      latestDate: string | null;
+      uniqueLeagues: number;
+      uniqueTeams: number;
+    };
+    newestResultPerLeague: Array<{
+      league: string;
+      latestDate: string;
+      fixture: string;
+      score: string;
+      totalMatches: number;
+    }>;
+    fullStatsCount: number;
+    partialStatsCount: number;
+    scoreOnlyCount: number;
+    footballDataCoUkCount: number;
+  } {
+    if (typeof window === 'undefined' && !isProductionRuntime() && !persistenceBackendInfo().isRemoteSupabase) {
+      try {
+        const db = getLocalDatabase();
+        if (db) {
+          const agg = db
+            .prepare(
+              `SELECT
+                COUNT(*) AS totalMatches,
+                MIN(substr(kickoff_time, 1, 10)) AS earliestDate,
+                MAX(substr(kickoff_time, 1, 10)) AS latestDate,
+                COUNT(DISTINCT competition_code) AS uniqueLeagues,
+                SUM(CASE WHEN home_corners IS NOT NULL AND home_yellow_cards IS NOT NULL AND home_shots IS NOT NULL AND 0 = 1 THEN 1 ELSE 0 END) AS fullStatsCount,
+                SUM(CASE WHEN home_corners IS NOT NULL OR home_yellow_cards IS NOT NULL THEN 1 ELSE 0 END) AS partialStatsCount,
+                SUM(CASE WHEN source LIKE '%football-data.co.uk%' THEN 1 ELSE 0 END) AS footballDataCoUkCount
+              FROM matches`
+            )
+            .get() as Record<string, any> | undefined;
+
+          const teamsAgg = db
+            .prepare(
+              `SELECT COUNT(*) AS uniqueTeams FROM (
+                SELECT home_team_name AS name FROM matches WHERE home_team_name IS NOT NULL
+                UNION
+                SELECT away_team_name AS name FROM matches WHERE away_team_name IS NOT NULL
+              )`
+            )
+            .get() as { uniqueTeams?: number } | undefined;
+
+          const latestPerLeagueRows = db
+            .prepare(
+              `SELECT
+                m.competition_code AS league,
+                substr(m.kickoff_time, 1, 10) AS latestDate,
+                m.home_team_name AS homeTeamName,
+                m.away_team_name AS awayTeamName,
+                m.home_score AS homeScore,
+                m.away_score AS awayScore,
+                counts.totalMatches AS totalMatches
+              FROM (
+                SELECT competition_code, MAX(kickoff_time) AS max_ko, COUNT(*) AS totalMatches
+                FROM matches
+                GROUP BY competition_code
+              ) counts
+              JOIN matches m
+                ON m.competition_code = counts.competition_code
+               AND m.kickoff_time = counts.max_ko
+              GROUP BY m.competition_code
+              ORDER BY latestDate DESC`
+            )
+            .all() as Array<Record<string, any>>;
+
+          const totalMatches = Number(agg?.totalMatches) || 0;
+          const fullStatsCount = Number(agg?.fullStatsCount) || 0;
+          const partialStatsCount = Number(agg?.partialStatsCount) || 0;
+          const scoreOnlyCount = Math.max(0, totalMatches - fullStatsCount - partialStatsCount);
+
+          return {
+            storeStats: {
+              totalMatches,
+              earliestDate: agg?.earliestDate || null,
+              latestDate: agg?.latestDate || null,
+              uniqueLeagues: Number(agg?.uniqueLeagues) || 0,
+              uniqueTeams: Number(teamsAgg?.uniqueTeams) || 0,
+            },
+            newestResultPerLeague: latestPerLeagueRows.map((r) => ({
+              league: String(r.league || ''),
+              latestDate: String(r.latestDate || ''),
+              fixture: `${r.homeTeamName || ''} vs ${r.awayTeamName || ''}`,
+              score: `${r.homeScore ?? 0}-${r.awayScore ?? 0}`,
+              totalMatches: Number(r.totalMatches) || 0,
+            })),
+            fullStatsCount,
+            partialStatsCount,
+            scoreOnlyCount,
+            footballDataCoUkCount: Number(agg?.footballDataCoUkCount) || 0,
+          };
+        }
+      } catch {
+        // Fallback to in-memory summary below
+      }
+    }
+
+    const allMatches = this.getAllMatches();
+    const storeStats = this.getStats();
+    const leagueLatestMap = new Map<
+      string,
+      { league: string; latestDate: string; fixture: string; score: string; totalMatches: number }
+    >();
+    let fullStatsCount = 0;
+    let partialStatsCount = 0;
+    let scoreOnlyCount = 0;
+    let footballDataCoUkCount = 0;
+
+    for (const m of allMatches) {
+      const existing = leagueLatestMap.get(m.competitionCode);
+      if (!existing || m.date > existing.latestDate) {
+        leagueLatestMap.set(m.competitionCode, {
+          league: m.competitionCode,
+          latestDate: m.date,
+          fixture: `${m.homeTeamName} vs ${m.awayTeamName}`,
+          score: `${m.homeScore}-${m.awayScore}`,
+          totalMatches: (existing?.totalMatches || 0) + 1,
+        });
+      } else {
+        existing.totalMatches += 1;
+      }
+
+      const hasCorners = m.homeCorners !== undefined && m.homeCorners !== null;
+      const hasCards = m.homeYellowCards !== undefined && m.homeYellowCards !== null;
+      const hasShots = m.homeShots !== undefined && m.homeShots !== null;
+      const hasOdds = Boolean(m.oddsHomeWin);
+
+      if (hasCorners && hasCards && hasShots && hasOdds) {
+        fullStatsCount++;
+      } else if (hasCorners || hasCards) {
+        partialStatsCount++;
+      } else {
+        scoreOnlyCount++;
+      }
+
+      if (m.provenance && m.provenance.includes('football-data.co.uk')) {
+        footballDataCoUkCount++;
+      }
+    }
+
+    return {
+      storeStats,
+      newestResultPerLeague: Array.from(leagueLatestMap.values()).sort((a, b) =>
+        b.latestDate.localeCompare(a.latestDate)
+      ),
+      fullStatsCount,
+      partialStatsCount,
+      scoreOnlyCount,
+      footballDataCoUkCount,
+    };
+  }
+
   getStats(): {
     totalMatches: number;
     earliestDate: string | null;

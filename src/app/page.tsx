@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import Link from 'next/link';
 import { ArrowRight, ShieldCheck, Activity, Layers, Check } from 'lucide-react';
 import { getServerAuthSession } from '@/lib/supabase/serverAuth';
@@ -169,7 +169,13 @@ export default async function LandingPage() {
       </section>
 
       {/* Meet the creators */}
-      <HomeCreatorsTeaser />
+      <Suspense
+        fallback={
+          <div className="h-44 rounded-[20px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+        }
+      >
+        <HomeCreatorsTeaser />
+      </Suspense>
 
       {/* Responsible use & 18+ notice */}
       <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[16px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12px] text-[var(--text-2)]">
