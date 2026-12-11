@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';

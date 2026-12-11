@@ -5,6 +5,7 @@
 import { supabase, isSupabaseConfigured } from '@/lib/supabase/client';
 import { fetchAllRows, chunkArray } from '@/lib/supabase/pagination';
 import { serverCache } from '@/lib/cache/serverCache';
+import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
 import {
   getProviderSyncState,
   formatUtcTimeStamp,
@@ -114,6 +115,10 @@ export interface EvaluatedBasketballSlate {
 
 const SLATE_CACHE_KEY = 'bb:slate:v1';
 const SLATE_CACHE_TTL_SEC = 300; // 5 minutes, busted cleanly on sync
+const BB_GAME_COLUMNS =
+  'id, league, season, game_date, kickoff_utc, home_id, away_id, neutral, status, home_pts, away_pts, h1_home, h1_away, ot_periods, q_scores, source, updated_at';
+const BB_ODDS_COLUMNS =
+  'id, game_id, league, market_category, side, line, over_odds, under_odds, bookmaker, observed_at';
 
 function parseTeamRow(row: any): BbTeamRow {
   let aliases: string[] = [];
@@ -557,7 +562,7 @@ export async function buildEvaluatedBasketballSlate(forceRefresh = false): Promi
     fetchAllRows<any>((from, to) =>
       supabase
         .from('bb_games')
-        .select('*')
+        .select(BB_GAME_COLUMNS)
         .gte('game_date', warmupStartIso)
         .lte('game_date', windowEndIso)
         .order('game_date', { ascending: true })
@@ -605,7 +610,7 @@ export async function buildEvaluatedBasketballSlate(forceRefresh = false): Promi
   for (const idChunk of chunkArray(windowIds, 200)) {
     const { data: oddsRows } = await supabase
       .from('bb_odds_snapshots')
-      .select('*')
+      .select(BB_ODDS_COLUMNS)
       .in('game_id', idChunk);
     for (const r of oddsRows || []) {
       const q: BbOddsQuote = {
@@ -1226,7 +1231,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
     const offset = (safePage - 1) * safeLimit;
     let q = supabase
       .from('bb_games')
-      .select('*', { count: 'exact' })
+      .select(BB_GAME_COLUMNS, { count: 'exact' })
       .order('game_date', { ascending: sortAsc })
       .order('kickoff_utc', { ascending: sortAsc })
       .order('id', { ascending: sortAsc })
@@ -1241,7 +1246,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
     const { data, error } = await fetchAllRows<any>((from, to) => {
       let q = supabase
         .from('bb_games')
-        .select('*')
+        .select(BB_GAME_COLUMNS)
         .order('game_date', { ascending: sortAsc })
         .order('kickoff_utc', { ascending: sortAsc })
         .order('id', { ascending: sortAsc })
@@ -1268,7 +1273,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
     const offset = hasLimit ? (safePage - 1) * safeLimit : 0;
     let fq = supabase
       .from('bb_games')
-      .select('*', { count: 'exact' })
+      .select(BB_GAME_COLUMNS, { count: 'exact' })
       .eq('status', 'FINISHED')
       .order('game_date', { ascending: false })
       .order('id', { ascending: false })
@@ -1313,7 +1318,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
         .in('game_id', chunk)
     );
     const oddsQueries = chunkArray(gameIds, 200).map((chunk) =>
-      supabase!.from('bb_odds_snapshots').select('*').in('game_id', chunk)
+      supabase!.from('bb_odds_snapshots').select(BB_ODDS_COLUMNS).in('game_id', chunk)
     );
     const settlementQueries = chunkArray(gameIds, 200).map((chunk) =>
       supabase!.from('bb_settlements').select('pick_id, game_id, settlement_status, actual_score').in('game_id', chunk)
@@ -1458,7 +1463,7 @@ export async function getBasketballFixtureByIdFromDb(gameId: string): Promise<{
 } | null> {
   if (!isSupabaseConfigured || !supabase) return null;
 
-  const { data: rows } = await supabase.from('bb_games').select('*').eq('id', gameId).limit(1);
+  const { data: rows } = await supabase.from('bb_games').select(BB_GAME_COLUMNS).eq('id', gameId).limit(1);
   if (!Array.isArray(rows) || rows.length === 0) return null;
   const game = parseGameRow(rows[0]);
 
@@ -1468,7 +1473,7 @@ export async function getBasketballFixtureByIdFromDb(gameId: string): Promise<{
         .from('bb_teams')
         .select('id, league, name, aliases, provider_ids, logo_url, logo_source')
         .in('id', [game.home_id, game.away_id]),
-      supabase.from('bb_odds_snapshots').select('*').eq('game_id', game.id),
+      supabase.from('bb_odds_snapshots').select(BB_ODDS_COLUMNS).eq('game_id', game.id),
       supabase
         .from('bb_picks')
         .select('id, game_id, league, season, market_code, market_category, line, selection, projected_mean, projected_std, raw_probability, model_probability, market_odds, implied_probability, expected_value, model_confidence, confidence_tier, qualification_status, is_top_pick, is_model_line, price_source, evidence_json, summary, reasoning_json, alternates_json, recorded_at, is_hidden, voided_reason')
@@ -1520,7 +1525,7 @@ export async function getBasketballFixtureByIdFromDb(gameId: string): Promise<{
   };
 }
 
-export async function getBasketballCompetitionsSummary(
+async function loadBasketballCompetitionsSummaryUncached(
   day?: string,
   options?: { includeEmpty?: boolean }
 ) {
@@ -1650,3 +1655,9 @@ export async function getBasketballCompetitionsSummary(
     unmappedFixtures,
   };
 }
+
+export const getBasketballCompetitionsSummary = cachedQuery(
+  loadBasketballCompetitionsSummaryUncached,
+  ['basketball-competitions-summary-v1'],
+  { revalidate: 120, tags: [CACHE_TAGS.competitions, CACHE_TAGS.basketball, CACHE_TAGS.fixtures] }
+);

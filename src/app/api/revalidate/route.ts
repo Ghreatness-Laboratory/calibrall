@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { serverCache } from '@/lib/cache/serverCache';
+import { ALL_READ_CACHE_TAGS, CACHE_TAGS, invalidateCacheTags } from '@/lib/cache/nextDataCache';
 import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
@@ -69,6 +70,13 @@ export async function POST(req: NextRequest) {
   if (sportToClear === 'basketball') {
     await serverCache.bust('nba:');
   }
+
+  // 1b. Bust Next.js Data Cache tags
+  const tagsToBust =
+    sportToClear === 'basketball'
+      ? [CACHE_TAGS.basketball, CACHE_TAGS.fixtures, CACHE_TAGS.picks, CACHE_TAGS.performance, CACHE_TAGS.competitions]
+      : ALL_READ_CACHE_TAGS;
+  invalidateCacheTags(tagsToBust);
 
   // 2. Trigger Next.js framework revalidation across all dynamic pages
   try {

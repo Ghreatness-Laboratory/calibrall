@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
+import dynamic from 'next/dynamic';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useSport } from '@/lib/context/SportContext';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
@@ -9,8 +10,13 @@ import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import { syncSlateExplanations } from '@/lib/prediction/explanationGenerator';
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard from '@/components/nba/NBAGameCard';
-import NBAScoreProjectionTool from '@/components/nba/NBAScoreProjectionTool';
 import CompetitionFilter from '@/components/CompetitionFilter';
+
+const NBAScoreProjectionTool = dynamic(() => import('@/components/nba/NBAScoreProjectionTool'), {
+  loading: () => (
+    <div className="h-44 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+  ),
+});
 import {
   CountryCompetitionGroup,
   buildCompetitionGroupsFromFixtures,

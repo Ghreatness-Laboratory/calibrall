@@ -7,9 +7,10 @@ import {
   getStoredPreferences,
   setStoredPreferences,
 } from '@/lib/storage/userStorage';
-import { CANONICAL_COMPETITIONS } from '@/lib/data/canonicalCompetitions';
+import { CANONICAL_COMPETITIONS_CATALOG } from '@/lib/data/competitionSearch';
 import { useAuth, type AuthUserSummary } from '@/lib/context/AuthContext';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
+import LogoLoader from '@/components/LogoLoader';
 import {
   CheckCircle2,
   Contrast,
@@ -102,7 +103,7 @@ function getAccountPlanStatusDisplay(
 }
 
 export default function AccountSettingsView() {
-  const { user, isAdmin, refreshProfile, signOutAndClearCaches } = useAuth();
+  const { user, isAdmin, isLoading, refreshProfile, signOutAndClearCaches } = useAuth();
   const [displayName, setDisplayName] = useState<string>('');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileStatus, setProfileStatus] = useState<string>('');
@@ -253,6 +254,8 @@ export default function AccountSettingsView() {
       setDeleting(false);
     }
   };
+
+  if (isLoading && !user) return <LogoLoader fullScreen size={44} />;
 
   if (!prefs) return null;
 
@@ -558,7 +561,7 @@ export default function AccountSettingsView() {
                   Preferred competitions
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {Object.values(CANONICAL_COMPETITIONS)
+                  {Object.values(CANONICAL_COMPETITIONS_CATALOG)
                     .filter((c) => c.id !== 'comp_nba')
                     .map((c) => {
                       const active = prefs.preferredCompetitions.includes(c.code);

@@ -11,6 +11,7 @@ import { fetchAllRows } from '@/lib/supabase/pagination';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { matchesDayFilter, DayFilterType } from '@/lib/utils/dateWindow';
 import { hasFreeFixturesCoverage } from './providerBudget';
+import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
 import {
   CANONICAL_COMPETITIONS_CATALOG,
   CompetitionWithCount,
@@ -376,7 +377,7 @@ export function resolveAndVerifyFixtureCompetition(row: {
  * Queries canonical `competitions` table + active DB fixtures/games and builds dynamic counts grouped by country/region.
  * Fast path: NEVER blocks on full-table historical `matches` pagination scans.
  */
-export async function getCompetitionsFromDatabase(
+async function loadCompetitionsFromDatabaseUncached(
   sport: Sport | 'all' = 'football',
   options?: { day?: DayFilterType | string; includeEmpty?: boolean }
 ): Promise<{
@@ -578,3 +579,9 @@ export async function getCompetitionsFromDatabase(
     unmappedFixtures,
   };
 }
+
+export const getCompetitionsFromDatabase = cachedQuery(
+  loadCompetitionsFromDatabaseUncached,
+  ['competitions-from-db-v1'],
+  { revalidate: 120, tags: [CACHE_TAGS.competitions, CACHE_TAGS.fixtures] }
+);

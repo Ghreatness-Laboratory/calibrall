@@ -41,9 +41,13 @@ import {
   isUsableHttpOrStoredUrl,
   type TeamLogoResolution,
 } from './teamLogosService';
+import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
 
 export { matchesDayFilter };
 export type { DayFilterType };
+
+const FIXTURE_LIST_COLUMNS =
+  'id, provider_id, competition_id, competition_code, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, venue, referee, source, updated_at, payload_json';
 
 const LEGACY_SEED_PROVIDER_PREFIXES = [
   'espn_pl_',
@@ -744,7 +748,7 @@ export function getDayUtcBounds(day?: string): { startIso: string; endIso: strin
   return null;
 }
 
-export async function getFixturesPageFromDatabase(options?: {
+async function queryFixturesPageFromDatabaseUncached(options?: {
   competitionId?: string;
   status?: string;
   day?: DayFilterType | string;
@@ -760,7 +764,7 @@ export async function getFixturesPageFromDatabase(options?: {
 }> {
   const safePage = Math.max(1, Math.floor(Number(options?.page) || 1));
   const hasLimit = typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0;
-  const safeLimit = hasLimit ? Math.min(200, Math.max(1, Math.floor(options!.limit!))) : 50;
+  const safeLimit = hasLimit ? Math.min(200, Math.max(1, Math.floor(options!.limit!))) : 25;
 
   if (!isSupabaseConfigured || !supabase) {
     return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
@@ -818,7 +822,7 @@ export async function getFixturesPageFromDatabase(options?: {
       const offset = (safePage - 1) * safeLimit;
       let query = supabase
         .from('fixtures')
-        .select('*', { count: 'exact' })
+        .select(FIXTURE_LIST_COLUMNS, { count: 'exact' })
         .order('kickoff_time', { ascending: sortAscending })
         .order('id', { ascending: true })
         .range(offset, offset + safeLimit - 1);
@@ -855,7 +859,7 @@ export async function getFixturesPageFromDatabase(options?: {
     const { data: rows, error } = await fetchAllRows((from, to) => {
       let query = supabase
         .from('fixtures')
-        .select('*')
+        .select(FIXTURE_LIST_COLUMNS)
         .order('kickoff_time', { ascending: sortAscending })
         .order('id', { ascending: true })
         .range(from, to);
@@ -909,13 +913,39 @@ export async function getFixturesPageFromDatabase(options?: {
   }
 }
 
+const getCachedFixturesPageFromDatabase = cachedQuery(
+  queryFixturesPageFromDatabaseUncached,
+  ['fixtures-page-db-v1'],
+  { revalidate: 90, tags: [CACHE_TAGS.fixtures] }
+);
+
+export async function getFixturesPageFromDatabase(options?: {
+  competitionId?: string;
+  status?: string;
+  day?: DayFilterType | string;
+  view?: 'main' | 'results';
+  sport?: 'football' | 'basketball' | 'all';
+  page?: number;
+  limit?: number;
+}): Promise<{
+  fixtures: Fixture[];
+  total: number;
+  page: number;
+  limit: number;
+}> {
+  if (typeof options?.limit === 'number' && options.limit > 0) {
+    return getCachedFixturesPageFromDatabase(options);
+  }
+  return queryFixturesPageFromDatabaseUncached(options);
+}
+
 export async function getFixturesFromDatabase(options?: {
   competitionId?: string;
   status?: string;
   day?: DayFilterType | string;
   sport?: 'football' | 'basketball' | 'all';
 }): Promise<Fixture[]> {
-  const res = await getFixturesPageFromDatabase(options);
+  const res = await queryFixturesPageFromDatabaseUncached(options);
   return res.fixtures;
 }
 
@@ -927,7 +957,7 @@ export async function getFixtureFromDatabaseById(id: string): Promise<Fixture | 
   try {
     const { data, error } = await supabase
       .from('fixtures')
-      .select('*')
+      .select(FIXTURE_LIST_COLUMNS)
       .or(`id.eq.${cleanId},provider_id.eq.${cleanId}`)
       .limit(1);
 

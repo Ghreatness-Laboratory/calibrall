@@ -7,7 +7,7 @@ import { Bookmark, ChevronRight, CheckCircle2, XCircle, MinusCircle } from 'luci
 import { toggleStoredSavedFixture, getStoredSavedFixtures } from '@/lib/storage/userStorage';
 import TeamCrest from '@/components/TeamCrest';
 import LineupChip from '@/components/LineupChip';
-import { getFixtureLineupState } from '@/lib/data/lineupsService';
+import { getFixtureLineupState } from '@/lib/data/lineupClient';
 import { formatExpectedValue, formatSelectionName, getRiskTierBadge, formatOdds, resolveFootballMarketLabelAndScope } from '@/lib/prediction/marketCatalog';
 import {
   cleanDisplayText,

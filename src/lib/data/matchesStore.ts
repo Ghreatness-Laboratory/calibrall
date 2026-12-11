@@ -4026,12 +4026,13 @@ class MatchesStore {
       out[row.match_id] = list;
     };
 
+    const oddsColumns = 'id, match_id, bookmaker, market_code, selection, decimal_odds, observed_at, snapshot_type, source';
     const isRemote = persistenceBackendInfo().isRemoteSupabase;
     if (isSupabaseConfigured && supabase && isRemote) {
       for (const batch of chunkArray(cleanIds, 200)) {
         const { data, error } = await supabase
           .from('odds_snapshots')
-          .select('*')
+          .select(oddsColumns)
           .in('match_id', batch)
           .in('snapshot_type', ['live_pre_kickoff', 'csv_pre_match']);
         if (!error && Array.isArray(data)) {
@@ -4049,7 +4050,7 @@ class MatchesStore {
             const placeholders = batch.map(() => '?').join(', ');
             const rows = db
               .prepare(
-                `SELECT * FROM odds_snapshots WHERE match_id IN (${placeholders}) AND snapshot_type IN ('live_pre_kickoff', 'csv_pre_match') ORDER BY observed_at DESC, decimal_odds DESC`
+                `SELECT ${oddsColumns} FROM odds_snapshots WHERE match_id IN (${placeholders}) AND snapshot_type IN ('live_pre_kickoff', 'csv_pre_match') ORDER BY observed_at DESC, decimal_odds DESC`
               )
               .all(...batch) as StoredOddsSnapshot[];
             for (const r of rows) addRow(r);

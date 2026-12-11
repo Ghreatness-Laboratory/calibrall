@@ -29,6 +29,7 @@ import { generateBasketballExplanation } from '@/lib/prediction/explanationGener
 import { resolveBasketballMarketLabelAndScope } from '@/lib/prediction/marketCatalog';
 import { formatBinRange, cleanDisplayText } from '@/lib/utils/formatText';
 import type { CalibrationBucket, Fixture, WrittenMatchAlternate } from '@/types';
+import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
 
 export interface BasketballForwardLeagueBreakdown {
   league: BasketballLeague;
@@ -1036,20 +1037,26 @@ function summarizeBasketballRows(rows: BasketballForwardPickRow[], todayDateUtc:
   };
 }
 
-async function fetchAllHydratedBasketballRows(): Promise<BasketballForwardPickRow[]> {
+const BB_PICK_FORWARD_COLUMNS =
+  'id, game_id, league, season, kickoff_utc, recorded_at, model_version, market_code, market_category, selection, line, projected_mean, projected_std, raw_probability, model_probability, is_model_line, market_odds, bookmaker_name, price_source, odds_recorded_at, expected_value, confidence_tier, qualification_status, is_top_pick, record_hash, voided_reason, evidence_json, summary, reasoning_json, alternates_json';
+
+const BB_SETTLEMENT_FORWARD_COLUMNS =
+  'pick_id, settlement_status, actual_value, actual_score, brier_error, log_loss, settled_at';
+
+async function loadAllHydratedBasketballRowsUncached(): Promise<BasketballForwardPickRow[]> {
   if (!isSupabaseConfigured || !supabase) return [];
 
   const [{ data: picks }, { data: settlements }] = await Promise.all([
     fetchAllRows<any>((from, to) =>
       supabase
         .from('bb_picks')
-        .select('*')
+        .select(BB_PICK_FORWARD_COLUMNS)
         .order('kickoff_utc', { ascending: false })
         .order('recorded_at', { ascending: false })
         .range(from, to)
     ),
     fetchAllRows<any>((from, to) =>
-      supabase.from('bb_settlements').select('*').order('id', { ascending: true }).range(from, to)
+      supabase.from('bb_settlements').select(BB_SETTLEMENT_FORWARD_COLUMNS).order('id', { ascending: true }).range(from, to)
     ),
   ]);
 
@@ -1088,6 +1095,12 @@ async function fetchAllHydratedBasketballRows(): Promise<BasketballForwardPickRo
   });
   return hydrated;
 }
+
+const fetchAllHydratedBasketballRows = cachedQuery(
+  loadAllHydratedBasketballRowsUncached,
+  ['basketball-forward-rows-v1'],
+  { revalidate: 120, tags: [CACHE_TAGS.picks, CACHE_TAGS.performance, CACHE_TAGS.basketball] }
+);
 
 /**
  * Reads separate basketball forward ledger summary strictly from bb_picks + bb_settlements.

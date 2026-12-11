@@ -12,13 +12,28 @@ import type {
   FootballForwardPickItem,
   FootballForwardBreakdownRow,
 } from '@/lib/prediction/footballForwardRecord';
-import PerformanceChart from '@/components/PerformanceChart';
-import SlipRecordSection from '@/components/slips/SlipRecordSection';
-import DataStatusDiagnostics from '@/components/DataStatusDiagnostics';
+import dynamic from 'next/dynamic';
+import { RecordSkeleton } from '@/components/RouteSkeletons';
 import SupportReminderCard from '@/components/SupportReminderCard';
 import { useSport } from '@/lib/context/SportContext';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
+
+const PerformanceChart = dynamic(() => import('@/components/PerformanceChart'), {
+  loading: () => (
+    <div className="h-56 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+  ),
+});
+const SlipRecordSection = dynamic(() => import('@/components/slips/SlipRecordSection'), {
+  loading: () => (
+    <div className="h-32 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+  ),
+});
+const DataStatusDiagnostics = dynamic(() => import('@/components/DataStatusDiagnostics'), {
+  loading: () => (
+    <div className="h-44 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+  ),
+});
 import {
   ShieldCheck,
   CheckCircle2,
@@ -249,18 +264,8 @@ export default function PerformancePage() {
     Boolean(dateFrom) ||
     Boolean(dateTo);
 
-  if (isSwitching) {
-    return (
-      <div className="space-y-4 py-2 animate-pulse">
-        <div className="h-7 w-56 bg-[var(--surface-2)] rounded-[12px]" />
-        <div className="h-24 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-        <div className="grid grid-cols-2 gap-2">
-          <div className="h-20 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-          <div className="h-20 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-        </div>
-        <div className="h-48 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-      </div>
-    );
+  if (isSwitching || (loading && !fbData && !bbData)) {
+    return <RecordSkeleton />;
   }
 
   // =========================================================================

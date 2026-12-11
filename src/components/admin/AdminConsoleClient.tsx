@@ -16,16 +16,35 @@ import {
   Image as ImageIcon,
   Heart,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import AdminOverviewSection from './AdminOverviewSection';
-import AdminUsersSection from './AdminUsersSection';
-import AdminPaymentsSection from './AdminPaymentsSection';
-import AdminSupportSection from './AdminSupportSection';
-import AdminContentModelSection from './AdminContentModelSection';
-import AdminTierConfigSection from './AdminTierConfigSection';
-import AdminSystemHealthSection from './AdminSystemHealthSection';
-import AdminAuditLogSection from './AdminAuditLogSection';
 import { AdminStatsBackfillCard } from './AdminStatsBackfillCard';
 import { AdminRollbackAlertBanner } from './AdminRollbackAlertBanner';
+
+const AdminSectionSkeleton = () => (
+  <div className="h-56 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] animate-pulse" />
+);
+const AdminUsersSection = dynamic(() => import('./AdminUsersSection'), {
+  loading: AdminSectionSkeleton,
+});
+const AdminPaymentsSection = dynamic(() => import('./AdminPaymentsSection'), {
+  loading: AdminSectionSkeleton,
+});
+const AdminSupportSection = dynamic(() => import('./AdminSupportSection'), {
+  loading: AdminSectionSkeleton,
+});
+const AdminContentModelSection = dynamic(() => import('./AdminContentModelSection'), {
+  loading: AdminSectionSkeleton,
+});
+const AdminTierConfigSection = dynamic(() => import('./AdminTierConfigSection'), {
+  loading: AdminSectionSkeleton,
+});
+const AdminSystemHealthSection = dynamic(() => import('./AdminSystemHealthSection'), {
+  loading: AdminSectionSkeleton,
+});
+const AdminAuditLogSection = dynamic(() => import('./AdminAuditLogSection'), {
+  loading: AdminSectionSkeleton,
+});
 
 export type AdminTabKey =
   | 'overview'

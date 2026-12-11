@@ -2,36 +2,21 @@
 
 import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  clearClientAuthCookiesAndStorage,
+  getPublicSupabaseConfig,
+  isBrowserSupabaseConfigured,
+} from './browserConfig';
 
 export const BROWSER_AUTH_TIMEOUT_MS = 3000;
 
+export {
+  clearClientAuthCookiesAndStorage,
+  getPublicSupabaseConfig,
+  isBrowserSupabaseConfigured,
+};
+
 let cachedBrowserClient: SupabaseClient | null = null;
-
-export function getPublicSupabaseConfig(): {
-  url: string;
-  anonKey: string;
-  isConfigured: boolean;
-} {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
-  const anonKey = (
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    ''
-  ).trim();
-
-  const isConfigured = Boolean(
-    url &&
-      url.startsWith('https://') &&
-      !url.includes('your-project-id') &&
-      anonKey
-  );
-
-  return { url, anonKey, isConfigured };
-}
-
-export function isBrowserSupabaseConfigured(): boolean {
-  return getPublicSupabaseConfig().isConfigured;
-}
 
 function browserFetchWithTimeout(
   input: RequestInfo | URL,
@@ -51,44 +36,6 @@ function browserFetchWithTimeout(
   return fetch(input, { ...init, signal: controller.signal }).finally(() => {
     clearTimeout(timeoutId);
   });
-}
-
-export function clearClientAuthCookiesAndStorage(): void {
-  if (typeof document !== 'undefined') {
-    const rawCookies = document.cookie ? document.cookie.split(';') : [];
-    const secureFlag =
-      typeof window !== 'undefined' && window.location?.protocol === 'https:'
-        ? '; Secure'
-        : '';
-    for (const part of rawCookies) {
-      const eqIdx = part.indexOf('=');
-      if (eqIdx === -1) continue;
-      const name = part.slice(0, eqIdx).trim();
-      if (
-        name.startsWith('sb-') ||
-        name === 'calibrall_local_session' ||
-        name === 'calibrall_auth_next'
-      ) {
-        document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax${secureFlag}`;
-      }
-    }
-  }
-  if (typeof window !== 'undefined') {
-    try {
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < window.localStorage.length; i++) {
-        const k = window.localStorage.key(i);
-        if (k && (k.startsWith('sb-') || k.includes('supabase.auth'))) {
-          keysToRemove.push(k);
-        }
-      }
-      for (const k of keysToRemove) {
-        window.localStorage.removeItem(k);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }
 }
 
 /**

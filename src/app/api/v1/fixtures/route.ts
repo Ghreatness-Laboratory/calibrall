@@ -31,7 +31,7 @@ export async function GET(request: Request) {
   const rawPage = Number(searchParams.get('page'));
   const rawLimit = Number(searchParams.get('limit'));
   const page = Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1;
-  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, Math.floor(rawLimit)) : 50;
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, Math.floor(rawLimit)) : 25;
 
   const logAndReturn = async (
     body: Record<string, any>,
@@ -249,13 +249,13 @@ export async function GET(request: Request) {
 
       const evaluationsById: Record<string, any> = {};
       if (bbResult?.evaluationsById) {
-        const pagedIds = new Set(redactedAll.map((f) => f.id));
+        const redactedById = new Map(redactedAll.map((f) => [f.id, f]));
         for (const [k, rawEv] of Object.entries(bbResult.evaluationsById)) {
-          if (!pagedIds.has(k)) continue;
+          const matched = redactedById.get(k);
+          if (!matched) continue;
           const ev = rawEv as any;
-          const matched = redactedAll.find((f) => f.id === k);
           evaluationsById[k] = ev?.writtenExplanation
-            ? { ...ev, writtenExplanation: matched?.writtenExplanation ?? redactExplanationForTier(ev.writtenExplanation, tier, 0) }
+            ? { ...ev, writtenExplanation: matched.writtenExplanation ?? redactExplanationForTier(ev.writtenExplanation, tier, 0) }
             : ev;
         }
       }
@@ -307,9 +307,10 @@ export async function GET(request: Request) {
         const redacted = redactExplanationForTier(f.writtenExplanation, tier, bbSummaryIdx++);
         return { ...f, writtenExplanation: redacted };
       });
+      const redactedBbById = new Map(redactedBbFixtures.map((f) => [f.id, f]));
       const redactedEvals: typeof result.evaluationsById = {};
       for (const [k, ev] of Object.entries(result.evaluationsById)) {
-        const matchedFix = redactedBbFixtures.find((f) => f.id === k);
+        const matchedFix = redactedBbById.get(k);
         redactedEvals[k] = ev.writtenExplanation
           ? { ...ev, writtenExplanation: matchedFix?.writtenExplanation ?? redactExplanationForTier(ev.writtenExplanation, tier, 0) }
           : ev;

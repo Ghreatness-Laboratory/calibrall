@@ -19,6 +19,7 @@ import {
 } from './footballPickPersistence';
 import { extractMatchStats, settleMarketPrediction } from './settlementEngine';
 import { demarginOdds } from './marketPrimaryProbability';
+import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
 
 export const FORWARD_MARKET_COMPARE_MIN_SAMPLE = 200;
 
@@ -779,6 +780,12 @@ function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: s
   };
 }
 
+const FOOTBALL_PICK_FORWARD_COLUMNS =
+  'fixture_id, competition_code, kickoff_time, market_code, market_name, selection, line, calibrated_probability, confidence_tier, price_source, bookmaker_odds, bookmaker_name, odds_recorded_at, record_hash, reasoning_json, model_version, recorded_at, is_hidden, voided_reason';
+
+const FIXTURE_FORWARD_COLUMNS =
+  'id, competition_id, competition_code, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, updated_at, payload_json';
+
 export async function loadRawFootballPickAndFixtureRows(): Promise<{
   picks: any[];
   fixturesById: Map<string, any>;
@@ -791,7 +798,7 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
     const { data: picks } = await fetchAllRows<any>((from, to) =>
       serviceClient
         .from('football_picks')
-        .select('*')
+        .select(FOOTBALL_PICK_FORWARD_COLUMNS)
         .not('market_code', 'is', null)
         .order('kickoff_time', { ascending: false })
         .range(from, to)
@@ -802,7 +809,7 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
     for (const chunk of chunkArray(ids, 200)) {
       const { data: fx } = await serviceClient
         .from('fixtures')
-        .select('*')
+        .select(FIXTURE_FORWARD_COLUMNS)
         .in('id', chunk);
       for (const f of fx || []) {
         fixturesById.set(String(f.id), f);
@@ -822,7 +829,7 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
 
   const pickRows = db
     .prepare(
-      `SELECT *
+      `SELECT ${FOOTBALL_PICK_FORWARD_COLUMNS}
        FROM football_picks
        WHERE market_code IS NOT NULL
        ORDER BY kickoff_time DESC, recorded_at DESC`
@@ -835,7 +842,7 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
     const chunk = ids.slice(i, i + 200);
     const placeholders = chunk.map(() => '?').join(', ');
     const fxRows = db
-      .prepare(`SELECT * FROM fixtures WHERE id IN (${placeholders})`)
+      .prepare(`SELECT ${FIXTURE_FORWARD_COLUMNS} FROM fixtures WHERE id IN (${placeholders})`)
       .all(...chunk) as any[];
     for (const f of fxRows) {
       fixturesById.set(String(f.id), f);
@@ -845,13 +852,8 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
   return { picks: pickRows, fixturesById };
 }
 
-export async function queryFootballForwardRecord(
-  filters: FootballForwardQueryFilters = {}
-): Promise<FootballForwardRecordResult> {
-  const pageSize = Math.max(1, Math.min(50, Number(filters.pageSize) || 20));
-  const requestedPage = Math.max(1, Number(filters.page) || 1);
-
-  try {
+const getCachedHydratedFootballItems = cachedQuery(
+  async (): Promise<FootballForwardPickItem[]> => {
     const { picks, fixturesById } = await loadRawFootballPickAndFixtureRows();
     const hydrated: FootballForwardPickItem[] = [];
 
@@ -868,6 +870,20 @@ export async function queryFootballForwardRecord(
       if (kb !== ka) return kb - ka;
       return (Date.parse(b.recordedAt) || 0) - (Date.parse(a.recordedAt) || 0);
     });
+    return hydrated;
+  },
+  ['football-forward-record-items-v1'],
+  { revalidate: 120, tags: [CACHE_TAGS.picks, CACHE_TAGS.performance, CACHE_TAGS.fixtures] }
+);
+
+export async function queryFootballForwardRecord(
+  filters: FootballForwardQueryFilters = {}
+): Promise<FootballForwardRecordResult> {
+  const pageSize = Math.max(1, Math.min(50, Number(filters.pageSize) || 20));
+  const requestedPage = Math.max(1, Number(filters.page) || 1);
+
+  try {
+    const hydrated = await getCachedHydratedFootballItems();
 
     const todayUtc = new Date().toISOString().slice(0, 10);
     const summary = summarizeFootballRows(hydrated, todayUtc);
