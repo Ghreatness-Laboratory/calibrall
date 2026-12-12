@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import TeamCrest from '@/components/TeamCrest';
+import CardsEvidenceRow from '@/components/CardsEvidenceRow';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
@@ -978,6 +979,10 @@ export default function MarketFinderPage() {
                     </div>
                   )}
                 </div>
+
+                {row.supportingStats && (
+                  <CardsEvidenceRow stats={row.supportingStats} surfaceTone="base" />
+                )}
 
                 {/* Short why line (Basic and above) */}
                 {row.oneLineWhy ? (

@@ -28,6 +28,8 @@ import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/ba
 import type { BasketballMarketCategory } from '@/lib/basketball/markets';
 import { evaluateLiveMatchState } from '@/lib/prediction/liveMatchState';
 import LineupChip from '@/components/LineupChip';
+import CardsEvidenceRow from '@/components/CardsEvidenceRow';
+import { extractCardsSupportingStats } from '@/lib/prediction/cardsEvidence';
 import { isTeamNewsEnabled } from '@/lib/prediction/featureFlags';
 import {
   displayName,
@@ -1136,6 +1138,15 @@ export default function MatchAnalysisPage() {
               </div>
             </div>
           )}
+
+          {(() => {
+            const cardsStats = extractCardsSupportingStats({
+              prediction: topPick,
+              fixture,
+              explanation: syncedFootballExplanation,
+            });
+            return cardsStats ? <CardsEvidenceRow stats={cardsStats} surfaceTone="base" /> : null;
+          })()}
 
           {/* 3-line clamped explanation with Read more toggle */}
           {topPickExplanation && (

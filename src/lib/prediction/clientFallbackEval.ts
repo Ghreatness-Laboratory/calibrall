@@ -193,6 +193,15 @@ export function synthesizeClientFallbackFootballEval(
         stateTags: [],
         lineupStatus: 'pre-lineup',
         topFactorContributions: [],
+        ...(expl.reasoning?.cardsEvidence || fixture.serverStats?.homeVenueCardedSample
+          ? {
+              evidence: {
+                ...(expl.reasoning?.cardsEvidence
+                  ? { cardsEvidence: expl.reasoning.cardsEvidence }
+                  : {}),
+              },
+            }
+          : {}),
         writtenExplanation: expl,
       };
       predictions.push(topPick);

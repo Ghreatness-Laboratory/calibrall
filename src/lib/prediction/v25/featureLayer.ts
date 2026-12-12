@@ -113,6 +113,7 @@ export interface V25DisciplinaryProfile {
   refereeName: string;
   refereeAnnounced: boolean;
   refereeSampleSize: number;
+  refereeRawAvgCards: number | null;
   refereeCardsPerMatch: number;
   refereeLeagueBaseline: number;
   refereeExplanation: string;
@@ -784,6 +785,8 @@ export class FeatureLayerEngine {
     const refereeShrunkRate = context.refereeShrunkRate ?? refProfile.shrunkRate;
     const refereeAnnounced = context.refereeAnnounced ?? refProfile.announced;
     const refereeSampleSize = context.refereeMatchCount ?? refProfile.sampleSize;
+    const refereeRawAvgCards =
+      context.refereeRawAvgCards !== undefined ? context.refereeRawAvgCards : refProfile.rawAvgCards;
 
     const derbyCardMultiplier = isDerby && calParams.derbySignificance.applyCardsAdjustment
       ? calParams.derbySignificance.cardsMultiplier
@@ -794,6 +797,7 @@ export class FeatureLayerEngine {
         refereeName: refereeAnnounced && context.referee ? context.referee : 'Unannounced',
         refereeAnnounced,
         refereeSampleSize,
+        refereeRawAvgCards: null,
         refereeCardsPerMatch: 0,
         refereeLeagueBaseline: 0,
         refereeExplanation: `Cards data unavailable for competition ${context.competitionCode}. Cards market disabled.`,
@@ -894,6 +898,7 @@ export class FeatureLayerEngine {
       refereeName,
       refereeAnnounced,
       refereeSampleSize,
+      refereeRawAvgCards: refereeAnnounced && refereeSampleSize > 0 ? refereeRawAvgCards : null,
       refereeCardsPerMatch: Number(refereeShrunkRate.toFixed(2)),
       refereeLeagueBaseline: Number(refereeLeagueBaseline.toFixed(2)),
       refereeExplanation,

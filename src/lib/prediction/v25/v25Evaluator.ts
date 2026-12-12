@@ -57,6 +57,7 @@ import {
   isBothTeamsCardsMarketCode,
   isBothTeamsCardsPromoted,
 } from '../bothTeamsCards';
+import { buildCardsSupportingStats } from '../cardsEvidence';
 
 export const PICK_CONFIDENCE_THRESHOLD = 0.70;
 export const MULTI_GOALS_HIGH_THRESHOLD = 0.60;
@@ -1034,10 +1035,35 @@ export class DixonColesV25Evaluator {
         referee: {
           announced: features.discipline.refereeAnnounced,
           name: features.discipline.refereeAnnounced ? cleanDisplayText(features.discipline.refereeName) : undefined,
+          rawAvgCardsPerMatch:
+            features.discipline.refereeAnnounced &&
+            features.discipline.refereeSampleSize > 0 &&
+            typeof features.discipline.refereeRawAvgCards === 'number'
+              ? Number(features.discipline.refereeRawAvgCards.toFixed(2))
+              : undefined,
           shrunkCardsPerMatch: features.discipline.refereeAnnounced ? Number(features.discipline.refereeCardsPerMatch.toFixed(2)) : undefined,
           leagueBaseline: features.discipline.refereeLeagueBaseline > 0 ? Number(features.discipline.refereeLeagueBaseline.toFixed(2)) : undefined,
           explanation: cleanDisplayText(features.discipline.refereeExplanation),
         },
+        ...(fam === 'bookings' || cand.marketCategory === 'bookings'
+          ? {
+              cardsEvidence:
+                buildCardsSupportingStats({
+                  homeTeamName: context.homeTeamName,
+                  awayTeamName: context.awayTeamName,
+                  homeVenueCardedCount: context.homeVenueCardedCount,
+                  homeVenueCardedSample: context.homeVenueCardedSample,
+                  awayVenueCardedCount: context.awayVenueCardedCount,
+                  awayVenueCardedSample: context.awayVenueCardedSample,
+                  leagueBaseRate: baseRate,
+                  leagueAvgCards: features.discipline.cardsLeagueBaseline,
+                  referee: features.discipline.refereeAnnounced ? features.discipline.refereeName : undefined,
+                  refereeAnnounced: features.discipline.refereeAnnounced,
+                  refereeRawAvgCards: features.discipline.refereeRawAvgCards,
+                  refereeMatchCount: features.discipline.refereeSampleSize,
+                }) ?? undefined,
+            }
+          : {}),
         h2h: {
           meetingsCount: h2hBundle?.meetingsCount ?? h2hMeetingsCount,
           shrunkGoalDiff: Number(features.h2h.shrunkGoalDiff.toFixed(3)),

@@ -293,11 +293,18 @@ export type AllowedEvidenceField =
   | 'awayAvgRedCards'
   | 'awayAvgCardsFor'
   | 'awayAvgCardsAgainst'
+  | 'homeVenueCardedCount'
+  | 'homeVenueCardedSample'
+  | 'awayVenueCardedCount'
+  | 'awayVenueCardedSample'
+  | 'cardsLeagueBaseRate'
   | 'homeAvgFoulsCommitted'
   | 'homeAvgFoulsDrawn'
   | 'awayAvgFoulsCommitted'
   | 'awayAvgFoulsDrawn'
   | 'referee'
+  | 'refereeMatchCount'
+  | 'refereeRawAvgCards'
   | 'refereeShrunkRate'
   | 'refereeLeagueBaseline'
   | 'isDerby'
@@ -355,11 +362,18 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'awayAvgRedCards',
     'awayAvgCardsFor',
     'awayAvgCardsAgainst',
+    'homeVenueCardedCount',
+    'homeVenueCardedSample',
+    'awayVenueCardedCount',
+    'awayVenueCardedSample',
+    'cardsLeagueBaseRate',
     'homeAvgFoulsCommitted',
     'homeAvgFoulsDrawn',
     'awayAvgFoulsCommitted',
     'awayAvgFoulsDrawn',
     'referee',
+    'refereeMatchCount',
+    'refereeRawAvgCards',
     'refereeShrunkRate',
     'refereeLeagueBaseline',
     'isDerby',
@@ -756,6 +770,21 @@ export function validateExplanationConsistency(params: {
   }
   if (/(?:Nott['’]?m\s+Forest|Sheffield\s+Utd|Sheffield\s+Weds|Bristol\s+Rvs)/i.test(combinedDisplay)) {
     issues.push({ code: 'NON_CANONICAL_TEAM_NAME', detail: 'Non-canonical provider team alias leaked into display output.', severity: 'error' });
+  }
+  const form100Matches = `${full} ${tilesText}`.matchAll(/\b100(?:\.0+)?%/gi);
+  for (const m of form100Matches) {
+    const idx = m.index ?? 0;
+    const windowAround = `${full} ${tilesText}`.slice(Math.max(0, idx - 48), idx + 48);
+    const looksLikeForm = /\b(?:carded|form|hit\s*rate|win\s*rate|last\s+\d+|streak|recent)\b/i.test(windowAround);
+    const hasSampleSize = /(?:\b\d+\s*\/\s*\d+\b|\bof\s+(?:the\s+last\s+)?\d+\b|\bin\s+\d+\b|\(\s*\d+\s*(?:of|\/)?\s*\d*\s*(?:matches?|games?)?\s*\))/i.test(windowAround);
+    if (looksLikeForm && !hasSampleSize) {
+      issues.push({
+        code: 'FORM_PERCENT_MISSING_SAMPLE',
+        detail: 'Form figure displays 100% without sample size next to it.',
+        severity: 'error',
+      });
+      break;
+    }
   }
 
   // 2. Single source of truth check against activePick

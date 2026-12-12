@@ -5,6 +5,8 @@ import { MarketPrediction } from '@/types';
 import { Check, ShieldCheck, AlertCircle, TrendingUp, X } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { getMarketEvidenceFamily } from '@/lib/prediction/explanationValidator';
+import { extractCardsSupportingStats } from '@/lib/prediction/cardsEvidence';
+import CardsEvidenceRow from '@/components/CardsEvidenceRow';
 
 interface Props {
   prediction: MarketPrediction | null;
@@ -317,6 +319,11 @@ export default function ExplanationCard({ prediction, noRecommendationReason }: 
                   {refereeLine}
                 </div>
               )}
+
+              {(() => {
+                const cardsStats = extractCardsSupportingStats({ prediction });
+                return cardsStats ? <CardsEvidenceRow stats={cardsStats} surfaceTone="inset" /> : null;
+              })()}
 
               {(h2hMeetings >= 3 || (marketFamily === 'cards' && prediction.evidence.derby.isDerby)) && (
                 <div className="bg-[var(--surface)] px-2.5 py-2 rounded-[10px] border border-[var(--line)]">

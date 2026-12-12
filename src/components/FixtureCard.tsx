@@ -20,6 +20,8 @@ import {
 } from '@/lib/utils/formatText';
 import { settleMarketPrediction, extractMatchStats } from '@/lib/prediction/settlementEngine';
 import { getMarketEvidenceFamily } from '@/lib/prediction/explanationValidator';
+import { extractCardsSupportingStats } from '@/lib/prediction/cardsEvidence';
+import CardsEvidenceRow from '@/components/CardsEvidenceRow';
 
 const WhyThisPickSheet = dynamic(() => import('@/components/WhyThisPickSheet'), {
   ssr: false,
@@ -241,6 +243,16 @@ export default function FixtureCard({
     }
     return 'Referee unannounced';
   }, [topPrediction]);
+
+  const cardsSupportingStats = useMemo(
+    () =>
+      extractCardsSupportingStats({
+        prediction: topPrediction,
+        fixture,
+        explanation: activeExplanation,
+      }),
+    [topPrediction, fixture, activeExplanation]
+  );
 
   return (
     <article className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
@@ -466,6 +478,8 @@ export default function FixtureCard({
                 </span>
               )}
           </div>
+
+          {cardsSupportingStats && <CardsEvidenceRow stats={cardsSupportingStats} surfaceTone="inset" />}
 
           {/* Settlement banner when finished */}
           {settledTopPrediction && (

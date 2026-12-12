@@ -42,6 +42,8 @@ const FilterBottomSheet = dynamic(() => import('@/components/FilterBottomSheet')
 import type { BasketballMarketCategory } from '@/lib/basketball/markets';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
 import TeamCrest from '@/components/TeamCrest';
+import CardsEvidenceRow from '@/components/CardsEvidenceRow';
+import { extractCardsSupportingStats } from '@/lib/prediction/cardsEvidence';
 import {
   cleanDisplayText,
   displayName,
@@ -235,6 +237,7 @@ export default function PredictionsPage() {
     const list: {
       fixtureId: string;
       fixtureName: string;
+      fixture: (typeof fixtures)[number];
       homeTeam: Team;
       awayTeam: Team;
       compId: string;
@@ -250,6 +253,7 @@ export default function PredictionsPage() {
     const footballEvaluations: {
       fixtureId: string;
       fixtureName: string;
+      fixture: (typeof fixtures)[number];
       homeTeam: Team;
       awayTeam: Team;
       compId: string;
@@ -288,6 +292,7 @@ export default function PredictionsPage() {
       footballEvaluations.push({
         fixtureId: fixture.id,
         fixtureName: `${displayName(fixture.homeTeam)} vs ${displayName(fixture.awayTeam)}`,
+        fixture,
         homeTeam: fixture.homeTeam,
         awayTeam: fixture.awayTeam,
         compId: getFixtureCanonicalCompetitionId(fixture),
@@ -307,6 +312,7 @@ export default function PredictionsPage() {
         list.push({
           fixtureId: item.fixtureId,
           fixtureName: item.fixtureName,
+          fixture: item.fixture,
           homeTeam: item.homeTeam,
           awayTeam: item.awayTeam,
           compId: item.compId,
@@ -562,6 +568,7 @@ export default function PredictionsPage() {
       {
         fixtureId: string;
         fixtureName: string;
+        fixture: (typeof fixtures)[number];
         homeTeam: Team;
         awayTeam: Team;
         compCode: string;
@@ -583,6 +590,7 @@ export default function PredictionsPage() {
         map.set(item.fixtureId, {
           fixtureId: item.fixtureId,
           fixtureName: item.fixtureName,
+          fixture: item.fixture,
           homeTeam: item.homeTeam,
           awayTeam: item.awayTeam,
           compCode: item.compCode,
@@ -1280,6 +1288,11 @@ export default function PredictionsPage() {
                     const hasRealOdds = Boolean(
                       p.marketOdds && p.expectedValue !== null && p.expectedValue !== undefined
                     );
+                    const cardsStats = extractCardsSupportingStats({
+                      prediction: p,
+                      fixture: group.fixture,
+                      explanation: group.fixture.writtenExplanation,
+                    });
 
                     return (
                       <div
@@ -1336,6 +1349,8 @@ export default function PredictionsPage() {
                             </span>
                           )}
                         </div>
+
+                        {cardsStats && <CardsEvidenceRow stats={cardsStats} surfaceTone="inset" />}
                       </div>
                     );
                   })}

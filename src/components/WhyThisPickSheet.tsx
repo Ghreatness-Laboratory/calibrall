@@ -12,6 +12,8 @@ import {
   resolveBasketballTargetScope,
   resolveFootballTargetScope,
 } from '@/lib/prediction/explanationValidator';
+import { extractCardsSupportingStats } from '@/lib/prediction/cardsEvidence';
+import CardsEvidenceRow from '@/components/CardsEvidenceRow';
 
 interface Props {
   open: boolean;
@@ -59,10 +61,16 @@ function resolveDriverTiles(explanation: WrittenMatchExplanation): ExplanationDr
       } else if (!fbScope.isTeamScoped && typeof reasoning.expectedCards === 'number') {
         items.push({ label: 'Projected total cards', value: `${reasoning.expectedCards.toFixed(2)} cards` });
       }
-      if (reasoning.referee && typeof reasoning.refereeShrunkRate === 'number') {
+      const refAvg =
+        typeof reasoning.refereeRawAvgCards === 'number' && (reasoning.refereeMatchCount ?? 0) > 0
+          ? reasoning.refereeRawAvgCards
+          : typeof reasoning.refereeShrunkRate === 'number'
+          ? reasoning.refereeShrunkRate
+          : null;
+      if (reasoning.referee && refAvg !== null) {
         items.push({
           label: 'Referee average',
-          value: `${cleanDisplayText(reasoning.referee)} (${reasoning.refereeShrunkRate.toFixed(2)})`,
+          value: `${cleanDisplayText(reasoning.referee)} (${refAvg.toFixed(2)} cards/game)`,
         });
       } else if (typeof reasoning.refereeLeagueBaseline === 'number' && reasoning.refereeLeagueBaseline > 0) {
         items.push({
@@ -547,6 +555,10 @@ export default function WhyThisPickSheet({
             </div>
           ) : (
             <>
+              {(() => {
+                const cardsStats = extractCardsSupportingStats({ explanation });
+                return cardsStats ? <CardsEvidenceRow stats={cardsStats} surfaceTone="base" /> : null;
+              })()}
               {drivers.length > 0 && (
                 <div className="grid grid-cols-2 gap-2">
                   {drivers.map((d) => (

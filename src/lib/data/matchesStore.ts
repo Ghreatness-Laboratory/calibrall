@@ -250,6 +250,10 @@ export interface DbTeamStatsSummary {
   avgCardsFor: number | null;
   avgCardsAgainst: number | null;
   cardsWindowCount: number;
+  homeVenueCardedCount: number;
+  homeVenueCardedSample: number;
+  awayVenueCardedCount: number;
+  awayVenueCardedSample: number;
   avgCornersFor: number | null;
   avgCornersAgainst: number | null;
   cornersWindowCount: number;
@@ -2496,6 +2500,10 @@ class MatchesStore {
         avgCardsFor: null,
         avgCardsAgainst: null,
         cardsWindowCount: 0,
+        homeVenueCardedCount: 0,
+        homeVenueCardedSample: 0,
+        awayVenueCardedCount: 0,
+        awayVenueCardedSample: 0,
         avgCornersFor: null,
         avgCornersAgainst: null,
         cornersWindowCount: 0,
@@ -2549,23 +2557,37 @@ class MatchesStore {
     let recentCardsForSum = 0;
     let recentCardsAgSum = 0;
     let recentCardsCount = 0;
+    let homeVenueCardedCount = 0;
+    let homeVenueCardedSample = 0;
+    let awayVenueCardedCount = 0;
+    let awayVenueCardedSample = 0;
     for (const m of matchesSorted) {
-      if (recentCardsCount >= 10) break;
+      if (recentCardsCount >= 10 && homeVenueCardedSample >= 10 && awayVenueCardedSample >= 10) break;
       const hy = m.home_yellow_cards;
       const ay = m.away_yellow_cards;
       if (typeof hy === 'number' && typeof ay === 'number' && !isNaN(hy) && !isNaN(ay)) {
         const isHome = this.matchSideForTeam(m, idVariants, normName) === 'home';
         const hr = typeof m.home_red_cards === 'number' && !isNaN(m.home_red_cards) ? m.home_red_cards : 0;
         const ar = typeof m.away_red_cards === 'number' && !isNaN(m.away_red_cards) ? m.away_red_cards : 0;
-        const ty = isHome ? hy : ay;
-        const tr = isHome ? hr : ar;
-        const oy = isHome ? ay : hy;
-        const or = isHome ? ar : hr;
-        recentYellowSum += ty;
-        recentRedSum += tr;
-        recentCardsForSum += ty + tr;
-        recentCardsAgSum += oy + or;
-        recentCardsCount++;
+        const teamCards = isHome ? hy + hr : ay + ar;
+        if (recentCardsCount < 10) {
+          const ty = isHome ? hy : ay;
+          const tr = isHome ? hr : ar;
+          const oy = isHome ? ay : hy;
+          const or = isHome ? ar : hr;
+          recentYellowSum += ty;
+          recentRedSum += tr;
+          recentCardsForSum += ty + tr;
+          recentCardsAgSum += oy + or;
+          recentCardsCount++;
+        }
+        if (isHome && homeVenueCardedSample < 10) {
+          homeVenueCardedSample++;
+          if (teamCards >= 1) homeVenueCardedCount++;
+        } else if (!isHome && awayVenueCardedSample < 10) {
+          awayVenueCardedSample++;
+          if (teamCards >= 1) awayVenueCardedCount++;
+        }
       }
     }
 
@@ -2647,6 +2669,10 @@ class MatchesStore {
         avgCardsFor,
         avgCardsAgainst,
         cardsWindowCount: recentCardsCount,
+        homeVenueCardedCount,
+        homeVenueCardedSample,
+        awayVenueCardedCount,
+        awayVenueCardedSample,
         avgCornersFor,
         avgCornersAgainst,
         cornersWindowCount: recentCornersCount,
@@ -2935,6 +2961,10 @@ class MatchesStore {
       avgCardsFor,
       avgCardsAgainst,
       cardsWindowCount: recentCardsCount,
+      homeVenueCardedCount,
+      homeVenueCardedSample,
+      awayVenueCardedCount,
+      awayVenueCardedSample,
       avgCornersFor,
       avgCornersAgainst,
       cornersWindowCount: recentCornersCount,

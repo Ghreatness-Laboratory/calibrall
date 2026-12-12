@@ -31,6 +31,8 @@ import {
   type FootballTargetScope,
   type MarketEvidenceFamily,
 } from './explanationValidator';
+import { buildCardsSupportingStats } from './cardsEvidence';
+import { getMarketBaseline } from './baselines';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 export {
   selectTopBasketballAlternates,
@@ -1916,11 +1918,47 @@ export function generateFootballExplanation(params: {
     }
     reasoning.referee =
       context?.refereeAnnounced && context.referee ? cleanDisplayText(context.referee) : null;
+    reasoning.refereeMatchCount = context?.refereeAnnounced ? (context.refereeMatchCount ?? 0) : 0;
+    reasoning.refereeRawAvgCards =
+      context?.refereeAnnounced &&
+      (context.refereeMatchCount ?? 0) > 0 &&
+      isFiniteNum(context.refereeRawAvgCards)
+        ? context.refereeRawAvgCards
+        : null;
     reasoning.refereeShrunkRate =
       context?.refereeAnnounced && isFiniteNum(context.refereeShrunkRate)
         ? context.refereeShrunkRate
         : null;
     reasoning.refereeLeagueBaseline = leagueCardsBaseline;
+    reasoning.homeVenueCardedCount = context?.homeVenueCardedCount ?? fixture.serverStats?.homeVenueCardedCount ?? null;
+    reasoning.homeVenueCardedSample = context?.homeVenueCardedSample ?? fixture.serverStats?.homeVenueCardedSample ?? 0;
+    reasoning.awayVenueCardedCount = context?.awayVenueCardedCount ?? fixture.serverStats?.awayVenueCardedCount ?? null;
+    reasoning.awayVenueCardedSample = context?.awayVenueCardedSample ?? fixture.serverStats?.awayVenueCardedSample ?? 0;
+    const compCodeForBase = context?.competitionCode || fixture.competition?.code || 'PL';
+    const cardsBaseRate =
+      topPick && isFiniteNum(topPick.baselineProbability) && topPick.baselineProbability > 0 && topPick.baselineProbability < 1
+        ? topPick.baselineProbability
+        : topPick?.marketCode
+        ? getMarketBaseline(topPick.marketCode, compCodeForBase, topPick.line).baseRate
+        : null;
+    reasoning.cardsLeagueBaseRate = cardsBaseRate;
+    reasoning.cardsEvidence =
+      topPick?.evidence?.cardsEvidence ||
+      buildCardsSupportingStats({
+        homeTeamName: home,
+        awayTeamName: away,
+        homeVenueCardedCount: reasoning.homeVenueCardedCount,
+        homeVenueCardedSample: reasoning.homeVenueCardedSample,
+        awayVenueCardedCount: reasoning.awayVenueCardedCount,
+        awayVenueCardedSample: reasoning.awayVenueCardedSample,
+        leagueBaseRate: cardsBaseRate,
+        leagueAvgCards: leagueCardsBaseline,
+        referee: reasoning.referee,
+        refereeAnnounced: Boolean(context?.refereeAnnounced),
+        refereeRawAvgCards: reasoning.refereeRawAvgCards,
+        refereeMatchCount: reasoning.refereeMatchCount,
+      }) ||
+      null;
     reasoning.isDerby = Boolean(context?.isDerby);
   } else if (family === 'corners') {
     if (fbScope.isTeamScoped) {

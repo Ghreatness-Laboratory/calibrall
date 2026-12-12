@@ -36,6 +36,11 @@ import { findMarketFinderVariant, getMarketEvidenceSummary, getMarketFinderCatal
 import { demarginOdds } from '@/lib/prediction/marketPrimaryProbability';
 import { hydrateFootballPickItem, loadRawFootballPickAndFixtureRows } from '@/lib/prediction/footballForwardRecord';
 import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
+import {
+  buildCardsSupportingStats,
+  isCardsPickMarket,
+  type CardsSupportingStats,
+} from '@/lib/prediction/cardsEvidence';
 
 export type MarketFinderDay = 'today' | 'tomorrow' | 'next7';
 export type MarketFinderMinTier = 'HIGH' | 'MEDIUM' | 'LOW';
@@ -94,6 +99,7 @@ export interface MarketFinderRow {
   primaryPrice?: MarketFinderBookmakerPrice;
   bestOdds?: MarketFinderBookmakerPrice[];
   alternatives?: MarketFinderAlternativeRow[];
+  supportingStats?: CardsSupportingStats | null;
   isTopPick: boolean;
 }
 
@@ -1130,6 +1136,39 @@ function evaluateFixtureMarketCandidate(params: {
 
   const liftOverBaseRate = Number((calProb - baseline.baseRate).toFixed(4));
 
+  const isCardsMarket = isCardsPickMarket({
+    marketCode: variant.marketCode,
+    optionType: boardEntry.optionType || variant.optionType,
+    marketCategory: boardEntry.marketCategory || variant.marketCategory,
+  });
+  const supportingStats = isCardsMarket
+    ? buildCardsSupportingStats({
+        homeTeamName: homeClean,
+        awayTeamName: awayClean,
+        homeVenueCardedCount:
+          serverStats?.homeVenueCardedCount ?? reasoning.homeVenueCardedCount ?? null,
+        homeVenueCardedSample:
+          serverStats?.homeVenueCardedSample ?? reasoning.homeVenueCardedSample ?? 0,
+        awayVenueCardedCount:
+          serverStats?.awayVenueCardedCount ?? reasoning.awayVenueCardedCount ?? null,
+        awayVenueCardedSample:
+          serverStats?.awayVenueCardedSample ?? reasoning.awayVenueCardedSample ?? 0,
+        leagueBaseRate: Number(baseline.baseRate.toFixed(4)),
+        leagueAvgCards:
+          serverStats?.rollingCardsBaseline?.avgTotalCards ??
+          serverStats?.refereeLeagueBaseline ??
+          (typeof reasoning.refereeLeagueBaseline === 'number'
+            ? reasoning.refereeLeagueBaseline
+            : null),
+        referee: serverStats?.referee ?? fixture.referee ?? reasoning.referee ?? null,
+        refereeAnnounced: Boolean(serverStats?.refereeAnnounced ?? reasoning.referee),
+        refereeRawAvgCards:
+          serverStats?.refereeRawAvgCards ?? reasoning.refereeRawAvgCards ?? null,
+        refereeMatchCount:
+          serverStats?.refereeMatchCount ?? reasoning.refereeMatchCount ?? 0,
+      })
+    : null;
+
   const fullRow: MarketFinderRow = {
     fixtureId: fixture.id,
     homeTeamId: String(fixture.homeTeam?.id || ''),
@@ -1173,6 +1212,7 @@ function evaluateFixtureMarketCandidate(params: {
     primaryPrice: primaryQuote || undefined,
     bestOdds: freshQuotes.length > 0 ? freshQuotes : undefined,
     alternatives: alts,
+    supportingStats,
     isTopPick: Boolean(boardEntry.isTopPick),
   };
 
@@ -1237,6 +1277,7 @@ function redactRowForTier(
       : row.primaryPrice
       ? 'Premium required for live market price'
       : 'probability only, no market price',
+    ...(row.supportingStats ? { supportingStats: row.supportingStats } : {}),
   };
 
   if (tierPolicy.showOneLineWhy && row.oneLineWhy) {
