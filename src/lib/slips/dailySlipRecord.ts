@@ -765,7 +765,13 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
       nowMs,
     });
 
+    const existingPairs =
+      (!has150Band || !has234Targets) ? await listSlipAbPairRows(1000) : [];
+    const abSummary =
+      (!has150Band || !has234Targets) ? evaluateSlipAbComparison(existingPairs, { now }) : null;
+
     if (!has150Band && buildOut.candidates.length >= 1) {
+      const band150Gate = abSummary ? getGateStatusForTargetOdds(1.53, abSummary) : null;
       const band150Res = searchSlipsWithStats(buildOut.candidates, {
         targetOdds: 1.53,
         bandId: '1.50_to_1.55',
@@ -781,23 +787,74 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
         selectionScope: 'builder',
         nowIso,
       });
-      band150Res.slips.forEach((slip, idx) => {
+      const band150BuilderTop = band150Res.slips[0] ?? null;
+      const band150ControlTop = band150BuilderTop
+        ? buildControlSlipForCandidatePool({
+            builderSlip: band150BuilderTop,
+            candidates: buildOut.candidates,
+            searchOptions: {
+              targetOdds: 1.53,
+              bandId: '1.50_to_1.55',
+              minLegs: 1,
+              maxLegs: 3,
+              minCombinedOdds: 1.50,
+              maxCombinedOdds: 1.55,
+              style: 'safest',
+              riskLevel: 'safe',
+              nowIso,
+            },
+          })
+        : null;
+      const band150UseBuilder = (band150Gate?.servedVariant ?? 'builder') === 'builder';
+      const band150List =
+        !band150UseBuilder && band150ControlTop ? [band150ControlTop] : band150Res.slips;
+
+      band150List.forEach((slip, idx) => {
         if (!isSlipBookableWithRealPrices(slip)) return;
         const firstKickoffMs = Math.min(
           ...slip.legs.map((l) => Date.parse(l.kickoffTime)).filter((ms) => Number.isFinite(ms))
         );
         if (Number.isFinite(firstKickoffMs) && nowMs < firstKickoffMs) {
-          toSave.push(
-            builtSlipToRecordRow(slip, dateIso, 1.53, 'real', nowIso, 'daily_preset', idx + 1)
+          const recRow = builtSlipToRecordRow(
+            slip,
+            dateIso,
+            1.53,
+            'real',
+            nowIso,
+            'daily_preset',
+            idx + 1
           );
+          toSave.push(recRow);
+          if (idx === 0 && band150BuilderTop) {
+            const effCtrl = band150ControlTop ?? band150BuilderTop;
+            abPairsToSave.push({
+              id: buildSlipAbRecordId(recRow.id, dateIso, 1.53),
+              parentSource: 'daily_preset',
+              recordDate: dateIso,
+              oddsBand: '1.50_to_1.55',
+              targetOdds: 1.53,
+              riskLevel: 'safe',
+              oddsBasis: 'real',
+              servedVariant: band150UseBuilder ? 'builder' : 'control',
+              builderCombinedOdds: band150BuilderTop.combinedOdds,
+              builderCombinedProbability: band150BuilderTop.combinedProbability,
+              builderLegs: builtSlipLegsToLegRecords(band150BuilderTop),
+              builderStatus: 'PENDING',
+              builderSettledOdds: null,
+              controlCombinedOdds: effCtrl.combinedOdds,
+              controlCombinedProbability: effCtrl.combinedProbability,
+              controlLegs: builtSlipLegsToLegRecords(effCtrl),
+              controlStatus: 'PENDING',
+              controlSettledOdds: null,
+              createdAt: nowIso,
+              settledAt: null,
+            });
+          }
         }
       });
     }
 
-    if (!has234Targets && buildOut.candidates.length >= 2) {
-      const existingPairs = await listSlipAbPairRows(1000);
-      const abSummary = evaluateSlipAbComparison(existingPairs, { now });
-
+    if (!has234Targets && buildOut.candidates.length >= 2 && abSummary) {
       for (const targetOdds of DAILY_RECORD_TARGETS) {
         const builderRes = searchSlipsWithStats(buildOut.candidates, {
           targetOdds,
@@ -832,7 +889,8 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
             })[0] ?? null;
 
         const gate = getGateStatusForTargetOdds(targetOdds, abSummary);
-        const served = gate.passesGate ? builderTop ?? controlTop : controlTop ?? builderTop;
+        const useBuilder = gate.servedVariant === 'builder';
+        const served = useBuilder ? builderTop ?? controlTop : controlTop ?? builderTop;
 
         if (served) {
           const firstKickoffMs = Math.min(
@@ -861,7 +919,7 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
                 targetOdds,
                 riskLevel: 'safe',
                 oddsBasis: 'real',
-                servedVariant: gate.passesGate ? 'builder' : 'control',
+                servedVariant: useBuilder ? 'builder' : 'control',
                 builderCombinedOdds: builderTop.combinedOdds,
                 builderCombinedProbability: builderTop.combinedProbability,
                 builderLegs: builtSlipLegsToLegRecords(builderTop),

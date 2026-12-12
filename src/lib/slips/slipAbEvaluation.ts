@@ -173,16 +173,22 @@ export function evaluateSlipAbComparison(
     const seed = (bandIdx + 1) * 10007 + sampleSize * 97 + builderWon * 13 + controlWon * 7;
     const { ci90LowerPctPoints, ci90UpperPctPoints } = computePairedBootstrapCi90(outcomes, seed);
 
-    const passesGate = Boolean(
+    const reverted = Boolean(
       sampleSize >= minSamplePerBand &&
         builderHitRatePct !== null &&
         controlHitRatePct !== null &&
-        builderHitRatePct >= controlHitRatePct - 1e-9 &&
-        ci90LowerPctPoints !== null &&
-        ci90LowerPctPoints >= 0
+        builderHitRatePct < controlHitRatePct - 1e-9 &&
+        ci90UpperPctPoints !== null &&
+        ci90UpperPctPoints < 0
     );
 
-    const statusLabel = passesGate ? 'Default (proven)' : 'Not yet proven better';
+    const passesGate = !reverted;
+    const servedVariant: 'builder' | 'control' = reverted ? 'control' : 'builder';
+    const statusLabel = reverted
+      ? 'Reverted: not better in our record'
+      : sampleSize < minSamplePerBand
+      ? `Builder picks - proof building (${sampleSize} of ${minSamplePerBand} settled)`
+      : 'Builder picks active';
 
     return {
       bandId: bandDef.bandId,
@@ -198,6 +204,8 @@ export function evaluateSlipAbComparison(
       ci90LowerPctPoints,
       ci90UpperPctPoints,
       passesGate,
+      reverted,
+      servedVariant,
       statusLabel,
     };
   });
@@ -217,14 +225,26 @@ export function getGateStatusForTargetOdds(
 ): SlipAbGateStatus {
   const bandMeta = classifySlipOddsBand(targetOdds);
   const stats = summary.bands.find((b) => b.bandId === bandMeta.bandId);
-  const passesGate = Boolean(stats?.passesGate);
+  const sampleSize = stats?.sampleSize ?? 0;
+  const reverted = Boolean(stats?.reverted);
+  const passesGate = !reverted;
+  const servedVariant: 'builder' | 'control' = reverted ? 'control' : 'builder';
+  const statusLabel =
+    stats?.statusLabel ||
+    (reverted
+      ? 'Reverted: not better in our record'
+      : sampleSize < summary.minSamplePerBand
+      ? `Builder picks - proof building (${sampleSize} of ${summary.minSamplePerBand} settled)`
+      : 'Builder picks active');
+
   return {
     bandId: bandMeta.bandId,
     bandLabel: bandMeta.bandLabel,
-    sampleSize: stats?.sampleSize ?? 0,
+    sampleSize,
     passesGate,
-    servedVariant: passesGate ? 'builder' : 'control',
-    statusLabel: passesGate ? 'Default (proven)' : 'Not yet proven better',
+    reverted,
+    servedVariant,
+    statusLabel,
   };
 }
 

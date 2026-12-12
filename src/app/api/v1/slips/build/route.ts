@@ -45,6 +45,10 @@ import {
   type SlipSelectionMode,
   type SlipSportFilter,
 } from '@/lib/slips/types';
+import {
+  formatTargetRangeMessage,
+  parseTargetOddsInput,
+} from '@/lib/slips/targetOddsInput';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -103,7 +107,7 @@ function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
       ? '1.55_to_1.60'
       : null;
   const isLowBand = bandId === '1.50_to_1.55' || bandId === '1.55_to_1.60';
-  const rawTarget = Number(rawBody?.targetOdds);
+  const rawTarget = parseTargetOddsInput(rawBody?.targetOdds);
   const targetOdds =
     bandId === '1.50_to_1.55'
       ? 1.53
@@ -154,13 +158,12 @@ function normalizeBuildRequest(rawBody: any): SlipBuildRequest {
   const minTier: SlipMinTierFilter = rawBody?.minTier === 'HIGH' ? 'HIGH' : 'MEDIUM';
   const oddsBasis: SlipOddsBasis =
     rawBody?.oddsBasis === 'model_fair' ? 'model_fair' : 'real';
-  const selectionMode: SlipSelectionMode = isLowBand
-    ? 'builder'
-    : rawBody?.selectionMode === 'builder'
-    ? 'builder'
-    : rawBody?.selectionMode === 'fixtures'
-    ? 'fixtures'
-    : 'auto';
+  const selectionMode: SlipSelectionMode =
+    rawBody?.selectionMode === 'builder'
+      ? 'builder'
+      : rawBody?.selectionMode === 'fixtures'
+      ? 'fixtures'
+      : 'auto';
 
   return {
     targetOdds: Math.round(targetOdds * 100) / 100,
@@ -273,6 +276,26 @@ export async function POST(request: Request) {
     );
   }
 
+  const explicitTargetProvided =
+    rawBody?.targetOdds !== undefined &&
+    rawBody?.targetOdds !== null &&
+    String(rawBody.targetOdds).trim() !== '';
+  const hasExplicitLowBand =
+    rawBody?.bandId === '1.50_to_1.55' || rawBody?.bandId === '1.55_to_1.60';
+  if (explicitTargetProvided && !hasExplicitLowBand) {
+    const parsedExplicitTarget = parseTargetOddsInput(rawBody.targetOdds);
+    if (
+      !Number.isFinite(parsedExplicitTarget) ||
+      parsedExplicitTarget < SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds ||
+      parsedExplicitTarget > SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds
+    ) {
+      return NextResponse.json(
+        { error: formatTargetRangeMessage(), code: 'SERVER_ERROR' },
+        { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      );
+    }
+  }
+
   const req = normalizeBuildRequest(rawBody);
   const usedToday = isAdmin ? 0 : await getSlipBuildUsageToday(session.user.id, todayIso);
   const { policy, quota } = buildQuotaSummary({
@@ -342,7 +365,7 @@ export async function POST(request: Request) {
       'utf8'
     )
     .digest('hex');
-  const buildCacheKey = `slip_build_res:v5:${reqHash}`;
+  const buildCacheKey = `slip_build_res:v6:${reqHash}`;
   const cachedResponse = await serverCache.get<SlipBuildResponse>(buildCacheKey);
   if (cachedResponse) {
     let nextUsedToday = usedToday;
@@ -436,10 +459,14 @@ export async function POST(request: Request) {
       });
 
       const controlSearchResult =
-        !isLowBand && desiredVariant === 'control'
+        desiredVariant === 'control'
           ? searchSlipsWithStats(candOut.candidates, {
               targetOdds: req.targetOdds,
-              maxLegs: req.maxLegs,
+              bandId: req.bandId,
+              minLegs: 1,
+              maxLegs: isLowBand ? Math.min(3, req.maxLegs) : req.maxLegs,
+              minCombinedOdds: isBand150 ? 1.50 : isBand155 ? 1.55 : undefined,
+              maxCombinedOdds: isBand150 ? 1.55 : isBand155 ? 1.60 : undefined,
               style: req.style,
               riskLevel: req.riskLevel,
               minTier: req.minTier,
@@ -458,7 +485,6 @@ export async function POST(request: Request) {
             };
 
       const useBuilderAsServed =
-        isLowBand ||
         desiredVariant === 'builder' ||
         controlSearchResult.slips.length === 0 ||
         (builderSearchResult.slips.length > 0 && req.markets.length > 0);
@@ -715,6 +741,12 @@ export async function POST(request: Request) {
       abGate: {
         ...abGate,
         servedVariant: actualServedVariant,
+        statusLabel:
+          actualServedVariant === 'control' && !abGate.reverted
+            ? 'Fixtures picks preview'
+            : actualServedVariant === 'builder' && abGate.reverted
+            ? 'Previewing Builder picks'
+            : abGate.statusLabel,
       },
       abComparison,
       bandRecords,

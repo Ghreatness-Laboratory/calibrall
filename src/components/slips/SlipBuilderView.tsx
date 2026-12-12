@@ -60,6 +60,10 @@ import {
   SlipVariantKey,
 } from '@/lib/slips/types';
 import SlipCard from './SlipCard';
+import {
+  formatTargetRangeMessage,
+  parseTargetOddsInput,
+} from '@/lib/slips/targetOddsInput';
 
 const SlipFiltersSheet = dynamic(() => import('./SlipFiltersSheet'), {
   ssr: false,
@@ -70,9 +74,7 @@ const MAX_LEGS_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20] as const;
 const BAND_150_LEGS_PRESETS = [1, 2, 3] as const;
 
 function parseTargetInput(raw: string): number {
-  const cleaned = raw.replace(/,/g, '').replace(/\s+/g, '').trim();
-  if (!cleaned) return NaN;
-  return Number(cleaned);
+  return parseTargetOddsInput(raw);
 }
 
 function formatTargetChip(val: number): string {
@@ -303,13 +305,14 @@ export default function SlipBuilderView() {
 
   const handleCustomTargetBlur = () => {
     const parsed = parseTargetInput(customTargetInput);
-    if (Number.isFinite(parsed)) {
-      const clamped = Math.max(
-        SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds,
-        Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds, parsed)
-      );
-      setTargetOdds(clamped);
-      setCustomTargetInput(formatCustomInputDisplay(clamped));
+    if (
+      Number.isFinite(parsed) &&
+      parsed >= SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds &&
+      parsed <= SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds
+    ) {
+      const rounded = Math.round(parsed * 100) / 100;
+      setTargetOdds(rounded);
+      setCustomTargetInput(formatCustomInputDisplay(rounded));
     }
   };
 
@@ -334,14 +337,8 @@ export default function SlipBuilderView() {
     if (overrides?.oddsBasis && overrides.oddsBasis !== oddsBasis) {
       setOddsBasis(overrides.oddsBasis);
     }
-    const activeSelectionMode = isActiveLowBand
-      ? 'builder'
-      : overrides?.selectionMode ?? selectionMode;
-    if (
-      !isActiveLowBand &&
-      overrides?.selectionMode &&
-      overrides.selectionMode !== selectionMode
-    ) {
+    const activeSelectionMode = overrides?.selectionMode ?? selectionMode;
+    if (overrides?.selectionMode && overrides.selectionMode !== selectionMode) {
       setSelectionMode(overrides.selectionMode);
     }
 
@@ -361,11 +358,7 @@ export default function SlipBuilderView() {
         parsedTarget < SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds ||
         parsedTarget > SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds)
     ) {
-      setErrorMessage(
-        `Enter target odds between ${SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds.toFixed(
-          1
-        )} and ${SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds.toLocaleString('en-US')}.`
-      );
+      setErrorMessage(formatTargetRangeMessage());
       return;
     }
 
@@ -1130,9 +1123,9 @@ export default function SlipBuilderView() {
                   onBlur={handleCustomTargetBlur}
                   aria-label="Custom target odds"
                   className="w-32 min-h-[36px] px-2.5 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-bold text-[var(--text)] tabular-nums focus:outline-none focus:border-[var(--accent)]"
-                  placeholder="1.5 to 10,000"
+                  placeholder="1.50 to 10,000.00"
                 />
-                <span className="text-[11px] text-[var(--text-3)]">1.5 to 10,000</span>
+                <span className="text-[11px] text-[var(--text-3)]">1.50 to 10,000.00</span>
               </div>
             )}
 
@@ -1536,37 +1529,47 @@ export default function SlipBuilderView() {
                   <div className="flex items-center gap-2 flex-wrap min-w-0">
                     <span
                       className={`px-2 py-0.5 rounded-[6px] text-[10px] font-bold border whitespace-nowrap ${
-                        result.abGate.passesGate
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
-                          : 'bg-[var(--medium-soft)] border-[var(--medium)]/40 text-[var(--medium)]'
+                        result.abGate.reverted
+                          ? 'bg-[var(--medium-soft)] border-[var(--medium)]/40 text-[var(--medium)]'
+                          : 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
                       }`}
                     >
-                      {result.abGate.passesGate ? 'Builder default' : 'Not yet proven better'}
+                      {result.abGate.reverted && result.abGate.servedVariant === 'control'
+                        ? 'Reverted: not better in our record'
+                        : result.abGate.reverted && result.abGate.servedVariant === 'builder'
+                        ? 'Previewing Builder picks'
+                        : result.abGate.servedVariant === 'control'
+                        ? 'Fixtures picks preview'
+                        : result.abGate.statusLabel}
                     </span>
                     <span className="text-[var(--text-2)]">
-                      {result.abGate.passesGate
-                        ? `Band ${result.abGate.bandLabel} (${result.abGate.sampleSize} settled): Builder picks active.`
-                        : result.abGate.servedVariant === 'builder'
-                        ? `Previewing Builder picks for band ${result.abGate.bandLabel} (default stays Fixtures picks).`
-                        : `Band ${result.abGate.bandLabel} (${result.abGate.sampleSize} of 30 settled): default uses Fixtures picks.`}
+                      {result.abGate.reverted && result.abGate.servedVariant === 'control'
+                        ? `Band ${result.abGate.bandLabel} (${result.abGate.sampleSize} settled): switched back to Fixtures picks.`
+                        : result.abGate.reverted && result.abGate.servedVariant === 'builder'
+                        ? `Previewing Builder picks for band ${result.abGate.bandLabel} (default reverted to Fixtures picks).`
+                        : result.abGate.servedVariant === 'control'
+                        ? `Comparing Fixtures picks for band ${result.abGate.bandLabel}.`
+                        : `Band ${result.abGate.bandLabel}: choosing best market per fixture across all families.`}
                     </span>
                   </div>
-                  {!result.abGate.passesGate && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleBuild({
-                          selectionMode:
-                            result.abGate?.servedVariant === 'builder' ? 'auto' : 'builder',
-                        })
-                      }
-                      className="text-[11px] font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
-                    >
-                      {result.abGate.servedVariant === 'builder'
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleBuild({
+                        selectionMode:
+                          result.abGate?.servedVariant === 'builder' ? 'fixtures' : 'builder',
+                      })
+                    }
+                    className="text-[11px] font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
+                  >
+                    {result.abGate.reverted
+                      ? result.abGate.servedVariant === 'builder'
                         ? 'Back to Fixtures default'
-                        : 'Preview Builder picks'}
-                    </button>
-                  )}
+                        : 'Preview Builder picks'
+                      : result.abGate.servedVariant === 'control'
+                      ? 'Back to Builder default'
+                      : 'Compare Fixtures picks'}
+                  </button>
                 </div>
               )}
 
@@ -1915,7 +1918,7 @@ export default function SlipBuilderView() {
                     </div>
                     <span
                       className={`px-2 py-0.5 rounded-[6px] text-[10px] font-bold border whitespace-nowrap ${
-                        b.passesGate
+                        !b.reverted
                           ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
                           : 'bg-[var(--medium-soft)] border-[var(--medium)]/40 text-[var(--medium)]'
                       }`}

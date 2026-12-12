@@ -337,6 +337,8 @@ export interface SlipAbBandStats {
   ci90LowerPctPoints: number | null;
   ci90UpperPctPoints: number | null;
   passesGate: boolean;
+  reverted: boolean;
+  servedVariant: 'builder' | 'control';
   statusLabel: string;
 }
 
@@ -353,6 +355,7 @@ export interface SlipAbGateStatus {
   bandLabel: string;
   sampleSize: number;
   passesGate: boolean;
+  reverted: boolean;
   servedVariant: 'builder' | 'control';
   statusLabel: string;
 }

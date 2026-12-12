@@ -654,8 +654,7 @@ export function searchSlipsWithStats(
         c.isSpeculative === true ||
         c.isExperimental === true ||
         c.marketGroup === 'goal_runs' ||
-        c.passedBacktest === false ||
-        c.isRecommendedByFixtures === false
+        c.passedBacktest === false
       ) {
         rejectedByRiskOrTier++;
         continue;
@@ -880,7 +879,7 @@ export function searchSlipsWithStats(
       : null;
 
   // Consider ALL eligible markets per fixture (no Fixtures top-pick pruning/bias in builder mode)
-  const maxPerMatch = eligibleMatches > 120 ? 4 : eligibleMatches > 80 ? 5 : 10;
+  const maxPerMatch = eligibleMatches > 120 ? 6 : eligibleMatches > 80 ? 8 : 14;
   interface MatchBucket {
     matchId: string;
     compLower: string;
@@ -896,6 +895,16 @@ export function searchSlipsWithStats(
   const sourceRank = (l: SlipCandidateLeg) =>
     l.oddsSourceType === 'real_bookmaker' ? (l.isStalePrice ? 1 : 0) : 2;
 
+  const getOddsBracket = (odds: number): number => {
+    if (odds < 1.18) return 0;
+    if (odds < 1.32) return 1;
+    if (odds < 1.50) return 2;
+    if (odds < 1.75) return 3;
+    if (odds < 2.15) return 4;
+    if (odds < 2.75) return 5;
+    return 6;
+  };
+
   const rawBuckets: MatchBucket[] = [];
   for (const [matchId, rawMatchLegs] of byMatch.entries()) {
     const sortedLegs = [...rawMatchLegs].sort((a, b) => {
@@ -910,16 +919,34 @@ export function searchSlipsWithStats(
     });
 
     const chosenForMatch: SlipCandidateLeg[] = [];
+    const seenCodesForMatch = new Set<string>();
+    const seenBrackets = new Set<number>();
+
+    // Pass 1: preserve the highest-probability representative in each odds bracket across all families
     for (const leg of sortedLegs) {
       if (chosenForMatch.length >= maxPerMatch) break;
+      const br = getOddsBracket(leg.decimalOdds);
+      if (seenBrackets.has(br)) continue;
+      seenBrackets.add(br);
+      seenCodesForMatch.add(leg.marketCode);
+      chosenForMatch.push(leg);
+    }
+
+    // Pass 2: fill remaining slots with best probability candidates across distinct market families/codes
+    for (const leg of sortedLegs) {
+      if (chosenForMatch.length >= maxPerMatch) break;
+      if (seenCodesForMatch.has(leg.marketCode)) continue;
       const tooClose = chosenForMatch.some(
         (existing) =>
           existing.oddsSourceType === leg.oddsSourceType &&
-          existing.marketCode === leg.marketCode &&
+          existing.marketGroup === leg.marketGroup &&
           Math.abs(existing.decimalOdds - leg.decimalOdds) < 0.015 &&
           existing.calibratedProbability >= leg.calibratedProbability
       );
-      if (!tooClose) chosenForMatch.push(leg);
+      if (!tooClose) {
+        seenCodesForMatch.add(leg.marketCode);
+        chosenForMatch.push(leg);
+      }
     }
 
     // Ensure the highest-odds eligible leg for this match is retained for target reachability

@@ -103,35 +103,57 @@ const NON_UPCOMING_STATUSES = new Set([
 ]);
 
 export function mapFootballMarketGroup(pred: MarketPrediction): SlipMarketGroupKey {
+  const codeUpper = String(pred.marketCode || '').toUpperCase();
   if (pred.optionType === 'goal_runs' || pred.marketCategory === 'goal_runs') {
     return 'goal_runs';
+  }
+  if (
+    pred.optionType === 'first_half_goals' ||
+    pred.optionType === 'second_half_result' ||
+    pred.optionType === 'highest_scoring_half' ||
+    codeUpper.startsWith('FH_') ||
+    codeUpper.startsWith('2H_') ||
+    codeUpper.startsWith('HSH_') ||
+    codeUpper.startsWith('GIBH_')
+  ) {
+    return 'halves';
   }
   if (
     pred.optionType === 'multi_goals' ||
     pred.optionType === 'team_multi_goals' ||
     pred.optionType === 'first_half_multi_goals' ||
-    pred.marketCategory === 'multi_goals'
+    pred.optionType === 'goal_bounds' ||
+    pred.optionType === 'team_goal_bounds' ||
+    pred.marketCategory === 'multi_goals' ||
+    codeUpper.startsWith('GB_') ||
+    codeUpper.startsWith('TGB_')
   ) {
     return 'multi_goals';
   }
   if (
     pred.optionType === 'asian_handicap' ||
     pred.optionType === 'european_handicap' ||
-    pred.marketCategory === 'handicap'
+    pred.marketCategory === 'handicap' ||
+    codeUpper.startsWith('AH_')
   ) {
     return 'handicap';
   }
   if (pred.optionType === 'double_chance' || pred.marketCategory === 'double_chance') {
     return 'double_chance';
   }
-  if (pred.optionType === 'both_teams_to_score' || pred.marketCategory === 'btts') {
+  if (
+    pred.optionType === 'both_teams_to_score' ||
+    pred.marketCategory === 'btts' ||
+    codeUpper.startsWith('COMBO_BTTS_')
+  ) {
     return 'btts';
   }
   if (
     pred.optionType === 'corners' ||
     pred.optionType === 'corner_handicap' ||
     pred.marketCategory === 'total_corners' ||
-    pred.marketCategory === 'team_corners'
+    pred.marketCategory === 'team_corners' ||
+    codeUpper.startsWith('CORNERS_')
   ) {
     return 'corners';
   }
@@ -139,19 +161,10 @@ export function mapFootballMarketGroup(pred: MarketPrediction): SlipMarketGroupK
     pred.optionType === 'bookings' ||
     pred.optionType === 'team_bookings' ||
     pred.optionType === 'booking_points' ||
-    pred.marketCategory === 'bookings'
+    pred.marketCategory === 'bookings' ||
+    codeUpper.startsWith('CARDS_')
   ) {
     return 'cards';
-  }
-  if (
-    pred.optionType === 'first_half_goals' ||
-    pred.optionType === 'second_half_result' ||
-    pred.optionType === 'highest_scoring_half' ||
-    pred.marketCode.startsWith('FH_') ||
-    pred.marketCode.startsWith('2H_') ||
-    pred.marketCode.startsWith('HSH_')
-  ) {
-    return 'halves';
   }
   if (
     pred.optionType === 'win' ||
@@ -921,11 +934,8 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
 
       for (const pick of poolPicks) {
         if (isDisabledRecommendationMarket(pick)) continue;
-        if (pick.abstainReason || pick.sanityTripwire) continue;
-        if (
-          pick.qualificationStatus === 'NO_RECOMMENDATION' ||
-          pick.qualificationStatus === 'UNQUALIFIED_HIGH_UNCERTAINTY'
-        ) {
+        if (pick.sanityTripwire) continue;
+        if (pick.qualificationStatus === 'UNQUALIFIED_HIGH_UNCERTAINTY') {
           continue;
         }
         if (
@@ -946,12 +956,36 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           pick.optionType === 'team_multi_goals' ||
           pick.optionType === 'first_half_multi_goals' ||
           pick.marketCategory === 'multi_goals';
-        const multiGoalsValidated = !isMultiGoals || (Boolean(pick.isValidated) && (pick.rankingScore ?? 0) > 0);
+        const multiGoalsValidated =
+          !isMultiGoals || (Boolean(pick.isValidated) && (pick.rankingScore ?? 0) > 0);
         const passedBacktest = !isGoalRuns && passedWalkForward && multiGoalsValidated;
 
-        const isSpeculative = Boolean(
-          pick.isSpeculative || pick.qualificationStatus === 'UNQUALIFIED_MARGINAL'
+        const abstainLower = String(pick.abstainReason || '').toLowerCase();
+        const isHardAbstain = Boolean(
+          pick.abstainReason &&
+            (abstainLower.includes('insufficient data') ||
+              abstainLower.includes('not enough history') ||
+              abstainLower.includes('minimum 10 required') ||
+              abstainLower.includes('disabled by policy') ||
+              abstainLower.includes('walk forward') ||
+              abstainLower.includes('walk-forward') ||
+              abstainLower.includes('unvalidated') ||
+              abstainLower.includes('tightness') ||
+              abstainLower.includes('contradicting venue') ||
+              abstainLower.includes('adverse form') ||
+              abstainLower.includes('confidence tier is low') ||
+              abstainLower.includes('recency') ||
+              abstainLower.includes('withheld'))
         );
+        if (isHardAbstain) continue;
+        if (
+          pick.qualificationStatus === 'NO_RECOMMENDATION' &&
+          (!passedBacktest || pick.confidenceTier === 'LOW')
+        ) {
+          continue;
+        }
+
+        const isSpeculative = Boolean(pick.isSpeculative || isGoalRuns);
         const isRecommendedByFixtures =
           (pick.qualificationStatus === 'QUALIFIED_PROBABILITY' ||
             pick.qualificationStatus === 'QUALIFIED_VALUE') &&
@@ -1732,11 +1766,16 @@ export function reconstructFootballEvalFromStoredBundle(
           : `${homeClean} vs ${awayClean}: ${entry.selection}`
       ),
       isTopPick: isTop,
-      isSpeculative: !entry.recommended || isGoalRuns,
+      isSpeculative:
+        isGoalRuns ||
+        Boolean(entry.isExperimental) ||
+        entry.reasonNotRecommended === 'disabled by policy' ||
+        entry.reasonNotRecommended === 'not enough history' ||
+        entry.reasonNotRecommended === 'no data for this market',
       experimentalLabel: entry.experimentalLabel,
       headlineSelectionReason: isTop ? expl.headlineSelectionReason : undefined,
       modelConfidence: tier === 'HIGH' ? 'HIGH' : tier === 'MEDIUM' ? 'MODERATE' : 'LOW',
-      qualificationStatus: entry.recommended ? 'QUALIFIED_PROBABILITY' : 'UNQUALIFIED_MARGINAL',
+      qualificationStatus: entry.recommended ? 'QUALIFIED_PROBABILITY' : 'PROBABILITY_ANALYSIS_ONLY',
       rankingScore: Number((calProb * 100).toFixed(2)),
       settlementStatus: 'PENDING',
       evidenceTier:

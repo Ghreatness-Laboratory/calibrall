@@ -671,9 +671,6 @@ export function validateSlipAgainstFilters(
       if (leg.passedBacktest === false) {
         reasons.push(`Unvalidated market allowed only in Risky mode (${leg.matchId})`);
       }
-      if (leg.isRecommendedByFixtures === false) {
-        reasons.push(`Non recommended pick allowed only in Risky mode (${leg.matchId})`);
-      }
     }
     if (
       !Number.isFinite(leg.decimalOdds) ||
@@ -867,8 +864,7 @@ function isCandidateEligibleForMutation(
       cand.isSpeculative === true ||
       cand.isExperimental === true ||
       cand.marketGroup === 'goal_runs' ||
-      cand.passedBacktest === false ||
-      cand.isRecommendedByFixtures === false
+      cand.passedBacktest === false
     ) {
       return false;
     }

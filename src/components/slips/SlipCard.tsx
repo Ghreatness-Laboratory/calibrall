@@ -30,6 +30,10 @@ import {
   removeBoldLegsFromSlip,
 } from '@/lib/slips/slipProbability';
 import type { BuiltSlip, SlipCalibrationLegRow, SlipCandidateLeg } from '@/lib/slips/types';
+import {
+  formatBuilderComparisonLine,
+  legDiffersFromFixtures,
+} from '@/lib/slips/comparisonCopy';
 
 interface SlipCardProps {
   slip: BuiltSlip;
@@ -63,28 +67,6 @@ function getTierDisplayLabel(tier: SlipCandidateLeg['confidenceTier']): string {
   if (tier === 'HIGH') return 'High';
   if (tier === 'LOW') return 'Low';
   return 'Medium';
-}
-
-function formatBuilderComparisonLine(leg: SlipCandidateLeg, targetOdds: number): string {
-  const ref = leg.fixturesPickRef;
-  if (ref && ref.selection) {
-    const fxSel = cleanDisplayText(ref.selection);
-    const fxPct = Math.round(ref.calibratedProbability * 100);
-    const bSel = cleanDisplayText(leg.selection);
-    const bPct = Math.round(leg.calibratedProbability * 100);
-    const targetStr =
-      targetOdds >= 100
-        ? Math.round(targetOdds).toLocaleString('en-US')
-        : targetOdds.toFixed(2);
-    const reason =
-      leg.calibratedProbability > ref.calibratedProbability + 0.005
-        ? `safer for a ${targetStr} slip`
-        : `better odds fit for a ${targetStr} slip`;
-    return `Fixtures pick: ${fxSel} \u00b7 ${fxPct}%  \u2192  Builder: ${bSel} \u00b7 ${bPct}% (${reason})`;
-  }
-  return cleanDisplayText(
-    leg.alternateReason || 'Builder pick chosen from all markets for target slip'
-  );
 }
 
 export function formatSlipAsPlainText(slip: BuiltSlip): string {
@@ -138,7 +120,7 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
       leg.isBold || leg.isAddedBoldLeg || leg.calibratedProbability < 0.60
     );
     const tierText = getTierDisplayLabel(leg.confidenceTier);
-    const sourceTag = leg.isAlternate ? ' [Builder pick]' : '';
+    const comparisonLine = formatBuilderComparisonLine(leg);
     lines.push(
       `${idx + 1}. ${cleanDisplayText(leg.matchLabel)} (${cleanDisplayText(
         leg.competitionName
@@ -147,10 +129,10 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
     lines.push(
       `   Pick: ${cleanDisplayText(leg.selection)} (${cleanDisplayText(
         leg.marketScope || leg.marketName
-      )})${sourceTag}`
+      )})`
     );
-    if (leg.isAlternate) {
-      lines.push(`   ${formatBuilderComparisonLine(leg, slip.targetOdds)}`);
+    if (comparisonLine) {
+      lines.push(`   ${comparisonLine}`);
     }
     const isRealLeg = leg.oddsSourceType === 'real_bookmaker';
     const legSourceLabel =
@@ -587,7 +569,7 @@ export default function SlipCard({
           const isBoldLeg = Boolean(
             leg.isBold || leg.isAddedBoldLeg || leg.calibratedProbability < 0.60
           );
-          const isAlternateLeg = Boolean(leg.isAlternate);
+          const comparisonLine = formatBuilderComparisonLine(leg);
           const isGoalRunsLeg = leg.marketGroup === 'goal_runs';
           const isUnvalidatedMarket = leg.passedBacktest === false && !isGoalRunsLeg;
           const tierLabel = getTierDisplayLabel(leg.confidenceTier);
@@ -619,11 +601,6 @@ export default function SlipCard({
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {isAlternateLeg && (
-                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] whitespace-nowrap">
-                      Builder pick
-                    </span>
-                  )}
                   {leg.confidenceTier === 'LOW' && (
                     <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
                       Low tier
@@ -702,9 +679,9 @@ export default function SlipCard({
                 </div>
               </div>
 
-              {isAlternateLeg && (
+              {comparisonLine && legDiffersFromFixtures(leg) && (
                 <div className="text-[11px] font-medium text-[var(--text-2)] leading-[1.4]">
-                  {formatBuilderComparisonLine(leg, slip.targetOdds)}
+                  {comparisonLine}
                 </div>
               )}
 
