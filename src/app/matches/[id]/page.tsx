@@ -1,19 +1,14 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
-import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
-import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
+import { generateBasketballExplanationForPick } from '@/lib/prediction/basketballExplanation';
 import {
-  generateFootballExplanation,
-  generateBasketballExplanationForPick,
-} from '@/lib/prediction/explanationGenerator';
-import MarketComparisonTable from '@/components/MarketComparisonTable';
-import ExplanationCard from '@/components/ExplanationCard';
-import ScorelineMatrix from '@/components/ScorelineMatrix';
-import FactorsAndStatePanel from '@/components/FactorsAndStatePanel';
+  synthesizeClientFallbackFootballEval,
+  type ClientFootballEvaluationPayload,
+} from '@/lib/prediction/clientFallbackEval';
 import TeamCrest from '@/components/TeamCrest';
 import {
   ChevronLeft,
@@ -32,12 +27,8 @@ import { formatSelectionName, getRiskTierBadge, formatOdds } from '@/lib/predict
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
 import type { BasketballMarketCategory } from '@/lib/basketball/markets';
 import { evaluateLiveMatchState } from '@/lib/prediction/liveMatchState';
-import { extractMatchStats, settleMarketPrediction } from '@/lib/prediction/settlementEngine';
-import QuantitativeFactorsAuditPanel from '@/components/QuantitativeFactorsAuditPanel';
-import LineupComparisonPanel from '@/components/LineupComparisonPanel';
 import LineupChip from '@/components/LineupChip';
-import { getFixtureLineupState } from '@/lib/data/lineupsService';
-import { forwardPickLedger } from '@/lib/prediction/forwardPickLedger';
+import { getFixtureLineupState } from '@/lib/data/lineupClient';
 import {
   displayName,
   formatMatchTime,
@@ -48,6 +39,30 @@ import {
 } from '@/lib/utils/formatText';
 import { formatMonthlyPrice } from '@/lib/tiers';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
+
+const PanelSkeleton = () => (
+  <div className="h-44 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+);
+
+const MarketComparisonTable = dynamic(() => import('@/components/MarketComparisonTable'), {
+  loading: PanelSkeleton,
+});
+const ExplanationCard = dynamic(() => import('@/components/ExplanationCard'), {
+  loading: PanelSkeleton,
+});
+const ScorelineMatrix = dynamic(() => import('@/components/ScorelineMatrix'), {
+  loading: PanelSkeleton,
+});
+const FactorsAndStatePanel = dynamic(() => import('@/components/FactorsAndStatePanel'), {
+  loading: PanelSkeleton,
+});
+const QuantitativeFactorsAuditPanel = dynamic(
+  () => import('@/components/QuantitativeFactorsAuditPanel'),
+  { loading: PanelSkeleton }
+);
+const LineupComparisonPanel = dynamic(() => import('@/components/LineupComparisonPanel'), {
+  loading: PanelSkeleton,
+});
 
 const BB_CAT_TITLES: Record<BasketballMarketCategory, string> = {
   game_total: 'Game Total Over/Under',
@@ -106,6 +121,8 @@ export default function MatchAnalysisPage() {
 
   const [fixture, setFixture] = useState<Fixture | null>(null);
   const [bbEvaluation, setBbEvaluation] = useState<BasketballGameEvaluation | null>(null);
+  const [serverFootballEval, setServerFootballEval] =
+    useState<ClientFootballEvaluationPayload | null>(null);
   const [selectedBbPickKey, setSelectedBbPickKey] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [lastUpdated, setLastUpdated] = useState<string>('');
@@ -123,6 +140,7 @@ export default function MatchAnalysisPage() {
         if (!res.ok || !res.data) {
           setFixture(null);
           setBbEvaluation(null);
+          setServerFootballEval(null);
           return;
         }
         const json = res.data;
@@ -130,9 +148,11 @@ export default function MatchAnalysisPage() {
         const found = (json.data || []).find((f: Fixture) => f.id === id);
         setFixture(found || null);
         setBbEvaluation(json.evaluations?.[id] || null);
+        setServerFootballEval(json.footballEvaluations?.[id] || null);
       } catch {
         setFixture(null);
         setBbEvaluation(null);
+        setServerFootballEval(null);
       } finally {
         setIsLoading(false);
       }
@@ -148,61 +168,31 @@ export default function MatchAnalysisPage() {
 
   const stats = useMemo(() => {
     if (!fixture || isBasketball) return null;
-    return getFixtureStatistics(fixture);
+    return fixture.serverStats ?? null;
   }, [fixture, isBasketball]);
-
-  const footballContext = useMemo(() => {
-    if (!fixture || isBasketball || !stats) return null;
-    return buildFixtureContextFromStats(fixture, stats);
-  }, [fixture, isBasketball, stats]);
 
   const footballEvaluation = useMemo(() => {
-    if (!footballContext || !fixture) return null;
-    return applyCanonicalTopPick(
-      evaluateFixtureMarkets(footballContext),
-      fixture.writtenExplanation,
-      fixture
-    );
-  }, [footballContext, fixture]);
-
-  const matchStats = useMemo(() => {
-    if (!fixture || isBasketball || fixture.status !== 'FINISHED') return null;
-    return extractMatchStats(fixture);
-  }, [fixture, isBasketball]);
+    if (!fixture || isBasketball) return null;
+    return serverFootballEval ?? synthesizeClientFallbackFootballEval(fixture);
+  }, [fixture, isBasketball, serverFootballEval]);
 
   const predictions = useMemo(() => {
     if (isBasketball) return [];
-    const raw = footballEvaluation?.predictions || [];
-    if (!matchStats) return raw;
-    return raw.map((p) => {
-      const settled = settleMarketPrediction(p, matchStats);
-      return {
-        ...p,
-        settlementStatus: settled.settlementStatus,
-        actualStatValue: settled.actualStatValue,
-        lineComparisonText: settled.lineComparisonText,
-      };
-    });
-  }, [isBasketball, footballEvaluation, matchStats]);
+    return footballEvaluation?.predictions || [];
+  }, [isBasketball, footballEvaluation]);
 
   const topPick = isBasketball
     ? null
     : predictions.find((p) => p.isTopPick) ||
       (footballEvaluation?.noRecommendationReason ? null : predictions[0]) ||
+      footballEvaluation?.topPick ||
       null;
   const noRecommendationReason = isBasketball ? undefined : footballEvaluation?.noRecommendationReason;
 
   const syncedFootballExplanation = useMemo(() => {
-    if (!fixture || isBasketball || !footballEvaluation || !footballContext) return null;
-    const existing = fixture.writtenExplanation;
-    if (existing?.tierLocked) return existing;
-    return generateFootballExplanation({
-      fixture,
-      evaluation: footballEvaluation,
-      context: footballContext,
-      headlineSelectionReason: topPick?.headlineSelectionReason,
-    });
-  }, [fixture, isBasketball, footballEvaluation, footballContext, topPick]);
+    if (!fixture || isBasketball) return null;
+    return footballEvaluation?.writtenExplanation ?? fixture.writtenExplanation ?? null;
+  }, [fixture, isBasketball, footballEvaluation]);
 
   const liveState = useMemo(() => {
     if (!fixture) return undefined;
@@ -226,13 +216,13 @@ export default function MatchAnalysisPage() {
 
   const lineupState = useMemo(() => {
     if (!fixture || isBasketball) return null;
-    return getFixtureLineupState(fixture);
-  }, [fixture, isBasketball]);
+    return footballEvaluation?.lineupState ?? getFixtureLineupState(fixture);
+  }, [fixture, isBasketball, footballEvaluation]);
 
   const pickRevisions = useMemo(() => {
     if (!fixture) return [];
-    return forwardPickLedger.getPickRevisions(fixture.id);
-  }, [fixture]);
+    return footballEvaluation?.pickRevisions ?? [];
+  }, [fixture, footballEvaluation]);
 
   const isDataInsufficient = useMemo(() => {
     if (!fixture) return true;
@@ -297,7 +287,7 @@ export default function MatchAnalysisPage() {
     );
   }
 
-  if (!fixture || (!isBasketball && (!stats || !footballEvaluation))) {
+  if (!fixture || (!isBasketball && !footballEvaluation)) {
     return (
       <div className="py-12 text-center space-y-3 bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-6">
         <h2 suppressHydrationWarning className="font-display text-[18px] font-bold text-[var(--text)]">
@@ -1425,13 +1415,15 @@ export default function MatchAnalysisPage() {
               awayXg={stats.awayXg}
             />
 
-            <FactorsAndStatePanel
-              contextEvaluation={footballEvaluation.contextEvaluation}
-              rankedOptions={footballEvaluation.rankedOptions}
-              selectedOptionId={selectedPrediction?.id}
-              onSelectOption={(p) => setSelectedPrediction(p)}
-              isPastKickoff={isPastKickoff || fixture.status === 'FINISHED'}
-            />
+            {footballEvaluation.contextEvaluation && footballEvaluation.rankedOptions && (
+              <FactorsAndStatePanel
+                contextEvaluation={footballEvaluation.contextEvaluation}
+                rankedOptions={footballEvaluation.rankedOptions}
+                selectedOptionId={selectedPrediction?.id}
+                onSelectOption={(p) => setSelectedPrediction(p)}
+                isPastKickoff={isPastKickoff || fixture.status === 'FINISHED'}
+              />
+            )}
           </div>
         ))}
 

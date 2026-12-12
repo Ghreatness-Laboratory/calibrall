@@ -3,17 +3,244 @@ import { getFootballDataProvider } from '@/lib/data/provider';
 import { logCompetitionIntegrityError } from '@/lib/data/canonicalCompetitions';
 import { parseCompetitionFilterIds } from '@/lib/data/fixturesDatabase';
 import {
+  getFixtureStatistics,
+  buildFixtureContextFromStats,
+} from '@/lib/data/fixtureStatistics';
+import { matchesStore } from '@/lib/data/matchesStore';
+import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
+import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
+import { generateFootballExplanation } from '@/lib/prediction/explanationGenerator';
+import { extractMatchStats, settleMarketPrediction } from '@/lib/prediction/settlementEngine';
+import { getFixtureLineupState } from '@/lib/data/lineupsService';
+import { forwardPickLedger } from '@/lib/prediction/forwardPickLedger';
+import type { ClientFootballEvaluationPayload } from '@/lib/prediction/clientFallbackEval';
+import { serverCache } from '@/lib/cache/serverCache';
+import {
   getBasketballFixturesAndEvaluations,
   getBasketballFixtureByIdFromDb,
 } from '@/lib/basketball/readService';
-import { resolveTierFromSession, redactExplanationForTier } from '@/lib/auth/tierAccess';
+import { resolveTierFromSession, redactExplanationForTier, type EffectiveUserTier } from '@/lib/auth/tierAccess';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import { logApiResponseTime } from '@/lib/data/apiResponseLogger';
-import { Sport } from '@/types';
+import { cleanDisplayText } from '@/lib/utils/formatText';
+import { Fixture, MarketPrediction, Sport, WrittenMatchExplanation } from '@/types';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 export const maxDuration = 15;
+
+interface CachedServerFootballEval {
+  payload: ClientFootballEvaluationPayload;
+  computedStats?: Fixture['serverStats'];
+}
+
+function redactFootballEvalPayload(
+  base: ClientFootballEvaluationPayload,
+  existingFixtureExplanation: WrittenMatchExplanation | undefined,
+  tier: EffectiveUserTier,
+  summaryIdx: number
+): ClientFootballEvaluationPayload {
+  const sourceExpl = base.writtenExplanation ?? existingFixtureExplanation;
+  const redactedExpl = sourceExpl
+    ? redactExplanationForTier(sourceExpl, tier, summaryIdx)
+    : undefined;
+
+  const redactPred = (p: MarketPrediction): MarketPrediction =>
+    p.writtenExplanation
+      ? {
+          ...p,
+          writtenExplanation: redactExplanationForTier(p.writtenExplanation, tier, summaryIdx),
+        }
+      : p;
+
+  return {
+    ...base,
+    topPick: base.topPick
+      ? {
+          ...redactPred(base.topPick),
+          ...(redactedExpl ? { writtenExplanation: redactedExpl } : {}),
+        }
+      : null,
+    predictions: base.predictions.map(redactPred),
+    rankedOptions: base.rankedOptions ? base.rankedOptions.map(redactPred) : undefined,
+    writtenExplanation: redactedExpl,
+  };
+}
+
+async function buildServerFootballEvals(params: {
+  fixtures: Fixture[];
+  tier: EffectiveUserTier;
+  startSummaryIdx: number;
+  detailed: boolean;
+}): Promise<{
+  footballEvaluations: Record<string, ClientFootballEvaluationPayload>;
+  hydratedFixtures: Fixture[];
+}> {
+  const { fixtures, tier, startSummaryIdx, detailed } = params;
+  const footballList = fixtures.filter((f) => f.sport !== 'basketball');
+  if (footballList.length === 0) {
+    return { footballEvaluations: {}, hydratedFixtures: fixtures };
+  }
+
+  const modeTag = detailed ? 'full' : 'list';
+  const cacheKeys = footballList.map(
+    (f) => `api_eval_fb:v2:${f.id}:${f.dataFreshness || f.lastCheckedAt || ''}:${modeTag}`
+  );
+  const cachedEntries = await Promise.all(
+    cacheKeys.map((k) => serverCache.get<CachedServerFootballEval>(k))
+  );
+
+  const missedFixtures: Fixture[] = [];
+  footballList.forEach((f, idx) => {
+    if (!cachedEntries[idx]) {
+      missedFixtures.push(f);
+    }
+  });
+
+  const needPreload = missedFixtures.filter(
+    (f) => !f.serverStats && !f.insufficientData
+  );
+  if (needPreload.length > 0) {
+    try {
+      await matchesStore.preloadForFixtures(needPreload);
+    } catch {
+      // Non-fatal: getFixtureStatistics handles missing team history gracefully
+    }
+  }
+
+  const resolvedById = new Map<string, CachedServerFootballEval>();
+
+  await Promise.all(
+    footballList.map(async (fixture, idx) => {
+      const hit = cachedEntries[idx];
+      if (hit) {
+        resolvedById.set(fixture.id, hit);
+        return;
+      }
+
+      const stats = getFixtureStatistics(fixture);
+      const context = buildFixtureContextFromStats(fixture, stats);
+      const evalResult = applyCanonicalTopPick(
+        evaluateFixtureMarkets(context),
+        fixture.writtenExplanation,
+        fixture
+      );
+
+      let settledPredictions = evalResult.predictions;
+      let settledTopPick = evalResult.topPick;
+      if (detailed && fixture.status === 'FINISHED') {
+        const matchStats = extractMatchStats(fixture);
+        settledPredictions = evalResult.predictions.map((p) => {
+          const settled = settleMarketPrediction(p, matchStats);
+          return {
+            ...p,
+            settlementStatus: settled.settlementStatus,
+            actualStatValue: settled.actualStatValue,
+            lineComparisonText: settled.lineComparisonText,
+          };
+        });
+        if (settledTopPick) {
+          settledTopPick =
+            settledPredictions.find((p) => p.marketCode === settledTopPick!.marketCode) ||
+            settledTopPick;
+        }
+      }
+
+      const existingExpl = fixture.writtenExplanation;
+      const isSignalConflict = Boolean(
+        settledTopPick?.headlineSelectionReason?.startsWith('Signals disagree:')
+      );
+      const syncedH2HPanel = existingExpl?.h2hPanel
+        ? {
+            ...existingExpl.h2hPanel,
+            ...(isSignalConflict
+              ? {
+                  conflictDetected: true,
+                  conflictRiskLine: cleanDisplayText(settledTopPick!.headlineSelectionReason!),
+                }
+              : {}),
+          }
+        : undefined;
+
+      const generatedExpl = generateFootballExplanation({
+        fixture,
+        evaluation: {
+          topPick: settledTopPick,
+          predictions: settledPredictions,
+          noRecommendationReason: evalResult.noRecommendationReason || stats.noRecommendationReason,
+          ...(syncedH2HPanel ? { h2hPanel: syncedH2HPanel } : {}),
+        },
+        context,
+        headlineSelectionReason: settledTopPick?.headlineSelectionReason,
+      });
+
+      const payload: ClientFootballEvaluationPayload = {
+        topPick: settledTopPick,
+        predictions: settledPredictions,
+        noRecommendationReason: evalResult.noRecommendationReason || stats.noRecommendationReason,
+        writtenExplanation: generatedExpl,
+        ...(detailed
+          ? {
+              contextEvaluation: evalResult.contextEvaluation,
+              rankedOptions: evalResult.rankedOptions,
+              lineupState: getFixtureLineupState(fixture),
+              pickRevisions: forwardPickLedger.getPickRevisions(fixture.id),
+            }
+          : {}),
+      };
+
+      const entry: CachedServerFootballEval = {
+        payload,
+        ...(!fixture.serverStats ? { computedStats: stats as Fixture['serverStats'] } : {}),
+      };
+      resolvedById.set(fixture.id, entry);
+      await serverCache.set(cacheKeys[idx], entry, 120);
+    })
+  );
+
+  const footballEvaluations: Record<string, ClientFootballEvaluationPayload> = {};
+  let summaryIdx = startSummaryIdx;
+
+  const hydratedFixtures = fixtures.map((f) => {
+    if (f.sport === 'basketball') {
+      if (!f.writtenExplanation) return f;
+      return {
+        ...f,
+        writtenExplanation: redactExplanationForTier(f.writtenExplanation, tier, summaryIdx++),
+      };
+    }
+
+    const entry = resolvedById.get(f.id);
+    if (!entry) {
+      if (!f.writtenExplanation) return f;
+      return {
+        ...f,
+        writtenExplanation: redactExplanationForTier(f.writtenExplanation, tier, summaryIdx++),
+      };
+    }
+
+    const idxForThis = summaryIdx++;
+    const redactedPayload = redactFootballEvalPayload(
+      entry.payload,
+      f.writtenExplanation,
+      tier,
+      idxForThis
+    );
+    footballEvaluations[f.id] = redactedPayload;
+
+    return {
+      ...f,
+      ...(entry.computedStats && !f.serverStats ? { serverStats: entry.computedStats } : {}),
+      ...(redactedPayload.writtenExplanation
+        ? { writtenExplanation: redactedPayload.writtenExplanation }
+        : f.writtenExplanation
+        ? { writtenExplanation: redactExplanationForTier(f.writtenExplanation, tier, idxForThis) }
+        : {}),
+    };
+  });
+
+  return { footballEvaluations, hydratedFixtures };
+}
 
 export async function GET(request: Request) {
   const t0 = Date.now();
@@ -126,18 +353,20 @@ export async function GET(request: Request) {
       }
 
       const list = single ? [single] : [];
-      const redactedList = list.map((f) =>
-        f.writtenExplanation
-          ? { ...f, writtenExplanation: redactExplanationForTier(f.writtenExplanation, tier, 0) }
-          : f
-      );
+      const { footballEvaluations, hydratedFixtures } = await buildServerFootballEvals({
+        fixtures: list,
+        tier,
+        startSummaryIdx: 0,
+        detailed: true,
+      });
+
       const evaluationsById: Record<string, any> = {};
       if (bbSingle) {
         evaluationsById[fixtureId] = bbSingle.evaluation.writtenExplanation
           ? {
               ...bbSingle.evaluation,
               writtenExplanation:
-                redactedList[0]?.writtenExplanation ??
+                hydratedFixtures[0]?.writtenExplanation ??
                 redactExplanationForTier(bbSingle.evaluation.writtenExplanation, tier, 0),
             }
           : bbSingle.evaluation;
@@ -147,22 +376,23 @@ export async function GET(request: Request) {
         {
           sport,
           tier,
-          data: redactedList,
+          data: hydratedFixtures,
+          footballEvaluations,
           ...(sport === 'all' ? { evaluations: evaluationsById } : {}),
-          total: redactedList.length,
+          total: hydratedFixtures.length,
           page: 1,
           limit: 1,
           totalPages: 1,
           hasMore: false,
-          liveDataAvailable: redactedList.length > 0,
-          lastUpdated: redactedList[0]?.dataFreshness?.slice(11, 16)
-            ? `${redactedList[0].dataFreshness.slice(11, 16)} UTC`
+          liveDataAvailable: hydratedFixtures.length > 0,
+          lastUpdated: hydratedFixtures[0]?.dataFreshness?.slice(11, 16)
+            ? `${hydratedFixtures[0].dataFreshness.slice(11, 16)} UTC`
             : 'never',
           filters: { sport, competition_id: rawCompetitionId || 'ALL', day: day || 'ALL', status: status || 'ALL' },
           timestamp: new Date().toISOString(),
         },
         200,
-        redactedList.length,
+        hydratedFixtures.length,
         { fixtureId }
       );
     }
@@ -177,6 +407,7 @@ export async function GET(request: Request) {
             tier,
             data: [],
             evaluations: {},
+            footballEvaluations: {},
             total: 0,
             page,
             limit,
@@ -240,11 +471,11 @@ export async function GET(request: Request) {
         (bbResult?.total ?? bbResult?.fixtures.length ?? 0);
       const totalPages = Math.max(1, Math.ceil(totalCount / limit));
 
-      let summaryIdx = (page - 1) * limit;
-      const redactedAll = pagedCombined.map((f) => {
-        if (!f.writtenExplanation) return f;
-        const redacted = redactExplanationForTier(f.writtenExplanation, tier, summaryIdx++);
-        return { ...f, writtenExplanation: redacted };
+      const { footballEvaluations, hydratedFixtures: redactedAll } = await buildServerFootballEvals({
+        fixtures: pagedCombined,
+        tier,
+        startSummaryIdx: (page - 1) * limit,
+        detailed: false,
       });
 
       const evaluationsById: Record<string, any> = {};
@@ -266,6 +497,7 @@ export async function GET(request: Request) {
           tier,
           data: redactedAll,
           evaluations: evaluationsById,
+          footballEvaluations,
           total: totalCount,
           page,
           limit,
@@ -352,6 +584,7 @@ export async function GET(request: Request) {
         {
           sport: 'football',
           data: [],
+          footballEvaluations: {},
           total: 0,
           page,
           limit,
@@ -373,12 +606,13 @@ export async function GET(request: Request) {
     const provider = getFootballDataProvider();
     const result = await provider.getLiveFixtures({ competitionId, status, day, view, page, limit });
 
-    let fbSummaryIdx = (page - 1) * limit;
-    const redactedFootballFixtures = result.fixtures.map((f) => {
-      if (!f.writtenExplanation) return f;
-      const redacted = redactExplanationForTier(f.writtenExplanation, tier, fbSummaryIdx++);
-      return { ...f, writtenExplanation: redacted };
-    });
+    const { footballEvaluations, hydratedFixtures: redactedFootballFixtures } =
+      await buildServerFootballEvals({
+        fixtures: result.fixtures,
+        tier,
+        startSummaryIdx: (page - 1) * limit,
+        detailed: false,
+      });
 
     const totalCount = result.total ?? redactedFootballFixtures.length;
     const totalPages = result.totalPages ?? Math.max(1, Math.ceil(totalCount / limit));
@@ -389,6 +623,7 @@ export async function GET(request: Request) {
         sport: 'football',
         tier,
         data: redactedFootballFixtures,
+        footballEvaluations,
         total: totalCount,
         page: result.page ?? page,
         limit: result.limit ?? limit,

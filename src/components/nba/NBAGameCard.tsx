@@ -9,7 +9,7 @@ import TeamCrest from '../TeamCrest';
 import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
 import type { BasketballMarketCategory } from '@/lib/basketball/markets';
-import { generateBasketballExplanationForPick } from '@/lib/prediction/explanationGenerator';
+import { generateBasketballExplanationForPick } from '@/lib/prediction/basketballExplanation';
 import WhyThisPickSheet from '../WhyThisPickSheet';
 
 export type BasketballMarketGroupFilter = 'ALL' | 'game_total' | 'team_total' | 'h1_total';

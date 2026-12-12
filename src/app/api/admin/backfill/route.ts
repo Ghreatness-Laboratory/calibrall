@@ -3,6 +3,8 @@ import { parse } from 'csv-parse/sync';
 import { matchesStore, StoredMatch, StoredOddsSnapshot } from '@/lib/data/matchesStore';
 import { verifyAdminSecretHeader } from '@/lib/auth/adminAuth';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase/client';
+import { serverCache } from '@/lib/cache/serverCache';
+import { ALL_READ_CACHE_TAGS, invalidateCacheTags } from '@/lib/cache/nextDataCache';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -207,6 +209,15 @@ export async function POST(req: NextRequest) {
           },
           { status: 500 }
         );
+      }
+
+      if (!dryRun) {
+        await Promise.all([
+          serverCache.bust('basketball'),
+          serverCache.bust('nba:'),
+          serverCache.bust('live_fixtures:'),
+        ]);
+        invalidateCacheTags(ALL_READ_CACHE_TAGS);
       }
 
       return NextResponse.json({
@@ -967,6 +978,13 @@ export async function POST(req: NextRequest) {
         { status: 500 }
       );
     }
+
+    await Promise.all([
+      serverCache.bust('live_fixtures:'),
+      serverCache.bust('api_eval_fb:'),
+      serverCache.bust('eval_fixture:'),
+    ]);
+    invalidateCacheTags(ALL_READ_CACHE_TAGS);
 
     return NextResponse.json({
       success: true,

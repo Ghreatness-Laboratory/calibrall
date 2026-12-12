@@ -2,11 +2,8 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
-import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
-import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
-import { syncSlateExplanations } from '@/lib/prediction/explanationGenerator';
+import { synthesizeClientFallbackFootballEval } from '@/lib/prediction/clientFallbackEval';
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard from '@/components/nba/NBAGameCard';
 import { useSport } from '@/lib/context/SportContext';
@@ -33,8 +30,16 @@ export default function SavedMatchesPage() {
   const [savedSlips, setSavedSlips] = useState<StoredSavedSlip[]>([]);
   const [copiedSlipId, setCopiedSlipId] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
-  const { fixtures, evaluations, liveDataAvailable, lastUpdated, error, isOffline, isSavedCopy } =
-    useLiveFixtures(undefined, undefined, sport);
+  const {
+    fixtures,
+    evaluations,
+    footballEvaluations,
+    liveDataAvailable,
+    lastUpdated,
+    error,
+    isOffline,
+    isSavedCopy,
+  } = useLiveFixtures(undefined, undefined, sport);
 
   useEffect(() => {
     setSavedIds(getStoredSavedFixtures());
@@ -49,29 +54,21 @@ export default function SavedMatchesPage() {
 
   const savedFixtures = useMemo(() => {
     if (sport === 'basketball') return [];
-    const canonical = fixtures
+    return fixtures
       .filter((f) => f.sport !== 'basketball' && savedIds.includes(f.id))
       .map((fixture) => {
-        const stats = getFixtureStatistics(fixture);
-        const context = buildFixtureContextFromStats(fixture, stats);
-        const evalResult = applyCanonicalTopPick(
-          evaluateFixtureMarkets(context),
-          fixture.writtenExplanation,
-          fixture
-        );
-
+        const evalResult =
+          footballEvaluations?.[fixture.id] ?? synthesizeClientFallbackFootballEval(fixture);
         return {
           fixtureId: fixture.id,
           fixture,
-          context,
           topPick: evalResult.topPick,
           predictions: evalResult.predictions,
-          noRecommendationReason: evalResult.noRecommendationReason || stats.noRecommendationReason,
-          writtenExplanation: fixture.writtenExplanation,
+          noRecommendationReason: evalResult.noRecommendationReason,
+          writtenExplanation: evalResult.writtenExplanation ?? fixture.writtenExplanation,
         };
       });
-    return syncSlateExplanations(canonical);
-  }, [fixtures, savedIds, sport]);
+  }, [fixtures, footballEvaluations, savedIds, sport]);
 
   const currentFixturesById = useMemo(() => {
     const map = new Map<

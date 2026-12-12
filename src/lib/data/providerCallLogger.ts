@@ -289,7 +289,7 @@ export async function getRecentProviderCalls(limit = 20): Promise<ProviderCallLo
     try {
       const { data, error } = await supabase
         .from('provider_call_logs')
-        .select('*')
+        .select('id, timestamp, provider, endpoint, method, status_code, ok, latency_ms, league_code, sync_mode, quota_headers_json, quota_remaining, response_body, error')
         .order('timestamp', { ascending: false })
         .limit(limit);
 
@@ -635,7 +635,7 @@ export async function getProviderSyncState(id: string): Promise<ProviderSyncStat
     try {
       const { data, error } = await supabase
         .from('provider_sync_state')
-        .select('*')
+        .select('id, sport, provider_name, status, last_attempt_at, last_success_at, last_error, last_http_status, last_response_body, quota_remaining, quota_headers_json, skipped_leagues_json, calls_used_last_run, calls_today, budget_date, updated_at')
         .eq('id', id)
         .limit(1);
 
@@ -654,7 +654,7 @@ export async function getAllProviderSyncStates(): Promise<ProviderSyncStateRecor
     try {
       const { data, error } = await supabase
         .from('provider_sync_state')
-        .select('*');
+        .select('id, sport, provider_name, status, last_attempt_at, last_success_at, last_error, last_http_status, last_response_body, quota_remaining, quota_headers_json, skipped_leagues_json, calls_used_last_run, calls_today, budget_date, updated_at');
 
       if (!error && Array.isArray(data) && data.length > 0) {
         return data.map(mapSyncStateRow);

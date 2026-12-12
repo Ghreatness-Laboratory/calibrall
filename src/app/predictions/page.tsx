@@ -2,10 +2,9 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
-import { evaluateFixtureMarkets, compareFootballPicksByRank } from '@/lib/prediction/marketSelection';
-import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
+import { compareFootballPicksByRank } from '@/lib/prediction/explanationValidator';
+import { checkDerby, synthesizeClientFallbackFootballEval } from '@/lib/prediction/clientFallbackEval';
 import { MarketPrediction, Team } from '@/types';
 import CompetitionFilter from '@/components/CompetitionFilter';
 import {
@@ -33,7 +32,6 @@ import {
   getOptionTypeLabel,
   getRiskTierBadge,
 } from '@/lib/prediction/marketCatalog';
-import { checkDerby } from '@/lib/prediction/contextFactors';
 import { useSport } from '@/lib/context/SportContext';
 import { useAuth } from '@/lib/context/AuthContext';
 import { getSlipBuilderTierPolicy, getSlipScannerTierPolicy } from '@/lib/tiers';
@@ -195,6 +193,7 @@ export default function PredictionsPage() {
     isOffline,
     isSavedCopy,
     evaluations,
+    footballEvaluations: serverFootballEvals,
   } = useLiveFixtures(
     selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
     'ALL',
@@ -271,8 +270,7 @@ export default function PredictionsPage() {
         if (!isNaN(kickoffMs) && kickoffMs <= now) return;
       }
 
-      const stats = getFixtureStatistics(fixture);
-      if (fixture.insufficientData || stats.insufficientData) {
+      if (fixture.insufficientData || fixture.serverStats?.insufficientData) {
         return;
       }
 
@@ -281,12 +279,8 @@ export default function PredictionsPage() {
           ? { name: fixture.derbyName }
           : checkDerby(displayName(fixture.homeTeam), displayName(fixture.awayTeam));
 
-      const context = buildFixtureContextFromStats(fixture, stats);
-      const evalResult = applyCanonicalTopPick(
-        evaluateFixtureMarkets(context),
-        fixture.writtenExplanation,
-        fixture
-      );
+      const evalResult =
+        serverFootballEvals?.[fixture.id] ?? synthesizeClientFallbackFootballEval(fixture);
 
       footballEvaluations.push({
         fixtureId: fixture.id,
@@ -324,7 +318,7 @@ export default function PredictionsPage() {
     });
 
     return list;
-  }, [fixtures, isBasketball, storedHistoryMode]);
+  }, [fixtures, serverFootballEvals, isBasketball, storedHistoryMode]);
 
   const basketballMatches = useMemo(() => {
     if (!isBasketball && !isMultiSport) return [];

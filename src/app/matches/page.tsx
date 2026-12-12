@@ -2,15 +2,12 @@
 
 import React, { useState, useMemo, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter, usePathname } from 'next/navigation';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useSport } from '@/lib/context/SportContext';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
-import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
-import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import {
-  generateFootballExplanation,
-  syncSlateExplanations,
-} from '@/lib/prediction/explanationGenerator';
+  buildFocusedPickExplanation,
+  synthesizeClientFallbackFootballEval,
+} from '@/lib/prediction/clientFallbackEval';
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard, { BasketballMarketGroupFilter } from '@/components/nba/NBAGameCard';
 import CompetitionFilter from '@/components/CompetitionFilter';
@@ -228,6 +225,7 @@ function MatchesPageInner() {
     failedProvider,
     quotaHeaders,
     evaluations,
+    footballEvaluations,
     refetch,
     loadMore,
   } = useLiveFixtures(
@@ -368,28 +366,21 @@ function MatchesPageInner() {
 
   const evaluatedFootballFixtures = useMemo(() => {
     if (isBasketball) return [];
-    const footballOnly = fixtures.filter((f) => f.sport !== 'basketball');
-    const canonical = footballOnly.map((fixture) => {
-      const stats = getFixtureStatistics(fixture);
-      const context = buildFixtureContextFromStats(fixture, stats);
-      const evalResult = applyCanonicalTopPick(
-        evaluateFixtureMarkets(context),
-        fixture.writtenExplanation,
-        fixture
-      );
-
-      return {
-        fixtureId: fixture.id,
-        fixture,
-        context,
-        topPick: evalResult.topPick,
-        predictions: evalResult.predictions,
-        noRecommendationReason: evalResult.noRecommendationReason || stats.noRecommendationReason,
-        writtenExplanation: fixture.writtenExplanation,
-      };
-    });
-    return syncSlateExplanations(canonical);
-  }, [fixtures, isBasketball]);
+    return fixtures
+      .filter((f) => f.sport !== 'basketball')
+      .map((fixture) => {
+        const evalResult =
+          footballEvaluations?.[fixture.id] ?? synthesizeClientFallbackFootballEval(fixture);
+        return {
+          fixtureId: fixture.id,
+          fixture,
+          topPick: evalResult.topPick,
+          predictions: evalResult.predictions,
+          noRecommendationReason: evalResult.noRecommendationReason,
+          writtenExplanation: evalResult.writtenExplanation ?? fixture.writtenExplanation,
+        };
+      });
+  }, [fixtures, footballEvaluations, isBasketball]);
 
   const footballEvalById = useMemo(() => {
     const map = new Map<string, (typeof evaluatedFootballFixtures)[number]>();
@@ -1168,7 +1159,7 @@ function MatchesPageInner() {
         )
       ) : filteredFootball.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {filteredFootball.map(({ fixture, context, topPick, predictions, noRecommendationReason, writtenExplanation }) => {
+          {filteredFootball.map(({ fixture, topPick, predictions, noRecommendationReason, writtenExplanation }) => {
             const focusedPick =
               selectedFootballGroup === 'multi_goals' && topPick?.marketCategory !== 'multi_goals'
                 ? predictions.find(
@@ -1188,38 +1179,8 @@ function MatchesPageInner() {
                     )[0] || topPick
                 : topPick;
             const syncedWrittenExplanation =
-              focusedPick &&
-              topPick?.marketCode !== focusedPick.marketCode
-                ? (() => {
-                    const regenerated = generateFootballExplanation({
-                      fixture,
-                      evaluation: {
-                        topPick: focusedPick,
-                        predictions,
-                        noRecommendationReason,
-                      },
-                      context,
-                    });
-                    if (writtenExplanation?.tierLocked) {
-                      return {
-                        ...regenerated,
-                        fullSummary: '',
-                        driverTiles: [],
-                        reasoning: {},
-                        alternates: [],
-                        marketBoard: [],
-                        tierLocked: true,
-                        dailySummaryLimitReached: Boolean(writtenExplanation.dailySummaryLimitReached),
-                      };
-                    }
-                    return writtenExplanation
-                      ? {
-                          ...regenerated,
-                          tierLocked: writtenExplanation.tierLocked,
-                          dailySummaryLimitReached: writtenExplanation.dailySummaryLimitReached,
-                        }
-                      : regenerated;
-                  })()
+              focusedPick && topPick?.marketCode !== focusedPick.marketCode
+                ? buildFocusedPickExplanation(fixture, focusedPick, writtenExplanation)
                 : writtenExplanation;
             return (
               <FixtureCard

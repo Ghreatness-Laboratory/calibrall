@@ -1078,6 +1078,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
   public bustCanonicalSlateCache(): void {
     this.canonicalSlateCache = null;
     void serverCache.bust('eval_fixture:');
+    void serverCache.bust('api_eval_fb:');
     void serverCache.bust('fixture_factors:');
     void serverCache.bust('predictions_today_');
   }
