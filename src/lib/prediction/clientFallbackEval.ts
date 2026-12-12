@@ -257,6 +257,7 @@ export function buildFocusedPickExplanation(
       marketBoard: [],
       tierLocked: true,
       dailySummaryLimitReached: Boolean(baseExplanation.dailySummaryLimitReached),
+      generatedAt: baseExplanation.generatedAt || new Date().toISOString(),
     };
   }
 
@@ -269,6 +270,7 @@ export function buildFocusedPickExplanation(
       alternates: [],
       marketBoard: [],
       reasoning: {},
+      generatedAt: new Date().toISOString(),
     }),
     fixtureId: fixture.id,
     activePickMarketCode: focusedPick.marketCode,
@@ -282,5 +284,6 @@ export function buildFocusedPickExplanation(
     fullSummary: summary,
     tierLocked: baseExplanation?.tierLocked,
     dailySummaryLimitReached: baseExplanation?.dailySummaryLimitReached,
+    generatedAt: baseExplanation?.generatedAt || new Date().toISOString(),
   };
 }
