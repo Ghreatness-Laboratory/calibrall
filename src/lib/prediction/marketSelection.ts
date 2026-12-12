@@ -2545,7 +2545,7 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
   items: T[],
   maxFamilyShare: number = 0.30,
   options?: { minSlateActiveCount?: number }
-): T[] {
+): Array<T & { noRecommendationReason?: string }> {
   const MAX_IDENTICAL_PER_LEAGUE = 2;
   const MAX_ROUTED_MARKET_SHARE = 0.40;
   const isConflictRoutedPick = (p: MarketPrediction | null): boolean =>

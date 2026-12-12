@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   Camera,
@@ -49,7 +50,13 @@ import {
   Stage2SwapSelectionMap,
 } from '@/lib/slips/scannerTypes';
 import { RESPONSIBLE_GAMBLING_LINE } from '@/lib/slips/slipStage2Summary';
-import SlipStage2Results from './SlipStage2Results';
+
+const SlipStage2Results = dynamic(() => import('./SlipStage2Results'), {
+  ssr: false,
+  loading: () => (
+    <div className="h-44 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+  ),
+});
 
 type MarketDropdownKey =
   | '1X2_HOME'

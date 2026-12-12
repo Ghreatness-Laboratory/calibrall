@@ -494,12 +494,19 @@ declare global {
         loadedAt: number;
       }
     | undefined;
+  var __calibrallCrestFilesCache:
+    | {
+        files: Set<string>;
+        loadedAt: number;
+      }
+    | undefined;
 }
 
-const TEAM_LOGO_CACHE_TTL_MS = 60_000;
+const TEAM_LOGO_CACHE_TTL_MS = 300_000;
 
 export function invalidateTeamLogoCache(): void {
   globalThis.__calibrallTeamLogoCache = undefined;
+  globalThis.__calibrallCrestFilesCache = undefined;
 }
 
 export function isStoredCrestUrl(url: string | null | undefined): boolean {
@@ -550,23 +557,38 @@ export function getPreviousVerifiedCrestUrl(teamId: string | null | undefined): 
   return null;
 }
 
+async function getLocalCrestFilesSet(): Promise<Set<string>> {
+  const cached = globalThis.__calibrallCrestFilesCache;
+  if (cached && Date.now() - cached.loadedAt < TEAM_LOGO_CACHE_TTL_MS) {
+    return cached.files;
+  }
+  const crestsDir = path.resolve(process.cwd(), 'public', CRESTS_BUCKET);
+  const files = new Set<string>();
+  try {
+    const entries = await fs.readdir(crestsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isFile()) {
+        files.add(entry.name);
+      }
+    }
+  } catch {
+    // Directory missing or unreadable
+  }
+  globalThis.__calibrallCrestFilesCache = {
+    files,
+    loadedAt: Date.now(),
+  };
+  return files;
+}
+
 async function localCrestFileExistsOnDisk(crestPath: string): Promise<boolean> {
   if (!crestPath.startsWith(`/${CRESTS_BUCKET}/`)) return false;
   const relName = crestPath.slice(`/${CRESTS_BUCKET}/`.length).split('?')[0].trim();
   if (!relName || relName.includes('..') || relName.includes('/') || relName.includes('\\')) {
     return false;
   }
-  const crestsDir = path.resolve(process.cwd(), 'public', CRESTS_BUCKET);
-  const fullPath = path.resolve(crestsDir, relName);
-  if (!fullPath.startsWith(crestsDir + path.sep)) {
-    return false;
-  }
-  try {
-    const stat = await fs.stat(fullPath);
-    return stat.isFile() && stat.size > 0;
-  } catch {
-    return false;
-  }
+  const files = await getLocalCrestFilesSet();
+  return files.has(relName);
 }
 
 /**

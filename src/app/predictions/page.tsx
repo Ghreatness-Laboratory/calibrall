@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
 import { compareFootballPicksByRank } from '@/lib/prediction/explanationValidator';
@@ -35,7 +36,9 @@ import {
 import { useSport } from '@/lib/context/SportContext';
 import { useAuth } from '@/lib/context/AuthContext';
 import { getSlipBuilderTierPolicy, getSlipScannerTierPolicy } from '@/lib/tiers';
-import FilterBottomSheet from '@/components/FilterBottomSheet';
+const FilterBottomSheet = dynamic(() => import('@/components/FilterBottomSheet'), {
+  ssr: false,
+});
 import type { BasketballMarketCategory } from '@/lib/basketball/markets';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
 import TeamCrest from '@/components/TeamCrest';

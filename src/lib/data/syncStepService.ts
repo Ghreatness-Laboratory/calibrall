@@ -152,7 +152,9 @@ export async function readSyncStepStates(): Promise<SyncStepStateRecord[]> {
   try {
     const serviceClient = getSupabaseServiceClient();
     if (serviceClient) {
-      const { data, error } = await serviceClient.from('sync_step_state').select('*');
+      const { data, error } = await serviceClient
+        .from('sync_step_state')
+        .select('step_name, status, sport, cursor, total_items, processed_items, last_started_at, last_finished_at, duration_ms, last_error, details_json, updated_at');
       if (!error && Array.isArray(data)) {
         for (const r of data) {
           if (ALL_SYNC_STEPS.includes(r.step_name)) {
@@ -166,7 +168,11 @@ export async function readSyncStepStates(): Promise<SyncStepStateRecord[]> {
     if (!isProductionRuntime()) {
       const db = getLocalDatabase();
       if (db) {
-        const rows = db.prepare(`SELECT * FROM sync_step_state`).all() as any[];
+        const rows = db
+          .prepare(
+            `SELECT step_name, status, sport, cursor, total_items, processed_items, last_started_at, last_finished_at, duration_ms, last_error, details_json, updated_at FROM sync_step_state`
+          )
+          .all() as any[];
         for (const r of rows) {
           if (ALL_SYNC_STEPS.includes(r.step_name)) {
             byStep.set(r.step_name as SyncStepName, mapStepRow(r));

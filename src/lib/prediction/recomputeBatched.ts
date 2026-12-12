@@ -398,7 +398,7 @@ async function readRawRecomputeStepRow(): Promise<RawStepStateRow | null> {
     if (serviceClient) {
       const { data, error } = await serviceClient
         .from('sync_step_state')
-        .select('*')
+        .select('step_name, status, sport, cursor, total_items, processed_items, last_started_at, last_finished_at, duration_ms, last_error, details_json, updated_at')
         .eq('step_name', 'recompute')
         .limit(1);
       if (!error && Array.isArray(data) && data.length > 0) {
@@ -411,7 +411,9 @@ async function readRawRecomputeStepRow(): Promise<RawStepStateRow | null> {
       const db = getLocalDatabase();
       if (db) {
         const row = db
-          .prepare(`SELECT * FROM sync_step_state WHERE step_name = 'recompute' LIMIT 1`)
+          .prepare(
+            `SELECT step_name, status, sport, cursor, total_items, processed_items, last_started_at, last_finished_at, duration_ms, last_error, details_json, updated_at FROM sync_step_state WHERE step_name = 'recompute' LIMIT 1`
+          )
           .get() as RawStepStateRow | undefined;
         return row || null;
       }

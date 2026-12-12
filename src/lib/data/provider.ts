@@ -1904,8 +1904,8 @@ export class LiveFootballDataProvider implements FootballDataProvider {
             totalPages: Math.max(1, Math.ceil(dbPage.total / effLimit)),
             hasMore: normLimit > 0 ? normPage * normLimit < dbPage.total : false,
           };
-          if (result.fixtures.length > 0 && !result.error) {
-            await serverCache.set(cacheKey, result, 180);
+          if (!result.error && result.liveDataAvailable) {
+            await serverCache.set(cacheKey, result, result.fixtures.length > 0 ? 180 : 60);
           }
           return result;
         }

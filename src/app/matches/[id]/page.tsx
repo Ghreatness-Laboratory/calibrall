@@ -22,13 +22,13 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import { toggleStoredSavedFixture, getStoredSavedFixtures } from '@/lib/storage/userStorage';
-import { Fixture, MarketPrediction, WrittenMatchExplanation } from '@/types';
+import { Fixture, FixtureLineupState, MarketPrediction, WrittenMatchExplanation } from '@/types';
 import { formatSelectionName, getRiskTierBadge, formatOdds } from '@/lib/prediction/marketCatalog';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
 import type { BasketballMarketCategory } from '@/lib/basketball/markets';
 import { evaluateLiveMatchState } from '@/lib/prediction/liveMatchState';
 import LineupChip from '@/components/LineupChip';
-import { getFixtureLineupState } from '@/lib/data/lineupClient';
+import { isTeamNewsEnabled } from '@/lib/prediction/featureFlags';
 import {
   displayName,
   formatMatchTime,
@@ -214,10 +214,27 @@ export default function MatchAnalysisPage() {
     'markets' | 'lineups' | 'poisson' | 'form' | 'corners'
   >('markets');
 
+  const [fallbackLineupState, setFallbackLineupState] = useState<FixtureLineupState | null>(null);
+  useEffect(() => {
+    if (!fixture || isBasketball || footballEvaluation?.lineupState || !isTeamNewsEnabled()) {
+      setFallbackLineupState(null);
+      return;
+    }
+    let cancelled = false;
+    import('@/lib/data/lineupClient').then((mod) => {
+      if (!cancelled) {
+        setFallbackLineupState(mod.getFixtureLineupState(fixture));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fixture, isBasketball, footballEvaluation?.lineupState]);
+
   const lineupState = useMemo(() => {
     if (!fixture || isBasketball) return null;
-    return footballEvaluation?.lineupState ?? getFixtureLineupState(fixture);
-  }, [fixture, isBasketball, footballEvaluation]);
+    return footballEvaluation?.lineupState ?? fallbackLineupState;
+  }, [fixture, isBasketball, footballEvaluation, fallbackLineupState]);
 
   const pickRevisions = useMemo(() => {
     if (!fixture) return [];

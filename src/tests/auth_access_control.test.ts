@@ -198,14 +198,14 @@ async function runTests() {
     { name: 'GET /api/v1/fixtures', run: () => getFixtures(new Request('http://localhost:3000/api/v1/fixtures', { headers: spoofHeaders })) },
     { name: 'GET /api/v1/fixtures/[id]/predictions', run: () => getFixturePredictions(new Request('http://localhost:3000/api/v1/fixtures/fix_1/predictions', { headers: spoofHeaders }), { params: { id: 'fix_1' } }) },
     { name: 'GET /api/v1/fixtures/[id]/factors', run: () => getFixtureFactors(new Request('http://localhost:3000/api/v1/fixtures/fix_1/factors', { headers: spoofHeaders }), { params: { id: 'fix_1' } }) },
-    { name: 'GET /api/v1/fixtures/[id]/form', run: () => getFixtureForm(new Request('http://localhost:3000/api/v1/fixtures/fix_1/form', { headers: spoofHeaders }), { params: { id: 'fix_1' } }) },
-    { name: 'GET /api/v1/fixtures/[id]/lineups', run: () => getFixtureLineups(new Request('http://localhost:3000/api/v1/fixtures/fix_1/lineups', { headers: spoofHeaders }), { params: { id: 'fix_1' } }) },
-    { name: 'GET /api/v1/fixtures/form', run: () => getBatchForm(new Request('http://localhost:3000/api/v1/fixtures/form?teamIds=a,b', { headers: spoofHeaders })) },
-    { name: 'GET /api/v1/competitions', run: () => getCompetitions(new Request('http://localhost:3000/api/v1/competitions', { headers: spoofHeaders })) },
+    { name: 'GET /api/v1/fixtures/[id]/form', run: () => getFixtureForm(makeNextRequest('/api/v1/fixtures/fix_1/form', spoofHeaders), { params: { id: 'fix_1' } }) },
+    { name: 'GET /api/v1/fixtures/[id]/lineups', run: () => getFixtureLineups(makeNextRequest('/api/v1/fixtures/fix_1/lineups', spoofHeaders), { params: { id: 'fix_1' } }) },
+    { name: 'GET /api/v1/fixtures/form', run: () => getBatchForm(makeNextRequest('/api/v1/fixtures/form?teamIds=a,b', spoofHeaders)) },
+    { name: 'GET /api/v1/competitions', run: () => getCompetitions(makeNextRequest('/api/v1/competitions', spoofHeaders)) },
     { name: 'GET /api/v1/predictions/today', run: () => getTodayPredictions(new Request('http://localhost:3000/api/v1/predictions/today', { headers: spoofHeaders })) },
     { name: 'GET /api/v1/performance/summary', run: () => getPerformanceSummary(new Request('http://localhost:3000/api/v1/performance/summary', { headers: spoofHeaders })) },
     { name: 'GET /api/v1/monitoring', run: () => getMonitoring(new Request('http://localhost:3000/api/v1/monitoring', { headers: spoofHeaders })) },
-    { name: 'GET /api/v1/nba/stats', run: () => getNbaStats(new Request('http://localhost:3000/api/v1/nba/stats', { headers: spoofHeaders })) },
+    { name: 'GET /api/v1/nba/stats', run: () => getNbaStats(makeNextRequest('/api/v1/nba/stats', spoofHeaders)) },
   ];
 
   for (const check of apiChecks) {

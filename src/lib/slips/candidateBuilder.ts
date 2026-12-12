@@ -1699,7 +1699,9 @@ async function computeUnfilteredCandidatePoolForDay(params: {
     if (!isSupabaseConfigured || !supabase) return [];
     const { data, error } = await supabase
       .from('fixtures')
-      .select('*')
+      .select(
+        'id, provider_id, competition_id, competition_code, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, venue, referee, source, updated_at, payload_json'
+      )
       .neq('competition_id', 'comp_nba')
       .gte('kickoff_time', dayBounds.startIso)
       .lt('kickoff_time', dayBounds.endIso)
@@ -1805,7 +1807,7 @@ async function computeUnfilteredCandidatePoolForDay(params: {
       for (const idChunk of chunkArray(bbGameIds, 200)) {
         const { data: oddsRows, error: bbOddsErr } = await supabase
           .from('bb_odds_snapshots')
-          .select('*')
+          .select('id, game_id, league, market_category, side, line, over_odds, under_odds, bookmaker, observed_at, source')
           .in('game_id', idChunk);
         if (bbOddsErr) {
           throw new Error(`Database error loading basketball odds: ${bbOddsErr.message}`);

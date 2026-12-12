@@ -8,6 +8,7 @@ import { synthesizeClientFallbackFootballEval } from '@/lib/prediction/clientFal
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard from '@/components/nba/NBAGameCard';
 import CompetitionFilter from '@/components/CompetitionFilter';
+import { FixtureListSkeleton } from '@/components/RouteSkeletons';
 
 const NBAScoreProjectionTool = dynamic(() => import('@/components/nba/NBAScoreProjectionTool'), {
   loading: () => (
@@ -72,7 +73,7 @@ export default function DashboardPage() {
       });
   }, [sport, activeTab]);
 
-  const { fixtures, lastUpdated, error, isOffline, isSavedCopy, evaluations, footballEvaluations } =
+  const { fixtures, isLoading, lastUpdated, error, isOffline, isSavedCopy, evaluations, footballEvaluations } =
     useLiveFixtures(
       selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
       'ALL',
@@ -335,7 +336,9 @@ export default function DashboardPage() {
       </div>
 
       {/* Matchup Grid */}
-      {isMultiSport ? (
+      {isLoading && fixtures.length === 0 ? (
+        <FixtureListSkeleton cards={6} />
+      ) : isMultiSport ? (
         filteredAllSports.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {filteredAllSports.map((f) => {

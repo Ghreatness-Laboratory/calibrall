@@ -96,7 +96,7 @@ export async function getRecentApiResponseLogs(limit = 40): Promise<ApiResponseL
     if (serviceClient) {
       const { data, error } = await serviceClient
         .from('api_response_logs')
-        .select('*')
+        .select('id, route, method, status_code, duration_ms, row_count, sport, meta_json, created_at')
         .order('created_at', { ascending: false })
         .range(0, safeLimit - 1);
 
@@ -119,7 +119,9 @@ export async function getRecentApiResponseLogs(limit = 40): Promise<ApiResponseL
     if (!db) return [];
 
     const rows = db
-      .prepare(`SELECT * FROM api_response_logs ORDER BY created_at DESC LIMIT ?`)
+      .prepare(
+        `SELECT id, route, method, status_code, duration_ms, row_count, sport, meta_json, created_at FROM api_response_logs ORDER BY created_at DESC LIMIT ?`
+      )
       .all(safeLimit) as any[];
 
     return rows.map((r) => ({

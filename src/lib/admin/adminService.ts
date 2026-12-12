@@ -203,6 +203,21 @@ function requireLocalDb() {
   return db;
 }
 
+const ADMIN_PROFILE_COLUMNS =
+  'id, email, display_name, role, tier, tier_expires_at, pending_tier, pending_tier_effective_at, cancel_at_period_end, trial_started_at, trial_ends_at, suspended, suspended_at, suspended_reason, created_at, last_sign_in_at';
+const ADMIN_AUDIT_LOG_COLUMNS =
+  'id, admin_id, admin_email, target_user_id, action, entity_type, entity_id, before_state, after_state, note, created_at';
+const ADMIN_PAYMENT_COLUMNS =
+  'id, user_id, email, reference, plan, amount_kobo, currency, status, channel, is_manual_grant, granted_by, grant_note, paid_at, created_at, raw_webhook';
+const ADMIN_FB_PICK_COLUMNS =
+  'fixture_id, competition_code, kickoff_time, market_code, market_name, selection, calibrated_probability, confidence_tier, summary, reasoning_json, alternates_json, model_version, is_hidden, voided_reason, moderated_by, moderated_at, recorded_at';
+const ADMIN_BB_PICK_COLUMNS =
+  'id, game_id, league, kickoff_utc, market_code, market_category, selection, line, model_probability, confidence_tier, model_confidence, qualification_status, summary, reasoning_json, alternates_json, model_version, is_hidden, voided_reason, moderated_by, moderated_at, recorded_at';
+const ADMIN_CALL_LOG_COLUMNS =
+  'id, timestamp, provider, endpoint, method, status_code, ok, latency_ms, league_code, sync_mode, quota_remaining, response_body, error';
+const ADMIN_SYNC_JOB_COLUMNS =
+  'id, provider, job_type, status, records_processed, error_message, started_at, completed_at';
+
 function mapSqliteUserRow(r: any): AdminUserRecord {
   const role = normalizeRole(r.role);
   const tier = normalizeTier(r.tier);
@@ -367,7 +382,7 @@ export async function writeAdminAuditLog(entry: {
         note: entry.note ?? null,
         created_at: createdAt,
       })
-      .select('*')
+      .select(ADMIN_AUDIT_LOG_COLUMNS)
       .single();
 
     if (error) {
@@ -1126,7 +1141,7 @@ export async function listAdminUsers(options: {
 
   const rows = db
     .prepare(
-      `SELECT * FROM profiles ${whereSql} ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?`
+      `SELECT ${ADMIN_PROFILE_COLUMNS} FROM profiles ${whereSql} ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?`
     )
     .all(...params, pageSize, offset) as any[];
 
@@ -1157,7 +1172,7 @@ export async function getAdminUserDetail(userId: string) {
     } else {
       const { data: prof } = await serviceClient
         .from('profiles')
-        .select('*')
+        .select(ADMIN_PROFILE_COLUMNS)
         .eq('id', userId)
         .maybeSingle();
       if (prof) user = mapSupabaseProfileRow(prof);
@@ -1188,13 +1203,13 @@ export async function getAdminUserDetail(userId: string) {
     const [auditRes, payRes] = await Promise.all([
       serviceClient
         .from('admin_audit_log')
-        .select('*')
+        .select(ADMIN_AUDIT_LOG_COLUMNS)
         .or(`target_user_id.eq.${userId},entity_id.eq.${userId}`)
         .order('created_at', { ascending: false })
         .range(0, 49),
       serviceClient
         .from('paystack_payments')
-        .select('*')
+        .select(ADMIN_PAYMENT_COLUMNS)
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .range(0, 49),
@@ -1236,7 +1251,7 @@ export async function getAdminUserDetail(userId: string) {
   }
 
   const db = requireLocalDb();
-  const row = db.prepare(`SELECT * FROM profiles WHERE id = ? LIMIT 1`).get(userId) as any;
+  const row = db.prepare(`SELECT ${ADMIN_PROFILE_COLUMNS} FROM profiles WHERE id = ? LIMIT 1`).get(userId) as any;
   if (!row) {
     throw new AdminServiceError('User not found', 404);
   }
@@ -1261,7 +1276,7 @@ export async function getAdminUserDetail(userId: string) {
 
   const auditRows = db
     .prepare(
-      `SELECT * FROM admin_audit_log WHERE target_user_id = ? OR entity_id = ? ORDER BY created_at DESC LIMIT 25`
+      `SELECT ${ADMIN_AUDIT_LOG_COLUMNS} FROM admin_audit_log WHERE target_user_id = ? OR entity_id = ? ORDER BY created_at DESC LIMIT 25`
     )
     .all(userId, userId) as any[];
   auditLogs = auditRows.map((r) => ({
@@ -1279,7 +1294,7 @@ export async function getAdminUserDetail(userId: string) {
   }));
 
   const payRows = db
-    .prepare(`SELECT * FROM paystack_payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 25`)
+    .prepare(`SELECT ${ADMIN_PAYMENT_COLUMNS} FROM paystack_payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 25`)
     .all(userId) as any[];
   payments = payRows.map((p) => ({
     id: String(p.id),
@@ -1727,7 +1742,7 @@ export async function listAuditLogs(options: {
   const total = Number(totalRow?.c) || 0;
   const rows = db
     .prepare(
-      `SELECT * FROM admin_audit_log ${whereSql} ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?`
+      `SELECT ${ADMIN_AUDIT_LOG_COLUMNS} FROM admin_audit_log ${whereSql} ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?`
     )
     .all(...params, pageSize, offset) as any[];
 
@@ -1764,7 +1779,7 @@ export async function listAdminPayments(options: {
   if (serviceClient) {
     let query = serviceClient
       .from('paystack_payments')
-      .select('*', { count: 'exact' })
+      .select(ADMIN_PAYMENT_COLUMNS, { count: 'exact' })
       .order('created_at', { ascending: false })
       .order('id', { ascending: true });
 
@@ -1831,7 +1846,7 @@ export async function listAdminPayments(options: {
   const total = Number(totalRow?.c) || 0;
   const rows = db
     .prepare(
-      `SELECT * FROM paystack_payments ${whereSql} ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?`
+      `SELECT ${ADMIN_PAYMENT_COLUMNS} FROM paystack_payments ${whereSql} ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?`
     )
     .all(...params, pageSize, offset) as any[];
 
@@ -1888,14 +1903,14 @@ export async function recordManualGrant(
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetInput);
     const { data } = await serviceClient
       .from('profiles')
-      .select('*')
+      .select(ADMIN_PROFILE_COLUMNS)
       .eq(isUuid ? 'id' : 'email', isUuid ? targetInput : targetInput.toLowerCase())
       .maybeSingle();
     if (data) targetUser = mapSupabaseProfileRow(data);
   } else {
     const db = requireLocalDb();
     const row = db
-      .prepare(`SELECT * FROM profiles WHERE id = ? OR LOWER(email) = LOWER(?) LIMIT 1`)
+      .prepare(`SELECT ${ADMIN_PROFILE_COLUMNS} FROM profiles WHERE id = ? OR LOWER(email) = LOWER(?) LIMIT 1`)
       .get(targetInput, targetInput) as any;
     if (row) targetUser = mapSqliteUserRow(row);
   }
@@ -2009,6 +2024,72 @@ export async function recordManualGrant(
   };
 }
 
+function mapFootballAdminPickRow(r: any): AdminPickRecord {
+  const isHidden = Boolean(r.is_hidden === true || r.is_hidden === 1);
+  const voidReason = r.voided_reason ? String(r.voided_reason) : null;
+  return {
+    id: String(r.fixture_id),
+    sport: 'football',
+    fixtureOrGameId: String(r.fixture_id),
+    competitionCode: String(r.competition_code || 'FOOTBALL'),
+    kickoffTime: r.kickoff_time ? String(r.kickoff_time) : null,
+    marketCode: String(r.market_code || 'NONE'),
+    marketName: String(r.market_name || 'Match pick'),
+    selection: String(r.selection || 'Pending'),
+    line: null,
+    probability:
+      r.calibrated_probability !== null && r.calibrated_probability !== undefined
+        ? Number(r.calibrated_probability)
+        : null,
+    confidenceTier: r.confidence_tier ? String(r.confidence_tier) : null,
+    qualificationStatus: voidReason ? 'VOID' : 'QUALIFIED',
+    summary: String(r.summary || ''),
+    reasoning: parseJsonSafe(r.reasoning_json, {}),
+    alternates: parseJsonSafe(r.alternates_json, []),
+    modelVersion: String(r.model_version || 'v2.5.0'),
+    isHidden,
+    voidedReason: voidReason,
+    moderatedBy: r.moderated_by ? String(r.moderated_by) : null,
+    moderatedAt: r.moderated_at ? String(r.moderated_at) : null,
+    recordedAt: r.recorded_at ? String(r.recorded_at) : null,
+  };
+}
+
+function mapBasketballAdminPickRow(r: any): AdminPickRecord {
+  const isHidden = Boolean(r.is_hidden === true || r.is_hidden === 1);
+  const voidReason = r.voided_reason ? String(r.voided_reason) : null;
+  return {
+    id: String(r.id),
+    sport: 'basketball',
+    fixtureOrGameId: String(r.game_id),
+    competitionCode: String(r.league || 'NBA'),
+    kickoffTime: r.kickoff_utc ? String(r.kickoff_utc) : null,
+    marketCode: String(r.market_code || ''),
+    marketName: String(r.market_category || 'Basketball total'),
+    selection: String(r.selection || ''),
+    line: r.line !== null && r.line !== undefined ? Number(r.line) : null,
+    probability:
+      r.model_probability !== null && r.model_probability !== undefined
+        ? Number(r.model_probability)
+        : null,
+    confidenceTier: r.confidence_tier
+      ? String(r.confidence_tier)
+      : r.model_confidence
+      ? String(r.model_confidence)
+      : null,
+    qualificationStatus: String(r.qualification_status || 'QUALIFIED'),
+    summary: String(r.summary || ''),
+    reasoning: parseJsonSafe(r.reasoning_json, {}),
+    alternates: parseJsonSafe(r.alternates_json, []),
+    modelVersion: String(r.model_version || 'bb-v1'),
+    isHidden,
+    voidedReason: voidReason,
+    moderatedBy: r.moderated_by ? String(r.moderated_by) : null,
+    moderatedAt: r.moderated_at ? String(r.moderated_at) : null,
+    recordedAt: r.recorded_at ? String(r.recorded_at) : null,
+  };
+}
+
 export async function listAdminPicks(options: {
   page?: number;
   pageSize?: number;
@@ -2022,189 +2103,145 @@ export async function listAdminPicks(options: {
   const search = (options.search || '').trim().toLowerCase();
   const serviceClient = getRemoteServiceClient();
 
-  const items: AdminPickRecord[] = [];
+  const includeFb = sport !== 'basketball';
+  const includeBb = sport !== 'football';
+  const singleSport = includeFb !== includeBb;
+  const fetchWindow = singleSport ? pageSize : offset + pageSize;
+  const rangeFrom = singleSport ? offset : 0;
+  const rangeTo = rangeFrom + fetchWindow - 1;
 
   if (serviceClient) {
+    const cleanQ = search.replace(/[%_,()]/g, '');
+
+    const buildFbQuery = () => {
+      let q = serviceClient
+        .from('football_picks')
+        .select(ADMIN_FB_PICK_COLUMNS, { count: 'exact' })
+        .order('recorded_at', { ascending: false })
+        .order('fixture_id', { ascending: true });
+      if (status === 'hidden') q = q.eq('is_hidden', true);
+      else if (status === 'voided') q = q.not('voided_reason', 'is', null);
+      else if (status === 'active') q = q.or('is_hidden.is.null,is_hidden.eq.false').is('voided_reason', null);
+      if (cleanQ) {
+        q = q.or(
+          `fixture_id.ilike.%${cleanQ}%,competition_code.ilike.%${cleanQ}%,market_code.ilike.%${cleanQ}%,selection.ilike.%${cleanQ}%,summary.ilike.%${cleanQ}%`
+        );
+      }
+      return q.range(rangeFrom, rangeTo);
+    };
+
+    const buildBbQuery = () => {
+      let q = serviceClient
+        .from('bb_picks')
+        .select(ADMIN_BB_PICK_COLUMNS, { count: 'exact' })
+        .order('recorded_at', { ascending: false })
+        .order('id', { ascending: true });
+      if (status === 'hidden') q = q.eq('is_hidden', true);
+      else if (status === 'voided') q = q.or('qualification_status.eq.VOID,voided_reason.not.is.null');
+      else if (status === 'active') {
+        q = q
+          .or('is_hidden.is.null,is_hidden.eq.false')
+          .neq('qualification_status', 'VOID')
+          .is('voided_reason', null);
+      }
+      if (cleanQ) {
+        q = q.or(
+          `id.ilike.%${cleanQ}%,game_id.ilike.%${cleanQ}%,league.ilike.%${cleanQ}%,market_code.ilike.%${cleanQ}%,selection.ilike.%${cleanQ}%,summary.ilike.%${cleanQ}%`
+        );
+      }
+      return q.range(rangeFrom, rangeTo);
+    };
+
     const [fbRes, bbRes] = await Promise.all([
-      sport === 'basketball'
-        ? Promise.resolve({ data: [] as any[], error: null })
-        : fetchAllRows<any>((from, to) =>
-            serviceClient
-              .from('football_picks')
-              .select('*')
-              .order('recorded_at', { ascending: false })
-              .order('fixture_id', { ascending: true })
-              .range(from, to)
-          ),
-      sport === 'football'
-        ? Promise.resolve({ data: [] as any[], error: null })
-        : fetchAllRows<any>((from, to) =>
-            serviceClient
-              .from('bb_picks')
-              .select('*')
-              .order('recorded_at', { ascending: false })
-              .order('id', { ascending: true })
-              .range(from, to)
-          ),
+      includeFb ? buildFbQuery() : Promise.resolve({ data: [] as any[], count: 0, error: null }),
+      includeBb ? buildBbQuery() : Promise.resolve({ data: [] as any[], count: 0, error: null }),
     ]);
 
-    for (const r of fbRes.data || []) {
-      const isHidden = Boolean(r.is_hidden === true || r.is_hidden === 1);
-      const voidReason = r.voided_reason ? String(r.voided_reason) : null;
-      items.push({
-        id: String(r.fixture_id),
-        sport: 'football',
-        fixtureOrGameId: String(r.fixture_id),
-        competitionCode: String(r.competition_code || 'FOOTBALL'),
-        kickoffTime: r.kickoff_time ? String(r.kickoff_time) : null,
-        marketCode: String(r.market_code || 'NONE'),
-        marketName: String(r.market_name || 'Match pick'),
-        selection: String(r.selection || 'Pending'),
-        line: null,
-        probability:
-          r.calibrated_probability !== null && r.calibrated_probability !== undefined
-            ? Number(r.calibrated_probability)
-            : null,
-        confidenceTier: r.confidence_tier ? String(r.confidence_tier) : null,
-        qualificationStatus: voidReason ? 'VOID' : 'QUALIFIED',
-        summary: String(r.summary || ''),
-        reasoning: parseJsonSafe(r.reasoning_json, {}),
-        alternates: parseJsonSafe(r.alternates_json, []),
-        modelVersion: String(r.model_version || 'v2.5.0'),
-        isHidden,
-        voidedReason: voidReason,
-        moderatedBy: r.moderated_by ? String(r.moderated_by) : null,
-        moderatedAt: r.moderated_at ? String(r.moderated_at) : null,
-        recordedAt: r.recorded_at ? String(r.recorded_at) : null,
-      });
-    }
+    const items: AdminPickRecord[] = [
+      ...(fbRes.data || []).map(mapFootballAdminPickRow),
+      ...(bbRes.data || []).map(mapBasketballAdminPickRow),
+    ];
 
-    for (const r of bbRes.data || []) {
-      const isHidden = Boolean(r.is_hidden === true || r.is_hidden === 1);
-      const voidReason = r.voided_reason ? String(r.voided_reason) : null;
-      items.push({
-        id: String(r.id),
-        sport: 'basketball',
-        fixtureOrGameId: String(r.game_id),
-        competitionCode: String(r.league || 'NBA'),
-        kickoffTime: r.kickoff_utc ? String(r.kickoff_utc) : null,
-        marketCode: String(r.market_code || ''),
-        marketName: String(r.market_category || 'Basketball total'),
-        selection: String(r.selection || ''),
-        line: r.line !== null && r.line !== undefined ? Number(r.line) : null,
-        probability:
-          r.model_probability !== null && r.model_probability !== undefined
-            ? Number(r.model_probability)
-            : null,
-        confidenceTier: r.confidence_tier ? String(r.confidence_tier) : r.model_confidence ? String(r.model_confidence) : null,
-        qualificationStatus: String(r.qualification_status || 'QUALIFIED'),
-        summary: String(r.summary || ''),
-        reasoning: parseJsonSafe(r.reasoning_json, {}),
-        alternates: parseJsonSafe(r.alternates_json, []),
-        modelVersion: String(r.model_version || 'bb-v1'),
-        isHidden,
-        voidedReason: voidReason,
-        moderatedBy: r.moderated_by ? String(r.moderated_by) : null,
-        moderatedAt: r.moderated_at ? String(r.moderated_at) : null,
-        recordedAt: r.recorded_at ? String(r.recorded_at) : null,
-      });
+    if (!singleSport) {
+      items.sort((a, b) => String(b.recordedAt || '').localeCompare(String(a.recordedAt || '')));
     }
-  } else {
-    const db = requireLocalDb();
-    if (sport !== 'basketball') {
-      const fbRows = db
-        .prepare(`SELECT * FROM football_picks ORDER BY recorded_at DESC`)
-        .all() as any[];
-      for (const r of fbRows) {
-        const isHidden = Boolean(r.is_hidden === 1 || r.is_hidden === true);
-        const voidReason = r.voided_reason ? String(r.voided_reason) : null;
-        items.push({
-          id: String(r.fixture_id),
-          sport: 'football',
-          fixtureOrGameId: String(r.fixture_id),
-          competitionCode: String(r.competition_code || 'FOOTBALL'),
-          kickoffTime: r.kickoff_time ? String(r.kickoff_time) : null,
-          marketCode: String(r.market_code || 'NONE'),
-          marketName: String(r.market_name || 'Match pick'),
-          selection: String(r.selection || 'Pending'),
-          line: null,
-          probability:
-            r.calibrated_probability !== null && r.calibrated_probability !== undefined
-              ? Number(r.calibrated_probability)
-              : null,
-          confidenceTier: r.confidence_tier ? String(r.confidence_tier) : null,
-          qualificationStatus: voidReason ? 'VOID' : 'QUALIFIED',
-          summary: String(r.summary || ''),
-          reasoning: parseJsonSafe(r.reasoning_json, {}),
-          alternates: parseJsonSafe(r.alternates_json, []),
-          modelVersion: String(r.model_version || 'v2.5.0'),
-          isHidden,
-          voidedReason: voidReason,
-          moderatedBy: r.moderated_by ? String(r.moderated_by) : null,
-          moderatedAt: r.moderated_at ? String(r.moderated_at) : null,
-          recordedAt: r.recorded_at ? String(r.recorded_at) : null,
-        });
-      }
+    const total = (Number(fbRes.count) || 0) + (Number(bbRes.count) || 0);
+    const paged = singleSport ? items : items.slice(offset, offset + pageSize);
+
+    return {
+      picks: paged,
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    };
+  }
+
+  const db = requireLocalDb();
+  let fbTotal = 0;
+  let bbTotal = 0;
+  const items: AdminPickRecord[] = [];
+  const rowOffset = singleSport ? offset : 0;
+
+  if (includeFb) {
+    const where: string[] = [];
+    const params: any[] = [];
+    if (status === 'hidden') where.push('COALESCE(is_hidden, 0) = 1');
+    else if (status === 'voided') where.push('voided_reason IS NOT NULL');
+    else if (status === 'active') where.push('COALESCE(is_hidden, 0) = 0 AND voided_reason IS NULL');
+    if (search) {
+      const pat = `%${search}%`;
+      where.push(
+        `(LOWER(fixture_id) LIKE ? OR LOWER(COALESCE(competition_code, '')) LIKE ? OR LOWER(COALESCE(market_code, '')) LIKE ? OR LOWER(COALESCE(selection, '')) LIKE ? OR LOWER(COALESCE(summary, '')) LIKE ?)`
+      );
+      params.push(pat, pat, pat, pat, pat);
     }
-    if (sport !== 'football') {
-      const bbRows = db
-        .prepare(`SELECT * FROM bb_picks ORDER BY recorded_at DESC`)
-        .all() as any[];
-      for (const r of bbRows) {
-        const isHidden = Boolean(r.is_hidden === 1 || r.is_hidden === true);
-        const voidReason = r.voided_reason ? String(r.voided_reason) : null;
-        items.push({
-          id: String(r.id),
-          sport: 'basketball',
-          fixtureOrGameId: String(r.game_id),
-          competitionCode: String(r.league || 'NBA'),
-          kickoffTime: r.kickoff_utc ? String(r.kickoff_utc) : null,
-          marketCode: String(r.market_code || ''),
-          marketName: String(r.market_category || 'Basketball total'),
-          selection: String(r.selection || ''),
-          line: r.line !== null && r.line !== undefined ? Number(r.line) : null,
-          probability:
-            r.model_probability !== null && r.model_probability !== undefined
-              ? Number(r.model_probability)
-              : null,
-          confidenceTier: r.confidence_tier ? String(r.confidence_tier) : r.model_confidence ? String(r.model_confidence) : null,
-          qualificationStatus: String(r.qualification_status || 'QUALIFIED'),
-          summary: String(r.summary || ''),
-          reasoning: parseJsonSafe(r.reasoning_json, {}),
-          alternates: parseJsonSafe(r.alternates_json, []),
-          modelVersion: String(r.model_version || 'bb-v1'),
-          isHidden,
-          voidedReason: voidReason,
-          moderatedBy: r.moderated_by ? String(r.moderated_by) : null,
-          moderatedAt: r.moderated_at ? String(r.moderated_at) : null,
-          recordedAt: r.recorded_at ? String(r.recorded_at) : null,
-        });
-      }
+    const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    const countRow = db.prepare(`SELECT COUNT(*) AS c FROM football_picks ${whereSql}`).get(...params) as { c: number };
+    fbTotal = Number(countRow?.c) || 0;
+    const fbRows = db
+      .prepare(
+        `SELECT ${ADMIN_FB_PICK_COLUMNS} FROM football_picks ${whereSql} ORDER BY recorded_at DESC, fixture_id ASC LIMIT ? OFFSET ?`
+      )
+      .all(...params, fetchWindow, rowOffset) as any[];
+    for (const r of fbRows) {
+      items.push(mapFootballAdminPickRow(r));
     }
   }
 
-  let filtered = items;
-  if (status === 'hidden') {
-    filtered = filtered.filter((p) => p.isHidden);
-  } else if (status === 'voided') {
-    filtered = filtered.filter((p) => p.qualificationStatus === 'VOID' || Boolean(p.voidedReason));
-  } else if (status === 'active') {
-    filtered = filtered.filter(
-      (p) => !p.isHidden && p.qualificationStatus !== 'VOID' && !p.voidedReason
-    );
-  }
-  if (search) {
-    filtered = filtered.filter((p) =>
-      [p.id, p.fixtureOrGameId, p.competitionCode, p.marketCode, p.selection, p.summary]
-        .join(' ')
-        .toLowerCase()
-        .includes(search)
-    );
+  if (includeBb) {
+    const where: string[] = [];
+    const params: any[] = [];
+    if (status === 'hidden') where.push('COALESCE(is_hidden, 0) = 1');
+    else if (status === 'voided') where.push(`(qualification_status = 'VOID' OR voided_reason IS NOT NULL)`);
+    else if (status === 'active') {
+      where.push(`COALESCE(is_hidden, 0) = 0 AND COALESCE(qualification_status, 'QUALIFIED') != 'VOID' AND voided_reason IS NULL`);
+    }
+    if (search) {
+      const pat = `%${search}%`;
+      where.push(
+        `(LOWER(id) LIKE ? OR LOWER(COALESCE(game_id, '')) LIKE ? OR LOWER(COALESCE(league, '')) LIKE ? OR LOWER(COALESCE(market_code, '')) LIKE ? OR LOWER(COALESCE(selection, '')) LIKE ? OR LOWER(COALESCE(summary, '')) LIKE ?)`
+      );
+      params.push(pat, pat, pat, pat, pat, pat);
+    }
+    const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    const countRow = db.prepare(`SELECT COUNT(*) AS c FROM bb_picks ${whereSql}`).get(...params) as { c: number };
+    bbTotal = Number(countRow?.c) || 0;
+    const bbRows = db
+      .prepare(
+        `SELECT ${ADMIN_BB_PICK_COLUMNS} FROM bb_picks ${whereSql} ORDER BY recorded_at DESC, id ASC LIMIT ? OFFSET ?`
+      )
+      .all(...params, fetchWindow, rowOffset) as any[];
+    for (const r of bbRows) {
+      items.push(mapBasketballAdminPickRow(r));
+    }
   }
 
-  filtered.sort((a, b) => String(b.recordedAt || '').localeCompare(String(a.recordedAt || '')));
-  const total = filtered.length;
-  const paged = filtered.slice(offset, offset + pageSize);
+  if (!singleSport) {
+    items.sort((a, b) => String(b.recordedAt || '').localeCompare(String(a.recordedAt || '')));
+  }
+  const total = fbTotal + bbTotal;
+  const paged = singleSport ? items : items.slice(offset, offset + pageSize);
 
   return {
     picks: paged,
@@ -2234,14 +2271,18 @@ export async function moderateAdminPick(
   const nowIso = new Date().toISOString();
   const table = sport === 'basketball' ? 'bb_picks' : 'football_picks';
   const idCol = sport === 'basketball' ? 'id' : 'fixture_id';
+  const modCols =
+    sport === 'basketball'
+      ? 'id, is_hidden, voided_reason, qualification_status'
+      : 'fixture_id, is_hidden, voided_reason';
 
   let existing: any = null;
   if (serviceClient) {
-    const { data } = await serviceClient.from(table).select('*').eq(idCol, pickId).maybeSingle();
+    const { data } = await serviceClient.from(table).select(modCols).eq(idCol, pickId).maybeSingle();
     existing = data;
   } else {
     const db = requireLocalDb();
-    existing = db.prepare(`SELECT * FROM ${table} WHERE ${idCol} = ? LIMIT 1`).get(pickId);
+    existing = db.prepare(`SELECT ${modCols} FROM ${table} WHERE ${idCol} = ? LIMIT 1`).get(pickId);
   }
 
   if (!existing) {
@@ -2506,7 +2547,7 @@ export async function getAdminSystemHealth(options: {
         .gte('timestamp', ago24hIso),
       serviceClient
         .from('provider_sync_jobs')
-        .select('*')
+        .select(ADMIN_SYNC_JOB_COLUMNS)
         .order('started_at', { ascending: false })
         .range(0, 19),
     ]);
@@ -2557,7 +2598,7 @@ export async function getAdminSystemHealth(options: {
 
     const logRows = db
       .prepare(
-        `SELECT * FROM provider_call_logs ${whereSql} ORDER BY timestamp DESC LIMIT ? OFFSET ?`
+        `SELECT ${ADMIN_CALL_LOG_COLUMNS} FROM provider_call_logs ${whereSql} ORDER BY timestamp DESC LIMIT ? OFFSET ?`
       )
       .all(...params, pageSize, offset) as any[];
 
@@ -2583,7 +2624,7 @@ export async function getAdminSystemHealth(options: {
     errorCount24h = Number(errRow?.c) || 0;
 
     const jobRows = db
-      .prepare(`SELECT * FROM provider_sync_jobs ORDER BY started_at DESC LIMIT 20`)
+      .prepare(`SELECT ${ADMIN_SYNC_JOB_COLUMNS} FROM provider_sync_jobs ORDER BY started_at DESC LIMIT 20`)
       .all() as any[];
     recentJobs = jobRows.map((j) => ({
       id: String(j.id),

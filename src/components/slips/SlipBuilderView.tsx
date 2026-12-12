@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   Layers,
@@ -59,7 +60,10 @@ import {
   SlipVariantKey,
 } from '@/lib/slips/types';
 import SlipCard from './SlipCard';
-import SlipFiltersSheet from './SlipFiltersSheet';
+
+const SlipFiltersSheet = dynamic(() => import('./SlipFiltersSheet'), {
+  ssr: false,
+});
 
 const TARGET_CHIPS = [2, 3, 4, 5, 10, 20, 50, 100, 500, 1000, 10000] as const;
 const MAX_LEGS_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20] as const;

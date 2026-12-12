@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Lock, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
-import { getSupabaseBrowserClient } from '@/lib/supabase/browser';
+import { isBrowserSupabaseConfigured } from '@/lib/supabase/browserConfig';
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -27,14 +27,19 @@ export default function ResetPasswordPage() {
       return;
     }
 
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) {
+    if (!isBrowserSupabaseConfigured()) {
       setErrorMsg('Supabase authentication is not configured in this environment.');
       return;
     }
 
     setSubmitting(true);
     try {
+      const { getSupabaseBrowserClient } = await import('@/lib/supabase/browser');
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) {
+        setErrorMsg('Supabase authentication is not configured in this environment.');
+        return;
+      }
       const { error } = await supabase.auth.updateUser({ password });
       if (error) {
         setErrorMsg(error.message);

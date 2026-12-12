@@ -7,7 +7,7 @@ import { cleanDisplayText } from '@/lib/utils/formatText';
 import { isTeamNewsEnabled } from '@/lib/prediction/featureFlags';
 
 interface Props {
-  lineupState: FixtureLineupState;
+  lineupState?: FixtureLineupState | null;
   className?: string;
   isPastKickoff?: boolean;
 }
@@ -18,7 +18,7 @@ export default function LineupChip({ lineupState, className = '', isPastKickoff 
   }
 
   // Free tier / no paid provider: show neutral team news note
-  if (!isTeamNewsEnabled()) {
+  if (!isTeamNewsEnabled() || !lineupState) {
     return (
       <span
         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--surface-2)] text-[var(--text-2)] border border-[var(--line)] ${className}`}

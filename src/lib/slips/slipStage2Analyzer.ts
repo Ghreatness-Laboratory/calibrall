@@ -1028,7 +1028,9 @@ async function buildOtherFixtureCandidatesForDays(params: {
         : getFlaggedExplanationFixtureIds().catch(() => new Set<string>()),
       supabase
         .from('fixtures')
-        .select('*')
+        .select(
+          'id, provider_id, competition_id, competition_code, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, venue, referee, source, updated_at, payload_json'
+        )
         .neq('competition_id', 'comp_nba')
         .gte('kickoff_time', minIso)
         .lt('kickoff_time', maxIso)

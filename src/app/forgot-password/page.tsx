@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { Mail, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
-import { getSupabaseBrowserClient } from '@/lib/supabase/browser';
+import { isBrowserSupabaseConfigured } from '@/lib/supabase/browserConfig';
 import { getClientAuthOrigin } from '@/lib/auth/redirectUtils';
 
 export default function ForgotPasswordPage() {
@@ -16,14 +16,19 @@ export default function ForgotPasswordPage() {
     e.preventDefault();
     setErrorMsg(null);
 
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) {
+    if (!isBrowserSupabaseConfigured()) {
       setErrorMsg('Supabase authentication is not configured in this environment.');
       return;
     }
 
     setSubmitting(true);
     try {
+      const { getSupabaseBrowserClient } = await import('@/lib/supabase/browser');
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) {
+        setErrorMsg('Supabase authentication is not configured in this environment.');
+        return;
+      }
       const origin = getClientAuthOrigin();
       const redirectTo = `${origin}/auth/callback?next=/reset-password`;
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {

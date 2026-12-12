@@ -17,6 +17,7 @@ import {
 } from '@/lib/supabase/serverAuth';
 
 export type ResolvedUserTier = AccountTier;
+export type EffectiveUserTier = ResolvedUserTier;
 export { FREE_DAILY_SUMMARY_LIMIT };
 
 export function resolveTierFromSession(

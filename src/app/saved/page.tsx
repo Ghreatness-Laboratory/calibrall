@@ -6,6 +6,7 @@ import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
 import { synthesizeClientFallbackFootballEval } from '@/lib/prediction/clientFallbackEval';
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard from '@/components/nba/NBAGameCard';
+import { FixtureListSkeleton } from '@/components/RouteSkeletons';
 import { useSport } from '@/lib/context/SportContext';
 import {
   getStoredSavedFixtures,
@@ -32,6 +33,7 @@ export default function SavedMatchesPage() {
   const [isLoaded, setIsLoaded] = useState(false);
   const {
     fixtures,
+    isLoading,
     evaluations,
     footballEvaluations,
     liveDataAvailable,
@@ -294,7 +296,9 @@ export default function SavedMatchesPage() {
         </section>
       )}
 
-      {isLoaded &&
+      {!isLoaded || (isLoading && savedIds.length > 0 && fixtures.length === 0) ? (
+        <FixtureListSkeleton cards={3} />
+      ) : isLoaded &&
       (savedBasketballFixtures.length > 0 || savedFixtures.length > 0) ? (
         <div className="space-y-3">
           {savedBasketballFixtures.map((fixture) => (

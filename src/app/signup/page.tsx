@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { UserPlus, Mail, Lock, User, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
-import { getSupabaseBrowserClient, isBrowserSupabaseConfigured } from '@/lib/supabase/browser';
+import { isBrowserSupabaseConfigured } from '@/lib/supabase/browserConfig';
 import { useAuth } from '@/lib/context/AuthContext';
 import { isDisposableEmail } from '@/lib/auth/disposableDomains';
 import {
@@ -74,8 +74,7 @@ function SignupForm() {
       return;
     }
 
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) {
+    if (!isBrowserSupabaseConfigured()) {
       setSubmitting(true);
       try {
         const res = await fetch('/api/auth/local', {
@@ -107,6 +106,12 @@ function SignupForm() {
 
     setSubmitting(true);
     try {
+      const { getSupabaseBrowserClient } = await import('@/lib/supabase/browser');
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) {
+        setErrorMsg('Supabase authentication is not configured in this environment.');
+        return;
+      }
       const origin = getClientAuthOrigin();
       const emailRedirectTo = `${origin}/auth/callback?next=${encodeURIComponent(nextTarget)}`;
 
@@ -149,13 +154,19 @@ function SignupForm() {
       setErrorMsg('Please confirm you are 18+ before continuing with Google.');
       return;
     }
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) {
+    if (!isBrowserSupabaseConfigured()) {
       setErrorMsg('Supabase authentication is not configured in this environment.');
       return;
     }
     setOauthLoading(true);
     try {
+      const { getSupabaseBrowserClient } = await import('@/lib/supabase/browser');
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) {
+        setErrorMsg('Supabase authentication is not configured in this environment.');
+        setOauthLoading(false);
+        return;
+      }
       const origin = getClientAuthOrigin();
       saveNextRedirectCookie(nextTarget);
       const redirectTo = `${origin}/auth/callback?next=${encodeURIComponent(nextTarget)}`;

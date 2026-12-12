@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LogIn, Mail, Lock, AlertCircle, Loader2 } from 'lucide-react';
-import { getSupabaseBrowserClient, isBrowserSupabaseConfigured } from '@/lib/supabase/browser';
+import { isBrowserSupabaseConfigured } from '@/lib/supabase/browserConfig';
 import { useAuth } from '@/lib/context/AuthContext';
 import {
   getClientAuthOrigin,
@@ -58,8 +58,7 @@ function LoginForm() {
     e.preventDefault();
     setErrorMsg(null);
 
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) {
+    if (!isBrowserSupabaseConfigured()) {
       setSubmitting(true);
       try {
         const res = await fetch('/api/auth/local', {
@@ -89,6 +88,12 @@ function LoginForm() {
 
     setSubmitting(true);
     try {
+      const { getSupabaseBrowserClient } = await import('@/lib/supabase/browser');
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) {
+        setErrorMsg('Supabase authentication is not configured in this environment.');
+        return;
+      }
       const { error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
@@ -133,13 +138,19 @@ function LoginForm() {
 
   const handleGoogleLogin = async () => {
     setErrorMsg(null);
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) {
+    if (!isBrowserSupabaseConfigured()) {
       setErrorMsg('Supabase authentication is not configured in this environment.');
       return;
     }
     setOauthLoading(true);
     try {
+      const { getSupabaseBrowserClient } = await import('@/lib/supabase/browser');
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) {
+        setErrorMsg('Supabase authentication is not configured in this environment.');
+        setOauthLoading(false);
+        return;
+      }
       const origin = getClientAuthOrigin();
       saveNextRedirectCookie(nextTarget);
       const redirectTo = `${origin}/auth/callback?next=${encodeURIComponent(nextTarget)}`;

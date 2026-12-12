@@ -1183,6 +1183,15 @@ export function getLocalDatabase(): any {
       try { db.exec("ALTER TABLE competitions ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]';"); } catch (_) {}
       try { db.exec('ALTER TABLE competitions ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 100;'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_competitions_sport_sort ON competitions(sport, sort_order, name);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_recorded_fix ON football_picks(recorded_at DESC, fixture_id ASC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_recorded_id ON bb_picks(recorded_at DESC, id ASC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_qual_kickoff ON bb_picks(qualification_status, kickoff_utc DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_hidden_rec ON bb_picks(is_hidden, recorded_at DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_games_status_kickoff ON bb_games(status, kickoff_utc DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_games_updated_at ON bb_games(updated_at DESC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_matches_kickoff_id ON matches(kickoff_time DESC, id ASC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_profiles_created_id ON profiles(created_at DESC, id ASC);'); } catch (_) {}
+      try { db.exec('CREATE INDEX IF NOT EXISTS idx_provider_call_logs_prov_ts ON provider_call_logs(provider, timestamp DESC);'); } catch (_) {}
       try {
         const upsertComp = db.prepare(`
           INSERT INTO competitions (
@@ -1385,7 +1394,16 @@ function createLocalSupabaseClient(): any {
 
             const sql = `
               WITH ${ctes.join(', ')}
-              SELECT * FROM matches
+              SELECT
+                id, provider_id, competition_code, season, matchday,
+                home_team_id, away_team_id, home_team_name, away_team_name,
+                kickoff_time, kickoff_date, status, home_score, away_score,
+                home_half_time_score, away_half_time_score,
+                home_corners, away_corners, home_first_half_corners, away_first_half_corners,
+                home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards,
+                home_shots, away_shots, home_shots_on_target, away_shots_on_target,
+                home_fouls, away_fouls, referee, result, tournament, is_playoff, source
+              FROM matches
               WHERE id IN (${unionSelects.join(' UNION ')})
               ORDER BY kickoff_time DESC, id ASC
             `;
@@ -1396,7 +1414,12 @@ function createLocalSupabaseClient(): any {
           if (fixtureIds.length > 0) {
             const oddsPlaceholders = fixtureIds.map(() => '?').join(', ');
             odds = db
-              .prepare(`SELECT * FROM odds_snapshots WHERE match_id IN (${oddsPlaceholders}) ORDER BY id ASC`)
+              .prepare(
+                `SELECT id, match_id, bookmaker, market_code, selection, decimal_odds, observed_at, snapshot_type, source
+                 FROM odds_snapshots
+                 WHERE match_id IN (${oddsPlaceholders})
+                 ORDER BY id ASC`
+              )
               .all(...fixtureIds) as any[];
           }
 

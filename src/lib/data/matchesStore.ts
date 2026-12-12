@@ -33,6 +33,11 @@ import { PROMOTED_BRAZIL_2026_IDS } from './backfillCatalog';
 import { getCalibratedParams, getLeagueCalibratedConfig, getCanonicalLeagueKey } from '@/lib/prediction/calibratedParams';
 import type { Fixture, VerifiedMatchOdds } from '@/types';
 
+const MATCH_COLUMNS =
+  'id, provider_id, competition_code, season, matchday, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, kickoff_date, status, home_score, away_score, home_half_time_score, away_half_time_score, home_corners, away_corners, home_first_half_corners, away_first_half_corners, home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards, home_shots, away_shots, home_shots_on_target, away_shots_on_target, home_fouls, away_fouls, referee, result, tournament, is_playoff, source';
+const ODDS_SNAPSHOT_COLUMNS =
+  'id, match_id, bookmaker, market_code, selection, decimal_odds, observed_at, snapshot_type, source';
+
 export interface FormMatchRecord {
   id: string;
   provider_id: string;
@@ -700,7 +705,7 @@ class MatchesStore {
         this.inMemoryMatches.clear();
       }
 
-      const rows = db.prepare('SELECT * FROM matches').all() as StoredMatch[];
+      const rows = db.prepare(`SELECT ${MATCH_COLUMNS} FROM matches`).all() as StoredMatch[];
       for (const row of rows) {
         this.inMemoryMatches.set(row.provider_id, row);
       }
@@ -1001,7 +1006,7 @@ class MatchesStore {
               for (const idBatch of chunkArray(missingOddsIds, 400)) {
                 const placeholders = idBatch.map(() => '?').join(', ');
                 const oddsRows = db
-                  .prepare(`SELECT * FROM odds_snapshots WHERE match_id IN (${placeholders})`)
+                  .prepare(`SELECT ${ODDS_SNAPSHOT_COLUMNS} FROM odds_snapshots WHERE match_id IN (${placeholders})`)
                   .all(...idBatch) as StoredOddsSnapshot[];
                 for (const o of oddsRows) {
                   const uniqueKey = `${o.match_id}:${o.bookmaker}:${o.market_code}:${o.source}`;
@@ -1040,7 +1045,7 @@ class MatchesStore {
             return fetchAllRows<StoredMatch>((from, to) =>
               supabase
                 .from('matches')
-                .select('*')
+                .select(MATCH_COLUMNS)
                 .or(orParts.join(','))
                 .gte('kickoff_time', h2hCutoffIso)
                 .not('home_score', 'is', null)
@@ -1097,7 +1102,7 @@ class MatchesStore {
         const leagueRes = await fetchAllRows<StoredMatch>((from, to) =>
           supabase
             .from('matches')
-            .select('*')
+            .select(MATCH_COLUMNS)
             .in('competition_code', uniqCodes)
             .gte('kickoff_time', leagueSeasonCutoffIso)
             .not('home_score', 'is', null)
@@ -1244,7 +1249,7 @@ class MatchesStore {
               return fetchAllRows<StoredMatch>((from, to) =>
                 supabase
                   .from('matches')
-                  .select('*')
+                  .select(MATCH_COLUMNS)
                   .or(orFilter)
                   .gte('kickoff_time', decayCutoffIso)
                   .not('home_score', 'is', null)
@@ -1322,7 +1327,7 @@ class MatchesStore {
           return fetchAllRows<StoredMatch>((from, to) =>
             supabase
               .from('matches')
-              .select('*')
+              .select(MATCH_COLUMNS)
               .or(orFilter)
               .gte('kickoff_time', decayCutoffIso)
               .not('home_score', 'is', null)
@@ -1338,7 +1343,7 @@ class MatchesStore {
           fetchAllRows<StoredMatch>((from, to) =>
             supabase
               .from('matches')
-              .select('*')
+              .select(MATCH_COLUMNS)
               .in('referee', refBatch)
               .gte('kickoff_time', decayCutoffIso)
               .not('home_score', 'is', null)
@@ -1354,7 +1359,7 @@ class MatchesStore {
           fetchAllRows<StoredOddsSnapshot>((from, to) =>
             supabase
               .from('odds_snapshots')
-              .select('*')
+              .select(ODDS_SNAPSHOT_COLUMNS)
               .in('match_id', idBatch)
               .order('id', { ascending: true })
               .range(from, to)
@@ -1448,7 +1453,7 @@ class MatchesStore {
       try {
         const { data, error } = await supabase
           .from('matches')
-          .select('*')
+          .select(MATCH_COLUMNS)
           .or(`id.eq.${cleanId},provider_id.eq.${cleanId}`)
           .limit(1);
 
@@ -2061,7 +2066,7 @@ class MatchesStore {
         const { data, error } = await fetchAllRows<StoredMatch>((from, to) => {
           let query = supabase
             .from('matches')
-            .select('*')
+            .select(MATCH_COLUMNS)
             .order('kickoff_time', { ascending: false })
             .order('id', { ascending: true })
             .range(from, to);
@@ -2120,7 +2125,7 @@ class MatchesStore {
           .join(',');
         const { count, error } = await supabase
           .from('matches')
-          .select('*', { count: 'exact', head: true })
+          .select('id', { count: 'exact', head: true })
           .or(orFilter)
           .eq('status', 'FINISHED');
         if (!error && typeof count === 'number') {
@@ -2168,7 +2173,7 @@ class MatchesStore {
         const { data, error } = await fetchAllRows<StoredMatch>((from, to) =>
           supabase
             .from('matches')
-            .select('*')
+            .select(MATCH_COLUMNS)
             .or(orFilter)
             .order('kickoff_time', { ascending: false })
             .order('id', { ascending: true })
@@ -3803,7 +3808,7 @@ class MatchesStore {
           const { data, error } = await fetchAllRows<StoredMatch>((from, to) =>
             supabase
               .from('matches')
-              .select('*')
+              .select(MATCH_COLUMNS)
               .or(pairFilter)
               .gte('kickoff_time', h2hCutoffIso)
               .not('home_score', 'is', null)
@@ -3852,7 +3857,7 @@ class MatchesStore {
 
     if (isSupabaseConfigured && supabase) {
       try {
-        let query = supabase.from('odds_snapshots').select('*').eq('match_id', matchId);
+        let query = supabase.from('odds_snapshots').select(ODDS_SNAPSHOT_COLUMNS).eq('match_id', matchId);
         if (preKickoffOnly) {
           query = query.in('snapshot_type', ['csv_pre_match', 'live_pre_kickoff']);
         }
@@ -3907,7 +3912,7 @@ class MatchesStore {
           const db = getLocalDatabase();
           if (db) {
             rows = db
-              .prepare(`SELECT * FROM odds_snapshots WHERE match_id = ?`)
+              .prepare(`SELECT ${ODDS_SNAPSHOT_COLUMNS} FROM odds_snapshots WHERE match_id = ?`)
               .all(matchId) as StoredOddsSnapshot[];
             for (const o of rows) {
               const uniqueKey = `${o.match_id}:${o.bookmaker}:${o.market_code}:${o.source}`;
