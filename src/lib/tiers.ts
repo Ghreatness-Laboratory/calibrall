@@ -83,7 +83,7 @@ export const SLIP_BUILDER_GLOBAL_BOUNDS = {
   defaultMaxLegs: 8,
   targetToleranceRatio: 0.08,
   maxSameLeagueLegs: 2,
-  maxPriceAgeMinutes: 180,
+  maxPriceAgeMinutes: 360,
   minLegOdds: 1.03,
   ultraShortOddsThreshold: 1.10,
   minCalibratedProbability: 0.50,

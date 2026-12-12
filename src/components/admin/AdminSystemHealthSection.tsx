@@ -440,7 +440,9 @@ export default function AdminSystemHealthSection() {
                         </span>
                         <span
                           className={`text-[11px] font-medium ${
-                            st.status === 'ERROR' ? 'text-[var(--danger)]' : 'text-[var(--accent)]'
+                            st.status === 'ERROR' || st.status.includes('STOPPED')
+                              ? 'text-[var(--danger)]'
+                              : 'text-[var(--accent)]'
                           }`}
                         >
                           {cleanDisplayText(st.status)}

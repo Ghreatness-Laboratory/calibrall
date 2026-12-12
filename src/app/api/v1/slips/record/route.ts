@@ -67,6 +67,17 @@ export async function POST(request: Request) {
     );
   }
 
+  if (
+    slip.includesModelFairOdds ||
+    slip.isBookable === false ||
+    slip.legs.some((l) => l.oddsSourceType === 'model_fair')
+  ) {
+    return NextResponse.json(
+      { error: 'Fair odds slips are not bookable and cannot be recorded.' },
+      { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
+  }
+
   const oddsBasis: SlipOddsBasis = body?.oddsBasis === 'model_fair' ? 'model_fair' : 'real';
   const result = await trackSlipInRecord(slip, oddsBasis);
 

@@ -94,12 +94,18 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
   if (slip.summaryLine) {
     lines.push(cleanDisplayText(slip.summaryLine));
   }
+  const isBookableSlip = slip.isBookable !== false && !slip.includesModelFairOdds;
+  const slipOddsLabel =
+    slip.oddsSourceLabel ||
+    (isBookableSlip ? 'Bookmaker price' : 'Fair odds (no live price)');
   const rangeTxt =
     slip.hitChanceRangePct && slip.hitChanceRangePct.length === 2
       ? ` (${slip.hitChanceRangePct[0].toFixed(1)}% to ${slip.hitChanceRangePct[1].toFixed(1)}%)`
       : '';
   lines.push(
-    `Combined odds: ${formatOddsNumber(slip.combinedOdds)} | Hit chance: ${slip.estimatedHitChancePct.toFixed(
+    `Combined odds: ${formatOddsNumber(slip.combinedOdds)} (${slipOddsLabel}${
+      isBookableSlip ? '' : ' - Not bookable'
+    }) | Hit chance: ${slip.estimatedHitChancePct.toFixed(
       slip.estimatedHitChancePct < 1 ? 2 : 1
     )}%${rangeTxt} | ${slip.legsCount} ${slip.legsCount === 1 ? 'leg' : 'legs'}`
   );
@@ -115,8 +121,14 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
   if (slip.closestLabel) {
     lines.push(cleanDisplayText(slip.closestLabel));
   }
-  if (slip.includesModelFairOdds && slip.modelFairWarning) {
-    lines.push(cleanDisplayText(slip.modelFairWarning));
+  if (!isBookableSlip) {
+    const fairTotalText = formatOddsNumber(slip.fairTotalOdds ?? slip.combinedOdds);
+    lines.push(
+      cleanDisplayText(
+        slip.modelFairWarning ||
+          `Play only if your bookmaker offers at least ${fairTotalText}. Lower than that is not worth it.`
+      )
+    );
   }
   lines.push('');
   slip.legs.forEach((leg, idx) => {
@@ -140,18 +152,26 @@ export function formatSlipAsPlainText(slip: BuiltSlip): string {
     if (leg.isAlternate) {
       lines.push(`   ${formatBuilderComparisonLine(leg, slip.targetOdds)}`);
     }
-    const bookLabel =
-      leg.oddsSourceType === 'real_bookmaker'
-        ? cleanDisplayText(leg.bookmakerName)
-        : 'Fair odds (model)';
+    const isRealLeg = leg.oddsSourceType === 'real_bookmaker';
+    const legSourceLabel =
+      leg.oddsSourceLabel ||
+      (isRealLeg ? 'Bookmaker price' : 'Fair odds (no live price)');
+    const minFairPrice =
+      leg.minimumRequiredOdds ??
+      (leg.calibratedProbability > 0
+        ? Math.round((1 / leg.calibratedProbability) * 100) / 100
+        : leg.decimalOdds);
+    const bookLabel = isRealLeg
+      ? `${legSourceLabel} - ${cleanDisplayText(leg.bookmakerName)}${
+          leg.derivedFrom1X2 ? ' [Derived from 1X2 (approximate)]' : ''
+        }${leg.isStalePrice ? ' [Stale (>6h)]' : ''}`
+      : `${legSourceLabel} - Min price: ${minFairPrice.toFixed(2)}`;
     lines.push(
       `   Price: ${leg.decimalOdds.toFixed(2)} (${bookLabel}, ${cleanDisplayText(
         leg.priceAgeLabel
       )}) | Prob: ${(leg.calibratedProbability * 100).toFixed(1)}% (${cleanDisplayText(
         leg.probabilitySourceLabel ||
-          (leg.oddsSourceType === 'real_bookmaker'
-            ? 'same as fixtures'
-            : 'model estimate, no market price')
+          (isRealLeg ? 'same as fixtures' : 'model estimate, no market price')
       )}) | Tier: ${tierText}${
         leg.isSpeculative ? ' [Speculative]' : ''
       }${leg.marketGroup === 'goal_runs' ? ' [Goal runs]' : ''}${
@@ -205,6 +225,8 @@ function BookmakerComparisonToggle({ leg }: { leg: SlipCandidateLeg }) {
                 </span>
                 <span className="text-[10px] text-[var(--text-3)]">
                   {cleanDisplayText(q.ageLabel)}
+                  {q.derivedFrom1X2 ? ' · Derived from 1X2 (approximate)' : ''}
+                  {q.isStale ? ' · Stale (>6h)' : ''}
                 </span>
               </div>
               <span
@@ -321,6 +343,15 @@ export default function SlipCard({
     }
   };
 
+  const isBookableSlip = slip.isBookable !== false && !slip.includesModelFairOdds;
+  const slipOddsLabel =
+    slip.oddsSourceLabel ||
+    (isBookableSlip ? 'Bookmaker price' : 'Fair odds (no live price)');
+  const fairTotalDisplay = formatOddsNumber(slip.fairTotalOdds ?? slip.combinedOdds);
+  const fairWarningMessage =
+    slip.modelFairWarning ||
+    `Play only if your bookmaker offers at least ${fairTotalDisplay}. Lower than that is not worth it.`;
+
   return (
     <article className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3.5">
       {/* Plain-English top summary line */}
@@ -343,6 +374,20 @@ export default function SlipCard({
             <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)] tabular-nums">
               {slip.legsCount} {slip.legsCount === 1 ? 'leg' : 'legs'}
             </span>
+            <span
+              className={`px-2 py-0.5 rounded-[8px] text-[10.5px] font-bold border ${
+                isBookableSlip
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                  : 'bg-[var(--medium-soft)] border-[var(--medium)]/40 text-[var(--medium)]'
+              }`}
+            >
+              {slipOddsLabel}
+            </span>
+            {!isBookableSlip && (
+              <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-bold bg-[var(--surface-2)] border border-[var(--medium)]/40 text-[var(--medium)]">
+                Not bookable
+              </span>
+            )}
             {slip.isBestForTarget && !slip.isClosestFallback && (
               <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-bold bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)]">
                 Best for target
@@ -398,10 +443,17 @@ export default function SlipCard({
 
         <div className="text-right shrink-0">
           <div className="text-[10.5px] uppercase tracking-wide text-[var(--text-3)] font-semibold">
-            Total odds
+            {isBookableSlip ? 'Total odds' : 'Fair total odds'}
           </div>
           <div className="font-display text-[22px] font-bold text-[var(--text)] tabular-nums leading-tight">
             {formatOddsNumber(slip.combinedOdds)}
+          </div>
+          <div
+            className={`text-[10px] font-semibold ${
+              isBookableSlip ? 'text-[var(--accent)]' : 'text-[var(--medium)]'
+            }`}
+          >
+            {slipOddsLabel}
           </div>
         </div>
       </div>
@@ -433,10 +485,10 @@ export default function SlipCard({
       )}
 
       {/* Model fair warning banner */}
-      {slip.includesModelFairOdds && slip.modelFairWarning && (
-        <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
+      {!isBookableSlip && (
+        <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/45 flex items-start gap-2 text-[12px] font-semibold text-[var(--text)]">
           <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
-          <span className="leading-[1.45]">{slip.modelFairWarning}</span>
+          <span className="leading-[1.45]">{fairWarningMessage}</span>
         </div>
       )}
 
@@ -636,6 +688,17 @@ export default function SlipCard({
                   <div className="text-[10.5px] text-[var(--accent)] font-semibold tabular-nums">
                     Prob {(leg.calibratedProbability * 100).toFixed(1)}%
                   </div>
+                  {leg.oddsSourceType !== 'real_bookmaker' && (
+                    <div className="text-[10px] font-semibold text-[var(--medium)] tabular-nums">
+                      Min price:{' '}
+                      {(
+                        leg.minimumRequiredOdds ??
+                        (leg.calibratedProbability > 0
+                          ? Math.round((1 / leg.calibratedProbability) * 100) / 100
+                          : leg.decimalOdds)
+                      ).toFixed(2)}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -649,10 +712,23 @@ export default function SlipCard({
                 <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   {leg.oddsSourceType === 'real_bookmaker' ? (
                     <>
+                      <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--accent)] font-semibold text-[10.5px]">
+                        {leg.oddsSourceLabel || 'Bookmaker price'}
+                      </span>
                       <span className="font-semibold text-[var(--text)]">
                         {cleanDisplayText(leg.bookmakerName)}
                       </span>
                       <span>{cleanDisplayText(leg.priceAgeLabel)}</span>
+                      {leg.derivedFrom1X2 && (
+                        <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--surface)] border border-[var(--line)] text-[var(--text-2)] font-semibold text-[10px]">
+                          Derived from 1X2 (approximate)
+                        </span>
+                      )}
+                      {leg.isStalePrice && (
+                        <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] font-semibold text-[10px]">
+                          Stale (&gt;6h)
+                        </span>
+                      )}
                       {typeof leg.overround === 'number' && leg.overround > 0 && (
                         <span className="tabular-nums text-[var(--text-3)]">
                           Book {(leg.overround * 100).toFixed(1)}%
@@ -660,9 +736,20 @@ export default function SlipCard({
                       )}
                     </>
                   ) : (
-                    <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[var(--medium)] font-semibold text-[10.5px]">
-                      Fair odds (model)
-                    </span>
+                    <>
+                      <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[var(--medium)] font-semibold text-[10.5px]">
+                        {leg.oddsSourceLabel || 'Fair odds (no live price)'}
+                      </span>
+                      <span className="font-semibold text-[var(--text)] tabular-nums">
+                        Min price:{' '}
+                        {(
+                          leg.minimumRequiredOdds ??
+                          (leg.calibratedProbability > 0
+                            ? Math.round((1 / leg.calibratedProbability) * 100) / 100
+                            : leg.decimalOdds)
+                        ).toFixed(2)}
+                      </span>
+                    </>
                   )}
                 </span>
 
@@ -670,7 +757,7 @@ export default function SlipCard({
                   <span>
                     {leg.oddsSourceType === 'real_bookmaker'
                       ? cleanDisplayText(leg.probabilitySourceLabel || 'same as fixtures')
-                      : 'No live bookmaker price'}
+                      : 'Model estimate · not bookable'}
                   </span>
                 </span>
               </div>
@@ -731,21 +818,26 @@ export default function SlipCard({
 
       {/* Actions */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5">
-        {onTrackSlip && (
-          <button
-            type="button"
-            onClick={() => onTrackSlip(slip)}
-            disabled={isTracked || isTracking}
-            className={`min-h-[44px] px-2.5 rounded-[12px] border text-[12px] font-bold flex items-center justify-center gap-1.5 touch-press sm:col-span-1 ${
-              isTracked
-                ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)]'
-                : 'bg-[var(--accent-fill)] border-transparent text-[var(--accent-ink)] hover:opacity-95 disabled:opacity-60'
-            }`}
-          >
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            <span>{isTracked ? 'Tracked' : isTracking ? 'Saving...' : 'Track this slip'}</span>
-          </button>
-        )}
+        {onTrackSlip &&
+          (isBookableSlip ? (
+            <button
+              type="button"
+              onClick={() => onTrackSlip(slip)}
+              disabled={isTracked || isTracking}
+              className={`min-h-[44px] px-2.5 rounded-[12px] border text-[12px] font-bold flex items-center justify-center gap-1.5 touch-press sm:col-span-1 ${
+                isTracked
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)]'
+                  : 'bg-[var(--accent-fill)] border-transparent text-[var(--accent-ink)] hover:opacity-95 disabled:opacity-60'
+              }`}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{isTracked ? 'Tracked' : isTracking ? 'Saving...' : 'Track this slip'}</span>
+            </button>
+          ) : (
+            <div className="min-h-[44px] px-2.5 rounded-[12px] border border-[var(--medium)]/35 bg-[var(--medium-soft)] text-[11px] font-semibold text-[var(--medium)] flex items-center justify-center text-center sm:col-span-1">
+              Not bookable (fair odds)
+            </div>
+          ))}
 
         <button
           type="button"

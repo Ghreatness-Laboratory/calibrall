@@ -179,25 +179,22 @@ export function formatPriceAgeLabel(observedAt: string | null, nowMs: number): {
   const diffMs = Math.max(0, nowMs - obsMs);
   const mins = Math.round(diffMs / 60_000);
   if (mins <= 0) {
-    return { ageMinutes: 0, label: 'price from just now' };
-  }
-  if (mins === 1) {
-    return { ageMinutes: 1, label: 'price from 1 minute ago' };
+    return { ageMinutes: 0, label: 'Price from Just now' };
   }
   if (mins < 60) {
-    return { ageMinutes: mins, label: `price from ${mins} minutes ago` };
+    return { ageMinutes: mins, label: `Price from ${mins} m ago` };
   }
   const hrs = Math.floor(mins / 60);
   const remMins = mins % 60;
   if (remMins === 0) {
     return {
       ageMinutes: mins,
-      label: hrs === 1 ? 'price from 1 hour ago' : `price from ${hrs} hours ago`,
+      label: `Price from ${hrs} h ago`,
     };
   }
   return {
     ageMinutes: mins,
-    label: `price from ${hrs}h ${remMins}m ago`,
+    label: `Price from ${hrs} h ${remMins} m ago`,
   };
 }
 
@@ -214,6 +211,19 @@ export function isPriceFresh(
   if (obsMs > nowMs + 120_000) return false; // reject absurd future timestamps
   const ageMs = nowMs - obsMs;
   if (ageMs > maxPriceAgeMinutes * 60_000) return false;
+  return true;
+}
+
+function isValidStoredQuoteTimestamp(
+  observedAt: string | null | undefined,
+  kickoffMs: number,
+  nowMs: number
+): boolean {
+  if (!observedAt) return false;
+  const obsMs = Date.parse(observedAt);
+  if (!Number.isFinite(obsMs)) return false;
+  if (obsMs > kickoffMs) return false;
+  if (obsMs > nowMs + 120_000) return false;
   return true;
 }
 
@@ -288,6 +298,115 @@ function isConsensusBookmakerName(name: string): boolean {
   return lower.includes('consensus') || lower.includes('average');
 }
 
+function deriveDoubleChanceQuotesFrom1X2(params: {
+  fixture: Fixture;
+  targetCode: 'DC_1X' | 'DC_X2' | 'DC_12';
+  snapshots: StoredOddsSnapshot[];
+  kickoffMs: number;
+  nowMs: number;
+  maxPriceAgeMinutes: number;
+}): {
+  freshQuotes: SlipBookmakerQuote[];
+  staleQuotes: SlipBookmakerQuote[];
+} {
+  const { fixture, targetCode, snapshots, kickoffMs, nowMs, maxPriceAgeMinutes } = params;
+  type Bk1X2 = {
+    bookmaker: string;
+    isConsensus: boolean;
+    home?: { price: number; observedAt: string; ms: number };
+    draw?: { price: number; observedAt: string; ms: number };
+    away?: { price: number; observedAt: string; ms: number };
+  };
+  const byBk = new Map<string, Bk1X2>();
+
+  for (const snap of snapshots) {
+    const norm = normalizeSnapshotMarketCode(snap.market_code);
+    if (norm !== '1X2_HOME' && norm !== '1X2_DRAW' && norm !== '1X2_AWAY') continue;
+    const price = Number(snap.decimal_odds);
+    if (!Number.isFinite(price) || price <= 1.01) continue;
+    if (!isValidStoredQuoteTimestamp(snap.observed_at, kickoffMs, nowMs)) continue;
+    const obsAt = String(snap.observed_at);
+    const ms = Date.parse(obsAt);
+    const cleanBk = cleanDisplayText(snap.bookmaker || 'Bookmaker');
+    const key = cleanBk.toLowerCase();
+    const entry: Bk1X2 = byBk.get(key) || {
+      bookmaker: cleanBk,
+      isConsensus: isConsensusBookmakerName(cleanBk),
+    };
+    const slot = { price, observedAt: obsAt, ms };
+    if (norm === '1X2_HOME' && (!entry.home || ms > entry.home.ms)) entry.home = slot;
+    if (norm === '1X2_DRAW' && (!entry.draw || ms > entry.draw.ms)) entry.draw = slot;
+    if (norm === '1X2_AWAY' && (!entry.away || ms > entry.away.ms)) entry.away = slot;
+    byBk.set(key, entry);
+  }
+
+  const vo = fixture.verifiedOdds;
+  if (
+    vo &&
+    vo.homeWin &&
+    vo.draw &&
+    vo.awayWin &&
+    vo.homeWin > 1.01 &&
+    vo.draw > 1.01 &&
+    vo.awayWin > 1.01 &&
+    isValidStoredQuoteTimestamp(vo.observedAt, kickoffMs, nowMs)
+  ) {
+    const cleanBk = cleanDisplayText(vo.bookmakerName || 'EU Bookmaker Consensus');
+    const key = cleanBk.toLowerCase();
+    if (!byBk.has(key)) {
+      const obsAt = String(vo.observedAt);
+      const ms = Date.parse(obsAt);
+      byBk.set(key, {
+        bookmaker: cleanBk,
+        isConsensus: true,
+        home: { price: Number(vo.homeWin), observedAt: obsAt, ms },
+        draw: { price: Number(vo.draw), observedAt: obsAt, ms },
+        away: { price: Number(vo.awayWin), observedAt: obsAt, ms },
+      });
+    }
+  }
+
+  const freshQuotes: SlipBookmakerQuote[] = [];
+  const staleQuotes: SlipBookmakerQuote[] = [];
+
+  for (const entry of byBk.values()) {
+    if (!entry.home || !entry.draw || !entry.away) continue;
+    const invH = 1 / entry.home.price;
+    const invD = 1 / entry.draw.price;
+    const invA = 1 / entry.away.price;
+    const overroundSum = invH + invD + invA;
+    if (!Number.isFinite(overroundSum) || overroundSum <= 0.9) continue;
+
+    const pH = invH / overroundSum;
+    const pD = invD / overroundSum;
+    const pA = invA / overroundSum;
+    const pDC = targetCode === 'DC_1X' ? pH + pD : targetCode === 'DC_X2' ? pD + pA : pH + pA;
+    if (!Number.isFinite(pDC) || pDC <= 0.02 || pDC >= 0.995) continue;
+
+    const dcMargin = Math.min(1.08, Math.max(1.03, overroundSum));
+    const derivedOdds = Math.max(1.03, Math.round((1 / (pDC * dcMargin)) * 1000) / 1000);
+    const earliest = [entry.home, entry.draw, entry.away].sort((a, b) => a.ms - b.ms)[0];
+    const isFresh = isPriceFresh(earliest.observedAt, kickoffMs, nowMs, maxPriceAgeMinutes);
+    const ageInfo = formatPriceAgeLabel(earliest.observedAt, nowMs);
+
+    const quote: SlipBookmakerQuote = {
+      bookmaker: entry.bookmaker,
+      decimalOdds: derivedOdds,
+      observedAt: earliest.observedAt,
+      ageMinutes: ageInfo.ageMinutes,
+      ageLabel: ageInfo.label,
+      isConsensus: entry.isConsensus,
+      derivedFrom1X2: true,
+      isStalePrice: !isFresh,
+    };
+
+    if (isFresh) freshQuotes.push(quote);
+    else staleQuotes.push(quote);
+  }
+
+  return { freshQuotes, staleQuotes };
+}
+
 function resolveFootballRealQuotes(params: {
   fixture: Fixture;
   marketCode: string;
@@ -300,22 +419,18 @@ function resolveFootballRealQuotes(params: {
   hadStaleOnly: boolean;
 } {
   const { fixture, marketCode, snapshots, kickoffMs, nowMs, maxPriceAgeMinutes } = params;
-  const freshQuotes: SlipBookmakerQuote[] = [];
-  let sawAnyMatchingQuote = false;
+  const freshMap = new Map<string, SlipBookmakerQuote>();
+  const staleMap = new Map<string, SlipBookmakerQuote>();
 
   const targetCode = normalizeSnapshotMarketCode(marketCode);
-  const byBookmaker = new Map<string, SlipBookmakerQuote>();
 
   for (const snap of snapshots) {
     if (normalizeSnapshotMarketCode(snap.market_code) !== targetCode) continue;
     const oddsVal = Number(snap.decimal_odds);
     if (!Number.isFinite(oddsVal) || oddsVal <= 1.01) continue;
-    sawAnyMatchingQuote = true;
+    if (!isValidStoredQuoteTimestamp(snap.observed_at, kickoffMs, nowMs)) continue;
 
-    if (!isPriceFresh(snap.observed_at, kickoffMs, nowMs, maxPriceAgeMinutes)) {
-      continue;
-    }
-
+    const isFresh = isPriceFresh(snap.observed_at, kickoffMs, nowMs, maxPriceAgeMinutes);
     const cleanBk = cleanDisplayText(snap.bookmaker || 'Bookmaker');
     const ageInfo = formatPriceAgeLabel(snap.observed_at || null, nowMs);
     const quote: SlipBookmakerQuote = {
@@ -325,45 +440,78 @@ function resolveFootballRealQuotes(params: {
       ageMinutes: ageInfo.ageMinutes,
       ageLabel: ageInfo.label,
       isConsensus: isConsensusBookmakerName(cleanBk),
+      derivedFrom1X2: false,
+      isStalePrice: !isFresh,
     };
 
-    const existing = byBookmaker.get(cleanBk.toLowerCase());
+    const targetMap = isFresh ? freshMap : staleMap;
+    const existing = targetMap.get(cleanBk.toLowerCase());
     if (
       !existing ||
       Date.parse(quote.observedAt || '') > Date.parse(existing.observedAt || '')
     ) {
-      byBookmaker.set(cleanBk.toLowerCase(), quote);
+      targetMap.set(cleanBk.toLowerCase(), quote);
     }
   }
 
-  for (const q of byBookmaker.values()) {
-    freshQuotes.push(q);
-  }
-
-  // Fallback to fixture.verifiedOdds consensus quote ONLY if fresh and not already represented
+  // Fallback to fixture.verifiedOdds consensus quote if valid timestamp and not already represented
   const fallback = getFallbackVerifiedOddsPrice(fixture, targetCode);
-  if (fallback) {
-    sawAnyMatchingQuote = true;
-    if (isPriceFresh(fallback.observedAt, kickoffMs, nowMs, maxPriceAgeMinutes)) {
-      const hasConsensus = freshQuotes.some((q) => q.isConsensus);
-      if (!hasConsensus && !byBookmaker.has(fallback.bookmaker.toLowerCase())) {
-        const ageInfo = formatPriceAgeLabel(fallback.observedAt, nowMs);
-        freshQuotes.push({
-          bookmaker: fallback.bookmaker,
-          decimalOdds: fallback.price,
-          observedAt: fallback.observedAt,
-          ageMinutes: ageInfo.ageMinutes,
-          ageLabel: ageInfo.label,
-          isConsensus: true,
-        });
-      }
+  if (fallback && isValidStoredQuoteTimestamp(fallback.observedAt, kickoffMs, nowMs)) {
+    const isFresh = isPriceFresh(fallback.observedAt, kickoffMs, nowMs, maxPriceAgeMinutes);
+    const targetMap = isFresh ? freshMap : staleMap;
+    const hasConsensus = Array.from(targetMap.values()).some((q) => q.isConsensus);
+    if (!hasConsensus && !targetMap.has(fallback.bookmaker.toLowerCase())) {
+      const ageInfo = formatPriceAgeLabel(fallback.observedAt, nowMs);
+      targetMap.set(fallback.bookmaker.toLowerCase(), {
+        bookmaker: fallback.bookmaker,
+        decimalOdds: fallback.price,
+        observedAt: fallback.observedAt,
+        ageMinutes: ageInfo.ageMinutes,
+        ageLabel: ageInfo.label,
+        isConsensus: true,
+        derivedFrom1X2: false,
+        isStalePrice: !isFresh,
+      });
     }
   }
 
-  freshQuotes.sort((a, b) => b.decimalOdds - a.decimalOdds);
+  const directFresh = Array.from(freshMap.values());
+  const directStale = Array.from(staleMap.values());
+
+  // Derive Double Chance (DC_1X / DC_X2 / DC_12) prices from 1X2 when direct DC prices are missing
+  let selectedQuotes: SlipBookmakerQuote[];
+  let usedFresh = false;
+  if (directFresh.length > 0) {
+    selectedQuotes = directFresh;
+    usedFresh = true;
+  } else if (
+    (targetCode === 'DC_1X' || targetCode === 'DC_X2' || targetCode === 'DC_12') &&
+    directStale.length === 0
+  ) {
+    const derived = deriveDoubleChanceQuotesFrom1X2({
+      fixture,
+      targetCode,
+      snapshots,
+      kickoffMs,
+      nowMs,
+      maxPriceAgeMinutes,
+    });
+    if (derived.freshQuotes.length > 0) {
+      selectedQuotes = derived.freshQuotes;
+      usedFresh = true;
+    } else {
+      selectedQuotes = derived.staleQuotes;
+      usedFresh = false;
+    }
+  } else {
+    selectedQuotes = directStale;
+    usedFresh = false;
+  }
+
+  selectedQuotes.sort((a, b) => b.decimalOdds - a.decimalOdds);
   return {
-    freshQuotes,
-    hadStaleOnly: sawAnyMatchingQuote && freshQuotes.length === 0,
+    freshQuotes: selectedQuotes,
+    hadStaleOnly: selectedQuotes.length > 0 && !usedFresh,
   };
 }
 
@@ -380,21 +528,18 @@ function resolveBasketballRealQuotes(params: {
   const { pick, quotes, kickoffMs, nowMs, maxPriceAgeMinutes } = params;
   const isOver =
     pick.marketCode.toUpperCase().endsWith('_OVER') || /\bover\b/i.test(pick.selection);
-  const freshQuotes: SlipBookmakerQuote[] = [];
-  let sawAnyMatching = false;
 
-  const byBookmaker = new Map<string, SlipBookmakerQuote>();
+  const freshMap = new Map<string, SlipBookmakerQuote>();
+  const staleMap = new Map<string, SlipBookmakerQuote>();
+
   for (const q of quotes) {
     if (q.market_category !== pick.marketCategory || q.side !== pick.side) continue;
     if (Math.abs(Number(q.line) - Number(pick.line)) > 0.01) continue;
     const rawOdds = isOver ? q.over_odds : q.under_odds;
     if (!rawOdds || !Number.isFinite(rawOdds) || rawOdds <= 1.01) continue;
+    if (!isValidStoredQuoteTimestamp(q.observed_at, kickoffMs, nowMs)) continue;
 
-    sawAnyMatching = true;
-    if (!isPriceFresh(q.observed_at, kickoffMs, nowMs, maxPriceAgeMinutes)) {
-      continue;
-    }
-
+    const isFresh = isPriceFresh(q.observed_at, kickoffMs, nowMs, maxPriceAgeMinutes);
     const cleanBk = cleanDisplayText(q.bookmaker || 'Bookmaker');
     const ageInfo = formatPriceAgeLabel(q.observed_at, nowMs);
     const quote: SlipBookmakerQuote = {
@@ -404,25 +549,28 @@ function resolveBasketballRealQuotes(params: {
       ageMinutes: ageInfo.ageMinutes,
       ageLabel: ageInfo.label,
       isConsensus: isConsensusBookmakerName(cleanBk),
+      derivedFrom1X2: false,
+      isStalePrice: !isFresh,
     };
 
-    const existing = byBookmaker.get(cleanBk.toLowerCase());
+    const targetMap = isFresh ? freshMap : staleMap;
+    const existing = targetMap.get(cleanBk.toLowerCase());
     if (
       !existing ||
       Date.parse(quote.observedAt || '') > Date.parse(existing.observedAt || '')
     ) {
-      byBookmaker.set(cleanBk.toLowerCase(), quote);
+      targetMap.set(cleanBk.toLowerCase(), quote);
     }
   }
 
-  for (const q of byBookmaker.values()) {
-    freshQuotes.push(q);
-  }
-  freshQuotes.sort((a, b) => b.decimalOdds - a.decimalOdds);
+  const freshQuotes = Array.from(freshMap.values());
+  const staleQuotes = Array.from(staleMap.values());
+  const selected = freshQuotes.length > 0 ? freshQuotes : staleQuotes;
+  selected.sort((a, b) => b.decimalOdds - a.decimalOdds);
 
   return {
-    freshQuotes,
-    hadStaleOnly: sawAnyMatching && freshQuotes.length === 0,
+    freshQuotes: selected,
+    hadStaleOnly: freshQuotes.length === 0 && staleQuotes.length > 0,
   };
 }
 
@@ -823,8 +971,8 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         // Strict SSOT: preserve exact confidence tier from Fixtures without silently downgrading.
         const effectiveTier = pick.confidenceTier;
 
-        // Check real bookmaker prices vs model-fair fallback
-        const { freshQuotes, hadStaleOnly } = resolveFootballRealQuotes({
+        // Check real bookmaker prices (including derived DC & stale markers) vs model-fair fallback
+        const { freshQuotes: resolvedQuotes, hadStaleOnly } = resolveFootballRealQuotes({
           fixture,
           marketCode: pick.marketCode,
           snapshots,
@@ -833,7 +981,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           maxPriceAgeMinutes,
         });
 
-        if (freshQuotes.length > 0) {
+        if (resolvedQuotes.length > 0) {
           realPricedMatchIds.add(fixture.id);
         }
         modelFairMatchIds.add(fixture.id);
@@ -842,12 +990,12 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           diagnostics.rejectedStalePrices++;
         }
 
-        if (freshQuotes.length === 0 && input.oddsBasis === 'real') {
-          continue;
-        }
-
         let decimalOdds: number;
         let oddsSourceType: 'real_bookmaker' | 'model_fair';
+        let oddsSourceLabel: 'Bookmaker price' | 'Fair odds (no live price)';
+        let minimumRequiredOdds: number | null = null;
+        let derivedFrom1X2 = false;
+        let isStalePrice = false;
         let bookmakerName: string;
         let observedAt: string | null;
         let priceAgeMinutes: number | null;
@@ -860,16 +1008,20 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         let bookmakerQuotes: SlipBookmakerQuote[] = [];
         let bestQuoteApplied = false;
 
-        if (freshQuotes.length > 0) {
-          const pickedQuote = selectQuoteForSlip(freshQuotes, input.bestPriceComparison);
+        if (resolvedQuotes.length > 0) {
+          const pickedQuote = selectQuoteForSlip(resolvedQuotes, input.bestPriceComparison);
           decimalOdds = pickedQuote.chosen.decimalOdds;
           oddsSourceType = 'real_bookmaker';
+          oddsSourceLabel = 'Bookmaker price';
+          derivedFrom1X2 = Boolean(pickedQuote.chosen.derivedFrom1X2);
+          isStalePrice = Boolean(pickedQuote.chosen.isStalePrice);
           bookmakerName = pickedQuote.chosen.bookmaker;
           observedAt = pickedQuote.chosen.observedAt;
           priceAgeMinutes = pickedQuote.chosen.ageMinutes;
           priceAgeLabel = pickedQuote.chosen.ageLabel;
           bookmakerQuotes = pickedQuote.exposedQuotes;
           bestQuoteApplied = pickedQuote.bestApplied;
+          trackObservedIso(observedAt);
 
           const demarg = computeFootballMarketDemarginedStats({
             marketCode: pick.marketCode,
@@ -882,13 +1034,14 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           fairProbability = demarg.fairProbability;
           overround = demarg.overround;
         } else {
-          // Model-fair odds ONLY when input.oddsBasis === 'model_fair'
           decimalOdds = Math.max(1.03, Math.round((1 / modelProbability) * 1000) / 1000);
           oddsSourceType = 'model_fair';
-          bookmakerName = 'Fair odds (model)';
+          oddsSourceLabel = 'Fair odds (no live price)';
+          minimumRequiredOdds = decimalOdds;
+          bookmakerName = 'Fair odds (no live price)';
           observedAt = null;
           priceAgeMinutes = null;
-          priceAgeLabel = 'model estimate, no market price';
+          priceAgeLabel = 'Fair odds (no live price)';
           fairProbability = Math.round(modelProbability * 10000) / 10000;
           overround = null;
         }
@@ -1006,6 +1159,10 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           line: pick.line ?? null,
           decimalOdds,
           oddsSourceType,
+          oddsSourceLabel,
+          minimumRequiredOdds,
+          derivedFrom1X2,
+          isStalePrice,
           bookmakerName: cleanDisplayText(bookmakerName),
           observedAt,
           priceAgeMinutes,
@@ -1161,7 +1318,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           !isSpeculative &&
           (effectiveTier === 'HIGH' || effectiveTier === 'MEDIUM');
 
-        const { freshQuotes, hadStaleOnly } = resolveBasketballRealQuotes({
+        const { freshQuotes: resolvedQuotes, hadStaleOnly } = resolveBasketballRealQuotes({
           pick,
           quotes,
           kickoffMs,
@@ -1169,7 +1326,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           maxPriceAgeMinutes,
         });
 
-        if (freshQuotes.length > 0) {
+        if (resolvedQuotes.length > 0) {
           realPricedMatchIds.add(fixture.id);
         }
         modelFairMatchIds.add(fixture.id);
@@ -1178,12 +1335,11 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           diagnostics.rejectedStalePrices++;
         }
 
-        if (freshQuotes.length === 0 && input.oddsBasis === 'real') {
-          continue;
-        }
-
         let decimalOdds: number;
         let oddsSourceType: 'real_bookmaker' | 'model_fair';
+        let oddsSourceLabel: 'Bookmaker price' | 'Fair odds (no live price)';
+        let minimumRequiredOdds: number | null = null;
+        let isStalePrice = false;
         let bookmakerName: string;
         let observedAt: string | null;
         let priceAgeMinutes: number | null;
@@ -1196,16 +1352,19 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         let bookmakerQuotes: SlipBookmakerQuote[] = [];
         let bestQuoteApplied = false;
 
-        if (freshQuotes.length > 0) {
-          const pickedQuote = selectQuoteForSlip(freshQuotes, input.bestPriceComparison);
+        if (resolvedQuotes.length > 0) {
+          const pickedQuote = selectQuoteForSlip(resolvedQuotes, input.bestPriceComparison);
           decimalOdds = pickedQuote.chosen.decimalOdds;
           oddsSourceType = 'real_bookmaker';
+          oddsSourceLabel = 'Bookmaker price';
+          isStalePrice = Boolean(pickedQuote.chosen.isStalePrice);
           bookmakerName = pickedQuote.chosen.bookmaker;
           observedAt = pickedQuote.chosen.observedAt;
           priceAgeMinutes = pickedQuote.chosen.ageMinutes;
           priceAgeLabel = pickedQuote.chosen.ageLabel;
           bookmakerQuotes = pickedQuote.exposedQuotes;
           bestQuoteApplied = pickedQuote.bestApplied;
+          trackObservedIso(observedAt);
 
           const demarg = computeBasketballDemarginedStats({
             pick,
@@ -1220,10 +1379,12 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         } else {
           decimalOdds = Math.max(1.03, Math.round((1 / modelProbability) * 1000) / 1000);
           oddsSourceType = 'model_fair';
-          bookmakerName = 'Fair odds (model)';
+          oddsSourceLabel = 'Fair odds (no live price)';
+          minimumRequiredOdds = decimalOdds;
+          bookmakerName = 'Fair odds (no live price)';
           observedAt = null;
           priceAgeMinutes = null;
-          priceAgeLabel = 'model estimate, no market price';
+          priceAgeLabel = 'Fair odds (no live price)';
           fairProbability = Math.round(modelProbability * 10000) / 10000;
           overround = null;
         }
@@ -1328,6 +1489,10 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           line: Number.isFinite(pick.line) ? pick.line : null,
           decimalOdds,
           oddsSourceType,
+          oddsSourceLabel,
+          minimumRequiredOdds,
+          derivedFrom1X2: false,
+          isStalePrice,
           bookmakerName: cleanDisplayText(bookmakerName),
           observedAt,
           priceAgeMinutes,
@@ -1621,33 +1786,58 @@ function filterPrecomputedCandidates(params: {
   let rejectedStalePrices = 0;
   let latestObservedMs = -Infinity;
 
-  for (const leg of allCandidates) {
-    if (input.sport !== 'all' && leg.sport !== input.sport) continue;
-    if (compSet && !compSet.has(leg.competitionId.toLowerCase())) continue;
-    if (!matchesDayFilter(leg.kickoffTime, input.day)) continue;
-    if (flaggedFixtureIds && flaggedFixtureIds.has(leg.matchId)) continue;
+  for (const rawLeg of allCandidates) {
+    if (input.sport !== 'all' && rawLeg.sport !== input.sport) continue;
+    if (compSet && !compSet.has(rawLeg.competitionId.toLowerCase())) continue;
+    if (!matchesDayFilter(rawLeg.kickoffTime, input.day)) continue;
+    if (flaggedFixtureIds && flaggedFixtureIds.has(rawLeg.matchId)) continue;
 
-    const kickoffMs = Date.parse(leg.kickoffTime);
+    const kickoffMs = Date.parse(rawLeg.kickoffTime);
     if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs) continue;
-    upcomingMatchIds.add(leg.matchId);
+    upcomingMatchIds.add(rawLeg.matchId);
 
-    if (marketSet && !marketSet.has(leg.marketGroup)) continue;
+    if (marketSet && !marketSet.has(rawLeg.marketGroup)) continue;
 
+    let leg = rawLeg;
     if (leg.oddsSourceType === 'real_bookmaker') {
       if (leg.observedAt) {
         const obsMs = Date.parse(leg.observedAt);
         if (Number.isFinite(obsMs) && obsMs <= nowMs + 120_000 && obsMs > latestObservedMs) {
           latestObservedMs = obsMs;
         }
-        if (!isPriceFresh(leg.observedAt, kickoffMs, nowMs, maxPriceAgeMinutes)) {
+        const fresh = isPriceFresh(leg.observedAt, kickoffMs, nowMs, maxPriceAgeMinutes);
+        const ageInfo = formatPriceAgeLabel(leg.observedAt, nowMs);
+        if (!fresh) {
           rejectedStalePrices++;
-          if (input.oddsBasis === 'real') continue;
         }
+        leg = {
+          ...leg,
+          oddsSourceLabel: 'Bookmaker price',
+          minimumRequiredOdds: null,
+          priceAgeMinutes: ageInfo.ageMinutes,
+          priceAgeLabel: ageInfo.label,
+          isStalePrice: !fresh,
+        };
+      } else {
+        leg = {
+          ...leg,
+          oddsSourceLabel: 'Bookmaker price',
+          minimumRequiredOdds: null,
+        };
       }
       realMatchIds.add(leg.matchId);
       realPricedLegs++;
     } else {
-      if (input.oddsBasis === 'real') continue;
+      const minOdds =
+        leg.minimumRequiredOdds ??
+        Math.max(1.03, Math.round((1 / leg.calibratedProbability) * 1000) / 1000);
+      leg = {
+        ...leg,
+        oddsSourceLabel: 'Fair odds (no live price)',
+        minimumRequiredOdds: minOdds,
+        bookmakerName: 'Fair odds (no live price)',
+        priceAgeLabel: 'Fair odds (no live price)',
+      };
       modelFairLegs++;
     }
 
@@ -1918,7 +2108,7 @@ export async function loadAndBuildSlipCandidates(
   const compKey = compSet && compSet.size > 0 ? Array.from(compSet).sort().join(',') : 'all';
   const marketsKey =
     input.markets && input.markets.length > 0 ? [...input.markets].sort().join(',') : 'all';
-  const candidateCacheKey = `slip_candidates_pool:v3:${input.day}:${input.sport}:${compKey}:${marketsKey}:${input.oddsBasis}:${input.bestPriceComparison ? 1 : 0}:${input.maxPriceAgeMinutes ?? 'def'}`;
+  const candidateCacheKey = `slip_candidates_pool:v4:${input.day}:${input.sport}:${compKey}:${marketsKey}:${input.oddsBasis}:${input.bestPriceComparison ? 1 : 0}:${input.maxPriceAgeMinutes ?? 'def'}`;
 
   if (!input.nowMs) {
     const cachedPool = await serverCache.get<CandidateBuildOutput>(candidateCacheKey);

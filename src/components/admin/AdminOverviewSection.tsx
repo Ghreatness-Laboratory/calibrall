@@ -71,6 +71,11 @@ interface OverviewResponse {
       monthlyLimit: number;
       monthlyRemaining: number | null;
       monthlyUsed: number | null;
+      pctUsed?: number;
+      budgetStopped90Pct?: boolean;
+      stopThresholdPct?: number;
+      stopReason?: string | null;
+      avgCreditsPerDayThisMonth?: number;
       sharedDailyCap: number;
       footballCreditsToday: number;
       basketballCreditsToday: number;
@@ -902,17 +907,37 @@ export default function AdminOverviewSection() {
           </div>
 
           {data.providerBudget.monthlyOddsSummary && (
-            <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)] space-y-1 text-[11.5px]">
+            <div
+              className={`p-2.5 rounded-[8px] border space-y-1.5 text-[11.5px] ${
+                data.providerBudget.monthlyOddsSummary.budgetStopped90Pct
+                  ? 'bg-[var(--danger-muted)] border-[var(--danger)]'
+                  : 'bg-[var(--surface-2)] border-[var(--border)]'
+              }`}
+            >
               <div className="flex items-center justify-between gap-2 font-medium text-[var(--text)]">
                 <span>Monthly Odds API 500 credit pool</span>
                 <span className="font-mono tabular-nums">
                   {data.providerBudget.monthlyOddsSummary.monthlyUsed !== null
-                    ? `${data.providerBudget.monthlyOddsSummary.monthlyUsed} used / ${data.providerBudget.monthlyOddsSummary.monthlyLimit} (${data.providerBudget.monthlyOddsSummary.monthlyRemaining} left)`
+                    ? `${data.providerBudget.monthlyOddsSummary.monthlyUsed} used / ${data.providerBudget.monthlyOddsSummary.monthlyLimit} (${
+                        data.providerBudget.monthlyOddsSummary.pctUsed ??
+                        Math.round((data.providerBudget.monthlyOddsSummary.monthlyUsed / data.providerBudget.monthlyOddsSummary.monthlyLimit) * 100)
+                      }%, ${data.providerBudget.monthlyOddsSummary.monthlyRemaining} left)`
                     : `${data.providerBudget.monthlyOddsSummary.sharedDailyCap} per day cap of ${data.providerBudget.monthlyOddsSummary.monthlyLimit} monthly`}
                 </span>
               </div>
+              {data.providerBudget.monthlyOddsSummary.budgetStopped90Pct && (
+                <div className="font-medium text-[var(--danger)]">
+                  {cleanDisplayText(
+                    data.providerBudget.monthlyOddsSummary.stopReason ||
+                      'Automatic Odds API fetch stopped: monthly credit budget reached 90% (450/500).'
+                  )}
+                </div>
+              )}
               <div className="text-[11px] text-[var(--text-2)]">
-                {cleanDisplayText(data.providerBudget.monthlyOddsSummary.spendAllocationNote)} Today: {data.providerBudget.monthlyOddsSummary.footballCreditsToday} football + {data.providerBudget.monthlyOddsSummary.basketballCreditsToday} basketball credits.
+                {cleanDisplayText(data.providerBudget.monthlyOddsSummary.spendAllocationNote)} Today: {data.providerBudget.monthlyOddsSummary.footballCreditsToday} football + {data.providerBudget.monthlyOddsSummary.basketballCreditsToday} basketball credits
+                {typeof data.providerBudget.monthlyOddsSummary.avgCreditsPerDayThisMonth === 'number'
+                  ? ` · Month avg: ${data.providerBudget.monthlyOddsSummary.avgCreditsPerDayThisMonth} credits/day.`
+                  : '.'}
               </div>
             </div>
           )}

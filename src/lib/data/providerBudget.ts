@@ -179,15 +179,15 @@ export const PROVIDER_BUDGETS: Record<ProviderId, ProviderBudgetSpec> = {
     id: 'the-odds-api',
     name: 'The Odds API v4',
     sport: 'odds',
-    freeQuota: '500 credits/month (~16 credits/day average ceiling)',
+    freeQuota: '500 credits/month (automatic stop at 90% = 450 credits)',
     dailyQuotaLimit: 16,
     callsPerLiveRefresh: 0,
     callsPerScheduleRefresh: 6,
-    liveRefreshIntervalMinutes: 180,
-    scheduleRefreshIntervalMinutes: 180,
-    budgetedCallsPerDay: 16,
-    beforeCallsPerDayEstimate: 'Uncapped blind polling of 10 leagues every 6h (up to 40/day) exhausting 500/month in <13 days',
-    notes: 'Refreshes active matchday leagues (next 36h, today first) only when stored odds are missing or >=180m old, capped per run and <=16 credits/day inside the 500/month limit.',
+    liveRefreshIntervalMinutes: 360,
+    scheduleRefreshIntervalMinutes: 360,
+    budgetedCallsPerDay: 14,
+    beforeCallsPerDayEstimate: 'Blind 6h polling + per-event basketball calls + us,eu 2-region requests exhausting 500/month mid-month',
+    notes: 'Per-league only (never per-event), today+tomorrow top leagues, markets h2h,totals, 1 region, refreshed in morning + ~3h pre-kickoff, hard-stopped at 90% monthly budget (450/500).',
   },
   espn_soccer: {
     id: 'espn_soccer',
@@ -247,3 +247,78 @@ export function getBudgetSummary() {
     providers,
   };
 }
+
+export interface OddsRefreshWindowStatus {
+  inWindow: boolean;
+  windowName: 'morning' | 'pre_kickoff' | 'outside';
+  mainKickoffUtc: string | null;
+  reason: string;
+}
+
+export function evaluateOddsRefreshWindow(
+  nowMs: number,
+  upcomingKickoffTimesIso: string[]
+): OddsRefreshWindowStatus {
+  const nowDate = new Date(nowMs);
+  const utcHour = nowDate.getUTCHours();
+  const todayYmd = nowDate.toISOString().slice(0, 10);
+
+  const todayKickoffsMs = upcomingKickoffTimesIso
+    .filter((iso) => String(iso || '').slice(0, 10) === todayYmd)
+    .map((iso) => Date.parse(iso))
+    .filter((ms) => Number.isFinite(ms) && ms > nowMs)
+    .sort((a, b) => a - b);
+
+  let mainKickoffMs: number | null = null;
+  if (todayKickoffsMs.length > 0) {
+    const byHour = new Map<number, number[]>();
+    for (const ms of todayKickoffsMs) {
+      const hr = new Date(ms).getUTCHours();
+      const arr = byHour.get(hr) || [];
+      arr.push(ms);
+      byHour.set(hr, arr);
+    }
+    let bestArr = todayKickoffsMs;
+    let bestCount = -1;
+    for (const arr of byHour.values()) {
+      if (arr.length > bestCount) {
+        bestCount = arr.length;
+        bestArr = arr;
+      }
+    }
+    mainKickoffMs = bestArr[0] ?? todayKickoffsMs[0];
+  }
+
+  // Second refresh: ~3 hours before today's main kickoff cluster ([T-4h, T-1.5h])
+  if (mainKickoffMs !== null) {
+    const minsBefore = (mainKickoffMs - nowMs) / 60_000;
+    if (minsBefore >= 90 && minsBefore <= 240) {
+      return {
+        inWindow: true,
+        windowName: 'pre_kickoff',
+        mainKickoffUtc: new Date(mainKickoffMs).toISOString(),
+        reason: `Pre-kickoff window (~${Math.round((minsBefore / 60) * 10) / 10}h before main kickoff)`,
+      };
+    }
+  }
+
+  // First refresh: Morning window (06:00 - 10:00 UTC)
+  if (utcHour >= 6 && utcHour < 10) {
+    return {
+      inWindow: true,
+      windowName: 'morning',
+      mainKickoffUtc: mainKickoffMs ? new Date(mainKickoffMs).toISOString() : null,
+      reason: 'Morning odds refresh window (06:00-10:00 UTC)',
+    };
+  }
+
+  return {
+    inWindow: false,
+    windowName: 'outside',
+    mainKickoffUtc: mainKickoffMs ? new Date(mainKickoffMs).toISOString() : null,
+    reason: mainKickoffMs
+      ? `Outside morning (06-10 UTC) and ~3h pre-kickoff window (main kickoff ${new Date(mainKickoffMs).toISOString().slice(11, 16)} UTC)`
+      : 'Outside morning odds refresh window (06-10 UTC) with no remaining matches today',
+  };
+}
+

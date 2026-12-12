@@ -27,6 +27,7 @@ import {
   getAllProviderSyncStates,
   getStoredSportFreshness,
   getTheOddsApiCreditsUsedToday,
+  getTheOddsApiMonthlyBudgetStatus,
   SHARED_DAILY_ODDS_CAP,
 } from '@/lib/data/providerCallLogger';
 import { getBudgetSummary, PROVIDER_BUDGETS, type SyncMode } from '@/lib/data/providerBudget';
@@ -830,11 +831,10 @@ export async function getAdminOverview() {
 
   const resetsAtUtc = getNextUtcMidnightIso(now.getTime());
   const oddsState = syncStates.find((st) => st.id === 'provider:the-odds-api');
-  const monthlyRemainingNum = oddsState?.quotaRemaining ? Number(oddsState.quotaRemaining) : NaN;
-  const monthlyRemaining = Number.isFinite(monthlyRemainingNum) ? monthlyRemainingNum : null;
-  const monthlyLimit = 500;
-  const monthlyUsed =
-    monthlyRemaining !== null ? Math.max(0, monthlyLimit - monthlyRemaining) : null;
+  const monthlyBudgetStatus = await getTheOddsApiMonthlyBudgetStatus(now.getTime());
+  const monthlyLimit = monthlyBudgetStatus.monthlyLimit;
+  const monthlyRemaining = monthlyBudgetStatus.monthlyRemaining;
+  const monthlyUsed = monthlyBudgetStatus.monthlyUsed;
 
   const normalizedCallsByProvider: Record<string, number> = { ...callsTodayByProvider };
   const combinedBbCalls =
@@ -934,12 +934,17 @@ export async function getAdminOverview() {
         monthlyLimit,
         monthlyRemaining,
         monthlyUsed,
+        pctUsed: monthlyBudgetStatus.pctUsed,
+        budgetStopped90Pct: monthlyBudgetStatus.budgetStopped90Pct,
+        stopThresholdPct: monthlyBudgetStatus.stopThresholdPct,
+        stopReason: monthlyBudgetStatus.stopReason,
+        avgCreditsPerDayThisMonth: monthlyBudgetStatus.avgCreditsPerDayThisMonth,
         sharedDailyCap: SHARED_DAILY_ODDS_CAP,
         footballCreditsToday: oddsCreditsToday.football,
         basketballCreditsToday: oddsCreditsToday.basketball,
         lastUpdatedAt: oddsState?.lastSuccessAt || oddsState?.lastAttemptAt || null,
         spendAllocationNote:
-          'Shared 500 monthly credits capped at 16 per day: active 36h football leagues every 180m at ~2 credits per league plus basketball totals capped at 8 per day.',
+          'Per-league (never per-event), today+tomorrow top leagues, markets h2h,totals, 1 region, refreshed in morning + ~3h pre-kickoff. Stops automatically at 90% (450/500).',
       },
       providers: providerBudgets,
     },

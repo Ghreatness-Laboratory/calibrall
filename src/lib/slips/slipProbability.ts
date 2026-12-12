@@ -321,12 +321,31 @@ export function buildSlipObject(params: {
   bandTradeoffText?: string | null;
   variant?: SlipVariantKey;
   variantLabel?: 'Safest' | 'Balanced' | 'Max odds';
-  bandId?: '1.50_to_1.55' | null;
+  bandId?: '1.50_to_1.55' | '1.55_to_1.60' | null;
   mutationDelta?: BuiltSlip['mutationDelta'];
 }): BuiltSlip {
-  const sortedLegs = [...params.legs].sort(
-    (a, b) => new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime()
-  );
+  const sortedLegs = [...params.legs]
+    .sort((a, b) => new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime())
+    .map((l) => {
+      if (l.oddsSourceType === 'model_fair') {
+        const minOdds =
+          typeof l.minimumRequiredOdds === 'number' && Number.isFinite(l.minimumRequiredOdds)
+            ? l.minimumRequiredOdds
+            : Math.max(1.03, roundOdds(1 / Math.max(0.02, l.calibratedProbability)));
+        return {
+          ...l,
+          oddsSourceLabel: 'Fair odds (no live price)' as const,
+          minimumRequiredOdds: minOdds,
+          bookmakerName: 'Fair odds (no live price)',
+          priceAgeLabel: 'Fair odds (no live price)',
+        };
+      }
+      return {
+        ...l,
+        oddsSourceLabel: 'Bookmaker price' as const,
+        minimumRequiredOdds: null,
+      };
+    });
   const rawCombinedOdds = sortedLegs.reduce((acc, l) => acc * l.decimalOdds, 1);
   const combinedOdds = roundOdds(rawCombinedOdds);
 
@@ -340,6 +359,11 @@ export function buildSlipObject(params: {
   }
 
   const includesModelFairOdds = sortedLegs.some((l) => l.oddsSourceType === 'model_fair');
+  const isBookable = !includesModelFairOdds;
+  const oddsSourceLabel: 'Bookmaker price' | 'Fair odds (no live price)' = includesModelFairOdds
+    ? 'Fair odds (no live price)'
+    : 'Bookmaker price';
+  const fairTotalOdds = includesModelFairOdds ? combinedOdds : null;
   const realLegs = sortedLegs.filter(
     (l) => l.oddsSourceType === 'real_bookmaker' && l.marketEdge !== null
   );
@@ -482,6 +506,8 @@ export function buildSlipObject(params: {
     targetProximityLabel:
       params.bandId === '1.50_to_1.55'
         ? 'Within 1.50 to 1.55 band'
+        : params.bandId === '1.55_to_1.60'
+        ? 'Within 1.55 to 1.60 band'
         : closestLabel || prox.label,
     isClosestFallback,
     closestLabel,
@@ -493,8 +519,11 @@ export function buildSlipObject(params: {
     boldDeltaText: params.boldDeltaText ?? null,
     bandTradeoffText: params.bandTradeoffText ?? null,
     includesModelFairOdds,
+    isBookable,
+    oddsSourceLabel,
+    fairTotalOdds,
     modelFairWarning: includesModelFairOdds
-      ? 'Includes model estimates with no live bookmaker prices'
+      ? `Play only if your bookmaker offers at least ${combinedOdds.toFixed(2)}. Lower than that is not worth it.`
       : null,
     averageMarketEdge,
     weakestLegMatchId: weakestLeg.matchId,
@@ -517,7 +546,7 @@ export function buildSlipObject(params: {
       )}%), then applies thin history and uncertainty checks.`
     ),
     honestNotice:
-      params.bandId === '1.50_to_1.55'
+      params.bandId === '1.50_to_1.55' || params.bandId === '1.55_to_1.60'
         ? 'At these odds a slip lands about 2 times in 3 at best.'
         : cleanDisplayText(
             `Every slip carries loss risk. At combined odds of ${combinedOdds.toFixed(
@@ -547,6 +576,7 @@ export function validateSlipAgainstFilters(
     minCombinedOdds?: number;
     maxCombinedOdds?: number;
     minLegProbabilityOverride?: number;
+    strictRealOnly?: boolean;
   }
 ): { valid: boolean; reasons: string[] } {
   const reasons: string[] = [];
@@ -666,7 +696,7 @@ export function validateSlipAgainstFilters(
     if (leg.calibratedProbability < 0.60) {
       under60Count++;
     }
-    if (request.oddsBasis === 'real') {
+    if (options?.strictRealOnly) {
       if (leg.oddsSourceType !== 'real_bookmaker') {
         reasons.push(`Model fair leg in strict real price mode (${leg.matchId})`);
       } else if (

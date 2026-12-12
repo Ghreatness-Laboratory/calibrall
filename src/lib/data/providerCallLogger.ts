@@ -19,6 +19,13 @@ import {
 } from './providerBudget';
 
 export const SHARED_DAILY_ODDS_CAP = PROVIDER_BUDGETS['the-odds-api'].dailyQuotaLimit ?? 16;
+export const THE_ODDS_API_MONTHLY_CAP = 500;
+export const THE_ODDS_API_STOP_PCT = 90;
+export const THE_ODDS_API_STOP_USED_THRESHOLD = Math.floor(
+  (THE_ODDS_API_MONTHLY_CAP * THE_ODDS_API_STOP_PCT) / 100
+); // 450 credits (90% of 500)
+export const THE_ODDS_API_MIN_REMAINING =
+  THE_ODDS_API_MONTHLY_CAP - THE_ODDS_API_STOP_USED_THRESHOLD; // 50 credits left
 const BASKETBALL_LEAGUE_LOG_CODES = new Set(['BB_NBA', 'BB_NCAAB', 'BB_EUROLEAGUE']);
 
 export interface ProviderCallLogEntry {
@@ -365,10 +372,143 @@ function parseOddsApiCreditCost(
       return parsed;
     }
   }
+  try {
+    const qIdx = endpoint.indexOf('?');
+    if (qIdx !== -1) {
+      const sp = new URLSearchParams(endpoint.slice(qIdx + 1));
+      const marketsCount = (sp.get('markets') || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean).length;
+      const regionsCount = (sp.get('regions') || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean).length;
+      if (marketsCount > 0 && regionsCount > 0) {
+        return marketsCount * regionsCount;
+      }
+    }
+  } catch {
+    // fallback below
+  }
   if (BASKETBALL_LEAGUE_LOG_CODES.has(leagueCode)) {
     return endpoint.includes('/events/') ? 2 : 1;
   }
   return 2;
+}
+
+export interface TheOddsApiMonthlyBudgetStatus {
+  monthlyLimit: number;
+  monthlyUsed: number;
+  monthlyRemaining: number;
+  pctUsed: number;
+  stopThresholdPct: number;
+  stopUsedThreshold: number;
+  minRemainingFloor: number;
+  budgetStopped90Pct: boolean;
+  stopReason: string | null;
+  creditsUsedThisMonthFromLogs: number;
+  avgCreditsPerDayThisMonth: number;
+}
+
+export async function getTheOddsApiMonthlyBudgetStatus(
+  nowMs: number = Date.now()
+): Promise<TheOddsApiMonthlyBudgetStatus> {
+  const nowDate = new Date(nowMs);
+  const monthPrefix = nowDate.toISOString().slice(0, 7); // YYYY-MM
+  const monthStartIso = `${monthPrefix}-01T00:00:00.000Z`;
+  const daysElapsedInMonth = Math.max(1, nowDate.getUTCDate());
+
+  let creditsFromLogs = 0;
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await fetchAllRows<any>((from, to) =>
+        supabase
+          .from('provider_call_logs')
+          .select('id, provider, league_code, sync_mode, endpoint, quota_headers_json, timestamp')
+          .eq('provider', 'the-odds-api')
+          .gte('timestamp', monthStartIso)
+          .order('timestamp', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          if (String(row.sync_mode || '') === 'health_probe') continue;
+          let headers: Record<string, string> = {};
+          try {
+            headers = row.quota_headers_json ? JSON.parse(row.quota_headers_json) : {};
+          } catch {
+            headers = {};
+          }
+          const code = String(row.league_code || '').toUpperCase();
+          const endpoint = String(row.endpoint || '');
+          creditsFromLogs += parseOddsApiCreditCost(headers, endpoint, code);
+        }
+      }
+    } catch {
+      // Fallback to memory buffer below
+    }
+  }
+
+  if (creditsFromLogs === 0) {
+    for (const l of getMemoryLogs()) {
+      if (l.provider !== 'the-odds-api') continue;
+      if (!l.timestamp.startsWith(monthPrefix)) continue;
+      if (l.syncMode === 'health_probe') continue;
+      const code = String(l.leagueCode || '').toUpperCase();
+      creditsFromLogs += parseOddsApiCreditCost(l.quotaHeaders || {}, l.endpoint || '', code);
+    }
+  }
+
+  let headerUsed: number | null = null;
+  let headerRemaining: number | null = null;
+  try {
+    const state = await getProviderSyncState('provider:the-odds-api');
+    if (state?.quotaHeaders?.['x-requests-used'] !== undefined) {
+      const parsed = Number(state.quotaHeaders['x-requests-used']);
+      if (Number.isFinite(parsed) && parsed >= 0) headerUsed = parsed;
+    }
+    if (state?.quotaRemaining !== null && state?.quotaRemaining !== undefined) {
+      const parsedRem = Number(state.quotaRemaining);
+      if (Number.isFinite(parsedRem) && parsedRem >= 0) {
+        headerRemaining = parsedRem;
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  const monthlyUsed =
+    headerUsed !== null
+      ? headerUsed
+      : headerRemaining !== null
+      ? Math.max(0, THE_ODDS_API_MONTHLY_CAP - headerRemaining)
+      : creditsFromLogs;
+  const monthlyRemaining =
+    headerRemaining !== null
+      ? headerRemaining
+      : Math.max(0, THE_ODDS_API_MONTHLY_CAP - monthlyUsed);
+  const pctUsed = Math.round((monthlyUsed / THE_ODDS_API_MONTHLY_CAP) * 1000) / 10;
+  const budgetStopped90Pct =
+    monthlyUsed >= THE_ODDS_API_STOP_USED_THRESHOLD ||
+    monthlyRemaining <= THE_ODDS_API_MIN_REMAINING;
+
+  return {
+    monthlyLimit: THE_ODDS_API_MONTHLY_CAP,
+    monthlyUsed,
+    monthlyRemaining,
+    pctUsed,
+    stopThresholdPct: THE_ODDS_API_STOP_PCT,
+    stopUsedThreshold: THE_ODDS_API_STOP_USED_THRESHOLD,
+    minRemainingFloor: THE_ODDS_API_MIN_REMAINING,
+    budgetStopped90Pct,
+    stopReason: budgetStopped90Pct
+      ? `Automatic Odds API fetch stopped: ${pctUsed.toFixed(1)}% (${monthlyUsed}/${THE_ODDS_API_MONTHLY_CAP}) of monthly credit budget used (90% safety stop).`
+      : null,
+    creditsUsedThisMonthFromLogs: creditsFromLogs,
+    avgCreditsPerDayThisMonth: Math.round((monthlyUsed / daysElapsedInMonth) * 10) / 10,
+  };
 }
 
 /**

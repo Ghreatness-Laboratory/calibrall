@@ -45,6 +45,8 @@ export interface SlipBookmakerQuote {
   ageMinutes: number | null;
   ageLabel: string;
   isConsensus: boolean;
+  derivedFrom1X2?: boolean;
+  isStalePrice?: boolean;
 }
 
 export type SlipProbabilitySourceType =
@@ -72,6 +74,10 @@ export interface SlipCandidateLeg {
   line: number | null;
   decimalOdds: number;
   oddsSourceType: 'real_bookmaker' | 'model_fair';
+  oddsSourceLabel?: 'Bookmaker price' | 'Fair odds (no live price)';
+  minimumRequiredOdds?: number | null;
+  derivedFrom1X2?: boolean;
+  isStalePrice?: boolean;
   bookmakerName: string;
   observedAt: string | null;
   priceAgeMinutes: number | null;
@@ -209,6 +215,9 @@ export interface BuiltSlip {
   boldDeltaText?: string | null;
   bandTradeoffText?: string | null;
   includesModelFairOdds: boolean;
+  isBookable: boolean;
+  oddsSourceLabel: 'Bookmaker price' | 'Fair odds (no live price)';
+  fairTotalOdds: number | null;
   modelFairWarning: string | null;
   averageMarketEdge: number | null;
   weakestLegMatchId: string;
@@ -349,7 +358,7 @@ export interface SlipAbGateStatus {
 
 export interface SlipBuildRequest {
   targetOdds: number;
-  bandId?: '1.50_to_1.55' | null;
+  bandId?: '1.50_to_1.55' | '1.55_to_1.60' | null;
   day: SlipDayFilter;
   sport: SlipSportFilter;
   competitionIds: string[];
@@ -469,6 +478,10 @@ export interface DailySlipLegRecord {
   line: number | null;
   decimalOdds: number;
   oddsSourceType: 'real_bookmaker' | 'model_fair';
+  oddsSourceLabel?: 'Bookmaker price' | 'Fair odds (no live price)';
+  minimumRequiredOdds?: number | null;
+  derivedFrom1X2?: boolean;
+  isStalePrice?: boolean;
   bookmakerName: string;
   priceAgeLabel: string;
   calibratedProbability: number;

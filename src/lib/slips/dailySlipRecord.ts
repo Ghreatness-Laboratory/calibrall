@@ -371,6 +371,10 @@ function builtSlipToRecordRow(
     line: l.line,
     decimalOdds: l.decimalOdds,
     oddsSourceType: l.oddsSourceType,
+    oddsSourceLabel: l.oddsSourceLabel ?? (l.oddsSourceType === 'model_fair' ? 'Fair odds (no live price)' : 'Bookmaker price'),
+    minimumRequiredOdds: l.minimumRequiredOdds ?? null,
+    derivedFrom1X2: Boolean(l.derivedFrom1X2),
+    isStalePrice: Boolean(l.isStalePrice),
     bookmakerName: l.bookmakerName,
     priceAgeLabel: l.priceAgeLabel,
     calibratedProbability: l.calibratedProbability,
@@ -520,6 +524,12 @@ export async function recordSlipAbPair(params: {
 /**
  * Records any slip built via the Slip Builder so every built slip is tracked through settlement.
  */
+function isSlipBookableWithRealPrices(slip: BuiltSlip | null | undefined): boolean {
+  if (!slip || !Array.isArray(slip.legs) || slip.legs.length === 0) return false;
+  if (slip.includesModelFairOdds || slip.isBookable === false) return false;
+  return slip.legs.every((l) => l.oddsSourceType === 'real_bookmaker');
+}
+
 export async function recordBuiltSlip(
   slip: BuiltSlip,
   oddsBasis: SlipOddsBasis,
@@ -530,7 +540,7 @@ export async function recordBuiltSlip(
     servedVariant?: 'builder' | 'control';
   }
 ): Promise<DailySlipRecordRow | null> {
-  if (!slip || !Array.isArray(slip.legs) || slip.legs.length === 0) {
+  if (!isSlipBookableWithRealPrices(slip)) {
     return null;
   }
   const nowIso = now.toISOString();
@@ -589,7 +599,7 @@ export async function trackSlipInRecord(
   alreadyTracked: boolean;
   record: DailySlipRecordRow | null;
 }> {
-  if (!slip || !Array.isArray(slip.legs) || slip.legs.length === 0) {
+  if (!isSlipBookableWithRealPrices(slip)) {
     return { tracked: false, alreadyTracked: false, record: null };
   }
 
@@ -682,7 +692,7 @@ export async function saveBand150SlipsToRecord(
 
   let savedCount = 0;
   for (const slip of slips) {
-    if (!slip.legs || slip.legs.length === 0) continue;
+    if (!isSlipBookableWithRealPrices(slip)) continue;
     const normalizedSlip: BuiltSlip = {
       ...slip,
       targetOdds: 1.53,
@@ -767,10 +777,12 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
         riskLevel: 'safe',
         maxResults: 3,
         allowClosestFallback: false,
+        strictRealOnly: true,
         selectionScope: 'builder',
         nowIso,
       });
       band150Res.slips.forEach((slip, idx) => {
+        if (!isSlipBookableWithRealPrices(slip)) return;
         const firstKickoffMs = Math.min(
           ...slip.legs.map((l) => Date.parse(l.kickoffTime)).filter((ms) => Number.isFinite(ms))
         );
@@ -793,6 +805,7 @@ export async function ensureDailyRecordSlips(now: Date = new Date()): Promise<{
           style: 'safest',
           maxResults: 1,
           allowClosestFallback: false,
+          strictRealOnly: true,
           selectionScope: 'builder',
           nowIso,
         });

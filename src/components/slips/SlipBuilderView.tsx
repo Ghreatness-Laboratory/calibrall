@@ -96,7 +96,7 @@ export default function SlipBuilderView() {
   );
 
   const [targetOdds, setTargetOdds] = useState<number>(2);
-  const [bandId, setBandId] = useState<'1.50_to_1.55' | null>(null);
+  const [bandId, setBandId] = useState<'1.50_to_1.55' | '1.55_to_1.60' | null>(null);
   const [isCustomTarget, setIsCustomTarget] = useState<boolean>(false);
   const [customTargetInput, setCustomTargetInput] = useState<string>('2');
   const [day, setDay] = useState<SlipDayFilter>('today');
@@ -149,7 +149,9 @@ export default function SlipBuilderView() {
   const [manualLegs, setManualLegs] = useState<StoredManualSlipLeg[]>([]);
 
   const isBand150 = bandId === '1.50_to_1.55';
-  const effectiveMaxLegs = isBand150
+  const isBand155 = bandId === '1.55_to_1.60';
+  const isLowBand = isBand150 || isBand155;
+  const effectiveMaxLegs = isLowBand
     ? Math.min(3, maxLegsOverride ?? 3)
     : maxLegsOverride ?? getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
 
@@ -256,7 +258,15 @@ export default function SlipBuilderView() {
     setIsCustomTarget(false);
     setTargetOdds(1.53);
     setCustomTargetInput('1.53');
-    setOddsBasis('real');
+    setMaxLegsOverride((prev) => (prev !== null && prev <= 3 ? prev : null));
+    setErrorMessage(null);
+  };
+
+  const handleSelectBand155 = () => {
+    setBandId('1.55_to_1.60');
+    setIsCustomTarget(false);
+    setTargetOdds(1.58);
+    setCustomTargetInput('1.58');
     setMaxLegsOverride((prev) => (prev !== null && prev <= 3 ? prev : null));
     setErrorMessage(null);
   };
@@ -318,17 +328,17 @@ export default function SlipBuilderView() {
     selectionMode?: SlipSelectionMode;
   }) => {
     const activeBandId = bandId;
-    const activeOddsBasis =
-      activeBandId === '1.50_to_1.55' ? 'real' : overrides?.oddsBasis ?? oddsBasis;
-    if (activeBandId !== '1.50_to_1.55' && overrides?.oddsBasis && overrides.oddsBasis !== oddsBasis) {
+    const isActiveLowBand =
+      activeBandId === '1.50_to_1.55' || activeBandId === '1.55_to_1.60';
+    const activeOddsBasis = overrides?.oddsBasis ?? oddsBasis;
+    if (overrides?.oddsBasis && overrides.oddsBasis !== oddsBasis) {
       setOddsBasis(overrides.oddsBasis);
     }
-    const activeSelectionMode =
-      activeBandId === '1.50_to_1.55'
-        ? 'builder'
-        : overrides?.selectionMode ?? selectionMode;
+    const activeSelectionMode = isActiveLowBand
+      ? 'builder'
+      : overrides?.selectionMode ?? selectionMode;
     if (
-      activeBandId !== '1.50_to_1.55' &&
+      !isActiveLowBand &&
       overrides?.selectionMode &&
       overrides.selectionMode !== selectionMode
     ) {
@@ -340,11 +350,13 @@ export default function SlipBuilderView() {
     const parsedTarget =
       activeBandId === '1.50_to_1.55'
         ? 1.53
+        : activeBandId === '1.55_to_1.60'
+        ? 1.58
         : isCustomTarget
         ? parseTargetInput(customTargetInput)
         : Number(targetOdds);
     if (
-      activeBandId !== '1.50_to_1.55' &&
+      !isActiveLowBand &&
       (!Number.isFinite(parsedTarget) ||
         parsedTarget < SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds ||
         parsedTarget > SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds)
@@ -357,10 +369,9 @@ export default function SlipBuilderView() {
       return;
     }
 
-    const requestMaxLegs =
-      activeBandId === '1.50_to_1.55'
-        ? Math.min(3, maxLegsOverride ?? 3)
-        : maxLegsOverride ?? getMaxLegsForTargetOdds(parsedTarget, undefined, riskLevel);
+    const requestMaxLegs = isActiveLowBand
+      ? Math.min(3, maxLegsOverride ?? 3)
+      : maxLegsOverride ?? getMaxLegsForTargetOdds(parsedTarget, undefined, riskLevel);
 
     setSelectedLegOption(null);
     setActiveVariantTab('safest');
@@ -478,6 +489,10 @@ export default function SlipBuilderView() {
   };
 
   const handleTrackSlip = async (slip: BuiltSlip) => {
+    if (slip.includesModelFairOdds || slip.isBookable === false) {
+      setTrackFeedback('Fair odds slips are not bookable and cannot be recorded.');
+      return;
+    }
     const sig = getSlipLegSig(slip);
     if (trackedSlipSigs.has(sig) || trackingSlipSig) return;
     setTrackingSlipSig(sig);
@@ -595,8 +610,13 @@ export default function SlipBuilderView() {
   const sportLabel =
     sport === 'basketball' ? 'Basketball' : sport === 'all' ? 'Both sports' : 'Football';
   const riskLabel = SLIP_RISK_RULES[riskLevel].label;
-  const summaryLabel = isBand150
-    ? `1.50 to 1.55 band \u00b7 ${dayLabel} \u00b7 ${sportLabel} \u00b7 ${riskLabel}`
+  const lowBandDisplayLabel = isBand150
+    ? '1.50 to 1.55'
+    : isBand155
+    ? '1.55 to 1.60'
+    : null;
+  const summaryLabel = lowBandDisplayLabel
+    ? `${lowBandDisplayLabel} band \u00b7 ${dayLabel} \u00b7 ${sportLabel} \u00b7 ${riskLabel}`
     : `Target ${formatOddsNumber(
         targetOdds
       )} \u00b7 ${dayLabel} \u00b7 ${sportLabel} \u00b7 ${riskLabel}`;
@@ -613,18 +633,24 @@ export default function SlipBuilderView() {
 
   const activeFilterChips = useMemo(() => {
     const req = result?.request;
-    const reqBand150 = req?.bandId === '1.50_to_1.55' || (result === null && isBand150);
+    const effectiveBandId = req?.bandId ?? (result === null ? bandId : null);
+    const bandChipLabel =
+      effectiveBandId === '1.50_to_1.55'
+        ? '1.50 to 1.55'
+        : effectiveBandId === '1.55_to_1.60'
+        ? '1.55 to 1.60'
+        : null;
     const d = req?.day ?? day;
     const sp = req?.sport ?? sport;
     const comps = req?.competitionIds ?? selectedCompetitionIds;
     const mkts = req?.markets ?? selectedMarkets;
     const mt = req?.minTier ?? minTier;
     const rl = req?.riskLevel ?? riskLevel;
-    const ob = reqBand150 ? 'real' : req?.oddsBasis ?? oddsBasis;
+    const ob = req?.oddsBasis ?? oddsBasis;
     const ml = req?.maxLegs ?? effectiveMaxLegs;
 
     const chips: Array<{ key: string; label: string }> = [
-      ...(reqBand150 ? [{ key: 'band', label: 'Band: 1.50 to 1.55' }] : []),
+      ...(bandChipLabel ? [{ key: 'band', label: `Band: ${bandChipLabel}` }] : []),
       { key: 'day', label: `Day: ${d === 'tomorrow' ? 'Tomorrow' : 'Today'}` },
       {
         key: 'sport',
@@ -642,7 +668,7 @@ export default function SlipBuilderView() {
       },
       {
         key: 'basis',
-        label: `Prices: ${ob === 'model_fair' ? 'Include model fair odds' : 'Real prices only'}`,
+        label: `Prices: ${ob === 'model_fair' ? 'Fair odds (model)' : 'Real preferred (fair fill)'}`,
       },
       {
         key: 'legs',
@@ -673,7 +699,7 @@ export default function SlipBuilderView() {
     return chips;
   }, [
     result,
-    isBand150,
+    bandId,
     day,
     sport,
     selectedCompetitionIds,
@@ -1019,8 +1045,8 @@ export default function SlipBuilderView() {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] font-semibold text-[var(--text)]">
-                {isBand150
-                  ? `1.50 to 1.55 band · 1 to ${effectiveMaxLegs} legs · real prices only`
+                {lowBandDisplayLabel
+                  ? `${lowBandDisplayLabel} band · 1 to ${effectiveMaxLegs} legs · real prices preferred`
                   : `Target odds (\u00b18%) \u00b7 up to ${effectiveMaxLegs} legs`}
               </span>
               <span className="text-[11px] font-medium text-[var(--accent)] tabular-nums whitespace-nowrap">
@@ -1041,9 +1067,21 @@ export default function SlipBuilderView() {
                 <span>1.50 to 1.55</span>
               </button>
 
+              <button
+                type="button"
+                onClick={handleSelectBand155}
+                className={`col-span-2 min-h-[36px] px-2 rounded-[10px] text-[12px] font-bold tabular-nums border flex items-center justify-center whitespace-nowrap transition-colors touch-press ${
+                  isBand155
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:bg-[var(--bg)]'
+                }`}
+              >
+                <span>1.55 to 1.60</span>
+              </button>
+
               {TARGET_CHIPS.map((val) => {
                 const locked = !quota.isAdmin && val > quota.maxTargetOdds + 1e-6;
-                const active = !isBand150 && !isCustomTarget && Math.abs(targetOdds - val) < 0.01;
+                const active = !isLowBand && !isCustomTarget && Math.abs(targetOdds - val) < 0.01;
                 return (
                   <button
                     key={val}
@@ -1065,7 +1103,7 @@ export default function SlipBuilderView() {
                 type="button"
                 onClick={handleOpenCustomTarget}
                 className={`min-h-[36px] px-1.5 rounded-[10px] text-[12px] font-semibold border flex items-center justify-center whitespace-nowrap transition-colors touch-press ${
-                  !isBand150 && isCustomTarget
+                  !isLowBand && isCustomTarget
                     ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
                     : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
                 }`}
@@ -1074,7 +1112,7 @@ export default function SlipBuilderView() {
               </button>
             </div>
 
-            {!isBand150 && isCustomTarget && (
+            {!isLowBand && isCustomTarget && (
               <div className="flex items-center gap-2 pt-0.5">
                 <label
                   htmlFor="custom-target-odds"
@@ -1199,10 +1237,10 @@ export default function SlipBuilderView() {
           </div>
 
           <div className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-2.5 space-y-1.5">
-            {isBand150 ? (
+            {lowBandDisplayLabel ? (
               <div className="text-[11px] text-[var(--text-2)] leading-[1.4]">
-                <span className="font-semibold text-[var(--text)]">1.50 to 1.55 band:</span>{' '}
-                1 to 3 legs using real stored bookmaker prices only, one leg per fixture, maximising calibrated hit chance with the correlation penalty. At these odds a slip lands about 2 times in 3 at best.
+                <span className="font-semibold text-[var(--text)]">{lowBandDisplayLabel} band:</span>{' '}
+                1 to 3 legs built from your best eligible picks, preferring stored bookmaker prices and filling missing prices with model fair odds (clearly labelled and never marked bookable).
               </div>
             ) : (
               <>
@@ -1310,7 +1348,7 @@ export default function SlipBuilderView() {
                   >
                     Auto
                   </button>
-                  {(isBand150 ? BAND_150_LEGS_PRESETS : MAX_LEGS_PRESETS).map((n) => (
+                  {(isLowBand ? BAND_150_LEGS_PRESETS : MAX_LEGS_PRESETS).map((n) => (
                     <button
                       key={n}
                       type="button"
@@ -1357,24 +1395,23 @@ export default function SlipBuilderView() {
                   type="button"
                   onClick={() => setOddsBasis('real')}
                   className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold px-1.5 whitespace-nowrap transition-colors ${
-                    oddsBasis === 'real' || isBand150
+                    oddsBasis === 'real'
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--text-2)] hover:text-[var(--text)]'
                   }`}
                 >
-                  Real prices only
+                  Real prices preferred
                 </button>
                 <button
                   type="button"
-                  disabled={isBand150}
-                  onClick={() => !isBand150 && setOddsBasis('model_fair')}
-                  className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold px-1.5 whitespace-nowrap transition-colors disabled:opacity-40 ${
-                    oddsBasis === 'model_fair' && !isBand150
+                  onClick={() => setOddsBasis('model_fair')}
+                  className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold px-1.5 whitespace-nowrap transition-colors ${
+                    oddsBasis === 'model_fair'
                       ? 'bg-[var(--medium-soft)] text-[var(--medium)]'
                       : 'text-[var(--text-2)] hover:text-[var(--text)]'
                   }`}
                 >
-                  {isBand150 ? 'Real prices required' : 'Include model fair odds'}
+                  Fair odds (model)
                 </button>
               </div>
             </div>
@@ -1471,9 +1508,19 @@ export default function SlipBuilderView() {
                   {result.diagnostics.qualifiedMatches === 1 ? 'match' : 'matches'} (
                   {result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs} eligible legs)
                 </span>
-                {result.request.bandId === '1.50_to_1.55' ? (
-                  <span className="text-[var(--accent)] font-semibold">
-                    1.50 to 1.55 real priced band · auto saved to record
+                {result.request.bandId === '1.50_to_1.55' ||
+                result.request.bandId === '1.55_to_1.60' ? (
+                  <span
+                    className={`font-semibold ${
+                      result.slips.some((s) => s.isBookable && !s.includesModelFairOdds)
+                        ? 'text-[var(--accent)]'
+                        : 'text-[var(--medium)]'
+                    }`}
+                  >
+                    {result.request.bandId === '1.55_to_1.60' ? '1.55 to 1.60' : '1.50 to 1.55'} band ·{' '}
+                    {result.slips.some((s) => s.isBookable && !s.includesModelFairOdds)
+                      ? 'bookable slip auto saved to record'
+                      : 'fair odds included (not bookable)'}
                   </span>
                 ) : (
                   result.quota.bestPriceComparison && (
@@ -1754,44 +1801,18 @@ export default function SlipBuilderView() {
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-                {result.request.bandId === '1.50_to_1.55'
-                  ? 'No priced slip in this band today'
-                  : 'No combination'}
+                Not available
               </h2>
               <p className="text-[12.5px] leading-[1.55] text-[var(--text-2)] max-w-md mx-auto">
-                {result.request.bandId === '1.50_to_1.55'
-                  ? 'At these odds a slip lands about 2 times in 3 at best.'
-                  : result.emptyMessage
+                {result.emptyMessage
                   ? cleanDisplayText(result.emptyMessage)
-                  : `Eligible legs: ${
-                      result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs
-                    }, ${pricedMetricLabel}: ${pricedMetricCount}.`}
+                  : `No eligible picks match the active filters today (upcoming: ${result.diagnostics.upcomingFixtures}, qualified: ${result.diagnostics.qualifiedMatches}).`}
               </p>
-
-              {result.request.bandId !== '1.50_to_1.55' &&
-                (result.diagnostics.canSuggestModelFair ||
-                  (result.request.oddsBasis === 'real' &&
-                    (result.diagnostics.modelFairAvailableMatches ?? 0) >= 2)) && (
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() => handleBuild({ oddsBasis: 'model_fair' })}
-                      disabled={isBuilding}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold whitespace-nowrap touch-press"
-                    >
-                      <Sparkles className="w-4 h-4 shrink-0" />
-                      <span>Include model fair odds</span>
-                    </button>
-                  </div>
-                )}
 
               <div className="text-[11px] text-[var(--text-3)] pt-1 tabular-nums">
                 Upcoming games: {result.diagnostics.upcomingFixtures} &middot; {pricedMetricLabel}:{' '}
                 {pricedMetricCount} &middot; Eligible legs:{' '}
                 {result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs}
-                {result.diagnostics.rejectedStalePrices > 0
-                  ? ` \u00b7 ${result.diagnostics.rejectedStalePrices} stale prices rejected`
-                  : ''}
               </div>
             </div>
           )
@@ -1802,7 +1823,7 @@ export default function SlipBuilderView() {
               <span>Strict pre match quality gates</span>
             </div>
             <p className="text-[12px] leading-[1.5] text-[var(--text-2)]">
-              Slip builder maximizes joint hit probability from fresh stored pre kickoff prices (max 3 hours old), selects the best available bookmaker price, uses de margined market probabilities, applies same league day correlation discounts, and never pads weak legs.
+              Slip builder maximizes joint hit probability from stored pre kickoff prices (fresh within 6 hours; older prices marked stale) and fills any unpriced legs with clearly labelled model fair odds. Applies same league day correlation discounts and never pads weak legs.
             </p>
           </div>
         )}
