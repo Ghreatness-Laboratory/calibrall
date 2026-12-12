@@ -13,7 +13,6 @@ import TeamCrest from '@/components/TeamCrest';
 import {
   ChevronLeft,
   Bookmark,
-  CheckCircle2,
   AlertCircle,
   AlertTriangle,
   CornerUpRight,
@@ -23,21 +22,17 @@ import {
 } from 'lucide-react';
 import { toggleStoredSavedFixture, getStoredSavedFixtures } from '@/lib/storage/userStorage';
 import { Fixture, FixtureLineupState, MarketPrediction, WrittenMatchExplanation } from '@/types';
-import { formatSelectionName, getRiskTierBadge, formatOdds } from '@/lib/prediction/marketCatalog';
+import { formatOdds } from '@/lib/prediction/marketCatalog';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
 import type { BasketballMarketCategory } from '@/lib/basketball/markets';
 import { evaluateLiveMatchState } from '@/lib/prediction/liveMatchState';
-import LineupChip from '@/components/LineupChip';
-import CardsEvidenceRow from '@/components/CardsEvidenceRow';
-import { extractCardsSupportingStats } from '@/lib/prediction/cardsEvidence';
+import MatchDetailHeaderCard from '@/components/MatchDetailHeaderCard';
+import MatchDetailModelPickCard from '@/components/MatchDetailModelPickCard';
 import { isTeamNewsEnabled } from '@/lib/prediction/featureFlags';
 import {
   displayName,
   formatMatchTime,
   cleanDisplayText,
-  formatLastCheckedLabel,
-  formatFullTimeScoreLabel,
-  formatSettlementBadgeLabel,
 } from '@/lib/utils/formatText';
 import { formatMonthlyPrice } from '@/lib/tiers';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
@@ -128,7 +123,6 @@ export default function MatchAnalysisPage() {
   const [selectedBbPickKey, setSelectedBbPickKey] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [lastUpdated, setLastUpdated] = useState<string>('');
-  const [pickExpanded, setPickExpanded] = useState<boolean>(false);
 
   useEffect(() => {
     async function loadFixture() {
@@ -811,45 +805,10 @@ export default function MatchAnalysisPage() {
   }
 
   // Football Match Detail values
-  const homeXg = !isDataInsufficient && stats && stats.homeXg > 0 ? stats.homeXg : null;
-  const awayXg = !isDataInsufficient && stats && stats.awayXg > 0 ? stats.awayXg : null;
-  const totalXg = homeXg !== null && awayXg !== null ? homeXg + awayXg : 0;
-  const homeXgSharePct = totalXg > 0 && homeXg !== null ? (homeXg / totalXg) * 100 : 50;
-
   const totalCorners =
     !isDataInsufficient && stats && stats.expectedCornersHome + stats.expectedCornersAway > 0
       ? stats.expectedCornersHome + stats.expectedCornersAway
       : null;
-
-  const expectedCards =
-    !isDataInsufficient && stats && stats.expectedCards > 0 ? stats.expectedCards : null;
-
-  const confidencePct =
-    !isDataInsufficient && stats && stats.uncertaintyScore !== null && stats.uncertaintyScore !== undefined
-      ? Math.round((1 - stats.uncertaintyScore) * 100)
-      : null;
-
-  const topPickProb = topPick
-    ? (syncedFootballExplanation?.activePickProbability ??
-        topPick.calibratedProbability ??
-        topPick.modelProbability) * 100
-    : null;
-  const topPickRawProb = topPick
-    ? syncedFootballExplanation?.rawProbability ?? topPick.rawModelProbability
-    : undefined;
-  const showTopPickCalComparison =
-    typeof topPickRawProb === 'number' &&
-    topPickProb !== null &&
-    Math.abs(topPickRawProb * 100 - topPickProb) >= 0.1;
-  const topPickTier = topPick
-    ? getRiskTierBadge(topPick.confidenceTier || topPick.riskTier, {
-        isSpeculative: topPick.isSpeculative,
-        isExperimental: Boolean(topPick.experimentalLabel || topPick.optionType === 'goal_runs'),
-      })
-    : null;
-  const topPickExplanation = topPick
-    ? cleanDisplayText(topPick.plainEnglishReason || topPick.evidence?.whyLineChosen || '')
-    : '';
 
   const analysisTabs = [
     { id: 'markets' as const, label: 'Market intel' },
@@ -860,169 +819,17 @@ export default function MatchAnalysisPage() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {StickyDetailTopBar}
 
-      {/* 1. Compact Header Card */}
-      <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-4">
-        {/* League & matchday left, Team news status chip right */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-2)] min-w-0 truncate">
-            <span className="font-semibold text-[var(--text)] truncate">
-              {cleanDisplayText(fixture.competition.name)}
-            </span>
-            <span className="text-[var(--text-3)]">·</span>
-            <span className="tabular-nums shrink-0">Matchday {fixture.matchday}</span>
-          </div>
-
-          {!isPastKickoff && fixture.status !== 'FINISHED' && (
-            <div className="shrink-0">
-              {lineupState ? (
-                <LineupChip lineupState={lineupState} isPastKickoff={isPastKickoff} />
-              ) : (
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--surface-2)] text-[var(--text-2)] border border-[var(--line)]">
-                  Team news pending
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* 3-Column Matchup Layout: Home | Kickoff & Date | Away */}
-        <div className="grid grid-cols-3 gap-2 items-center text-center">
-          <div className="flex flex-col items-center gap-2 min-w-0">
-            <TeamCrest
-              canonicalTeamId={fixture.homeTeam.id}
-              crestUrl={fixture.homeTeam.crestUrl}
-              fallbackCrestUrl={fixture.homeTeam.fallbackCrestUrl}
-              teamName={homeName}
-              teamAbbr={fixture.homeTeam.tla}
-              size={40}
-            />
-            <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
-              {cleanDisplayText(homeName)}
-            </span>
-          </div>
-
-          <div className="flex flex-col items-center justify-center px-1">
-            {fixture.status === 'FINISHED' ? (
-              <span className="font-display text-[22px] font-bold text-[var(--text)] tabular-nums leading-none">
-                {fixture.homeScore ?? 0} {'\u2013'} {fixture.awayScore ?? 0}
-              </span>
-            ) : isPastKickoff &&
-              fixture.status !== 'POSTPONED' &&
-              fixture.status !== 'CANCELED' ? (
-              <span className="px-2.5 py-1 rounded-full bg-[var(--medium-soft)] text-[var(--medium)] text-[11px] font-semibold border border-[var(--medium)]/30">
-                Result pending
-              </span>
-            ) : (
-              <span
-                className="font-display text-[18px] font-bold text-[var(--text)] tabular-nums leading-none"
-                suppressHydrationWarning
-              >
-                {formatMatchTime(fixture.kickoffTime)}
-              </span>
-            )}
-            <span className="text-[11px] text-[var(--text-2)] mt-1" suppressHydrationWarning>
-              {fixture.status === 'FINISHED'
-                ? formatFullTimeScoreLabel(fixture.homeScore, fixture.awayScore)
-                : isPastKickoff &&
-                  fixture.status !== 'POSTPONED' &&
-                  fixture.status !== 'CANCELED'
-                ? formatLastCheckedLabel(fixture.lastCheckedAt || fixture.dataFreshness) ||
-                  kickoff.toLocaleDateString(undefined, {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  })
-                : kickoff.toLocaleDateString(undefined, {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  })}
-            </span>
-          </div>
-
-          <div className="flex flex-col items-center gap-2 min-w-0">
-            <TeamCrest
-              canonicalTeamId={fixture.awayTeam.id}
-              crestUrl={fixture.awayTeam.crestUrl}
-              fallbackCrestUrl={fixture.awayTeam.fallbackCrestUrl}
-              teamName={awayName}
-              teamAbbr={fixture.awayTeam.tla}
-              size={40}
-            />
-            <span className="font-display text-[13.5px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
-              {cleanDisplayText(awayName)}
-            </span>
-          </div>
-        </div>
-
-        {/* xG Split Bar (Home vs Away) */}
-        <div className="space-y-1.5 pt-2 border-t border-[var(--line)]">
-          <div className="flex items-center justify-between text-[11.5px] tabular-nums">
-            <span className="font-semibold text-[var(--text)]">
-              {homeXg !== null ? `${homeXg.toFixed(2)} xG` : '—'}
-            </span>
-            <span className="text-[11px] text-[var(--text-2)]">Expected goals split</span>
-            <span className="font-semibold text-[var(--text)]">
-              {awayXg !== null ? `${awayXg.toFixed(2)} xG` : '—'}
-            </span>
-          </div>
-          <div className="w-full h-2 rounded-full bg-[var(--surface-2)] overflow-hidden flex gap-[2px]">
-            {totalXg > 0 ? (
-              <>
-                <div
-                  className="h-full bg-[var(--accent-fill)] transition-all duration-300"
-                  style={{ width: `${homeXgSharePct}%` }}
-                />
-                <div
-                  className="h-full bg-[var(--muted)] transition-all duration-300"
-                  style={{ width: `${100 - homeXgSharePct}%` }}
-                />
-              </>
-            ) : (
-              <div className="h-full w-full bg-[var(--surface-2)]" />
-            )}
-          </div>
-        </div>
-
-        {/* 3-Tile Stat Row: Corners, Cards, Confidence */}
-        <div className="grid grid-cols-3 gap-2">
-          <div className="p-2.5 bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] text-center">
-            <span className="text-[11px] text-[var(--text-2)] block">Corners</span>
-            <span
-              className={`font-display text-[15px] font-bold tabular-nums mt-0.5 block ${
-                totalCorners !== null ? 'text-[var(--text)]' : 'text-[var(--text-3)]'
-              }`}
-            >
-              {totalCorners !== null ? totalCorners.toFixed(1) : '—'}
-            </span>
-          </div>
-
-          <div className="p-2.5 bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] text-center">
-            <span className="text-[11px] text-[var(--text-2)] block">Cards</span>
-            <span
-              className={`font-display text-[15px] font-bold tabular-nums mt-0.5 block ${
-                expectedCards !== null ? 'text-[var(--text)]' : 'text-[var(--text-3)]'
-              }`}
-            >
-              {expectedCards !== null ? expectedCards.toFixed(1) : '—'}
-            </span>
-          </div>
-
-          <div className="p-2.5 bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] text-center">
-            <span className="text-[11px] text-[var(--text-2)] block">Confidence</span>
-            <span
-              className={`font-display text-[15px] font-bold tabular-nums mt-0.5 block ${
-                confidencePct !== null ? 'text-[var(--accent)]' : 'text-[var(--text-3)]'
-              }`}
-            >
-              {confidencePct !== null ? `${confidencePct}%` : '—'}
-            </span>
-          </div>
-        </div>
-      </section>
+      {/* 1. Header Card */}
+      <MatchDetailHeaderCard
+        fixture={fixture}
+        stats={stats}
+        isDataInsufficient={isDataInsufficient}
+        isPastKickoff={isPastKickoff}
+        lastUpdated={lastUpdated}
+      />
 
       {/* 2. Model Pick Card */}
       {isDataInsufficient || !topPick ? (
@@ -1047,127 +854,14 @@ export default function MatchAnalysisPage() {
           </p>
         </section>
       ) : (
-        <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0" strokeWidth={2.2} />
-              <h2 className="font-display text-[14px] font-semibold text-[var(--text)]">
-                Model pick
-              </h2>
-            </div>
-
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {fixture.status === 'FINISHED' && topPick.settlementStatus && (
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                    topPick.settlementStatus === 'WON' || topPick.settlementStatus === 'HALF_WON'
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/35 text-[var(--accent)]'
-                      : topPick.settlementStatus === 'LOST'
-                      ? 'bg-[var(--danger-soft)] border-[var(--danger)]/35 text-[var(--danger)]'
-                      : 'bg-[var(--medium-soft)] border-[var(--medium)]/35 text-[var(--medium)]'
-                  }`}
-                >
-                  {formatSettlementBadgeLabel(topPick.settlementStatus)}
-                </span>
-              )}
-              {(syncedFootballExplanation?.activePickMarketScope || topPick.marketScope) && (
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                  {cleanDisplayText(syncedFootballExplanation?.activePickMarketScope || topPick.marketScope)}
-                </span>
-              )}
-              {topPickTier && (
-                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${topPickTier.badgeClass}`}>
-                  {topPickTier.label}
-                </span>
-              )}
-              {topPick.marketOdds && topPick.marketOdds > 1.0 ? (
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)] tabular-nums">
-                  @{formatOdds(topPick.marketOdds)}
-                </span>
-              ) : topPick.priceSource ? (
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                  {cleanDisplayText(topPick.priceSource)}
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="flex items-baseline justify-between gap-3">
-            <div className="font-display text-[18px] font-bold text-[var(--text)] leading-snug">
-              {cleanDisplayText(formatSelectionName(syncedFootballExplanation?.activePickSelection || topPick.selection))}
-            </div>
-            {topPickProb !== null && (
-              <div className="text-right shrink-0">
-                <span className="font-display text-[30px] font-bold text-[var(--accent)] tabular-nums leading-none">
-                  {topPickProb.toFixed(1)}%
-                </span>
-                {showTopPickCalComparison && topPickRawProb !== undefined && (
-                  <span className="block text-[10.5px] text-[var(--text-2)] tabular-nums mt-0.5">
-                    Raw model {(topPickRawProb * 100).toFixed(1)}% · Calibrated {topPickProb.toFixed(1)}%
-                  </span>
-                )}
-                {topPick.uncertaintySpread !== undefined && (
-                  <span className="block text-[11px] text-[var(--text-2)] tabular-nums mt-0.5">
-                    ±{(topPick.uncertaintySpread * 100).toFixed(1)}%
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Probability meter with threshold tick (60% for Multi goals, 70% standard) */}
-          {topPickProb !== null && (
-            <div className="space-y-1">
-              <div className="relative w-full h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[var(--accent-fill)] transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(0, topPickProb))}%` }}
-                />
-                <span
-                  aria-hidden="true"
-                  className="absolute top-0 bottom-0 w-[2px] bg-[var(--text)]"
-                  style={{ left: topPick.marketCategory === 'multi_goals' ? '60%' : '70%' }}
-                />
-              </div>
-              <div className="flex items-center justify-between text-[10.5px] text-[var(--text-3)] tabular-nums">
-                <span>0%</span>
-                <span className="text-[var(--text-2)] font-medium">
-                  {topPick.marketCategory === 'multi_goals' ? '60% threshold' : '70% threshold'}
-                </span>
-                <span>100%</span>
-              </div>
-            </div>
-          )}
-
-          {(() => {
-            const cardsStats = extractCardsSupportingStats({
-              prediction: topPick,
-              fixture,
-              explanation: syncedFootballExplanation,
-            });
-            return cardsStats ? <CardsEvidenceRow stats={cardsStats} surfaceTone="base" /> : null;
-          })()}
-
-          {/* 3-line clamped explanation with Read more toggle */}
-          {topPickExplanation && (
-            <div className="pt-1 border-t border-[var(--line)]">
-              <p
-                className={`text-[12.5px] text-[var(--text-2)] leading-[1.5] ${
-                  pickExpanded ? '' : 'line-clamp-3'
-                }`}
-              >
-                {topPickExplanation}
-              </p>
-              <button
-                type="button"
-                onClick={() => setPickExpanded((prev) => !prev)}
-                className="min-h-[44px] inline-flex items-center text-[12px] font-semibold text-[var(--accent)] touch-press -my-2"
-              >
-                {pickExpanded ? 'Show less' : 'Read more'}
-              </button>
-            </div>
-          )}
-        </section>
+        <MatchDetailModelPickCard
+          fixture={fixture}
+          topPick={topPick}
+          predictions={predictions}
+          syncedFootballExplanation={syncedFootballExplanation}
+          homeTeamName={homeName}
+          awayTeamName={awayName}
+        />
       )}
 
       {/* 2b. Written Match Explanation & Next 2 Best Alternates */}
