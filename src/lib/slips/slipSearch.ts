@@ -7,6 +7,10 @@ import {
   SLIP_RISK_RULES,
 } from '@/lib/tiers';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
+import {
+  isBothTeamsCardsMarketCode,
+  isBothTeamsCardsPromoted,
+} from '@/lib/prediction/bothTeamsCards';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { SLIP_MODEL_CONFIG } from './slipModelConfig';
 import {
@@ -106,12 +110,24 @@ interface SearchState {
   extraLeagueDayPairs: number;
   extraFavPairs: number;
   extraOverPairs: number;
+  extraSameMatchCardPairs: number;
   corrMultiplier: number;
 }
 
 const CORR_PAIR_MULT = SLIP_MODEL_CONFIG.sameLeagueSameDayCorrelation?.perPairDiscountMultiplier ?? 0.985;
 const CORR_FAV_MULT = SLIP_MODEL_CONFIG.sameLeagueSameDayCorrelation?.favoritePairDiscountMultiplier ?? 0.985;
+const SAME_MATCH_CARD_CORR_MULT = 0.90;
 const MAX_SAME_LEAGUE_IDENTICAL_MARKET = 2;
+
+function isCardMarketLeg(leg: Pick<SlipCandidateLeg, 'marketCode' | 'marketGroup'>): boolean {
+  const code = String(leg.marketCode || '').toUpperCase();
+  return (
+    leg.marketGroup === 'cards' ||
+    code.startsWith('CARDS_') ||
+    code.startsWith('TEAM_CARDS_') ||
+    code.startsWith('BOOKING_POINTS_')
+  );
+}
 
 function isOverBttsLeg(leg: SlipCandidateLeg): boolean {
   return leg.marketGroup === 'btts' || leg.marketCode.startsWith('TOTAL_GOALS_O');
@@ -179,6 +195,7 @@ function makeSingleLegState(
     extraLeagueDayPairs: 0,
     extraFavPairs: 0,
     extraOverPairs: 0,
+    extraSameMatchCardPairs: 0,
     corrMultiplier: 1.0,
   };
 }
@@ -208,29 +225,45 @@ function appendLegToState(
 
   const legFav = leg.calibratedProbability >= 0.65;
   const legOver = isOverBttsLeg(leg);
+  const legIsCard = isCardMarketLeg(leg);
+  const legIsBtc = isBothTeamsCardsMarketCode(leg.marketCode);
 
   let hasSameLeagueDay = false;
   let hasSameFav = false;
   let hasSameOver = false;
+  let hasSameMatchCardPair = false;
   for (let i = 0; i < prev.legs.length; i++) {
+    const p = prev.legs[i];
     if (prev.compLowers[i] === legCompLower && prev.days[i] === legDay) {
       hasSameLeagueDay = true;
-      const p = prev.legs[i];
       if (legFav && p.calibratedProbability >= 0.65) hasSameFav = true;
       if (legOver && isOverBttsLeg(p)) hasSameOver = true;
-      if ((!legFav || hasSameFav) && (!legOver || hasSameOver)) break;
+    }
+    if (
+      legIsCard &&
+      leg.matchId &&
+      p.matchId === leg.matchId &&
+      isCardMarketLeg(p) &&
+      (legIsBtc || isBothTeamsCardsMarketCode(p.marketCode))
+    ) {
+      hasSameMatchCardPair = true;
     }
   }
 
   const extraLeagueDayPairs = prev.extraLeagueDayPairs + (hasSameLeagueDay ? 1 : 0);
   const extraFavPairs = prev.extraFavPairs + (hasSameFav ? 1 : 0);
   const extraOverPairs = prev.extraOverPairs + (hasSameOver ? 1 : 0);
+  const extraSameMatchCardPairs =
+    prev.extraSameMatchCardPairs + (hasSameMatchCardPair ? 1 : 0);
   let corrMultiplier = prev.corrMultiplier;
-  if (hasSameLeagueDay) {
+  if (hasSameLeagueDay || hasSameMatchCardPair) {
     let m = 1.0;
     if (extraLeagueDayPairs > 0) m *= Math.pow(CORR_PAIR_MULT, extraLeagueDayPairs);
     if (extraFavPairs > 0) m *= Math.pow(CORR_FAV_MULT, extraFavPairs * 0.5);
     if (extraOverPairs > 0) m *= Math.pow(0.992, extraOverPairs);
+    if (extraSameMatchCardPairs > 0) {
+      m *= Math.pow(SAME_MATCH_CARD_CORR_MULT, extraSameMatchCardPairs);
+    }
     corrMultiplier = Math.max(0.75, Math.min(1.0, m));
   }
 
@@ -254,6 +287,7 @@ function appendLegToState(
     extraLeagueDayPairs,
     extraFavPairs,
     extraOverPairs,
+    extraSameMatchCardPairs,
     corrMultiplier,
   };
 }
@@ -444,6 +478,7 @@ export function buildBoldCandidatesPool(
 ): SlipCandidateLeg[] {
   return rawCandidates.filter((c) => {
     if (isDisabledRecommendationMarket(c)) return false;
+    if (isBothTeamsCardsMarketCode(c.marketCode) && !isBothTeamsCardsPromoted()) return false;
     if (!Number.isFinite(c.decimalOdds) || c.decimalOdds < SLIP_BUILDER_GLOBAL_BOUNDS.minLegOdds) {
       return false;
     }
@@ -621,6 +656,7 @@ export function searchSlipsWithStats(
   for (let i = 0; i < rawCandidates.length; i++) {
     const c = rawCandidates[i];
     if (isDisabledRecommendationMarket(c)) continue;
+    if (isBothTeamsCardsMarketCode(c.marketCode) && !isBothTeamsCardsPromoted()) continue;
     if (requireRealOnly && c.oddsSourceType !== 'real_bookmaker') continue;
     const kickoffMs = Date.parse(c.kickoffTime);
     if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs) continue;

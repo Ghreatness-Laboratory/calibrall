@@ -43,6 +43,10 @@ import {
 } from '@/lib/data/competitionSearch';
 import { SLIP_BUILDER_GLOBAL_BOUNDS } from '@/lib/tiers';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
+import {
+  isBothTeamsCardsMarketCode,
+  isBothTeamsCardsPromoted,
+} from '@/lib/prediction/bothTeamsCards';
 import { serverCache } from '@/lib/cache/serverCache';
 import {
   getFlaggedExplanationFixtureIds,
@@ -934,6 +938,7 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
 
       for (const pick of poolPicks) {
         if (isDisabledRecommendationMarket(pick)) continue;
+        if (isBothTeamsCardsMarketCode(pick.marketCode) && !isBothTeamsCardsPromoted()) continue;
         if (pick.sanityTripwire) continue;
         if (pick.qualificationStatus === 'UNQUALIFIED_HIGH_UNCERTAINTY') {
           continue;

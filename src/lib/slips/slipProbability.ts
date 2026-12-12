@@ -6,6 +6,10 @@ import {
   SLIP_RISK_RULES,
 } from '@/lib/tiers';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
+import {
+  isBothTeamsCardsMarketCode,
+  isBothTeamsCardsPromoted,
+} from '@/lib/prediction/bothTeamsCards';
 import { canonicalizeCompetitionId } from '@/lib/data/competitionSearch';
 import { matchesDayFilter } from '@/lib/utils/dateWindow';
 import { cleanDisplayText } from '@/lib/utils/formatText';
@@ -108,11 +112,24 @@ function computeHitChanceRangePct(
   return [lowPct, highPct];
 }
 
+const SAME_MATCH_CARD_CORR_MULT = 0.90;
+
+function isCardMarketLeg(leg: Pick<SlipCandidateLeg, 'marketCode' | 'marketGroup'>): boolean {
+  const code = String(leg.marketCode || '').toUpperCase();
+  return (
+    leg.marketGroup === 'cards' ||
+    code.startsWith('CARDS_') ||
+    code.startsWith('TEAM_CARDS_') ||
+    code.startsWith('BOOKING_POINTS_')
+  );
+}
+
 export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
   correlationMultiplier: number;
   extraSameLeagueSameDayPairs: number;
   extraHeavyFavoritePairs: number;
   extraTotalOverPairs: number;
+  extraSameMatchCardPairs: number;
 } {
   const corrCfg = SLIP_MODEL_CONFIG.sameLeagueSameDayCorrelation;
   const pairMult = corrCfg?.perPairDiscountMultiplier ?? 0.985;
@@ -121,10 +138,12 @@ export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
   const leagueDayAll = new Map<string, number>();
   const leagueDayFav = new Map<string, number>();
   const leagueDayOver = new Map<string, number>();
+  const matchCardLegs = new Map<string, { totalCardLegs: number; hasBothTeamsCards: boolean }>();
 
   let extraSameLeagueSameDayPairs = 0;
   let extraHeavyFavoritePairs = 0;
   let extraTotalOverPairs = 0;
+  let extraSameMatchCardPairs = 0;
 
   for (const l of legs) {
     const dayKey = String(l.kickoffTime || '').slice(0, 10) || 'unknown';
@@ -148,6 +167,21 @@ export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
       leagueDayOver.set(key, overCount);
       if (overCount >= 2) extraTotalOverPairs++;
     }
+
+    if (l.matchId && isCardMarketLeg(l)) {
+      const prev = matchCardLegs.get(l.matchId) || {
+        totalCardLegs: 0,
+        hasBothTeamsCards: false,
+      };
+      const isBtc = isBothTeamsCardsMarketCode(l.marketCode);
+      if (prev.totalCardLegs >= 1 && (isBtc || prev.hasBothTeamsCards)) {
+        extraSameMatchCardPairs++;
+      }
+      matchCardLegs.set(l.matchId, {
+        totalCardLegs: prev.totalCardLegs + 1,
+        hasBothTeamsCards: prev.hasBothTeamsCards || isBtc,
+      });
+    }
   }
 
   let mult = 1.0;
@@ -161,12 +195,16 @@ export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
   if (extraTotalOverPairs > 0) {
     mult *= Math.pow(0.992, extraTotalOverPairs);
   }
+  if (extraSameMatchCardPairs > 0) {
+    mult *= Math.pow(SAME_MATCH_CARD_CORR_MULT, extraSameMatchCardPairs);
+  }
 
   return {
     correlationMultiplier: roundProb(Math.max(0.75, Math.min(1.0, mult))),
     extraSameLeagueSameDayPairs,
     extraHeavyFavoritePairs,
     extraTotalOverPairs,
+    extraSameMatchCardPairs,
   };
 }
 
@@ -212,14 +250,27 @@ export function computeCalibratedSlipProbabilityFromRows(
   const corrPctText = (correlationAdjustedProbability * 100).toFixed(
     correlationAdjustedProbability * 100 < 1 ? 2 : 1
   );
+  const corrBreakdownParts: string[] = [];
+  if (corrInfo.extraSameLeagueSameDayPairs > 0) {
+    corrBreakdownParts.push(
+      `${corrInfo.extraSameLeagueSameDayPairs} same league day ${
+        corrInfo.extraSameLeagueSameDayPairs === 1 ? 'pair' : 'pairs'
+      }`
+    );
+  }
+  if (corrInfo.extraSameMatchCardPairs > 0) {
+    corrBreakdownParts.push(
+      `${corrInfo.extraSameMatchCardPairs} same match card ${
+        corrInfo.extraSameMatchCardPairs === 1 ? 'pair' : 'pairs'
+      }`
+    );
+  }
   const correlationBreakdownText =
-    corrInfo.extraSameLeagueSameDayPairs > 0
+    corrBreakdownParts.length > 0
       ? cleanDisplayText(
           `Product ${rawPctText}% · Correlation factor x${correlationMultiplier.toFixed(
             3
-          )} (${corrInfo.extraSameLeagueSameDayPairs} same league day ${
-            corrInfo.extraSameLeagueSameDayPairs === 1 ? 'pair' : 'pairs'
-          }) → ${corrPctText}%`
+          )} (${corrBreakdownParts.join(', ')}) → ${corrPctText}%`
         )
       : cleanDisplayText(
           `Product ${rawPctText}% · Independent leagues (x1.000) → ${corrPctText}%`
@@ -237,6 +288,16 @@ export function computeCalibratedSlipProbabilityFromRows(
       `Same league and day correlation adjustment x${correlationMultiplier.toFixed(3)} (${
         corrInfo.extraSameLeagueSameDayPairs
       } ${corrInfo.extraSameLeagueSameDayPairs === 1 ? 'pair' : 'pairs'})`
+    );
+  }
+  if (corrInfo.extraSameMatchCardPairs > 0) {
+    penaltiesApplied.push(
+      `Same match card correlation penalty x${Math.pow(
+        SAME_MATCH_CARD_CORR_MULT,
+        corrInfo.extraSameMatchCardPairs
+      ).toFixed(3)} (${corrInfo.extraSameMatchCardPairs} ${
+        corrInfo.extraSameMatchCardPairs === 1 ? 'pair' : 'pairs'
+      })`
     );
   }
 
@@ -632,6 +693,9 @@ export function validateSlipAgainstFilters(
     if (isDisabledRecommendationMarket(leg)) {
       reasons.push(`Disabled market ${leg.marketCode}`);
     }
+    if (isBothTeamsCardsMarketCode(leg.marketCode) && !isBothTeamsCardsPromoted()) {
+      reasons.push(`Shadow-only market ${leg.marketCode}`);
+    }
     if (seenMatches.has(leg.matchId)) {
       reasons.push(`Duplicate match ${leg.matchId}`);
     }
@@ -839,6 +903,7 @@ function isCandidateEligibleForMutation(
     return false;
   }
   if (isDisabledRecommendationMarket(cand)) return false;
+  if (isBothTeamsCardsMarketCode(cand.marketCode) && !isBothTeamsCardsPromoted()) return false;
   const kMs = Date.parse(cand.kickoffTime);
   if (Number.isFinite(kMs) && kMs <= nowMs) return false;
   if (

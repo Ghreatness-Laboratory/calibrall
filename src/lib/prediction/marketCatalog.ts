@@ -953,6 +953,14 @@ export function resolveFootballMarketLabelAndScope(params: {
       selection: cleanDisplayText(`${team} team cards: ${ou}`),
     };
   }
+  if (code === 'CARDS_BOTH_TEAMS_YES' || code === 'CARDS_BOTH_TEAMS_NO') {
+    const sideLabel = code === 'CARDS_BOTH_TEAMS_YES' ? 'Yes' : 'No';
+    return {
+      marketScope: 'Both teams to receive a card',
+      marketName: 'Both teams to receive a card',
+      selection: `Both teams to receive a card: ${sideLabel}`,
+    };
+  }
   if (opt === 'bookings' || cat === 'bookings' || code.startsWith('CARDS_')) {
     if (code === 'CARDS_UNDER' || /^Under\s+cards$/i.test(rawSel)) {
       return {

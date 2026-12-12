@@ -4,6 +4,7 @@
 
 import { getLeagueCalibratedConfig, resolveLeagueGoalMeans } from './calibratedParams';
 import { poissonProb, calculateGoalRunProbability } from './math';
+import { getBothTeamsCardsLeagueBaseRate, isBothTeamsCardsMarketCode } from './bothTeamsCards';
 
 export type MarketFamily = 
   | 'result' 
@@ -644,6 +645,12 @@ export function getMarketBaseline(
       cOver = Number(Math.max(0.05, Math.min(0.95, 1 - underP)).toFixed(4));
     }
     compRate = isOver ? cOver : Number((1 - cOver).toFixed(4));
+    teamRate = compRate;
+  } else if (isBothTeamsCardsMarketCode(marketCode)) {
+    marketFamily = 'bookings';
+    const isYes = marketCode.toUpperCase() === 'CARDS_BOTH_TEAMS_YES';
+    const leagueBase = getBothTeamsCardsLeagueBaseRate(competitionCode).baseRate;
+    compRate = Number((isYes ? leagueBase : 1 - leagueBase).toFixed(4));
     teamRate = compRate;
   } else if (marketCode.includes('CARD') || marketCode.includes('BOOKING')) {
     marketFamily = 'bookings';

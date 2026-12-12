@@ -6,6 +6,12 @@ import { getServerAuthSession } from '@/lib/supabase/serverAuth';
 import artifacts from '@/lib/prediction/stackerArtifacts.json';
 import shadowFavRecalibration from '@/lib/prediction/shadowFavRecalibration.json';
 import { shadowLearningLoop } from '@/lib/prediction/shadowLearningLoop';
+import {
+  BOTH_TEAMS_CARDS_LABEL,
+  BOTH_TEAMS_CARDS_PLAIN_ENGLISH,
+  getBothTeamsCardsArtifact,
+  isBothTeamsCardsPromoted,
+} from '@/lib/prediction/bothTeamsCards';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,6 +66,11 @@ export default async function AdminModelAuditPage() {
   const withMktEval = shadowFavRecalibration.walkForwardEval.withMarketHoldout55;
   const withMktByKey = new Map(
     withMktEval.worstSegments.map((s) => [`${s.market}|${s.league}|${s.band}`, s])
+  );
+  const btcArtifact = getBothTeamsCardsArtifact();
+  const btcPromoted = isBothTeamsCardsPromoted();
+  const btcPerLeague = Object.values(btcArtifact.perLeague).sort((a, b) =>
+    a.league.localeCompare(b.league)
   );
 
   return (
@@ -346,6 +357,121 @@ export default async function AdminModelAuditPage() {
             ))}
           </tbody>
         </table>
+      </section>
+
+      {/* Shadow Market Audit: Both teams to receive a card */}
+      <section className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-4 overflow-x-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--text)]">
+              <ShieldCheck className="w-4 h-4 text-[var(--accent)]" />
+              <span>{BOTH_TEAMS_CARDS_LABEL} ({btcPromoted ? 'Live' : 'Shadow only'})</span>
+            </div>
+            <p className="text-[12px] text-[var(--text-2)] mt-0.5">
+              {BOTH_TEAMS_CARDS_PLAIN_ENGLISH} Valid card matches: {btcArtifact.dataAudit.validCardMatches.toLocaleString()} ({btcArtifact.dataAudit.voidedMissingCardData} voided for missing card data and excluded from all records).
+            </p>
+          </div>
+          <span className="px-2.5 py-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[11.5px] font-semibold text-[var(--text-2)]">
+            {btcPromoted ? 'Promoted live' : 'Shadow mode (admin only until 40 settled picks)'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[12px]">
+          <div className="p-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] space-y-1">
+            <div className="font-semibold text-[var(--text)]">
+              OOS overall vs base rate (N={btcArtifact.oosOverall.correlationPlusPlatt.n.toLocaleString()})
+            </div>
+            <div className="font-mono tabular-nums text-[var(--text-2)]">
+              Brier {fmtUnsigned(btcArtifact.oosOverall.correlationPlusPlatt.modelBrier, 4)} vs {fmtUnsigned(btcArtifact.oosOverall.correlationPlusPlatt.baseBrier, 4)} (BSS {fmtSigned(btcArtifact.oosOverall.correlationPlusPlatt.bss, 4)} {fmtCi([btcArtifact.oosOverall.correlationPlusPlatt.bssCiLo, btcArtifact.oosOverall.correlationPlusPlatt.bssCiHi], 4)})
+            </div>
+            <div className="font-mono tabular-nums text-[var(--text-2)]">
+              Log loss {fmtUnsigned(btcArtifact.oosOverall.correlationPlusPlatt.modelLogLoss, 4)} vs {fmtUnsigned(btcArtifact.oosOverall.correlationPlusPlatt.baseLogLoss, 4)} (gain {fmtSigned(btcArtifact.oosOverall.correlationPlusPlatt.llGain, 4)} {fmtCi([btcArtifact.oosOverall.correlationPlusPlatt.llGainCiLo, btcArtifact.oosOverall.correlationPlusPlatt.llGainCiHi], 4)})
+            </div>
+          </div>
+          <div className="p-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] space-y-1">
+            <div className="font-semibold text-[var(--text)]">
+              Yes gate (+{(btcArtifact.selectedGates.yes.minLiftOverBaseRate * 100).toFixed(1)}pp lift, N={btcArtifact.selectedGates.yes.oosN.toLocaleString()})
+            </div>
+            <div className="font-mono tabular-nums text-emerald-300">
+              PASS · Hit {(btcArtifact.selectedGates.yes.oosHitRate * 100).toFixed(1)}% vs {(btcArtifact.selectedGates.yes.oosBaseRate * 100).toFixed(1)}% base
+            </div>
+            <div className="font-mono tabular-nums text-[var(--text-2)]">
+              BSS {fmtSigned(btcArtifact.selectedGates.yes.oosBss, 4)} {fmtCi(btcArtifact.selectedGates.yes.oosBssCi95, 4)} · LL gain {fmtSigned(btcArtifact.selectedGates.yes.oosLlGain, 4)}
+            </div>
+          </div>
+          <div className="p-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] space-y-1">
+            <div className="font-semibold text-[var(--text)]">
+              No gate and fitted parameters
+            </div>
+            <div className="font-mono tabular-nums text-amber-300">
+              ABSTAIN · No side N={btcArtifact.selectedGates.no.oosN ?? 0} (95% CI crosses 0)
+            </div>
+            <div className="font-mono tabular-nums text-[var(--text-2)]">
+              Ref adj: {btcArtifact.modelParams.useRefereeAdjustment ? 'On' : 'Off'} · c0={btcArtifact.modelParams.correlationC0} · Platt ({btcArtifact.modelParams.plattA.toFixed(3)}, {btcArtifact.modelParams.plattB.toFixed(3)})
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-[12.5px] font-semibold text-[var(--text)]">OOS reliability table by probability band</div>
+          <table className="w-full text-left text-[12px] border-collapse">
+            <thead>
+              <tr className="border-b border-[var(--border)] text-[var(--text-2)]">
+                <th className="py-1.5 pr-3">Probability band</th>
+                <th className="py-1.5 pr-3">N</th>
+                <th className="py-1.5 pr-3">Predicted</th>
+                <th className="py-1.5 pr-3">Actual</th>
+                <th className="py-1.5 pr-3">Gap</th>
+              </tr>
+            </thead>
+            <tbody>
+              {btcArtifact.reliabilityTable.map((band) => (
+                <tr key={band.band} className="border-b border-[var(--border)]/50 text-[var(--text)]">
+                  <td className="py-1.5 pr-3 font-medium">{band.band}</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">{band.n.toLocaleString()}</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">{(band.meanPredicted * 100).toFixed(2)}%</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">{(band.actualRate * 100).toFixed(2)}%</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">{fmtSigned(band.calibrationGap * 100, 2)}pp</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-[12.5px] font-semibold text-[var(--text)]">Per league base rate and OOS walk forward skill ({btcPerLeague.length} leagues)</div>
+          <table className="w-full text-left text-[12px] border-collapse">
+            <thead>
+              <tr className="border-b border-[var(--border)] text-[var(--text-2)]">
+                <th className="py-1.5 pr-3">League</th>
+                <th className="py-1.5 pr-3">Valid N (Void)</th>
+                <th className="py-1.5 pr-3">Base rate</th>
+                <th className="py-1.5 pr-3">Avg cards</th>
+                <th className="py-1.5 pr-3">OOS N</th>
+                <th className="py-1.5 pr-3">OOS Brier (vs base)</th>
+                <th className="py-1.5 pr-3">OOS BSS (95% CI)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {btcPerLeague.map((lg) => (
+                <tr key={lg.league} className="border-b border-[var(--border)]/50 text-[var(--text)]">
+                  <td className="py-1.5 pr-3 font-medium">{lg.league}</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">{lg.validMatches} ({lg.voidMissingCards})</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">{(lg.baseRate * 100).toFixed(2)}%</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">{lg.avgTotalCards.toFixed(2)}</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">{lg.oosN}</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">{fmtUnsigned(lg.oosBrier, 4)} vs {fmtUnsigned(lg.oosBaseBrier, 4)}</td>
+                  <td className="py-1.5 pr-3 font-mono tabular-nums">
+                    <span className={lg.oosBssCiLo > 0 ? 'text-emerald-300' : 'text-[var(--text-2)]'}>
+                      {fmtSigned(lg.oosBss, 4)}
+                    </span>{' '}
+                    <span className="text-[11px] text-[var(--text-3)]">{fmtCi([lg.oosBssCiLo, lg.oosBssCiHi], 4)}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
     </div>
   );

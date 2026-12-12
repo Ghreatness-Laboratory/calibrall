@@ -2,6 +2,13 @@ import { MarketCategory, SupportedOptionType } from '@/types';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 import { isOptionTypeEnabled } from '@/lib/prediction/marketCatalog';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import {
+  BOTH_TEAMS_CARDS_LABEL,
+  BOTH_TEAMS_CARDS_MARKET_NO,
+  BOTH_TEAMS_CARDS_MARKET_YES,
+  isBothTeamsCardsMarketCode,
+  isBothTeamsCardsPromoted,
+} from '@/lib/prediction/bothTeamsCards';
 
 export interface MarketFinderVariant {
   marketCode: string;
@@ -48,6 +55,7 @@ export function isHiddenOrUnsupportedMarketCode(marketCode: string): boolean {
   const code = String(marketCode || '').trim().toUpperCase();
   if (!code) return true;
   if (isDisabledRecommendationMarket({ marketCode: code })) return true;
+  if (isBothTeamsCardsMarketCode(code) && !isBothTeamsCardsPromoted()) return true;
   if (HIDDEN_MARKET_PATTERNS.some((re) => re.test(code))) return true;
   return false;
 }
@@ -466,6 +474,8 @@ const RAW_MARKET_FINDER_FAMILIES: MarketFinderFamily[] = [
       { marketCode: 'TEAM_CARDS_HOME_O25', label: 'Home team Over 2.5 cards', shortLabel: 'Home O2.5', familyId: 'bookings', optionType: 'team_bookings', marketCategory: 'bookings', line: 2.5, period: 'Regular time' },
       { marketCode: 'TEAM_CARDS_AWAY_O15', label: 'Away team Over 1.5 cards', shortLabel: 'Away O1.5', familyId: 'bookings', optionType: 'team_bookings', marketCategory: 'bookings', line: 1.5, period: 'Regular time' },
       { marketCode: 'TEAM_CARDS_AWAY_O25', label: 'Away team Over 2.5 cards', shortLabel: 'Away O2.5', familyId: 'bookings', optionType: 'team_bookings', marketCategory: 'bookings', line: 2.5, period: 'Regular time' },
+      { marketCode: BOTH_TEAMS_CARDS_MARKET_YES, label: `${BOTH_TEAMS_CARDS_LABEL}: Yes`, shortLabel: 'Both teams Yes', familyId: 'bookings', optionType: 'bookings', marketCategory: 'bookings', period: 'Regular time' },
+      { marketCode: BOTH_TEAMS_CARDS_MARKET_NO, label: `${BOTH_TEAMS_CARDS_LABEL}: No`, shortLabel: 'Both teams No', familyId: 'bookings', optionType: 'bookings', marketCategory: 'bookings', period: 'Regular time' },
     ],
   },
   {

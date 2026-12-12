@@ -31,6 +31,8 @@ export function formatSnakeCase(text: string): string {
   if (upper === 'TOTAL_CORNERS_O95') return 'Total corners Over 9.5';
   if (upper === 'TEAM_CORNERS_HOME_O45') return 'Home corners Over 4.5';
   if (upper === 'CARDS_O45') return 'Cards Over 4.5';
+  if (upper === 'CARDS_BOTH_TEAMS_YES') return 'Both teams to receive a card Yes';
+  if (upper === 'CARDS_BOTH_TEAMS_NO') return 'Both teams to receive a card No';
   if (upper === 'HSH_2ND') return 'Highest scoring half 2nd half';
   if (upper === 'FH_GOALS_O05') return '1st half goals Over 0.5';
   if (upper === '2H_RESULT_HOME') return '2nd half result Home';

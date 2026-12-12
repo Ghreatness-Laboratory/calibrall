@@ -517,6 +517,24 @@ export function settleMarketPrediction(
     }
   }
 
+  // 5b. BOTH TEAMS TO RECEIVE A CARD (Yes / No; yellow or red card >= 1 for each team)
+  else if (code === 'CARDS_BOTH_TEAMS_YES' || code === 'CARDS_BOTH_TEAMS_NO') {
+    if (stats.hasRealCardData === false) {
+      actualValue = 'Card data unavailable';
+      status = 'VOID';
+      comparisonText = 'Card data unavailable; selection voided and excluded from records.';
+    } else {
+      const homeTeamCards = stats.homeYellowCards + stats.homeRedCards;
+      const awayTeamCards = stats.awayYellowCards + stats.awayRedCards;
+      const bothReceivedCard = homeTeamCards >= 1 && awayTeamCards >= 1;
+      const isYes = code === 'CARDS_BOTH_TEAMS_YES';
+      const won = isYes ? bothReceivedCard : !bothReceivedCard;
+      actualValue = `${homeTeamCards} to ${awayTeamCards} cards`;
+      status = won ? 'WON' : 'LOST';
+      comparisonText = `${scoreLabel}, cards ${homeTeamCards} to ${awayTeamCards} (${bothReceivedCard ? 'both teams carded' : 'at least one team card free'})`;
+    }
+  }
+
   // 6. CARDS OVER / UNDER (yellow = 1, red = 2)
   else if (code.includes('CARDS') || code.includes('BOOKINGS') || prediction.optionType === 'bookings') {
     if (stats.hasRealCardData === false) {

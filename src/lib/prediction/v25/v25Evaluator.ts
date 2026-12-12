@@ -47,6 +47,16 @@ import {
   getLeagueH2HModeSync,
   isH2HPromotedForLeagueMarket,
 } from '../h2hConfigStore';
+import {
+  BOTH_TEAMS_CARDS_LABEL,
+  BOTH_TEAMS_CARDS_MARKET_NO,
+  BOTH_TEAMS_CARDS_MARKET_YES,
+  BOTH_TEAMS_CARDS_PLAIN_ENGLISH,
+  computeBothTeamsCardsProbability,
+  evaluateBothTeamsCardsSide,
+  isBothTeamsCardsMarketCode,
+  isBothTeamsCardsPromoted,
+} from '../bothTeamsCards';
 
 export const PICK_CONFIDENCE_THRESHOLD = 0.70;
 export const MULTI_GOALS_HIGH_THRESHOLD = 0.60;
@@ -499,7 +509,12 @@ export class DixonColesV25Evaluator {
       let skillVsDeviggedMarket: number | null | undefined = undefined;
       let calProb = cand.rawProb;
 
-      if (cand.marketCategory === 'multi_goals' && cand.multiGoalsMeta) {
+      if (isBothTeamsCardsMarketCode(cand.marketCode)) {
+        // Already calibrated via fitted correlation + Platt parameters in computeBothTeamsCardsProbability
+        calProb = cand.rawProb;
+        deviggedMarketProb = undefined;
+        skillVsDeviggedMarket = null;
+      } else if (cand.marketCategory === 'multi_goals' && cand.multiGoalsMeta) {
         const calibration = DixonColesV25Engine.calibrateMultiGoalsPrediction(
           cand.rawProb,
           cand.multiGoalsMeta.scope,
@@ -1221,6 +1236,14 @@ export class DixonColesV25Evaluator {
         const span = p.multiGoalsMeta.span;
         if (span >= 5) return false;
         if (span === 4 && pickProb <= 0.80) return false;
+      }
+
+      if (isBothTeamsCardsMarketCode(p.marketCode)) {
+        if (!isBothTeamsCardsPromoted()) return false;
+        const side = p.marketCode === BOTH_TEAMS_CARDS_MARKET_YES ? 'YES' : 'NO';
+        if (!evaluateBothTeamsCardsSide(side, pickProb, context.competitionCode).qualified) {
+          return false;
+        }
       }
 
       if (p.marketOdds && p.marketOdds > 1.0) {
@@ -2183,6 +2206,47 @@ export class DixonColesV25Evaluator {
           });
         }
       });
+
+      // 8b. Both teams to receive a card (Yes / No) — strictly hidden from live predictions until promoted from shadow
+      if (isBothTeamsCardsPromoted()) {
+        const btc = computeBothTeamsCardsProbability({
+          competitionCode: context.competitionCode,
+          expectedHomeCards: cards.expectedHomeCards,
+          expectedAwayCards: cards.expectedAwayCards,
+          leagueAvgTotalCards: features.discipline.cardsLeagueBaseline,
+          shadowRefereeMultiplier: features.discipline.shadowRefereeMultiplier,
+        });
+        const evalYes = evaluateBothTeamsCardsSide('YES', btc.pYes, context.competitionCode);
+        if (evalYes.qualified) {
+          list.push({
+            marketCode: BOTH_TEAMS_CARDS_MARKET_YES,
+            optionType: 'bookings',
+            marketCategory: 'bookings',
+            marketName: BOTH_TEAMS_CARDS_LABEL,
+            selection: `${BOTH_TEAMS_CARDS_LABEL}: Yes`,
+            period: 'REGULAR_TIME',
+            settlementRule: BOTH_TEAMS_CARDS_PLAIN_ENGLISH,
+            rawProb: btc.pYes,
+            marketOdds: undefined,
+            plainEnglishReason: `${BOTH_TEAMS_CARDS_PLAIN_ENGLISH} ${evalYes.reason}`,
+          });
+        }
+        const evalNo = evaluateBothTeamsCardsSide('NO', btc.pNo, context.competitionCode);
+        if (evalNo.qualified) {
+          list.push({
+            marketCode: BOTH_TEAMS_CARDS_MARKET_NO,
+            optionType: 'bookings',
+            marketCategory: 'bookings',
+            marketName: BOTH_TEAMS_CARDS_LABEL,
+            selection: `${BOTH_TEAMS_CARDS_LABEL}: No`,
+            period: 'REGULAR_TIME',
+            settlementRule: BOTH_TEAMS_CARDS_PLAIN_ENGLISH,
+            rawProb: btc.pNo,
+            marketOdds: undefined,
+            plainEnglishReason: `${BOTH_TEAMS_CARDS_PLAIN_ENGLISH} ${evalNo.reason}`,
+          });
+        }
+      }
     }
 
     // 9 & 10. Half-time & Highest Scoring Half (Gated strictly on hasHalfTimeGoals)

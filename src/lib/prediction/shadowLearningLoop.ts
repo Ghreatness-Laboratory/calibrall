@@ -19,6 +19,13 @@ import { serverCache } from '@/lib/cache/serverCache';
 import { extractMatchStats, settleMarketPrediction } from './settlementEngine';
 import artifacts from './stackerArtifacts.json';
 import pooledRecal from './pooledRecalibration.json';
+import {
+  BOTH_TEAMS_CARDS_LABEL,
+  BOTH_TEAMS_CARDS_MARKET_NO,
+  BOTH_TEAMS_CARDS_MARKET_YES,
+  getBothTeamsCardsArtifact,
+  isBothTeamsCardsMarketCode,
+} from './bothTeamsCards';
 
 export const PROMOTION_MIN_SHADOW_SETTLED = 40;
 export const ROLLBACK_WINDOW_SIZE = 50;
@@ -39,6 +46,7 @@ export type PromotionFamilyKey =
   | 'btts'
   | 'corners'
   | 'cards'
+  | 'both_teams_cards'
   | 'half_markets';
 
 export type FamilyPromotionStatus = 'SHADOW' | 'LIVE' | 'ROLLED_BACK';
@@ -203,6 +211,7 @@ export const IMMEDIATE_GUARDRAILS: ImmediateGuardrailsStatus = {
 
 export function resolvePromotionFamily(marketCode: string): PromotionFamilyKey {
   const c = String(marketCode || '').toUpperCase();
+  if (isBothTeamsCardsMarketCode(c)) return 'both_teams_cards';
   if (c.startsWith('CORNERS_')) return 'corners';
   if (c.startsWith('CARDS_') || c.startsWith('BOOKINGS_')) return 'cards';
   if (c.startsWith('BTTS_') || c.startsWith('COMBO_BTTS_')) return 'btts';
@@ -229,6 +238,11 @@ const FAMILY_META: Array<{ family: PromotionFamilyKey; label: string; markets: s
   { family: 'btts', label: 'Both teams to score', markets: ['BTTS_YES'] },
   { family: 'corners', label: 'Corners', markets: ['CORNERS_O95', 'CORNERS_1X2_HOME'] },
   { family: 'cards', label: 'Cards and bookings', markets: ['CARDS_O35'] },
+  {
+    family: 'both_teams_cards',
+    label: BOTH_TEAMS_CARDS_LABEL,
+    markets: [BOTH_TEAMS_CARDS_MARKET_YES, BOTH_TEAMS_CARDS_MARKET_NO],
+  },
   { family: 'half_markets', label: 'Half markets', markets: ['FH_GOALS_O05', 'GIBH_YES'] },
 ];
 
@@ -246,6 +260,31 @@ function buildBacktestGates(): Record<PromotionFamilyKey, FamilyBacktestGate> {
   const out = {} as Record<PromotionFamilyKey, FamilyBacktestGate>;
 
   for (const meta of FAMILY_META) {
+    if (meta.family === 'both_teams_cards') {
+      const btc = getBothTeamsCardsArtifact();
+      const yesGate = btc.selectedGates.yes;
+      const baseBrier = btc.oosOverall.correlationPlusPlatt.baseBrier;
+      const brierGain = Number(
+        (yesGate.oosBss * baseBrier).toFixed(4)
+      );
+      const ciLo = Number((yesGate.oosBssCi95[0] * baseBrier).toFixed(4));
+      const ciHi = Number((yesGate.oosBssCi95[1] * baseBrier).toFixed(4));
+      const passes = yesGate.enabled && yesGate.oosBss > 0 && yesGate.oosBssCi95[0] > 0;
+      out[meta.family] = {
+        family: meta.family,
+        label: meta.label,
+        markets: meta.markets,
+        n: yesGate.oosN,
+        brierGain,
+        ciLo,
+        ciHi,
+        passesBacktestGate: passes,
+        note: passes
+          ? `Yes gate (+${(yesGate.minLiftOverBaseRate * 100).toFixed(1)}pp lift) passes walk-forward OOS 95% CI above 0; No abstains; awaiting 40 settled shadow picks.`
+          : 'Walk-forward backtest gate failed; kept in shadow',
+      };
+      continue;
+    }
     const matched = meta.markets
       .map((m) => byMarket.get(m))
       .filter((r): r is ComparisonRow => Boolean(r));
@@ -373,6 +412,10 @@ class ShadowLearningLoopStore {
     }
   }
 
+  private getRecordKey(fixtureId: string, family: PromotionFamilyKey): string {
+    return family === 'both_teams_cards' ? `${fixtureId}::both_teams_cards` : fixtureId;
+  }
+
   public recordShadowPair(record: ShadowPickRecord): void {
     const family =
       record.family ??
@@ -381,16 +424,18 @@ class ShadowLearningLoopStore {
       );
     const lc = this.lifecycle.get(family);
     const servedBy = record.servedBy ?? (lc?.status === 'LIVE' ? 'stacked' : 'v2.5');
-    this.records.set(record.fixtureId, { ...record, family, servedBy });
+    this.records.set(this.getRecordKey(record.fixtureId, family), { ...record, family, servedBy });
   }
 
   public recordSettlement(
     fixtureId: string,
     currentOutcome?: number,
     shadowOutcome?: number,
-    settledAtOverride?: string
+    settledAtOverride?: string,
+    familyOverride?: PromotionFamilyKey
   ): void {
-    const existing = this.records.get(fixtureId);
+    const mapKey = familyOverride ? this.getRecordKey(fixtureId, familyOverride) : fixtureId;
+    const existing = this.records.get(mapKey);
     if (!existing) return;
     const settledAt = settledAtOverride ?? new Date().toISOString();
     existing.settled = {
@@ -398,7 +443,7 @@ class ShadowLearningLoopStore {
       currentOutcome,
       shadowOutcome,
     };
-    this.records.set(fixtureId, existing);
+    this.records.set(mapKey, existing);
 
     const family =
       existing.family ??
@@ -759,7 +804,7 @@ class ShadowLearningLoopStore {
       mode: liveFamiliesCount > 0 ? 'STAGED_LIVE' : 'SHADOW_ONLY',
       liveFamiliesCount,
       rolledBackFamiliesCount,
-      totalFixturesLogged: all.length,
+      totalFixturesLogged: new Set(all.map((r) => r.fixtureId)).size,
       totalRecorded: all.length,
       totalRowsStored,
       oldestTimestamp,
@@ -1252,15 +1297,18 @@ class ShadowLearningLoopStore {
       let globalNewest: string | null = null;
 
       for (const row of allRows) {
-        const key = String(row.fixture_id);
+        const fam = row.market
+          ? resolvePromotionFamily(String(row.market))
+          : ((row.family as PromotionFamilyKey) || 'result');
+        const key =
+          fam === 'both_teams_cards'
+            ? `${String(row.fixture_id)}::both_teams_cards`
+            : String(row.fixture_id);
         const entry = byFixture.get(key) ?? {};
         if (row.engine_version === 'v2.5') entry.cur = row;
         else if (row.engine_version === 'stacked') entry.stk = row;
         byFixture.set(key, entry);
 
-        const fam = row.market
-          ? resolvePromotionFamily(String(row.market))
-          : ((row.family as PromotionFamilyKey) || 'result');
         const st = rowStats.get(fam) ?? {
           shadowStored: 0,
           shadowSettled: 0,
@@ -1287,13 +1335,15 @@ class ShadowLearningLoopStore {
         rowStats.set(fam, st);
       }
 
-      for (const [fixtureId, pair] of byFixture.entries()) {
+      for (const [mapKey, pair] of byFixture.entries()) {
         const ref = pair.stk ?? pair.cur;
         if (!ref) continue;
+        const rawFixtureId = String(ref.fixture_id || mapKey.replace(/::both_teams_cards$/, ''));
+        const fam = resolvePromotionFamily(String(ref.market || '1X2_HOME'));
         hydrated.recordShadowPair({
-          fixtureId,
+          fixtureId: rawFixtureId,
           league: String(ref.league || ''),
-          family: resolvePromotionFamily(String(ref.market || '1X2_HOME')),
+          family: fam,
           recordedAt: String(ref.created_at),
           currentPick: pair.cur
             ? {
@@ -1318,10 +1368,11 @@ class ShadowLearningLoopStore {
         const settledAt = pair.stk?.settled_at ?? pair.cur?.settled_at;
         if (settledAt) {
           hydrated.recordSettlement(
-            fixtureId,
+            rawFixtureId,
             typeof pair.cur?.outcome === 'number' ? pair.cur.outcome : undefined,
             typeof pair.stk?.outcome === 'number' ? pair.stk.outcome : undefined,
-            String(settledAt)
+            String(settledAt),
+            fam
           );
         }
       }

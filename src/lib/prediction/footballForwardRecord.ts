@@ -20,6 +20,7 @@ import {
 import { extractMatchStats, settleMarketPrediction } from './settlementEngine';
 import { demarginOdds } from './marketPrimaryProbability';
 import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
+import { isBothTeamsCardsMarketCode } from './bothTeamsCards';
 
 export const FORWARD_MARKET_COMPARE_MIN_SAMPLE = 200;
 
@@ -547,7 +548,8 @@ export function hydrateFootballPickItem(row: any, fixRow: any): FootballForwardP
   };
 }
 
-function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: string): FootballForwardSummary {
+export function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: string): FootballForwardSummary {
+  let countedTotalPicks = 0;
   let settledCount = 0;
   let settledTodayCount = 0;
   let pendingCount = 0;
@@ -606,6 +608,12 @@ function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: s
   const mvmAgg = new Map<string, MvmAgg>();
 
   for (const item of items) {
+    if (item.settlementStatus === 'VOID' && isBothTeamsCardsMarketCode(item.marketCode)) {
+      // Voided Both teams to receive a card fixtures (missing card data) do not count in any record
+      continue;
+    }
+
+    countedTotalPicks++;
     if (item.hasRealPrice) pricedTotalCount++;
 
     const lg = ensureAgg(leagueAgg, item.competitionCode, item.competitionName);
@@ -730,7 +738,7 @@ function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: s
   const decisive = wonCount + halfWonCount + lostCount;
   return {
     sport: 'football',
-    totalPicks: items.length,
+    totalPicks: countedTotalPicks,
     settledCount,
     settledTodayCount,
     pendingCount,
@@ -883,7 +891,10 @@ export async function queryFootballForwardRecord(
   const requestedPage = Math.max(1, Number(filters.page) || 1);
 
   try {
-    const hydrated = await getCachedHydratedFootballItems();
+    const rawHydrated = await getCachedHydratedFootballItems();
+    const hydrated = rawHydrated.filter(
+      (item) => !(item.settlementStatus === 'VOID' && isBothTeamsCardsMarketCode(item.marketCode))
+    );
 
     const todayUtc = new Date().toISOString().slice(0, 10);
     const summary = summarizeFootballRows(hydrated, todayUtc);

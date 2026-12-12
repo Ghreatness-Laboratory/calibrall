@@ -155,6 +155,13 @@ import {
   resolvePromotionFamily,
   shadowLearningLoop,
 } from './shadowLearningLoop';
+import {
+  BOTH_TEAMS_CARDS_MARKET_YES,
+  computeBothTeamsCardsProbability,
+  evaluateBothTeamsCardsSide,
+  isBothTeamsCardsMarketCode,
+  isBothTeamsCardsPromoted,
+} from './bothTeamsCards';
 
 export function evaluateFixtureMarkets(
   context: FixtureContext, 
@@ -522,6 +529,49 @@ export function evaluateFixtureMarkets(
         };
         shadowLearningLoop.recordShadowPair(shadowRecord);
         void shadowLearningLoop.persistShadowPairToDb(shadowRecord);
+
+        if (
+          v25Result.features?.discipline &&
+          v25Result.features.discipline.expectedTotalBookings > 0
+        ) {
+          const disc = v25Result.features.discipline;
+          const btcProb = computeBothTeamsCardsProbability({
+            competitionCode: context.competitionCode,
+            expectedHomeCards: disc.expectedHomeCards,
+            expectedAwayCards: disc.expectedAwayCards,
+            leagueAvgTotalCards: disc.cardsLeagueBaseline,
+            shadowRefereeMultiplier: disc.shadowRefereeMultiplier,
+          });
+          const btcEval = evaluateBothTeamsCardsSide(
+            'YES',
+            btcProb.pYes,
+            context.competitionCode
+          );
+          const btcShadowRecord = {
+            fixtureId: context.fixtureId,
+            league: context.competitionCode || '',
+            recordedAt: new Date().toISOString(),
+            family: 'both_teams_cards' as const,
+            servedBy: (isBothTeamsCardsPromoted() ? 'stacked' : 'v2.5') as 'stacked' | 'v2.5',
+            currentPick: {
+              marketCode: BOTH_TEAMS_CARDS_MARKET_YES,
+              probability: btcEval.leagueBaseRate,
+              tier: 'LOW' as const,
+              marketProbability: null,
+              price: null,
+            },
+            shadowPick: {
+              marketCode: BOTH_TEAMS_CARDS_MARKET_YES,
+              probability: btcProb.pYes,
+              tier: btcEval.tier,
+              checksPassed: btcEval.qualified ? 6 : 3,
+              marketProbability: null,
+              price: null,
+            },
+          };
+          shadowLearningLoop.recordShadowPair(btcShadowRecord);
+          void shadowLearningLoop.persistShadowPairToDb(btcShadowRecord);
+        }
       }
     } catch {
       // Non-blocking fallback to v2.5 result
@@ -2551,9 +2601,19 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
   const isConflictRoutedPick = (p: MarketPrediction | null): boolean =>
     Boolean(p?.headlineSelectionReason && p.headlineSelectionReason.includes('Pick moved from'));
 
+  const isBlockedBothTeamsCards = (p: MarketPrediction | null | undefined): boolean =>
+    Boolean(p && isBothTeamsCardsMarketCode(p.marketCode) && !isBothTeamsCardsPromoted());
+
   const result = items.map(item => {
-    const cleanPreds = item.predictions.filter(p => !isDisabledRecommendationMarket(p));
-    let cleanTop = item.topPick && !isDisabledRecommendationMarket(item.topPick) ? item.topPick : null;
+    const cleanPreds = item.predictions.filter(
+      p => !isDisabledRecommendationMarket(p) && !isBlockedBothTeamsCards(p)
+    );
+    let cleanTop =
+      item.topPick &&
+      !isDisabledRecommendationMarket(item.topPick) &&
+      !isBlockedBothTeamsCards(item.topPick)
+        ? item.topPick
+        : null;
     let reason = item.noRecommendationReason;
     if (item.topPick && !cleanTop) {
       const replacement = cleanPreds

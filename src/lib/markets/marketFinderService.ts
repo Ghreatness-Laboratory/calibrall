@@ -856,6 +856,18 @@ function evaluateFixtureMarketCandidate(params: {
     nowMs,
   } = params;
 
+  if (
+    isDisabledRecommendationMarket({
+      marketCode: variant.marketCode,
+      optionType: variant.optionType,
+      marketCategory: variant.marketCategory,
+      selection: variant.label,
+    }) ||
+    isHiddenOrUnsupportedMarketCode(variant.marketCode)
+  ) {
+    return { exclusionReason: 'Market not promoted live' };
+  }
+
   if (isFlagged || !bundle || !bundle.writtenExplanation) {
     return {
       exclusionReason: buildHumanExclusionReason({

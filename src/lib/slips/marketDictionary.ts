@@ -1082,6 +1082,12 @@ export function formatSlipScopedSelectionLabel(params: {
     const line = params.line ?? parseLineFromSuffix(code.replace(/^TEAM_CARDS_AWAY_[OU]/, '')) ?? 1.5;
     return cleanDisplayText(`${away} cards: ${isOver ? 'Over' : 'Under'} ${line}`);
   }
+  if (code === 'CARDS_BOTH_TEAMS_YES') {
+    return 'Both teams to receive a card: Yes';
+  }
+  if (code === 'CARDS_BOTH_TEAMS_NO') {
+    return 'Both teams to receive a card: No';
+  }
   if (code.startsWith('CARDS_')) {
     const isOver = code.includes('_O');
     const line = params.line ?? parseLineFromSuffix(code.replace(/^CARDS_[OU]/, '')) ?? 4.5;
