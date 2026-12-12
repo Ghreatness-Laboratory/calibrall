@@ -308,7 +308,7 @@ export async function loadAndBuildDailyBest(params?: {
     sport: params?.sport ?? 'all',
     competitionIds: params?.competitionIds ?? [],
     markets: [],
-    oddsBasis: 'model_fair',
+    oddsBasis: 'real',
     bestPriceComparison: true,
     nowMs,
     candidateDeadlineMs: params?.candidateDeadlineMs,

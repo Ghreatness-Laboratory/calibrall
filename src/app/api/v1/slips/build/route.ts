@@ -381,6 +381,9 @@ export async function POST(request: Request) {
   }
 
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  const isBand150 = req.bandId === '1.50_to_1.55';
+  const isBand155 = req.bandId === '1.55_to_1.60';
+  const isLowBand = isBand150 || isBand155;
 
   try {
     const buildWork = async () => {
@@ -412,10 +415,6 @@ export async function POST(request: Request) {
         riskLevel: req.riskLevel,
         maxPriceAgeMinutes: req.maxPriceAgeMinutes,
       };
-
-      const isBand150 = req.bandId === '1.50_to_1.55';
-      const isBand155 = req.bandId === '1.55_to_1.60';
-      const isLowBand = isBand150 || isBand155;
 
       const builderSearchResult = searchSlipsWithStats(candOut.candidates, {
         targetOdds: req.targetOdds,

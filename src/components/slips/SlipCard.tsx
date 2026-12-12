@@ -226,7 +226,7 @@ function BookmakerComparisonToggle({ leg }: { leg: SlipCandidateLeg }) {
                 <span className="text-[10px] text-[var(--text-3)]">
                   {cleanDisplayText(q.ageLabel)}
                   {q.derivedFrom1X2 ? ' · Derived from 1X2 (approximate)' : ''}
-                  {q.isStale ? ' · Stale (>6h)' : ''}
+                  {(q.isStalePrice || q.isStale) ? ' · Stale (>6h)' : ''}
                 </span>
               </div>
               <span

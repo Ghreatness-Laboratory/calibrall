@@ -47,6 +47,7 @@ export interface SlipBookmakerQuote {
   isConsensus: boolean;
   derivedFrom1X2?: boolean;
   isStalePrice?: boolean;
+  isStale?: boolean;
 }
 
 export type SlipProbabilitySourceType =
@@ -121,7 +122,7 @@ export interface SlipCandidateLeg {
   teamNewsNote: string | null;
   oneLineWhy: string;
   bookmakerQuotes: SlipBookmakerQuote[];
-  bestQuoteApplied: boolean;
+  bestQuoteApplied?: boolean;
   uncertaintySpread?: number | null;
 }
 

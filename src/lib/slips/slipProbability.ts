@@ -504,7 +504,9 @@ export function buildSlipObject(params: {
     targetOdds: roundOdds(params.targetOdds),
     targetDeltaPct: prox.deltaPct,
     targetProximityLabel:
-      params.bandId === '1.50_to_1.55'
+      isClosestFallback
+        ? closestLabel || prox.label
+        : params.bandId === '1.50_to_1.55'
         ? 'Within 1.50 to 1.55 band'
         : params.bandId === '1.55_to_1.60'
         ? 'Within 1.55 to 1.60 band'

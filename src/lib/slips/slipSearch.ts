@@ -708,6 +708,70 @@ export function searchSlipsWithStats(
   const logUpper = Math.log(upperBound);
 
   if (eligibleMatches < 1) {
+    return {
+      slips: [],
+      combinationsInBand: 0,
+      eligibleMatches,
+      eligibleLegs,
+      rejectedByRiskOrTier,
+      usedClosestFallback: false,
+      maxReachableOdds: null,
+      maxReachableLegs: eligibleMatches,
+      maxReachableMessage: null,
+      boldCandidates,
+      timedOut: false,
+    };
+  }
+
+  // Single-match handling: allow 1-leg single in target band, or closest eligible leg when fallback enabled
+  if (eligibleMatches === 1) {
+    const singleHits =
+      requestedMinLegs <= 1
+        ? validCandidates
+            .filter((l) => isOddsInBand(l.decimalOdds))
+            .map((l) => {
+              const st = makeSingleLegState(l);
+              return { state: st, score: scoreCompletedState(st, risk, targetOdds, hasStrictBounds) };
+            })
+            .sort((a, b) => b.score - a.score)
+        : [];
+
+    if (singleHits.length > 0 && requestedMaxLegs >= 1) {
+      const topState = singleHits[0].state;
+      const singleSlip = buildSlipObject({
+        legs: topState.legs,
+        rank: 1,
+        targetOdds,
+        style: styleForRecord,
+        riskLevel: risk,
+        minTier,
+        nowIso,
+        calibrationRows: options.calibrationRows,
+        isClosestFallback: false,
+        isBestForTarget: true,
+        bandId: options.bandId,
+      });
+      return {
+        slips: [singleSlip],
+        bestByLegCount: [
+          { legsCount: 1, slip: singleSlip, isBest: true },
+          { legsCount: 2, slip: null, isBest: false, reasonIfUnavailable: 'Only 1 eligible match available' },
+          { legsCount: 3, slip: null, isBest: false, reasonIfUnavailable: 'Only 1 eligible match available' },
+          { legsCount: 4, slip: null, isBest: false, reasonIfUnavailable: 'Only 1 eligible match available' },
+        ],
+        combinationsInBand: singleHits.length,
+        eligibleMatches,
+        eligibleLegs,
+        rejectedByRiskOrTier,
+        usedClosestFallback: false,
+        maxReachableOdds: roundOdds(Math.max(...validCandidates.map((l) => l.decimalOdds))),
+        maxReachableLegs: 1,
+        maxReachableMessage: null,
+        boldCandidates,
+        timedOut: false,
+      };
+    }
+
     if (allowClosestFallback && requestedMinLegs <= 1 && requestedMaxLegs >= 1) {
       const singleClosest = [...validCandidates]
         .map((l) => {
@@ -762,70 +826,6 @@ export function searchSlipsWithStats(
           timedOut: false,
         };
       }
-    }
-
-    return {
-      slips: [],
-      combinationsInBand: 0,
-      eligibleMatches,
-      eligibleLegs,
-      rejectedByRiskOrTier,
-      usedClosestFallback: false,
-      maxReachableOdds: null,
-      maxReachableLegs: eligibleMatches,
-      maxReachableMessage: null,
-      boldCandidates,
-      timedOut: false,
-    };
-  }
-
-  // Single-match safeguard: allow 1-leg single ONLY if it reaches the target band
-  if (eligibleMatches === 1) {
-    const singleHits =
-      requestedMinLegs <= 1
-        ? validCandidates
-            .filter((l) => isOddsInBand(l.decimalOdds))
-            .map((l) => {
-              const st = makeSingleLegState(l);
-              return { state: st, score: scoreCompletedState(st, risk, targetOdds, hasStrictBounds) };
-            })
-            .sort((a, b) => b.score - a.score)
-        : [];
-
-    if (singleHits.length > 0 && requestedMaxLegs >= 1) {
-      const topState = singleHits[0].state;
-      const singleSlip = buildSlipObject({
-        legs: topState.legs,
-        rank: 1,
-        targetOdds,
-        style: styleForRecord,
-        riskLevel: risk,
-        minTier,
-        nowIso,
-        calibrationRows: options.calibrationRows,
-        isClosestFallback: false,
-        isBestForTarget: true,
-        bandId: options.bandId,
-      });
-      return {
-        slips: [singleSlip],
-        bestByLegCount: [
-          { legsCount: 1, slip: singleSlip, isBest: true },
-          { legsCount: 2, slip: null, isBest: false, reasonIfUnavailable: 'Only 1 eligible match available' },
-          { legsCount: 3, slip: null, isBest: false, reasonIfUnavailable: 'Only 1 eligible match available' },
-          { legsCount: 4, slip: null, isBest: false, reasonIfUnavailable: 'Only 1 eligible match available' },
-        ],
-        combinationsInBand: singleHits.length,
-        eligibleMatches,
-        eligibleLegs,
-        rejectedByRiskOrTier,
-        usedClosestFallback: false,
-        maxReachableOdds: roundOdds(Math.max(...validCandidates.map((l) => l.decimalOdds))),
-        maxReachableLegs: 1,
-        maxReachableMessage: null,
-        boldCandidates,
-        timedOut: false,
-      };
     }
 
     return {
@@ -1088,12 +1088,13 @@ export function searchSlipsWithStats(
     return chosen;
   };
 
-  // Single-leg combinations in [lowerBound, upperBound]
+  // Single-leg combinations in [lowerBound, upperBound] (and closest fallback consideration)
   if (requestedMinLegs <= 1) {
     for (let i = 0; i < validCandidates.length; i++) {
       const leg = validCandidates[i];
+      const singleState = makeSingleLegState(leg);
+      considerClosest(singleState);
       if (isOddsInBand(leg.decimalOdds)) {
-        const singleState = makeSingleLegState(leg);
         recordInBand({
           state: singleState,
           score: scoreCompletedState(singleState, risk, targetOdds, hasStrictBounds),

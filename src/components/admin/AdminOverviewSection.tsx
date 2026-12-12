@@ -93,6 +93,32 @@ interface OverviewResponse {
       unitLabel?: string;
     }>;
   };
+  oddsCoverageAudit?: {
+    evaluatedAt: string;
+    day: 'today';
+    totalUpcomingMatches: number;
+    totalEligibleLegs: number;
+    realPricedLegs: number;
+    freshPricedLegs: number;
+    stalePricedLegs: number;
+    modelFairOnlyLegs: number;
+    coveragePct: number;
+    freshCoveragePct: number;
+    monthlyCreditsUsed: number;
+    monthlyCreditsLimit: number;
+    monthlyBudgetPctUsed: number;
+    budgetStopped90Pct: boolean;
+    byMarket: Array<{
+      marketGroup: string;
+      marketLabel: string;
+      eligibleLegs: number;
+      realPricedLegs: number;
+      freshPricedLegs: number;
+      stalePricedLegs: number;
+      coveragePct: number;
+      freshCoveragePct: number;
+    }>;
+  };
   payments: {
     totalPaymentsCount: number;
     manualGrantsCount: number;
@@ -965,6 +991,66 @@ export default function AdminOverviewSection() {
           </div>
         </div>
       </div>
+
+      {/* Odds Ingest Coverage Audit by Market */}
+      {data.oddsCoverageAudit && (
+        <div
+          className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3"
+          data-testid="admin-odds-coverage-audit"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
+                Today&apos;s odds ingest price coverage audit
+              </h3>
+              <p className="text-[12px] text-[var(--text-2)]">
+                Percent of today&apos;s eligible legs with a real stored bookmaker price (including 1X2-derived Double Chance) vs fair odds fill.
+              </p>
+            </div>
+            <div className="text-right text-[12px] font-mono tabular-nums">
+              <div className="font-semibold text-[var(--text)]">
+                {data.oddsCoverageAudit.coveragePct.toFixed(1)}% covered ({data.oddsCoverageAudit.realPricedLegs}/{data.oddsCoverageAudit.totalEligibleLegs} legs)
+              </div>
+              <div className="text-[11px] text-[var(--text-3)]">
+                Fresh (&lt;=6h): {data.oddsCoverageAudit.freshCoveragePct.toFixed(1)}% · Month credits: {data.oddsCoverageAudit.monthlyCreditsUsed}/{data.oddsCoverageAudit.monthlyCreditsLimit} ({data.oddsCoverageAudit.monthlyBudgetPctUsed.toFixed(1)}%)
+              </div>
+            </div>
+          </div>
+
+          {data.oddsCoverageAudit.byMarket.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[12px] border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--border)] text-[var(--text-3)]">
+                    <th className="py-1.5 pr-3 font-medium">Market</th>
+                    <th className="py-1.5 px-2 font-medium text-right">Eligible legs</th>
+                    <th className="py-1.5 px-2 font-medium text-right">Real price</th>
+                    <th className="py-1.5 px-2 font-medium text-right">Fresh (&lt;=6h)</th>
+                    <th className="py-1.5 pl-2 font-medium text-right">Coverage %</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {data.oddsCoverageAudit.byMarket.map((row) => (
+                    <tr key={row.marketGroup} className="text-[var(--text)]">
+                      <td className="py-1.5 pr-3 font-medium">{cleanDisplayText(row.marketLabel)}</td>
+                      <td className="py-1.5 px-2 text-right font-mono tabular-nums">{row.eligibleLegs}</td>
+                      <td className="py-1.5 px-2 text-right font-mono tabular-nums">{row.realPricedLegs}</td>
+                      <td className="py-1.5 px-2 text-right font-mono tabular-nums">{row.freshPricedLegs}</td>
+                      <td className="py-1.5 pl-2 text-right font-mono tabular-nums font-semibold">
+                        {row.coveragePct.toFixed(1)}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="text-[12px] text-[var(--text-3)]">
+              0 upcoming eligible legs in today&apos;s database slate ({data.oddsCoverageAudit.totalUpcomingMatches} upcoming matches).
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Goal runs Experimental Calibration Sample Counter */}
       {data.goalRunsCalibration && (

@@ -398,6 +398,7 @@ function deriveDoubleChanceQuotesFrom1X2(params: {
       isConsensus: entry.isConsensus,
       derivedFrom1X2: true,
       isStalePrice: !isFresh,
+      isStale: !isFresh,
     };
 
     if (isFresh) freshQuotes.push(quote);
@@ -442,6 +443,7 @@ function resolveFootballRealQuotes(params: {
       isConsensus: isConsensusBookmakerName(cleanBk),
       derivedFrom1X2: false,
       isStalePrice: !isFresh,
+      isStale: !isFresh,
     };
 
     const targetMap = isFresh ? freshMap : staleMap;
@@ -471,6 +473,7 @@ function resolveFootballRealQuotes(params: {
         isConsensus: true,
         derivedFrom1X2: false,
         isStalePrice: !isFresh,
+        isStale: !isFresh,
       });
     }
   }
@@ -478,16 +481,13 @@ function resolveFootballRealQuotes(params: {
   const directFresh = Array.from(freshMap.values());
   const directStale = Array.from(staleMap.values());
 
-  // Derive Double Chance (DC_1X / DC_X2 / DC_12) prices from 1X2 when direct DC prices are missing
+  // Derive Double Chance (DC_1X / DC_X2 / DC_12) prices from 1X2 when direct fresh DC prices are missing
   let selectedQuotes: SlipBookmakerQuote[];
   let usedFresh = false;
   if (directFresh.length > 0) {
     selectedQuotes = directFresh;
     usedFresh = true;
-  } else if (
-    (targetCode === 'DC_1X' || targetCode === 'DC_X2' || targetCode === 'DC_12') &&
-    directStale.length === 0
-  ) {
+  } else if (targetCode === 'DC_1X' || targetCode === 'DC_X2' || targetCode === 'DC_12') {
     const derived = deriveDoubleChanceQuotesFrom1X2({
       fixture,
       targetCode,
@@ -499,6 +499,9 @@ function resolveFootballRealQuotes(params: {
     if (derived.freshQuotes.length > 0) {
       selectedQuotes = derived.freshQuotes;
       usedFresh = true;
+    } else if (directStale.length > 0) {
+      selectedQuotes = directStale;
+      usedFresh = false;
     } else {
       selectedQuotes = derived.staleQuotes;
       usedFresh = false;
@@ -551,6 +554,7 @@ function resolveBasketballRealQuotes(params: {
       isConsensus: isConsensusBookmakerName(cleanBk),
       derivedFrom1X2: false,
       isStalePrice: !isFresh,
+      isStale: !isFresh,
     };
 
     const targetMap = isFresh ? freshMap : staleMap;
@@ -972,14 +976,17 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         const effectiveTier = pick.confidenceTier;
 
         // Check real bookmaker prices (including derived DC & stale markers) vs model-fair fallback
-        const { freshQuotes: resolvedQuotes, hadStaleOnly } = resolveFootballRealQuotes({
-          fixture,
-          marketCode: pick.marketCode,
-          snapshots,
-          kickoffMs,
-          nowMs,
-          maxPriceAgeMinutes,
-        });
+        const { freshQuotes: resolvedQuotes, hadStaleOnly } =
+          input.oddsBasis === 'model_fair'
+            ? { freshQuotes: [] as SlipBookmakerQuote[], hadStaleOnly: false }
+            : resolveFootballRealQuotes({
+                fixture,
+                marketCode: pick.marketCode,
+                snapshots,
+                kickoffMs,
+                nowMs,
+                maxPriceAgeMinutes,
+              });
 
         if (resolvedQuotes.length > 0) {
           realPricedMatchIds.add(fixture.id);
@@ -1318,13 +1325,16 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           !isSpeculative &&
           (effectiveTier === 'HIGH' || effectiveTier === 'MEDIUM');
 
-        const { freshQuotes: resolvedQuotes, hadStaleOnly } = resolveBasketballRealQuotes({
-          pick,
-          quotes,
-          kickoffMs,
-          nowMs,
-          maxPriceAgeMinutes,
-        });
+        const { freshQuotes: resolvedQuotes, hadStaleOnly } =
+          input.oddsBasis === 'model_fair'
+            ? { freshQuotes: [] as SlipBookmakerQuote[], hadStaleOnly: false }
+            : resolveBasketballRealQuotes({
+                pick,
+                quotes,
+                kickoffMs,
+                nowMs,
+                maxPriceAgeMinutes,
+              });
 
         if (resolvedQuotes.length > 0) {
           realPricedMatchIds.add(fixture.id);

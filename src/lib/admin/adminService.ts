@@ -60,12 +60,43 @@ import {
 import { getAdminScannedSlipsSummary } from '@/lib/slips/scannedSlipStore';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { TRIAL_DAYS, TRIAL_TIER } from '@/lib/tiers';
+import { loadAndBuildSlipCandidates } from '@/lib/slips/candidateBuilder';
+import { SLIP_MARKET_OPTIONS } from '@/lib/slips/types';
 import {
   RECOMPUTE_BATCH_SIZE,
   RECOMPUTE_TIME_BUDGET_MS,
   readRecomputeProgress,
   runFootballRecomputeBatch,
 } from '@/lib/prediction/recomputeBatched';
+
+export interface MarketOddsCoverageRow {
+  marketGroup: string;
+  marketLabel: string;
+  eligibleLegs: number;
+  realPricedLegs: number;
+  freshPricedLegs: number;
+  stalePricedLegs: number;
+  coveragePct: number;
+  freshCoveragePct: number;
+}
+
+export interface TodayOddsCoverageAudit {
+  evaluatedAt: string;
+  day: 'today';
+  totalUpcomingMatches: number;
+  totalEligibleLegs: number;
+  realPricedLegs: number;
+  freshPricedLegs: number;
+  stalePricedLegs: number;
+  modelFairOnlyLegs: number;
+  coveragePct: number;
+  freshCoveragePct: number;
+  monthlyCreditsUsed: number;
+  monthlyCreditsLimit: number;
+  monthlyBudgetPctUsed: number;
+  budgetStopped90Pct: boolean;
+  byMarket: MarketOddsCoverageRow[];
+}
 
 export interface GoalRunsCalibrationSummary {
   realGoalOrderSettled: number;
@@ -892,6 +923,8 @@ export async function getAdminOverview() {
       })),
   ].sort((a, b) => b.count - a.count || a.league.localeCompare(b.league));
 
+  const oddsCoverageAudit = await computeTodayOddsCoverageAudit(now.getTime(), monthlyBudgetStatus);
+
   return {
     timestamp: nowIso,
     users: userMetrics,
@@ -948,11 +981,104 @@ export async function getAdminOverview() {
       },
       providers: providerBudgets,
     },
+    oddsCoverageAudit,
     payments: paymentsSummary,
     goalRunsCalibration,
     slipCalibration: getSlipCalibrationTable(),
     scannedSlips: await getAdminScannedSlipsSummary(),
     recomputeProgress: await readRecomputeProgress(),
+  };
+}
+
+export async function computeTodayOddsCoverageAudit(
+  nowMs: number = Date.now(),
+  monthlyBudgetArg?: Awaited<ReturnType<typeof getTheOddsApiMonthlyBudgetStatus>>
+): Promise<TodayOddsCoverageAudit> {
+  const monthlyBudget = monthlyBudgetArg ?? (await getTheOddsApiMonthlyBudgetStatus(nowMs));
+  const marketLabelMap = new Map<string, string>(
+    SLIP_MARKET_OPTIONS.map((m) => [m.key, m.label])
+  );
+
+  let totalUpcomingMatches = 0;
+  let totalEligibleLegs = 0;
+  let realPricedLegs = 0;
+  let freshPricedLegs = 0;
+  let stalePricedLegs = 0;
+  const grouped = new Map<
+    string,
+    { eligibleLegs: number; realPricedLegs: number; freshPricedLegs: number; stalePricedLegs: number }
+  >();
+
+  try {
+    const out = await loadAndBuildSlipCandidates({
+      day: 'today',
+      sport: 'all',
+      competitionIds: [],
+      markets: [],
+      oddsBasis: 'real',
+      bestPriceComparison: true,
+      nowMs,
+    });
+    totalUpcomingMatches = out.diagnostics.upcomingFixtures ?? 0;
+
+    for (const leg of out.candidates) {
+      totalEligibleLegs++;
+      const cur = grouped.get(leg.marketGroup) || {
+        eligibleLegs: 0,
+        realPricedLegs: 0,
+        freshPricedLegs: 0,
+        stalePricedLegs: 0,
+      };
+      cur.eligibleLegs++;
+      if (leg.oddsSourceType === 'real_bookmaker') {
+        realPricedLegs++;
+        cur.realPricedLegs++;
+        if (leg.isStalePrice) {
+          stalePricedLegs++;
+          cur.stalePricedLegs++;
+        } else {
+          freshPricedLegs++;
+          cur.freshPricedLegs++;
+        }
+      }
+      grouped.set(leg.marketGroup, cur);
+    }
+  } catch {
+    // Non-fatal fallback with zeroed counters
+  }
+
+  const toPct = (num: number, den: number) =>
+    den > 0 ? Math.round((num / den) * 1000) / 10 : 0;
+
+  const byMarket: MarketOddsCoverageRow[] = Array.from(grouped.entries())
+    .map(([marketGroup, row]) => ({
+      marketGroup,
+      marketLabel: marketLabelMap.get(marketGroup) || marketGroup,
+      eligibleLegs: row.eligibleLegs,
+      realPricedLegs: row.realPricedLegs,
+      freshPricedLegs: row.freshPricedLegs,
+      stalePricedLegs: row.stalePricedLegs,
+      coveragePct: toPct(row.realPricedLegs, row.eligibleLegs),
+      freshCoveragePct: toPct(row.freshPricedLegs, row.eligibleLegs),
+    }))
+    .sort((a, b) => b.eligibleLegs - a.eligibleLegs || b.coveragePct - a.coveragePct);
+
+  return {
+    evaluatedAt: new Date(nowMs).toISOString(),
+    day: 'today',
+    totalUpcomingMatches,
+    totalEligibleLegs,
+    realPricedLegs,
+    freshPricedLegs,
+    stalePricedLegs,
+    modelFairOnlyLegs: Math.max(0, totalEligibleLegs - realPricedLegs),
+    coveragePct: toPct(realPricedLegs, totalEligibleLegs),
+    freshCoveragePct: toPct(freshPricedLegs, totalEligibleLegs),
+    monthlyCreditsUsed: monthlyBudget.monthlyUsed,
+    monthlyCreditsLimit: monthlyBudget.monthlyLimit,
+    monthlyBudgetPctUsed: monthlyBudget.pctUsed,
+    budgetStopped90Pct: monthlyBudget.budgetStopped90Pct,
+    byMarket,
   };
 }
 

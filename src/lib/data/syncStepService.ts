@@ -559,6 +559,23 @@ export async function syncFootballOddsCapped(
     }
 
     if (abortedEarlyReason || Date.now() + 2500 > deadlineMs) break;
+    const projectedRem =
+      lastQuotaRemaining !== null && Number.isFinite(Number(lastQuotaRemaining))
+        ? Number(lastQuotaRemaining)
+        : Number.isFinite(existingRemNum)
+        ? existingRemNum - creditsSpentThisRun
+        : null;
+    if (projectedRem !== null && projectedRem - CREDITS_PER_LEAGUE < THE_ODDS_API_MIN_REMAINING) {
+      abortedEarlyReason = `Stopped before ${item.code}: 90% monthly Odds API budget limit (${projectedRem} remaining)`;
+      oddsSkipped.push({
+        leagueCode: item.code,
+        leagueName: item.name,
+        tier: getLeaguePriorityTier(item.code),
+        provider: 'the-odds-api',
+        reason: abortedEarlyReason,
+      });
+      break;
+    }
     if (creditsSpentThisRun + CREDITS_PER_LEAGUE > runCreditCap) {
       oddsSkipped.push({
         leagueCode: item.code,
@@ -782,10 +799,11 @@ export async function syncFootballOddsCapped(
     lastStatus = 200;
   }
 
-  if (oddsCalls > 0 || !lastOk) {
-    const remNumAfter = lastQuotaRemaining ? Number(lastQuotaRemaining) : NaN;
+  if (oddsCalls > 0 || !lastOk || Boolean(abortedEarlyReason)) {
+    const remNumAfter = lastQuotaRemaining ? Number(lastQuotaRemaining) : existingRemNum;
     const hitBudget90After =
-      Number.isFinite(remNumAfter) && remNumAfter <= THE_ODDS_API_MIN_REMAINING;
+      (Number.isFinite(remNumAfter) && remNumAfter <= THE_ODDS_API_MIN_REMAINING) ||
+      Boolean(abortedEarlyReason && abortedEarlyReason.includes('90%'));
     await upsertProviderSyncState('provider:the-odds-api', {
       sport: 'odds',
       providerName: 'The Odds API v4',
@@ -795,7 +813,8 @@ export async function syncFootballOddsCapped(
         ? {
             lastSuccessAt: attemptIso,
             lastError: hitBudget90After
-              ? `90% monthly Odds API credit budget reached (${remNumAfter} remaining)`
+              ? abortedEarlyReason ||
+                `90% monthly Odds API credit budget reached (${remNumAfter} remaining)`
               : null,
             lastHttpStatus: lastStatus ?? 200,
             lastResponseBody: null,
