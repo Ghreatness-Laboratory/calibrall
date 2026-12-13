@@ -79,7 +79,7 @@ export const SLIP_BUILDER_GLOBAL_BOUNDS = {
   minTargetOdds: 1.5,
   maxTargetOdds: 10000.0,
   minLegs: 1,
-  maxLegs: 20,
+  maxLegs: 25,
   defaultMaxLegs: 8,
   targetToleranceRatio: 0.08,
   maxSameLeagueLegs: 2,
@@ -110,18 +110,20 @@ export function getMaxLegsForTargetOdds(
 ): number {
   const t = Number(targetOdds) || 2.0;
   let scaled = 8;
-  if (t < 50) {
+  if (t < 5) {
+    scaled = riskLevel ? Math.min(8, SLIP_RISK_RULES[riskLevel].maxLegs) : 8;
+  } else if (t < 15) {
     scaled = 8;
+  } else if (t < 40) {
+    scaled = 14;
   } else if (t <= 100) {
-    scaled = 10;
+    scaled = 18;
   } else if (t <= 1000) {
-    scaled = 15;
+    scaled = 22;
   } else {
-    scaled = 20;
+    scaled = 25;
   }
-  if (riskLevel && t < 50) {
-    scaled = Math.min(scaled, SLIP_RISK_RULES[riskLevel].maxLegs);
-  }
+  scaled = Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs, scaled);
   if (typeof eligibleMatchesCount === 'number' && Number.isFinite(eligibleMatchesCount)) {
     return Math.max(
       SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,

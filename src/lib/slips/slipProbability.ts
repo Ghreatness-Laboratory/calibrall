@@ -333,7 +333,12 @@ export function computeCalibratedSlipProbabilityFromRows(
     0.00001,
     Math.min(0.99, roundProb(adjusted))
   );
-  const estimatedHitChancePct = Math.round(calibratedProbability * 1000) / 10;
+  const estimatedHitChancePct =
+    calibratedProbability < 0.001
+      ? Math.round(calibratedProbability * 100000) / 1000
+      : calibratedProbability < 0.01
+      ? Math.round(calibratedProbability * 10000) / 100
+      : Math.round(calibratedProbability * 1000) / 10;
 
   return {
     rawJointProbability: roundProb(rawJointProbability),

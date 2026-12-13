@@ -70,7 +70,7 @@ const SlipFiltersSheet = dynamic(() => import('./SlipFiltersSheet'), {
 });
 
 const TARGET_CHIPS = [2, 3, 4, 5, 10, 20, 50, 100, 500, 1000, 10000] as const;
-const MAX_LEGS_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20] as const;
+const MAX_LEGS_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25] as const;
 const BAND_150_LEGS_PRESETS = [1, 2, 3] as const;
 
 function parseTargetInput(raw: string): number {
@@ -170,7 +170,16 @@ export default function SlipBuilderView() {
     window.addEventListener('storage', syncManual);
 
     if (typeof window !== 'undefined') {
-      const rawParam = new URLSearchParams(window.location.search).get('targetOdds');
+      const sp = new URLSearchParams(window.location.search);
+      const basisParam = sp.get('oddsBasis');
+      if (basisParam === 'model_fair' || basisParam === 'real') {
+        setOddsBasis(basisParam);
+      }
+      const riskParam = sp.get('riskLevel');
+      if (riskParam === 'safe' || riskParam === 'balanced' || riskParam === 'bold') {
+        setRiskLevel(riskParam);
+      }
+      const rawParam = sp.get('targetOdds');
       if (rawParam) {
         const parsed = parseTargetInput(rawParam);
         if (Number.isFinite(parsed) && parsed > 0) {
@@ -1610,12 +1619,14 @@ export default function SlipBuilderView() {
                 </div>
               )}
 
-              {result.diagnostics.maxReachableMessage && (
-                <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
-                  <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
-                  <span>{result.diagnostics.maxReachableMessage}</span>
-                </div>
-              )}
+              {result.diagnostics.maxReachableMessage &&
+                cleanDisplayText(result.diagnostics.maxReachableMessage) !==
+                  cleanDisplayText(result.noticeMessage || '') && (
+                  <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
+                    <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+                    <span>{cleanDisplayText(result.diagnostics.maxReachableMessage)}</span>
+                  </div>
+                )}
 
               {result.bandTradeoffText && (
                 <div className="rounded-[12px] px-3 py-2 bg-[var(--surface)] border border-[var(--line)] flex items-center justify-between gap-2 flex-wrap text-[12px]">

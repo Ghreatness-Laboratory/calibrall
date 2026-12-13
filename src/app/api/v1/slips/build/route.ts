@@ -361,14 +361,18 @@ export async function POST(request: Request) {
     .createHash('sha256')
     .update(
       JSON.stringify({
-        req,
+        req: {
+          ...req,
+          competitionIds: [...req.competitionIds].sort(),
+          markets: [...req.markets].sort(),
+        },
         bestPriceComparison: policy.bestPriceComparison,
         desiredVariant,
       }),
       'utf8'
     )
     .digest('hex');
-  const buildCacheKey = `slip_build_res:v7:${reqHash}`;
+  const buildCacheKey = `slip_build_res:v8:${reqHash}`;
   const cachedResponse = await serverCache.get<SlipBuildResponse>(buildCacheKey);
   if (cachedResponse) {
     let nextUsedToday = usedToday;
@@ -452,6 +456,7 @@ export async function POST(request: Request) {
         style: req.style,
         riskLevel: req.riskLevel,
         minTier: req.minTier,
+        oddsBasis: req.oddsBasis,
         maxResults: 3,
         nowIso: new Date(nowMs).toISOString(),
         calibrationRows: calibrationTable.byLegCount,
@@ -473,6 +478,7 @@ export async function POST(request: Request) {
               style: req.style,
               riskLevel: req.riskLevel,
               minTier: req.minTier,
+              oddsBasis: req.oddsBasis,
               maxResults: 3,
               nowIso: new Date(nowMs).toISOString(),
               calibrationRows: calibrationTable.byLegCount,
@@ -547,6 +553,7 @@ export async function POST(request: Request) {
               style: rl,
               riskLevel: rl,
               minTier: req.minTier,
+              oddsBasis: req.oddsBasis,
               maxResults: 1,
               nowIso: new Date(nowMs).toISOString(),
               calibrationRows: calibrationTable.byLegCount,
