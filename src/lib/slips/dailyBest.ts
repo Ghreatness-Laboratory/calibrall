@@ -1,5 +1,10 @@
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 import { getMarketBaseline } from '@/lib/prediction/baselines';
+import {
+  isBothTeamsCardsMarketCode,
+  isBothTeamsCardsPromoted,
+} from '@/lib/prediction/bothTeamsCards';
+import { SLIP_BUILDER_GLOBAL_BOUNDS } from '@/lib/tiers';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import backtestData from './dailyBestBacktest.json';
 import { loadAndBuildSlipCandidates } from './candidateBuilder';
@@ -68,18 +73,32 @@ function computeLiftOverBaseRate(c: SlipCandidateLeg): number {
   return Math.round((c.calibratedProbability - baseRate) * 10000) / 10000;
 }
 
+/**
+ * Matches the slip builder's Medium/High candidate gates so Daily Best reads
+ * the exact same upcoming candidate pool without excluding non-headline markets
+ * or thin-history 10-11 match fixtures that the slip builder allows.
+ */
 export function isEligibleForDailyBest(c: SlipCandidateLeg, nowMs: number): boolean {
   if (isDisabledRecommendationMarket(c)) return false;
+  if (isBothTeamsCardsMarketCode(c.marketCode) && !isBothTeamsCardsPromoted()) return false;
   const kickoffMs = Date.parse(c.kickoffTime);
   if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs) return false;
   if (c.confidenceTier !== 'HIGH' && c.confidenceTier !== 'MEDIUM') return false;
   if (c.isSpeculative === true) return false;
   if (c.isExperimental === true || c.marketGroup === 'goal_runs') return false;
   if (c.passedBacktest === false) return false;
-  if (c.isRecommendedByFixtures === false) return false;
+  if (
+    !Number.isFinite(c.decimalOdds) ||
+    c.decimalOdds < SLIP_BUILDER_GLOBAL_BOUNDS.minLegOdds
+  ) {
+    return false;
+  }
   if (typeof c.sampleMatchesCount === 'number' && c.sampleMatchesCount < 10) return false;
-  if (c.isThinHistory) return false;
-  if (!Number.isFinite(c.calibratedProbability) || c.calibratedProbability <= 0.50 || c.calibratedProbability >= 0.99) {
+  if (
+    !Number.isFinite(c.calibratedProbability) ||
+    c.calibratedProbability < SLIP_BUILDER_GLOBAL_BOUNDS.minCalibratedProbability ||
+    c.calibratedProbability > 0.99
+  ) {
     return false;
   }
   return true;
@@ -110,6 +129,7 @@ export function buildDailyBestFromCandidates(
     recordDate?: string;
     savedRecordId?: string | null;
     savedToRecord?: boolean;
+    upcomingFixturesToday?: number;
   }
 ): DailyBestResponse {
   const nowMs = options?.nowMs ?? Date.now();
@@ -117,8 +137,13 @@ export function buildDailyBestFromCandidates(
   const summary = DAILY_BEST_BACKTEST_SUMMARY;
   const selectedN = normalizeDailyBestN(options?.requestedN);
 
+  const upcomingMatchIds = new Set<string>();
   const byMatch = new Map<string, Array<{ leg: SlipCandidateLeg; lift: number }>>();
   for (const leg of candidates) {
+    const kickoffMs = Date.parse(leg.kickoffTime);
+    if (Number.isFinite(kickoffMs) && kickoffMs > nowMs) {
+      upcomingMatchIds.add(leg.matchId);
+    }
     if (!isEligibleForDailyBest(leg, nowMs)) continue;
     const lift = computeLiftOverBaseRate(leg);
     let arr = byMatch.get(leg.matchId);
@@ -153,6 +178,10 @@ export function buildDailyBestFromCandidates(
   });
 
   const totalQualifyingToday = bestPerFixture.length;
+  const totalTodayPoolCount = Math.max(
+    upcomingMatchIds.size,
+    options?.upcomingFixturesToday ?? 0
+  );
   const sliced = bestPerFixture.slice(0, selectedN); // Never pad
 
   const picks: DailyBestPick[] = sliced.map(({ leg, lift }) => ({
@@ -197,7 +226,9 @@ export function buildDailyBestFromCandidates(
     savedToRecord: Boolean(options?.savedToRecord),
     emptyMessage:
       picks.length === 0
-        ? 'No qualifying upcoming Medium or High picks available today.'
+        ? `${totalTodayPoolCount} ${
+            totalTodayPoolCount === 1 ? 'pick' : 'picks'
+          } today, 0 reached Medium or High after the evidence gates.`
         : null,
   };
 }
@@ -317,6 +348,7 @@ export async function loadAndBuildDailyBest(params?: {
   const dailyBest = buildDailyBestFromCandidates(buildOut.candidates, {
     requestedN: params?.requestedN,
     nowMs,
+    upcomingFixturesToday: buildOut.diagnostics.upcomingFixtures,
   });
 
   return { dailyBest, candidates: buildOut.candidates };

@@ -59,7 +59,7 @@ import {
   SlipSportFilter,
   SlipVariantKey,
 } from '@/lib/slips/types';
-import SlipCard from './SlipCard';
+import SlipCard, { formatLocalKickoffWithTz } from './SlipCard';
 import {
   formatTargetRangeMessage,
   parseTargetOddsInput,
@@ -119,6 +119,7 @@ export default function SlipBuilderView() {
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const customInputRef = useRef<HTMLInputElement | null>(null);
+  const bandBarRef = useRef<HTMLDivElement | null>(null);
   const resultsRef = useRef<HTMLElement | null>(null);
 
   const [quota, setQuota] = useState<SlipBuildResponse['quota']>({
@@ -319,7 +320,8 @@ export default function SlipBuilderView() {
   const scrollResultsIntoView = () => {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const targetEl = bandBarRef.current || resultsRef.current;
+        targetEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     });
   };
@@ -449,6 +451,7 @@ export default function SlipBuilderView() {
       setActiveVariantTab(firstAvailVariant);
       if (data.quota) setQuota(data.quota);
       if (data.abComparison) setAbComparison(data.abComparison);
+      if (data.dailyBest) setDailyBest(data.dailyBest);
       if (Array.isArray(data.bandRecords)) setBandRecords(data.bandRecords);
       scrollResultsIntoView();
     } catch {
@@ -602,17 +605,14 @@ export default function SlipBuilderView() {
   const dayLabel = day === 'tomorrow' ? 'Tomorrow' : 'Today';
   const sportLabel =
     sport === 'basketball' ? 'Basketball' : sport === 'all' ? 'Both sports' : 'Football';
-  const riskLabel = SLIP_RISK_RULES[riskLevel].label;
   const lowBandDisplayLabel = isBand150
-    ? '1.50 to 1.55'
+    ? '1.50–1.55'
     : isBand155
-    ? '1.55 to 1.60'
+    ? '1.55–1.60'
     : null;
   const summaryLabel = lowBandDisplayLabel
-    ? `${lowBandDisplayLabel} band \u00b7 ${dayLabel} \u00b7 ${sportLabel} \u00b7 ${riskLabel}`
-    : `Target ${formatOddsNumber(
-        targetOdds
-      )} \u00b7 ${dayLabel} \u00b7 ${sportLabel} \u00b7 ${riskLabel}`;
+    ? `${lowBandDisplayLabel} \u00b7 ${dayLabel} \u00b7 ${sportLabel}`
+    : `Target ${formatOddsNumber(targetOdds)} \u00b7 ${dayLabel} \u00b7 ${sportLabel}`;
 
   const competitionNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -986,19 +986,27 @@ export default function SlipBuilderView() {
                         {pick.confidenceTier === 'HIGH' ? 'High' : 'Medium'}
                       </span>
                     </div>
-                    <div className="text-[11.5px] font-semibold text-[var(--text)]">
+                    <div className="text-[11.5px] font-semibold text-[var(--accent)]">
                       {cleanDisplayText(pick.selection)}{' '}
-                      <span className="font-normal text-[var(--text-2)]">
-                        · {cleanDisplayText(pick.marketScope || pick.marketName)}
+                      <span className="font-normal text-[var(--text-3)]">
+                        ·{' '}
+                        {cleanDisplayText(
+                          pick.marketGroup === 'match_result'
+                            ? 'Match result'
+                            : SLIP_MARKET_OPTIONS.find((o) => o.key === pick.marketGroup)?.label ||
+                                pick.marketScope ||
+                                pick.marketName
+                        )}
                       </span>
                     </div>
                     <div className="text-[10.5px] text-[var(--text-3)] truncate">
-                      {cleanDisplayText(pick.competitionName)}
+                      {cleanDisplayText(pick.competitionName)} ·{' '}
+                      {formatLocalKickoffWithTz(pick.kickoffTime)}
                       {pick.oddsSourceType === 'real_bookmaker' && pick.decimalOdds !== null
                         ? ` · ${pick.decimalOdds.toFixed(2)} (${cleanDisplayText(
                             pick.bookmakerName || 'Bookmaker'
                           )})`
-                        : ' · Probability only'}
+                        : ''}
                     </div>
                   </div>
 
@@ -1018,22 +1026,25 @@ export default function SlipBuilderView() {
           <div className="rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] px-3 py-2.5 text-[11.5px] text-[var(--text-2)]">
             {cleanDisplayText(
               dailyBest?.emptyMessage ||
-                'No qualifying upcoming Medium or High picks available today.'
+                '0 picks today, 0 reached Medium or High after the evidence gates.'
             )}
           </div>
         )}
       </section>
 
-      {/* Collapsed Sticky One-Line Summary Bar OR Form */}
+      {/* Collapsed Compact One-Line Band Bar (non-covering flow above results) OR Form */}
       {isFormCollapsed ? (
-        <div className="sticky top-[var(--app-header-offset,calc(56px+env(safe-area-inset-top,0px)))] z-20 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-md">
+        <div
+          ref={bandBarRef}
+          className="scroll-mt-[calc(var(--app-header-offset,calc(56px+env(safe-area-inset-top,0px)))+12px)] pb-1"
+        >
           <button
             type="button"
             onClick={() => setIsFormCollapsed(false)}
             aria-label="Edit slip builder parameters"
-            className="w-full h-[38px] px-2.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] shadow-sm flex items-center justify-between gap-2 text-left touch-press min-w-0"
+            className="w-full min-h-[40px] px-3 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] shadow-sm flex items-center justify-between gap-2 text-left touch-press min-w-0"
           >
-            <span className="min-w-0 flex-1 text-[11.5px] sm:text-[12px] font-semibold text-[var(--text)] truncate whitespace-nowrap tabular-nums">
+            <span className="min-w-0 text-[12px] font-semibold text-[var(--text)] whitespace-nowrap tabular-nums">
               {summaryLabel}
             </span>
             <span className="inline-flex items-center gap-1 px-2.5 h-[26px] rounded-[7px] bg-[var(--surface-2)] border border-[var(--line)] text-[11px] font-semibold text-[var(--accent)] shrink-0 whitespace-nowrap">
@@ -1467,8 +1478,8 @@ export default function SlipBuilderView() {
       <section
         ref={resultsRef}
         aria-label="Slip results"
-        className={`space-y-3 scroll-mt-[calc(var(--app-header-offset,calc(56px+env(safe-area-inset-top,0px)))+54px)] ${
-          isFormCollapsed ? 'pt-2' : ''
+        className={`space-y-3 scroll-mt-[calc(var(--app-header-offset,calc(56px+env(safe-area-inset-top,0px)))+64px)] ${
+          isFormCollapsed ? 'pt-3' : ''
         }`}
         style={{ paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))' }}
       >
@@ -1529,10 +1540,10 @@ export default function SlipBuilderView() {
                         : 'text-[var(--medium)]'
                     }`}
                   >
-                    {result.request.bandId === '1.55_to_1.60' ? '1.55 to 1.60' : '1.50 to 1.55'} band ·{' '}
+                    {result.request.bandId === '1.55_to_1.60' ? '1.55–1.60' : '1.50–1.55'} ·{' '}
                     {result.slips.some((s) => s.isBookable && !s.includesModelFairOdds)
-                      ? 'bookable slip auto saved to record'
-                      : 'fair odds included (not bookable)'}
+                      ? 'live prices auto saved to record'
+                      : 'fair odds shown'}
                   </span>
                 ) : (
                   result.quota.bestPriceComparison && (

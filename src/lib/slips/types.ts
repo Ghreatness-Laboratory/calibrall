@@ -227,6 +227,7 @@ export interface BuiltSlip {
   variant?: 'safest' | 'balanced' | 'max_odds';
   variantLabel?: 'Safest' | 'Balanced' | 'Max odds';
   hitChanceRangePct?: [number, number];
+  bandId?: '1.50_to_1.55' | '1.55_to_1.60' | null;
   firstKickoffUtc?: string;
   locksAtText?: string;
   startsSoonNotice?: string | null;

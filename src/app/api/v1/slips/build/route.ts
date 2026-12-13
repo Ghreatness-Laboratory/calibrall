@@ -18,7 +18,10 @@ import {
   incrementSlipBuildUsageToday,
 } from '@/lib/slips/storage';
 import { loadAndBuildSlipCandidates } from '@/lib/slips/candidateBuilder';
-import { loadAndBuildDailyBest } from '@/lib/slips/dailyBest';
+import {
+  buildDailyBestFromCandidates,
+  loadAndBuildDailyBest,
+} from '@/lib/slips/dailyBest';
 import { searchSlipsWithStats } from '@/lib/slips/slipSearch';
 import { getSlipCalibrationTable } from '@/lib/slips/slipCalibration';
 import {
@@ -365,7 +368,7 @@ export async function POST(request: Request) {
       'utf8'
     )
     .digest('hex');
-  const buildCacheKey = `slip_build_res:v6:${reqHash}`;
+  const buildCacheKey = `slip_build_res:v7:${reqHash}`;
   const cachedResponse = await serverCache.get<SlipBuildResponse>(buildCacheKey);
   if (cachedResponse) {
     let nextUsedToday = usedToday;
@@ -703,6 +706,36 @@ export async function POST(request: Request) {
     const bandRecords =
       (await getDailySlipRecordSummary().catch(() => null))?.bandRecords ?? [];
 
+    let dailyBest =
+      req.day === 'today' &&
+      req.competitionIds.length === 0 &&
+      req.markets.length === 0 &&
+      req.oddsBasis === 'real'
+        ? buildDailyBestFromCandidates(candOut.candidates, {
+            nowMs,
+            upcomingFixturesToday: candOut.diagnostics.upcomingFixtures,
+          })
+        : (await loadAndBuildDailyBest({ sport: req.sport, nowMs }).catch(() => null))
+            ?.dailyBest;
+    if (dailyBest && dailyBest.picks.length > 0 && req.day === 'today' && req.competitionIds.length === 0 && req.markets.length === 0 && req.oddsBasis === 'real') {
+      try {
+        const savedId = await ensureDailyBestListSaved({
+          dailyBest,
+          candidates: candOut.candidates,
+          now: new Date(nowMs),
+        });
+        if (savedId) {
+          dailyBest = {
+            ...dailyBest,
+            savedRecordId: savedId,
+            savedToRecord: true,
+          };
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
     const response: SlipBuildResponse = {
       slips: finalSlips,
       variantSlips,
@@ -749,6 +782,7 @@ export async function POST(request: Request) {
             : abGate.statusLabel,
       },
       abComparison,
+      dailyBest,
       bandRecords,
       generatedAt: new Date(nowMs).toISOString(),
     };

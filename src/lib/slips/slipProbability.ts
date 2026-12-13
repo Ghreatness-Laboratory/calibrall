@@ -521,15 +521,18 @@ export function buildSlipObject(params: {
     );
   }
 
-  const weakestLegLabel = cleanDisplayText(
-    `${weakestLeg.matchLabel} ${weakestLeg.selection}`
-  );
+  const weakestLegLabel =
+    sortedLegs.length >= 2
+      ? cleanDisplayText(`${weakestLeg.matchLabel} ${weakestLeg.selection}`)
+      : undefined;
   const summaryPctNum =
     cal.estimatedHitChancePct >= 1
       ? Math.round(cal.estimatedHitChancePct)
       : Number(cal.estimatedHitChancePct.toFixed(1));
   const summaryLine = cleanDisplayText(
-    `${sortedLegs.length} ${sortedLegs.length === 1 ? 'leg' : 'legs'}, ${summaryPctNum}% chance. Weakest leg: ${weakestLegLabel}.`
+    sortedLegs.length === 1
+      ? `1 leg, ${summaryPctNum}% chance.`
+      : `${sortedLegs.length} legs, ${summaryPctNum}% chance. Weakest leg: ${weakestLegLabel}.`
   );
 
   return {
@@ -586,7 +589,7 @@ export function buildSlipObject(params: {
     oddsSourceLabel,
     fairTotalOdds,
     modelFairWarning: includesModelFairOdds
-      ? `Play only if your bookmaker offers at least ${combinedOdds.toFixed(2)}. Lower than that is not worth it.`
+      ? `Play only if your bookmaker offers at least ${combinedOdds.toFixed(2)}. Lower is not worth it.`
       : null,
     averageMarketEdge,
     weakestLegMatchId: weakestLeg.matchId,
@@ -594,6 +597,7 @@ export function buildSlipObject(params: {
     weakestLegLabel,
     variant: params.variant,
     variantLabel: params.variantLabel,
+    bandId: params.bandId ?? null,
     firstKickoffUtc,
     locksAtText,
     startsSoonNotice,
