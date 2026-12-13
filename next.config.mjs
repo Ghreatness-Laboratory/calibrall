@@ -113,6 +113,7 @@ const nextConfig = {
         './docs/**',
         './home/**',
         './reports/**',
+        './tmp/**',
       ],
     },
   },

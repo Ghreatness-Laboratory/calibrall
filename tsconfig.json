@@ -31,12 +31,18 @@
   },
   "include": [
     "next-env.d.ts",
+    ".next/types/**/*.ts",
     ".next_dev/types/**/*.ts",
     "**/*.ts",
     "**/*.tsx"
   ],
   "exclude": [
     "node_modules",
-    "scripts"
+    "scripts",
+    "tmp",
+    "_tmp_*",
+    "out",
+    ".next",
+    ".next_dev"
   ]
 }
