@@ -43,6 +43,7 @@ import type { BasketballMarketCategory } from '@/lib/basketball/markets';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
 import TeamCrest from '@/components/TeamCrest';
 import CardsEvidenceRow from '@/components/CardsEvidenceRow';
+import LogoLoader, { InlineUpdatingLoader } from '@/components/LogoLoader';
 import { extractCardsSupportingStats } from '@/lib/prediction/cardsEvidence';
 import {
   cleanDisplayText,
@@ -199,6 +200,7 @@ export default function PredictionsPage() {
     isSavedCopy,
     evaluations,
     footballEvaluations: serverFootballEvals,
+    refetch,
   } = useLiveFixtures(
     selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
     'ALL',
@@ -736,27 +738,47 @@ export default function PredictionsPage() {
     setSearchText('');
   };
 
-  if (isSwitching || isLoading) {
-    return (
-      <div className="space-y-2.5 py-1 animate-pulse">
-        <div className="grid grid-cols-2 gap-2">
-          <div className="h-[44px] bg-[var(--surface)] rounded-[12px]" />
-          <div className="h-[44px] bg-[var(--surface)] rounded-[12px]" />
-        </div>
-        <div className="h-7 w-44 bg-[var(--surface)] rounded-[8px]" />
-        <div className="h-4 w-60 bg-[var(--surface)] rounded-[8px]" />
-        <div className="h-[40px] bg-[var(--surface)] rounded-[12px]" />
-        <div className="h-[36px] w-72 bg-[var(--surface)] rounded-full" />
-        <div className="h-48 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-      </div>
-    );
-  }
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [lastVisibleLists, setLastVisibleLists] = useState<{
+    sport: string;
+    basketball: typeof visibleBasketballMatches;
+    grouped: typeof visibleGroupedMatches;
+  }>({ sport, basketball: [], grouped: [] });
+
+  useEffect(() => {
+    setHasLoadedOnce(false);
+    setLastVisibleLists({ sport, basketball: [], grouped: [] });
+  }, [sport]);
+
+  useEffect(() => {
+    if (!isSwitching && !isLoading) {
+      setHasLoadedOnce(true);
+      setLastVisibleLists({
+        sport,
+        basketball: visibleBasketballMatches,
+        grouped: visibleGroupedMatches,
+      });
+    }
+  }, [isSwitching, isLoading, sport, visibleBasketballMatches, visibleGroupedMatches]);
+
+  const isInitialLoading =
+    isSwitching || (isLoading && !hasLoadedOnce && fixtures.length === 0);
+  const isUpdatingList = !isInitialLoading && isLoading;
+
+  const displayBasketballMatches =
+    isLoading && visibleBasketballMatches.length === 0 && lastVisibleLists.sport === sport
+      ? lastVisibleLists.basketball
+      : visibleBasketballMatches;
+  const displayGroupedMatches =
+    isLoading && visibleGroupedMatches.length === 0 && lastVisibleLists.sport === sport
+      ? lastVisibleLists.grouped
+      : visibleGroupedMatches;
 
   const visibleGameCount = isBasketball
-    ? visibleBasketballMatches.length
+    ? displayBasketballMatches.length
     : isMultiSport
-    ? visibleGroupedMatches.length + visibleBasketballMatches.length
-    : visibleGroupedMatches.length;
+    ? displayGroupedMatches.length + displayBasketballMatches.length
+    : displayGroupedMatches.length;
 
   const isConfidenceActive =
     selectedRiskTier !== 'ALL' || Math.round(minProb * 100) !== 50 || onlyValuePicks;
@@ -1056,20 +1078,40 @@ export default function PredictionsPage() {
         )}
 
         {/* Result count */}
-        <div className="flex items-center justify-between text-[12px] text-[var(--text-2)] px-0.5 tabular-nums">
-          <span className="font-medium text-[var(--text)]" data-testid="results-count">
-            {visibleGameCount} {visibleGameCount === 1 ? 'game' : 'games'}
-          </span>
-          <span className="text-[11.5px] text-[var(--text-3)]">
-            {!isBasketball ? 'Ranked by lift over base rate' : 'Ranked by probability'}
-          </span>
-        </div>
+        {!isInitialLoading && (
+          <div className="flex items-center justify-between text-[12px] text-[var(--text-2)] px-0.5 tabular-nums">
+            <span className="font-medium text-[var(--text)]" data-testid="results-count">
+              {visibleGameCount} {visibleGameCount === 1 ? 'game' : 'games'}
+            </span>
+            <span className="text-[11.5px] text-[var(--text-3)]">
+              {!isBasketball ? 'Ranked by lift over base rate' : 'Ranked by probability'}
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* Results Grid */}
-      {(isBasketball || isMultiSport) && visibleBasketballMatches.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="basketball-results-grid">
-          {visibleBasketballMatches.map(({ fixture, needsHistory, abstentionReason, picks }) => {
+      {/* Results Grid / LogoLoader */}
+      {isInitialLoading ? (
+        <LogoLoader
+          size={56}
+          noun="Picks"
+          subtitle="Getting today's model picks and probabilities."
+          onRetry={refetch}
+        />
+      ) : (
+        <div className="space-y-3">
+          {isUpdatingList && <InlineUpdatingLoader label="Updating picks..." />}
+          <div
+            className={`space-y-3 ${
+              isUpdatingList
+                ? 'opacity-50 pointer-events-none transition-opacity duration-150'
+                : 'transition-opacity duration-150'
+            }`}
+            aria-busy={isUpdatingList || undefined}
+          >
+            {(isBasketball || isMultiSport) && displayBasketballMatches.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="basketball-results-grid">
+                {displayBasketballMatches.map(({ fixture, needsHistory, abstentionReason, picks }) => {
               const homeName = displayName(fixture.homeTeam);
               const awayName = displayName(fixture.awayTeam);
               const leagueCode =
@@ -1200,7 +1242,7 @@ export default function PredictionsPage() {
         </div>
       )}
 
-      {isBasketball && visibleBasketballMatches.length === 0 && (
+      {isBasketball && displayBasketballMatches.length === 0 && (
         <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-6 text-center space-y-1.5">
           <p className="font-display text-[14px] font-semibold text-[var(--text)]">
             {selectedDay === 'today' ? 'No games today' : 'No basketball totals match filters'}
@@ -1211,9 +1253,9 @@ export default function PredictionsPage() {
         </div>
       )}
 
-      {!isBasketball && visibleGroupedMatches.length > 0 && (
+      {!isBasketball && displayGroupedMatches.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="football-results-grid">
-          {visibleGroupedMatches.map((group) => {
+          {displayGroupedMatches.map((group) => {
             const homeName = displayName(group.homeTeam);
             const awayName = displayName(group.awayTeam);
             const homeAbbr = getTeamAbbreviation(group.homeTeam);
@@ -1362,8 +1404,8 @@ export default function PredictionsPage() {
       )}
 
       {!isBasketball &&
-        visibleGroupedMatches.length === 0 &&
-        (!isMultiSport || visibleBasketballMatches.length === 0) && (
+        displayGroupedMatches.length === 0 &&
+        (!isMultiSport || displayBasketballMatches.length === 0) && (
           <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-6 text-center space-y-1.5">
             <p className="font-display text-[14px] font-semibold text-[var(--text)]">
               No models match current filters
@@ -1373,6 +1415,9 @@ export default function PredictionsPage() {
             </p>
           </div>
         )}
+          </div>
+        </div>
+      )}
 
       {/* Confidence Bottom Sheet */}
       <FilterBottomSheet

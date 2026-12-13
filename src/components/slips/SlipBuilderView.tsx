@@ -13,11 +13,11 @@ import {
   Info,
   ShieldCheck,
   ChevronDown,
-  Loader2,
   Pencil,
   Trash2,
   X,
 } from 'lucide-react';
+import LogoLoader, { InlineUpdatingLoader } from '@/components/LogoLoader';
 import { useSport } from '@/lib/context/SportContext';
 import { useAuth } from '@/lib/context/AuthContext';
 import {
@@ -942,64 +942,77 @@ export default function SlipBuilderView() {
         )}
 
         {dailyBestLoading && !dailyBest ? (
-          <div className="space-y-1.5 animate-pulse">
-            <div className="h-11 rounded-[10px] bg-[var(--surface-2)]" />
-            <div className="h-11 rounded-[10px] bg-[var(--surface-2)]" />
-          </div>
+          <LogoLoader
+            size={56}
+            noun="Slips"
+            subtitle="Getting today's top picks and slip options."
+            onRetry={loadInitialContext}
+            className="py-8"
+          />
         ) : dailyBest && dailyBest.picks.length > 0 ? (
-          <div className="divide-y divide-[var(--line)] border border-[var(--line)] rounded-[12px] overflow-hidden">
-            {dailyBest.picks.map((pick, idx) => (
-              <div
-                key={`${pick.matchId}_${pick.marketCode}`}
-                className="px-3 py-2 bg-[var(--surface-2)]/50 flex items-center justify-between gap-2.5"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] font-bold text-[var(--accent)] tabular-nums">
-                      #{idx + 1}
-                    </span>
-                    <Link
-                      href={`/matches/${pick.matchId}`}
-                      className="text-[12.5px] font-semibold text-[var(--text)] hover:text-[var(--accent)] truncate"
-                    >
-                      {cleanDisplayText(pick.matchLabel)}
-                    </Link>
-                    <span
-                      className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold border ${
-                        pick.confidenceTier === 'HIGH'
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
-                          : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
-                      }`}
-                    >
-                      {pick.confidenceTier === 'HIGH' ? 'High' : 'Medium'}
-                    </span>
+          <div className="space-y-2">
+            {dailyBestLoading && <InlineUpdatingLoader label="Updating top picks..." />}
+            <div
+              className={`divide-y divide-[var(--line)] border border-[var(--line)] rounded-[12px] overflow-hidden ${
+                dailyBestLoading
+                  ? 'opacity-50 pointer-events-none transition-opacity duration-150'
+                  : 'transition-opacity duration-150'
+              }`}
+              aria-busy={dailyBestLoading || undefined}
+            >
+              {dailyBest.picks.map((pick, idx) => (
+                <div
+                  key={`${pick.matchId}_${pick.marketCode}`}
+                  className="px-3 py-2 bg-[var(--surface-2)]/50 flex items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] font-bold text-[var(--accent)] tabular-nums">
+                        #{idx + 1}
+                      </span>
+                      <Link
+                        href={`/matches/${pick.matchId}`}
+                        className="text-[12.5px] font-semibold text-[var(--text)] hover:text-[var(--accent)] truncate"
+                      >
+                        {cleanDisplayText(pick.matchLabel)}
+                      </Link>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold border ${
+                          pick.confidenceTier === 'HIGH'
+                            ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                            : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
+                        }`}
+                      >
+                        {pick.confidenceTier === 'HIGH' ? 'High' : 'Medium'}
+                      </span>
+                    </div>
+                    <div className="text-[11.5px] font-semibold text-[var(--text)]">
+                      {cleanDisplayText(pick.selection)}{' '}
+                      <span className="font-normal text-[var(--text-2)]">
+                        · {cleanDisplayText(pick.marketScope || pick.marketName)}
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] text-[var(--text-3)] truncate">
+                      {cleanDisplayText(pick.competitionName)}
+                      {pick.oddsSourceType === 'real_bookmaker' && pick.decimalOdds !== null
+                        ? ` · ${pick.decimalOdds.toFixed(2)} (${cleanDisplayText(
+                            pick.bookmakerName || 'Bookmaker'
+                          )})`
+                        : ' · Probability only'}
+                    </div>
                   </div>
-                  <div className="text-[11.5px] font-semibold text-[var(--text)]">
-                    {cleanDisplayText(pick.selection)}{' '}
-                    <span className="font-normal text-[var(--text-2)]">
-                      · {cleanDisplayText(pick.marketScope || pick.marketName)}
-                    </span>
-                  </div>
-                  <div className="text-[10.5px] text-[var(--text-3)] truncate">
-                    {cleanDisplayText(pick.competitionName)}
-                    {pick.oddsSourceType === 'real_bookmaker' && pick.decimalOdds !== null
-                      ? ` · ${pick.decimalOdds.toFixed(2)} (${cleanDisplayText(
-                          pick.bookmakerName || 'Bookmaker'
-                        )})`
-                      : ' · Probability only'}
-                  </div>
-                </div>
 
-                <div className="text-right shrink-0 space-y-0.5 tabular-nums">
-                  <div className="text-[13px] font-bold text-[var(--accent)]">
-                    {(pick.calibratedProbability * 100).toFixed(1)}%
-                  </div>
-                  <div className="text-[10px] text-[var(--text-2)]">
-                    +{(pick.liftOverBaseRate * 100).toFixed(1)} pts lift
+                  <div className="text-right shrink-0 space-y-0.5 tabular-nums">
+                    <div className="text-[13px] font-bold text-[var(--accent)]">
+                      {(pick.calibratedProbability * 100).toFixed(1)}%
+                    </div>
+                    <div className="text-[10px] text-[var(--text-2)]">
+                      +{(pick.liftOverBaseRate * 100).toFixed(1)} pts lift
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         ) : (
           <div className="rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] px-3 py-2.5 text-[11.5px] text-[var(--text-2)]">
@@ -1476,22 +1489,28 @@ export default function SlipBuilderView() {
           </div>
         )}
 
-        {isBuilding ? (
-          <div
-            aria-live="polite"
-            className="border border-[var(--line)] rounded-[18px] bg-[var(--surface)] p-5 space-y-3"
-          >
-            <div className="flex items-center gap-2.5 text-[13.5px] font-semibold text-[var(--text)]">
-              <Loader2 className="w-4 h-4 text-[var(--accent)] animate-spin shrink-0" />
-              <span>Searching calibrated slate and stored prices...</span>
-            </div>
-            <div className="space-y-2 animate-pulse">
-              <div className="h-14 rounded-[12px] bg-[var(--surface-2)]" />
-              <div className="h-14 rounded-[12px] bg-[var(--surface-2)]" />
-            </div>
+        {isBuilding && !result ? (
+          <div className="border border-[var(--line)] rounded-[18px] bg-[var(--surface)]">
+            <LogoLoader
+              size={56}
+              noun="Slips"
+              subtitle="Searching calibrated slate and stored prices."
+              onRetry={() => handleBuild()}
+              className="py-10"
+            />
           </div>
         ) : result ? (
-          result.slips.length > 0 ? (
+          <div className="space-y-3">
+            {isBuilding && <InlineUpdatingLoader label="Building slips..." />}
+            <div
+              className={
+                isBuilding
+                  ? 'opacity-50 pointer-events-none transition-opacity duration-150'
+                  : 'transition-opacity duration-150'
+              }
+              aria-busy={isBuilding || undefined}
+            >
+              {result.slips.length > 0 ? (
             <div className="space-y-3">
               <div className="flex items-center justify-between text-[11.5px] text-[var(--text-2)] px-1 flex-wrap gap-2">
                 <span>
@@ -1818,7 +1837,9 @@ export default function SlipBuilderView() {
                 {result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs}
               </div>
             </div>
-          )
+          )}
+            </div>
+          </div>
         ) : (
           <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text)]">

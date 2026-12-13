@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import TeamCrest from '@/components/TeamCrest';
 import CardsEvidenceRow from '@/components/CardsEvidenceRow';
+import LogoLoader, { InlineUpdatingLoader } from '@/components/LogoLoader';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
@@ -350,11 +351,8 @@ export default function MarketFinderPage() {
 
   return (
     <div className="space-y-4 py-1 max-w-4xl mx-auto">
-      {/* Sticky 44px Segmented Switch: Fixtures | By market */}
-      <div
-        className="sticky z-30 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-sm"
-        style={{ top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))' }}
-      >
+      {/* Segmented Switch: Fixtures | By market */}
+      <div className="-mx-1 px-1 pb-1">
         <nav
           aria-label="Fixtures or market view switch"
           data-testid="markets-fixtures-switch"
@@ -665,8 +663,8 @@ export default function MarketFinderPage() {
       )}
 
       {/* Summary & Excluded Toggle */}
-      {!isLoading && data && (
-        <div className="space-y-2.5">
+      {data && (
+        <div className={`space-y-2.5 ${isLoading ? 'opacity-50 pointer-events-none transition-opacity' : ''}`}>
           <div className="rounded-[14px] bg-[var(--surface)] border border-[var(--line)] px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
             <span className="text-[12.5px] font-semibold text-[var(--text)] tabular-nums">
               {cleanDisplayText(data.summaryLine)}
@@ -777,58 +775,53 @@ export default function MarketFinderPage() {
 
       {/* Results List */}
       <section aria-label="Qualifying games" className="space-y-3 pb-6">
-        {isLoading ? (
-          <div className="space-y-3" aria-busy="true" aria-label="Loading market finder results">
-            {[1, 2, 3].map((idx) => (
-              <div
-                key={idx}
-                className="rounded-[18px] bg-[var(--surface)] border border-[var(--line)] p-4 space-y-3 animate-pulse"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="h-3.5 w-36 rounded bg-[var(--surface-2)]" />
-                  <div className="h-5 w-16 rounded-full bg-[var(--surface-2)]" />
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="w-7 h-7 rounded-full bg-[var(--surface-2)]" />
-                  <div className="h-4 w-48 rounded bg-[var(--surface-2)]" />
-                </div>
-                <div className="h-10 rounded-[10px] bg-[var(--surface-2)]" />
-                <div className="flex gap-2">
-                  <div className="h-11 flex-1 rounded-[11px] bg-[var(--surface-2)]" />
-                  <div className="h-11 flex-1 rounded-[11px] bg-[var(--surface-2)]" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : rows.length === 0 ? (
-          <div className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-6 text-center space-y-3">
-            <div className="w-10 h-10 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] mx-auto flex items-center justify-center text-[var(--text-2)]">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-              No qualifying games
-            </h2>
-            <p className="text-[12.5px] text-[var(--text-2)] max-w-md mx-auto leading-[1.5]">
-              {cleanDisplayText(
-                qLower
-                  ? `No qualifying picks match "${searchInput.trim()}". Try clearing your search or relaxing filters.`
-                  : data?.emptyMessage ||
-                      'No game qualifies right now. The model abstains when evidence is weak.'
-              )}
-            </p>
-            <div className="pt-1 flex items-center justify-center">
-              <button
-                type="button"
-                onClick={handleRelaxFilters}
-                className="min-h-[44px] px-4 rounded-[11px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold inline-flex items-center gap-1.5 touch-press"
-              >
-                <RotateCcw className="w-4 h-4 shrink-0" />
-                <span>Relax filters</span>
-              </button>
-            </div>
-          </div>
+        {isLoading && !data ? (
+          <LogoLoader
+            size={56}
+            noun="Markets"
+            subtitle="Finding qualifying games for each market."
+            onRetry={fetchMarketFinder}
+          />
         ) : (
-          rows.map((row) => {
+          <div className="space-y-3">
+            {isLoading && <InlineUpdatingLoader label="Updating markets..." />}
+            <div
+              className={`space-y-3 ${
+                isLoading
+                  ? 'opacity-50 pointer-events-none transition-opacity duration-150'
+                  : 'transition-opacity duration-150'
+              }`}
+              aria-busy={isLoading || undefined}
+            >
+              {rows.length === 0 ? (
+                <div className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-6 text-center space-y-3">
+                  <div className="w-10 h-10 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] mx-auto flex items-center justify-center text-[var(--text-2)]">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
+                    No qualifying games
+                  </h2>
+                  <p className="text-[12.5px] text-[var(--text-2)] max-w-md mx-auto leading-[1.5]">
+                    {cleanDisplayText(
+                      qLower
+                        ? `No qualifying picks match "${searchInput.trim()}". Try clearing your search or relaxing filters.`
+                        : data?.emptyMessage ||
+                            'No game qualifies right now. The model abstains when evidence is weak.'
+                    )}
+                  </p>
+                  <div className="pt-1 flex items-center justify-center">
+                    <button
+                      type="button"
+                      onClick={handleRelaxFilters}
+                      className="min-h-[44px] px-4 rounded-[11px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold inline-flex items-center gap-1.5 touch-press"
+                    >
+                      <RotateCcw className="w-4 h-4 shrink-0" />
+                      <span>Relax filters</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                rows.map((row) => {
             const tierMeta = tierBadgeStyle(row.tier);
             const isSaved = savedFixtureIds.has(row.fixtureId);
             const slipKey = `${row.fixtureId}::${row.marketCode}`;
@@ -1118,9 +1111,12 @@ export default function MarketFinderPage() {
             );
           })
         )}
+            </div>
+          </div>
+        )}
 
         {/* Pagination Controls (20 rows per page) */}
-        {!isLoading && pagination.totalPages > 1 && (
+        {!isLoading && data && pagination.totalPages > 1 && (
           <nav
             aria-label="Market finder pagination"
             className="rounded-[14px] bg-[var(--surface)] border border-[var(--line)] p-3 flex items-center justify-between gap-2"

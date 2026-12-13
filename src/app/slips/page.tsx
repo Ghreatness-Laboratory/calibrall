@@ -4,7 +4,14 @@ import LogoLoader from '@/components/LogoLoader';
 
 const SlipBuilderView = nextDynamic(() => import('@/components/slips/SlipBuilderView'), {
   ssr: false,
-  loading: () => <LogoLoader fullScreen size={44} label="Loading slip builder" />,
+  loading: () => (
+    <LogoLoader
+      fullScreen
+      size={56}
+      noun="Slips"
+      subtitle="Getting today's top picks and slip options."
+    />
+  ),
 });
 
 export const metadata = {

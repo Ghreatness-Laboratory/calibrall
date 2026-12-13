@@ -1,6 +1,13 @@
 import React from 'react';
-import { RecordSkeleton } from '@/components/RouteSkeletons';
+import LogoLoader from '@/components/LogoLoader';
 
 export default function PerformanceLoading() {
-  return <RecordSkeleton rows={5} />;
+  return (
+    <LogoLoader
+      fullScreen
+      size={56}
+      noun="Your record"
+      subtitle="Getting settled picks and calibration stats."
+    />
+  );
 }

@@ -1,6 +1,13 @@
 import React from 'react';
-import { MarketsListSkeleton } from '@/components/RouteSkeletons';
+import LogoLoader from '@/components/LogoLoader';
 
 export default function MarketsLoading() {
-  return <MarketsListSkeleton rows={5} />;
+  return (
+    <LogoLoader
+      fullScreen
+      size={56}
+      noun="Markets"
+      subtitle="Finding qualifying games for each market."
+    />
+  );
 }

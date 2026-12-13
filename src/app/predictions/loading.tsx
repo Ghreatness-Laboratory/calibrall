@@ -1,6 +1,13 @@
 import React from 'react';
-import { FixtureListSkeleton } from '@/components/RouteSkeletons';
+import LogoLoader from '@/components/LogoLoader';
 
 export default function PredictionsLoading() {
-  return <FixtureListSkeleton cards={6} />;
+  return (
+    <LogoLoader
+      fullScreen
+      size={56}
+      noun="Picks"
+      subtitle="Getting today's model picks and probabilities."
+    />
+  );
 }

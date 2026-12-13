@@ -13,26 +13,20 @@ import type {
   FootballForwardBreakdownRow,
 } from '@/lib/prediction/footballForwardRecord';
 import dynamic from 'next/dynamic';
-import { RecordSkeleton } from '@/components/RouteSkeletons';
+import LogoLoader, { InlineUpdatingLoader } from '@/components/LogoLoader';
 import SupportReminderCard from '@/components/SupportReminderCard';
 import { useSport } from '@/lib/context/SportContext';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
 const PerformanceChart = dynamic(() => import('@/components/PerformanceChart'), {
-  loading: () => (
-    <div className="h-56 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
-  ),
+  loading: () => <LogoLoader size={30} className="py-10" />,
 });
 const SlipRecordSection = dynamic(() => import('@/components/slips/SlipRecordSection'), {
-  loading: () => (
-    <div className="h-32 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
-  ),
+  loading: () => <LogoLoader size={30} className="py-8" />,
 });
 const DataStatusDiagnostics = dynamic(() => import('@/components/DataStatusDiagnostics'), {
-  loading: () => (
-    <div className="h-44 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
-  ),
+  loading: () => <LogoLoader size={30} className="py-8" />,
 });
 import {
   ShieldCheck,
@@ -196,6 +190,7 @@ export default function PerformancePage() {
   const [bbData, setBbData] = useState<BasketballResponsePayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState<number>(0);
 
   const [bbWalkLeague, setBbWalkLeague] = useState<BasketballLeague>('NBA');
   const [bbWalkCategory, setBbWalkCategory] = useState<BasketballMarketCategory>('game_total');
@@ -254,7 +249,7 @@ export default function PerformancePage() {
     return () => {
       active = false;
     };
-  }, [isBasketball, isSwitching, page, leagueFilter, marketFilter, tierFilter, resultFilter, dateFrom, dateTo]);
+  }, [isBasketball, isSwitching, page, leagueFilter, marketFilter, tierFilter, resultFilter, dateFrom, dateTo, reloadTick]);
 
   const hasActiveFilter =
     leagueFilter !== 'ALL' ||
@@ -264,8 +259,28 @@ export default function PerformancePage() {
     Boolean(dateFrom) ||
     Boolean(dateTo);
 
-  if (isSwitching || (loading && !fbData && !bbData)) {
-    return <RecordSkeleton />;
+  const activeSportData = isBasketball ? bbData : fbData;
+  if (isSwitching || (loading && !activeSportData)) {
+    return (
+      <div className="space-y-4 py-2">
+        <header className="space-y-1">
+          <h1 className="font-display text-[26px] font-[700] leading-[1.18] tracking-[-0.02em] text-[var(--text)]">
+            {isBasketball ? 'Basketball forward record' : 'Forward record & calibration'}
+          </h1>
+          <p className="text-[12.5px] sm:text-[13px] leading-[1.5] text-[var(--text-2)]">
+            {isBasketball
+              ? 'Every pre tipoff headline projection stored before start and settled from official scores. Strictly separate from football.'
+              : 'Every headline pick generated before kickoff in the live database, locked at kickoff and graded after full time.'}
+          </p>
+        </header>
+        <LogoLoader
+          size={56}
+          noun="Your record"
+          subtitle="Getting settled picks and calibration stats."
+          onRetry={() => setReloadTick((t) => t + 1)}
+        />
+      </div>
+    );
   }
 
   // =========================================================================
@@ -523,22 +538,27 @@ export default function PerformancePage() {
             />
           </div>
 
-          {loading ? (
-            <div className="space-y-2 animate-pulse">
-              <div className="h-24 bg-[var(--surface-2)] rounded-[12px]" />
-              <div className="h-24 bg-[var(--surface-2)] rounded-[12px]" />
-            </div>
-          ) : fwdPicks.length === 0 ? (
-            <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-4 text-center space-y-1">
-              <div className="text-[13px] font-semibold text-[var(--text)]">
-                No pre tipoff basketball picks match these filters
+          {loading && <InlineUpdatingLoader label="Updating record..." />}
+
+          <div
+            className={
+              loading
+                ? 'opacity-50 pointer-events-none transition-opacity duration-150'
+                : 'transition-opacity duration-150'
+            }
+            aria-busy={loading || undefined}
+          >
+            {fwdPicks.length === 0 ? (
+              <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-4 text-center space-y-1">
+                <div className="text-[13px] font-semibold text-[var(--text)]">
+                  No pre tipoff basketball picks match these filters
+                </div>
+                <p className="text-[12px] text-[var(--text-2)]">
+                  Only picks recorded before tipoff appear here.
+                </p>
               </div>
-              <p className="text-[12px] text-[var(--text-2)]">
-                Only picks recorded before tipoff appear here.
-              </p>
-            </div>
-          ) : (
-            <div className="border border-[var(--line)] rounded-[12px] divide-y divide-[var(--line)] overflow-hidden">
+            ) : (
+              <div className="border border-[var(--line)] rounded-[12px] divide-y divide-[var(--line)] overflow-hidden">
               {fwdPicks.map((row) => (
                 <div key={row.id} className="p-3.5 bg-[var(--surface)] space-y-2">
                   <div className="flex items-start justify-between gap-2">
@@ -605,8 +625,9 @@ export default function PerformancePage() {
                   </div>
                 </div>
               ))}
-            </div>
-          )}
+              </div>
+            )}
+          </div>
 
           {pagination.totalPages > 1 && (
             <div className="flex items-center justify-between pt-1 text-[12px]">
@@ -1051,22 +1072,27 @@ export default function PerformancePage() {
               </div>
             </div>
 
-            {loading ? (
-              <div className="space-y-2 animate-pulse">
-                <div className="h-28 bg-[var(--surface)] border border-[var(--line)] rounded-[18px]" />
-                <div className="h-28 bg-[var(--surface)] border border-[var(--line)] rounded-[18px]" />
-              </div>
-            ) : items.length === 0 ? (
-              <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-5 text-center space-y-1">
-                <div className="text-[13.5px] font-semibold text-[var(--text)]">
-                  No pre kickoff football picks recorded yet
+            {loading && <InlineUpdatingLoader label="Updating record..." />}
+
+            <div
+              className={
+                loading
+                  ? 'opacity-50 pointer-events-none transition-opacity duration-150'
+                  : 'transition-opacity duration-150'
+              }
+              aria-busy={loading || undefined}
+            >
+              {items.length === 0 ? (
+                <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-5 text-center space-y-1">
+                  <div className="text-[13.5px] font-semibold text-[var(--text)]">
+                    No pre kickoff football picks recorded yet
+                  </div>
+                  <p className="text-[12px] text-[var(--text-2)]">
+                    Every headline pick generated before kickoff is logged here automatically and graded after full time.
+                  </p>
                 </div>
-                <p className="text-[12px] text-[var(--text-2)]">
-                  Every headline pick generated before kickoff is logged here automatically and graded after full time.
-                </p>
-              </div>
-            ) : (
-              <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
+              ) : (
+                <div className="border border-[var(--line)] bg-[var(--surface)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
                 {items.map((pick, idx) => {
                   const rowIndex = (pagination.page - 1) * pagination.pageSize + idx + 1;
                   return (
@@ -1150,8 +1176,9 @@ export default function PerformancePage() {
                     </div>
                   );
                 })}
-              </div>
-            )}
+                </div>
+              )}
+            </div>
 
             {pagination.totalPages > 1 && (
               <div className="flex items-center justify-between pt-1 text-[12px]">

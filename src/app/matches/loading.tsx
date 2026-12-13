@@ -1,6 +1,13 @@
 import React from 'react';
-import { FixtureListSkeleton } from '@/components/RouteSkeletons';
+import LogoLoader from '@/components/LogoLoader';
 
 export default function MatchesLoading() {
-  return <FixtureListSkeleton cards={6} />;
+  return (
+    <LogoLoader
+      fullScreen
+      size={56}
+      noun="Fixtures"
+      subtitle="Getting today's matches and picks."
+    />
+  );
 }

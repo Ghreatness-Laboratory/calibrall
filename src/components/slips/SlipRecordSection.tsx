@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, Layers, ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
+import LogoLoader from '@/components/LogoLoader';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import type { DailySlipRecordRow, SlipRecordSummary } from '@/lib/slips/types';
@@ -69,14 +70,7 @@ export default function SlipRecordSection() {
       </div>
 
       {loading ? (
-        <div className="space-y-2 animate-pulse">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
-            <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
-            <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
-            <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
-          </div>
-        </div>
+        <LogoLoader size={34} label="Loading slip record" className="py-6" />
       ) : summary ? (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
