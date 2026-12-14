@@ -12,6 +12,8 @@ import {
   getBothTeamsCardsArtifact,
   isBothTeamsCardsPromoted,
 } from '@/lib/prediction/bothTeamsCards';
+import { computeCorrectScoreBackgroundAudit } from '@/lib/markets/correctScoreService';
+import AdminCorrectScoreAuditPanel from '@/components/admin/AdminCorrectScoreAuditPanel';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,7 +56,10 @@ export default async function AdminModelAuditPage() {
     redirect('/admin');
   }
 
-  const shadow = await shadowLearningLoop.loadSummaryFromDb();
+  const [shadow, correctScoreAudit] = await Promise.all([
+    shadowLearningLoop.loadSummaryFromDb(),
+    computeCorrectScoreBackgroundAudit(),
+  ]);
   const storageLabel =
     shadow.storageSource === 'supabase'
       ? 'Supabase'
@@ -473,6 +478,8 @@ export default async function AdminModelAuditPage() {
           </table>
         </div>
       </section>
+
+      <AdminCorrectScoreAuditPanel initialAudit={correctScoreAudit} />
     </div>
   );
 }

@@ -1870,7 +1870,7 @@ const getCachedUpcomingWindowFootballFixtures = cachedQuery(
   { revalidate: 60, tags: [CACHE_TAGS.fixtures, CACHE_TAGS.markets] }
 );
 
-async function loadUpcomingWindowFootballFixtures(
+export async function loadUpcomingWindowFootballFixtures(
   day: MarketFinderDay,
   nowMs: number
 ): Promise<Fixture[]> {
