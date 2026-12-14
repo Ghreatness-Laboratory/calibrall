@@ -456,12 +456,6 @@ export default function CreatorsPage() {
           </a>
         </div>
       )}
-
-      <footer className="pt-3 border-t border-[var(--line)] text-left">
-        <p className="text-[11px] text-[var(--text-3)] leading-relaxed">
-          Calibrall is a product of {creators.company.name}. Statistical analysis, not financial or betting advice. 18+. Gamble responsibly.
-        </p>
-      </footer>
     </div>
   );
 }

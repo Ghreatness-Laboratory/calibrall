@@ -3,7 +3,6 @@ import Link from 'next/link';
 import { ArrowRight, ShieldCheck, Activity, Layers, Check } from 'lucide-react';
 import { getServerAuthSession } from '@/lib/supabase/serverAuth';
 import LandingInstallHint from '@/components/pwa/LandingInstallHint';
-import HomeCreatorsTeaser from '@/components/creators/HomeCreatorsTeaser';
 import PublicRecordCard from '@/components/PublicRecordCard';
 import { queryFootballForwardRecord } from '@/lib/prediction/footballForwardRecord';
 import { serverCache } from '@/lib/cache/serverCache';
@@ -202,38 +201,6 @@ export default async function LandingPage() {
               </div>
             );
           })}
-        </div>
-      </section>
-
-      {/* Meet the creators */}
-      <HomeCreatorsTeaser />
-
-      {/* Responsible use & 18+ notice */}
-      <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[16px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12px] text-[var(--text-2)]">
-        <p className="font-medium text-[var(--text)]">
-          18+ only. Predictions are probabilities, not guarantees. Gamble responsibly.
-        </p>
-        <div className="flex flex-wrap items-center gap-4 shrink-0 text-[12px]">
-          {session && (
-            <Link
-              href={session.entitlements.hasModelAccess ? '/markets' : '/pricing?reason=trial_ended'}
-              className="text-[var(--accent)] hover:underline"
-            >
-              Markets
-            </Link>
-          )}
-          <Link href="/about" className="text-[var(--accent)] hover:underline">
-            About
-          </Link>
-          <Link href="/creators" className="text-[var(--accent)] hover:underline">
-            Creators
-          </Link>
-          <Link href="/terms" className="hover:text-[var(--text)]">
-            Terms
-          </Link>
-          <Link href="/privacy" className="hover:text-[var(--text)]">
-            Privacy
-          </Link>
         </div>
       </section>
     </div>

@@ -71,10 +71,6 @@ export default function HowItWorksPage() {
           </Link>
         </div>
       </section>
-
-      <p className="text-[11.5px] text-[var(--text-3)] px-1">
-        18+ only. Predictions are probabilities, not guarantees. Calibrall does not accept bets or act as a bookmaker.
-      </p>
     </div>
   );
 }

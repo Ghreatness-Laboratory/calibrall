@@ -377,7 +377,12 @@ async function runTests() {
   assert(landingCode.includes('Every call, on record.'), 'Landing page must contain exact Hero headline');
   assert(landingCode.includes('Start your 7-day free trial. No card needed.'), 'Landing page must contain 7-day free trial copy');
   assert(landingCode.includes('Log in'), 'Landing page must contain Log in CTA');
-  assert(landingCode.includes('Predictions are probabilities, not guarantees. Gamble responsibly.'), 'Landing page must contain responsible gambling notice');
+  const footerCode = fs.readFileSync(path.join(process.cwd(), 'src/components/Footer.tsx'), 'utf8');
+  assert(
+    landingCode.includes('Predictions are probabilities, not guarantees. Gamble responsibly.') ||
+      footerCode.includes('Predictions are probabilities, not guarantees. Gamble responsibly.'),
+    'Landing page or global Footer must contain responsible gambling notice'
+  );
 
   const signupCode = fs.readFileSync(path.join(process.cwd(), 'src/app/signup/page.tsx'), 'utf8');
   assert(signupCode.includes('confirmed18Plus'), 'Signup page must require 18+ confirmation checkbox');
