@@ -1,86 +1,93 @@
-// Client-side fetch deduplication + short memory TTL cache.
-// Prevents duplicate concurrent API requests within one view and repeated mount fetches.
+export interface CachedFetchOptions {
+  ttlMs?: number;
+  bypassCache?: boolean;
+  headers?: HeadersInit;
+}
 
-interface CachedJsonEntry {
-  data: any;
+export interface CachedFetchResult<T> {
+  ok: boolean;
   status: number;
+  data: T | null;
+  fromCache: boolean;
+}
+
+interface CacheEntry {
+  data: unknown;
+  status: number;
+  ok: boolean;
   expiresAt: number;
 }
 
-const inFlightJsonRequests = new Map<string, Promise<{ ok: boolean; status: number; data: any }>>();
-const memoryJsonCache = new Map<string, CachedJsonEntry>();
+const memoryCache = new Map<string, CacheEntry>();
+const inFlightRequests = new Map<string, Promise<CachedFetchResult<any>>>();
+
+export function bustClientFetchCache(prefix?: string): void {
+  if (!prefix) {
+    memoryCache.clear();
+    return;
+  }
+  for (const key of Array.from(memoryCache.keys())) {
+    if (key.startsWith(prefix)) {
+      memoryCache.delete(key);
+    }
+  }
+}
 
 export async function cachedFetchJson<T = any>(
   url: string,
-  options?: {
-    ttlMs?: number;
-    bypassCache?: boolean;
-    fetchInit?: RequestInit;
-  }
-): Promise<{ ok: boolean; status: number; data: T | null }> {
-  const ttlMs = options?.ttlMs ?? 120_000;
-  const bypass = Boolean(options?.bypassCache);
+  options: CachedFetchOptions = {}
+): Promise<CachedFetchResult<T>> {
+  const ttlMs = typeof options.ttlMs === 'number' ? options.ttlMs : 60_000;
   const now = Date.now();
 
-  if (!bypass && ttlMs > 0) {
-    const cached = memoryJsonCache.get(url);
+  if (!options.bypassCache && ttlMs > 0) {
+    const cached = memoryCache.get(url);
     if (cached && cached.expiresAt > now) {
-      return { ok: true, status: cached.status, data: cached.data as T };
-    }
-    if (cached && cached.expiresAt <= now) {
-      memoryJsonCache.delete(url);
+      return {
+        ok: cached.ok,
+        status: cached.status,
+        data: cached.data as T,
+        fromCache: true,
+      };
     }
   }
 
-  const existingInFlight = inFlightJsonRequests.get(url);
-  if (existingInFlight && !bypass) {
-    return (await existingInFlight) as { ok: boolean; status: number; data: T | null };
+  if (!options.bypassCache) {
+    const existing = inFlightRequests.get(url);
+    if (existing) {
+      return existing as Promise<CachedFetchResult<T>>;
+    }
   }
 
-  const promise = (async () => {
+  const requestPromise = (async (): Promise<CachedFetchResult<T>> => {
     try {
       const res = await fetch(url, {
-        credentials: 'same-origin',
-        ...(options?.fetchInit || {}),
+        cache: 'no-store',
+        headers: options.headers,
       });
-      const text = await res.text();
-      let parsed: any = null;
-      try {
-        parsed = text ? JSON.parse(text) : null;
-      } catch {
-        parsed = null;
-      }
-
-      if (res.ok && parsed !== null && ttlMs > 0) {
-        if (memoryJsonCache.size > 120) {
-          const oldestKey = memoryJsonCache.keys().next().value;
-          if (oldestKey) memoryJsonCache.delete(oldestKey);
-        }
-        memoryJsonCache.set(url, {
-          data: parsed,
+      const data = (await res.json().catch(() => null)) as T | null;
+      if (res.ok && ttlMs > 0) {
+        memoryCache.set(url, {
+          data,
           status: res.status,
+          ok: res.ok,
           expiresAt: Date.now() + ttlMs,
         });
       }
-
-      return { ok: res.ok, status: res.status, data: parsed };
+      return {
+        ok: res.ok,
+        status: res.status,
+        data,
+        fromCache: false,
+      };
     } finally {
-      inFlightJsonRequests.delete(url);
+      inFlightRequests.delete(url);
     }
   })();
 
-  inFlightJsonRequests.set(url, promise);
-  return (await promise) as { ok: boolean; status: number; data: T | null };
-}
+  if (!options.bypassCache) {
+    inFlightRequests.set(url, requestPromise);
+  }
 
-export function bustClientFetchCache(urlPrefix?: string): void {
-  if (!urlPrefix) {
-    memoryJsonCache.clear();
-    return;
-  }
-  for (const key of Array.from(memoryJsonCache.keys())) {
-    if (key.startsWith(urlPrefix)) {
-      memoryJsonCache.delete(key);
-    }
-  }
+  return requestPromise;
 }

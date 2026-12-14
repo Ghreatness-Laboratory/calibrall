@@ -1,153 +1,116 @@
-// Deterministic RFC 4122 UUID v5 & UUID format validation helpers.
-// Pure TypeScript SHA-1 so this module works identically in Node.js and edge/client bundlers.
-
-export const ODDS_SNAPSHOT_UUID_NAMESPACE = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function isValidUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_REGEX.test(value.trim());
 }
 
-function parseUuidToBytes(uuid: string): Uint8Array {
-  const clean = uuid.trim().replace(/-/g, '').toLowerCase();
-  if (!/^[0-9a-f]{32}$/.test(clean)) {
-    throw new Error(`Invalid UUID namespace: "${uuid}"`);
-  }
-  const out = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) {
-    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-  }
-  return out;
-}
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
 
-function formatBytesAsUuid(bytes: Uint8Array): string {
-  const hex: string[] = [];
-  for (let i = 0; i < 16; i++) {
-    hex.push(bytes[i].toString(16).padStart(2, '0'));
-  }
-  return `${hex.slice(0, 4).join('')}-${hex.slice(4, 6).join('')}-${hex.slice(6, 8).join('')}-${hex.slice(8, 10).join('')}-${hex.slice(10, 16).join('')}`;
-}
-
-function encodeUtf8(str: string): Uint8Array {
-  if (typeof TextEncoder !== 'undefined') {
-    return new TextEncoder().encode(str);
-  }
-  return Buffer.from(str, 'utf8');
-}
-
-function sha1Bytes(data: Uint8Array): Uint8Array {
-  const bitLen = data.length * 8;
-  const paddedLen = Math.ceil((data.length + 9) / 64) * 64;
+function sha256Bytes(input: string): Uint8Array {
+  const utf8 = new TextEncoder().encode(input);
+  const bitLen = utf8.length * 8;
+  const paddedLen = Math.ceil((utf8.length + 9) / 64) * 64;
   const padded = new Uint8Array(paddedLen);
-  padded.set(data, 0);
-  padded[data.length] = 0x80;
+  padded.set(utf8);
+  padded[utf8.length] = 0x80;
 
-  const highBits = Math.floor(bitLen / 0x100000000);
-  const lowBits = bitLen >>> 0;
   const view = new DataView(padded.buffer);
-  view.setUint32(paddedLen - 8, highBits, false);
-  view.setUint32(paddedLen - 4, lowBits, false);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
 
-  let h0 = 0x67452301;
-  let h1 = 0xefcdab89;
-  let h2 = 0x98badcfe;
-  let h3 = 0x10325476;
-  let h4 = 0xc3d2e1f0;
-
-  const w = new Uint32Array(80);
-  const rotl = (v: number, n: number) => ((v << n) | (v >>> (32 - n))) >>> 0;
+  const h = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const w = new Uint32Array(64);
+  const rotr = (n: number, x: number) => (x >>> n) | (x << (32 - n));
 
   for (let offset = 0; offset < paddedLen; offset += 64) {
     for (let i = 0; i < 16; i++) {
       w[i] = view.getUint32(offset + i * 4, false);
     }
-    for (let i = 16; i < 80; i++) {
-      w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(7, w[i - 15]) ^ rotr(18, w[i - 15]) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(17, w[i - 2]) ^ rotr(19, w[i - 2]) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
     }
 
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
+    let [a, b, c, d, e, f, g, hh] = h;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (hh + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
 
-    for (let i = 0; i < 80; i++) {
-      let f = 0;
-      let k = 0;
-      if (i < 20) {
-        f = (b & c) | (~b & d);
-        k = 0x5a827999;
-      } else if (i < 40) {
-        f = b ^ c ^ d;
-        k = 0x6ed9eba1;
-      } else if (i < 60) {
-        f = (b & c) | (b & d) | (c & d);
-        k = 0x8f1bbcdc;
-      } else {
-        f = b ^ c ^ d;
-        k = 0xca62c1d6;
-      }
-
-      const temp = (rotl(a, 5) + f + e + k + w[i]) >>> 0;
-      e = d;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
       d = c;
-      c = rotl(b, 30);
+      c = b;
       b = a;
-      a = temp;
+      a = (temp1 + temp2) >>> 0;
     }
 
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
+    h[0] = (h[0] + a) >>> 0;
+    h[1] = (h[1] + b) >>> 0;
+    h[2] = (h[2] + c) >>> 0;
+    h[3] = (h[3] + d) >>> 0;
+    h[4] = (h[4] + e) >>> 0;
+    h[5] = (h[5] + f) >>> 0;
+    h[6] = (h[6] + g) >>> 0;
+    h[7] = (h[7] + hh) >>> 0;
   }
 
-  const out = new Uint8Array(20);
+  const out = new Uint8Array(32);
   const outView = new DataView(out.buffer);
-  outView.setUint32(0, h0, false);
-  outView.setUint32(4, h1, false);
-  outView.setUint32(8, h2, false);
-  outView.setUint32(12, h3, false);
-  outView.setUint32(16, h4, false);
+  for (let i = 0; i < 8; i++) {
+    outView.setUint32(i * 4, h[i], false);
+  }
   return out;
 }
 
-/**
- * Generates an RFC 4122 deterministic UUID v5 from a string name and namespace UUID.
- */
-export function uuidv5(name: string, namespaceUuid: string = ODDS_SNAPSHOT_UUID_NAMESPACE): string {
-  const nsBytes = parseUuidToBytes(namespaceUuid);
-  const nameBytes = encodeUtf8(name);
-  const combined = new Uint8Array(nsBytes.length + nameBytes.length);
-  combined.set(nsBytes, 0);
-  combined.set(nameBytes, nsBytes.length);
-
-  const hash = sha1Bytes(combined);
-  const uuidBytes = hash.slice(0, 16);
-  uuidBytes[6] = (uuidBytes[6] & 0x0f) | 0x50; // Version 5
-  uuidBytes[8] = (uuidBytes[8] & 0x3f) | 0x80; // Variant RFC 4122
-  return formatBytesAsUuid(uuidBytes);
-}
-
-/**
- * Deterministic UUID v5 for `public.odds_snapshots(id)` from its composite business key.
- * Preserves readable text fields on the row's existing TEXT columns while satisfying PostgreSQL UUID PKs.
- */
-export function buildOddsSnapshotUuid(parts: {
+export function buildOddsSnapshotUuid(input: {
   match_id: string;
   market_code: string;
   selection: string;
   bookmaker: string;
-  source: string;
+  source?: string;
 }): string {
-  const composite = [
-    String(parts.match_id || '').trim(),
-    String(parts.market_code || '').trim(),
-    String(parts.selection || '').trim(),
-    String(parts.bookmaker || '').trim(),
-    String(parts.source || '').trim(),
+  const key = [
+    String(input.match_id || '').trim(),
+    String(input.market_code || '').trim(),
+    String(input.selection || '').trim(),
+    String(input.bookmaker || '').trim(),
+    String(input.source || '').trim(),
   ].join('|');
-  return uuidv5(`odds_snapshot:${composite}`, ODDS_SNAPSHOT_UUID_NAMESPACE);
+
+  const bytes = sha256Bytes(key).slice(0, 16);
+  // Format as RFC 4122 v4-compatible deterministic UUID
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20, 32),
+  ].join('-');
 }

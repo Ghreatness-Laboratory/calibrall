@@ -116,6 +116,7 @@ export interface SlipCandidateLeg {
   bookmakerQuotes: SlipBookmakerQuote[];
   bestQuoteApplied: boolean;
   uncertaintySpread?: number | null;
+  liftOverBaseRate?: number | null;
 }
 
 export type SlipCalibrationStatus = 'calibrated' | 'uncalibrated_small_sample';
@@ -438,6 +439,62 @@ export interface DailySlipRecordRow {
   createdAt: string;
   firstKickoffUtc: string;
   settledAt: string | null;
+  rankIndex?: number;
+  bandId?: string;
+}
+
+export interface DailyBestBacktestRow {
+  n: number;
+  settledPicks: number;
+  wonPicks: number;
+  lostPicks: number;
+  picksTotal: number;
+  activeDays: number;
+  totalMatchdays: number;
+  picksPerDay: number;
+  hitRatePct: number;
+  ci90LowerPct: number;
+  ci90UpperPct: number;
+  hiddenSmallSample: boolean;
+}
+
+export interface DailyBestPick {
+  matchId: string;
+  sport: 'football' | 'basketball';
+  matchLabel: string;
+  competitionId: string;
+  competitionCode: string;
+  competitionName: string;
+  kickoffTime: string;
+  marketCode: string;
+  marketGroup: SlipMarketGroupKey;
+  marketScope?: string;
+  marketName: string;
+  selection: string;
+  line: number | null;
+  calibratedProbability: number;
+  liftOverBaseRate: number;
+  confidenceTier: 'HIGH' | 'MEDIUM';
+  decimalOdds: number | null;
+  oddsSourceType: 'real_bookmaker' | 'model_estimate';
+  bookmakerName: string | null;
+  priceAgeLabel: string | null;
+  oneLineWhy: string;
+}
+
+export interface DailyBestResponse {
+  recordDate: string;
+  defaultN: number;
+  selectedN: number;
+  bestN: number;
+  totalQualifyingToday: number;
+  picks: DailyBestPick[];
+  backtestRows: DailyBestBacktestRow[];
+  oosWindowLabel: string;
+  oosMatchdays: number;
+  savedRecordId: string | null;
+  savedToRecord: boolean;
+  emptyMessage: string | null;
 }
 
 export interface SlipCalibrationOverTimePoint {
