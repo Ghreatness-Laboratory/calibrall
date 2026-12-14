@@ -1731,9 +1731,9 @@ export function evaluateMarketFinderSlate(params: {
   });
 }
 
-async function loadUpcomingWindowFootballFixtures(
+export async function loadUpcomingWindowFootballFixtures(
   day: MarketFinderDay,
-  nowMs: number
+  nowMs: number = Date.now()
 ): Promise<Fixture[]> {
   const bounds = getMarketFinderDayBounds(day, nowMs);
   const nowIso = new Date(nowMs).toISOString();
