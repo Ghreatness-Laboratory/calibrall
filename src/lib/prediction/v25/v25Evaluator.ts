@@ -34,6 +34,13 @@ import { checkMarketGating } from '../marketGating';
 import { devigCompleteMarket } from '../oddsEngine';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 import {
+  isLeagueShotsEnabled,
+  evaluateShotsMarketsForFixture,
+  SHOTS_PLAIN_ENGLISH,
+  SOT_PLAIN_ENGLISH,
+} from '../shotsModel';
+import { shadowLearningLoop } from '../shadowLearningLoop';
+import {
   classifyWeightStrength,
   computeH2HMarketAdjustment,
   DEFAULT_H2H_MIN_MEETINGS,
@@ -102,6 +109,7 @@ interface RawOptionCandidate {
   multiGoalsMeta?: MultiGoalsMeta;
   goalRunsMeta?: GoalRunsMeta;
   priceSource?: string;
+  calibratedProbOverride?: number;
 }
 
 type LadderKind = 'over' | 'under' | 'ah';
@@ -159,6 +167,42 @@ function getLadderInfo(p: Pick<MarketPrediction, 'marketCode' | 'marketCategory'
   if (p.optionType === 'asian_handicap' && p.handicapLine !== undefined) {
     const side = code.startsWith('AH_HOME_') ? 'home' : 'away';
     return { ladderKey: `ah_${side}`, kind: 'ah', numericValue: p.handicapLine };
+  }
+  if (code.startsWith('SHOTS_O') && p.line !== undefined) {
+    return { ladderKey: 'total_shots_over', kind: 'over', numericValue: p.line };
+  }
+  if (code.startsWith('SHOTS_U') && p.line !== undefined) {
+    return { ladderKey: 'total_shots_under', kind: 'under', numericValue: p.line };
+  }
+  if (code.startsWith('TEAM_SHOTS_HOME_O') && p.line !== undefined) {
+    return { ladderKey: 'team_shots_home_over', kind: 'over', numericValue: p.line };
+  }
+  if (code.startsWith('TEAM_SHOTS_HOME_U') && p.line !== undefined) {
+    return { ladderKey: 'team_shots_home_under', kind: 'under', numericValue: p.line };
+  }
+  if (code.startsWith('TEAM_SHOTS_AWAY_O') && p.line !== undefined) {
+    return { ladderKey: 'team_shots_away_over', kind: 'over', numericValue: p.line };
+  }
+  if (code.startsWith('TEAM_SHOTS_AWAY_U') && p.line !== undefined) {
+    return { ladderKey: 'team_shots_away_under', kind: 'under', numericValue: p.line };
+  }
+  if (code.startsWith('SOT_O') && p.line !== undefined) {
+    return { ladderKey: 'total_sot_over', kind: 'over', numericValue: p.line };
+  }
+  if (code.startsWith('SOT_U') && p.line !== undefined) {
+    return { ladderKey: 'total_sot_under', kind: 'under', numericValue: p.line };
+  }
+  if (code.startsWith('TEAM_SOT_HOME_O') && p.line !== undefined) {
+    return { ladderKey: 'team_sot_home_over', kind: 'over', numericValue: p.line };
+  }
+  if (code.startsWith('TEAM_SOT_HOME_U') && p.line !== undefined) {
+    return { ladderKey: 'team_sot_home_under', kind: 'under', numericValue: p.line };
+  }
+  if (code.startsWith('TEAM_SOT_AWAY_O') && p.line !== undefined) {
+    return { ladderKey: 'team_sot_away_over', kind: 'over', numericValue: p.line };
+  }
+  if (code.startsWith('TEAM_SOT_AWAY_U') && p.line !== undefined) {
+    return { ladderKey: 'team_sot_away_under', kind: 'under', numericValue: p.line };
   }
   if (p.optionType === 'multi_goals') {
     return { ladderKey: 'multi_goals_full', kind: 'over', numericValue: 0 };
@@ -463,6 +507,12 @@ export class DixonColesV25Evaluator {
       else if (homeSamples < 10 || awaySamples < 10) predCompleteness -= 0.05;
       if (cand.marketOdds !== undefined) predCompleteness += 0.035;
       if (cand.marketCategory === 'total_corners' || cand.marketCategory === 'team_corners') predCompleteness -= 0.045;
+      else if (
+        cand.marketCategory === 'total_shots' ||
+        cand.marketCategory === 'team_shots' ||
+        cand.marketCategory === 'total_sot' ||
+        cand.marketCategory === 'team_sot'
+      ) predCompleteness -= 0.045;
       else if (cand.marketCategory === 'bookings') predCompleteness -= 0.055;
       else if (cand.marketCategory === 'handicap') predCompleteness -= 0.025;
       else if (cand.marketCategory === 'match_result') predCompleteness += 0.02;
@@ -481,6 +531,10 @@ export class DixonColesV25Evaluator {
         case 'combos': categoryMultiplier = 1.25; break;
         case 'total_corners':
         case 'team_corners': categoryMultiplier = 1.40; break;
+        case 'total_shots':
+        case 'team_shots': categoryMultiplier = 1.35; break;
+        case 'total_sot':
+        case 'team_sot': categoryMultiplier = 1.40; break;
         case 'bookings': categoryMultiplier = 1.55; break;
         case 'goal_runs': categoryMultiplier = 1.15; break;
         default: categoryMultiplier = 1.05; break;
@@ -499,7 +553,11 @@ export class DixonColesV25Evaluator {
       let skillVsDeviggedMarket: number | null | undefined = undefined;
       let calProb = cand.rawProb;
 
-      if (cand.marketCategory === 'multi_goals' && cand.multiGoalsMeta) {
+      if (typeof cand.calibratedProbOverride === 'number') {
+        calProb = cand.calibratedProbOverride;
+        deviggedMarketProb = undefined;
+        skillVsDeviggedMarket = null;
+      } else if (cand.marketCategory === 'multi_goals' && cand.multiGoalsMeta) {
         const calibration = DixonColesV25Engine.calibrateMultiGoalsPrediction(
           cand.rawProb,
           cand.multiGoalsMeta.scope,
@@ -680,10 +738,16 @@ export class DixonColesV25Evaluator {
         }
       }
 
-      // Multi goals & Goal runs league/experimental speculative overrides
+      // Multi goals, Goal runs & Shots staged shadow overrides
       const candThreshold = getConfidenceThresholdForOption(cand.optionType);
       const isMultiGoalsCand = cand.marketCategory === 'multi_goals' && Boolean(cand.multiGoalsMeta);
       const isGoalRunsCand = cand.marketCategory === 'goal_runs' && Boolean(cand.goalRunsMeta);
+      const isShotsFamilyCand =
+        cand.marketCategory === 'total_shots' ||
+        cand.marketCategory === 'team_shots' ||
+        cand.marketCategory === 'total_sot' ||
+        cand.marketCategory === 'team_sot';
+      const isShadowShotsCand = isShotsFamilyCand && !shadowLearningLoop.isFamilyLive(cand.marketCode);
       const mgSpan = cand.multiGoalsMeta?.span ?? 0;
       const passesMultiGoalsTightness = !isMultiGoalsCand || (mgSpan <= 3 || (mgSpan === 4 && calProb > 0.80));
       const isSpeculativeOnlyLeague = isMultiGoalsCand && gate.tierMode === 'SPECULATIVE_ONLY';
@@ -692,6 +756,11 @@ export class DixonColesV25Evaluator {
       if (isSpeculativeOnlyLeague) {
         confAssessment.confidenceTier = 'LOW';
         confAssessment.confidenceReasons.unshift(`speculative only league gate in ${gate.leagueGroup}`);
+      } else if (isShadowShotsCand) {
+        if (confAssessment.confidenceTier === 'HIGH') {
+          confAssessment.confidenceTier = 'MEDIUM';
+        }
+        confAssessment.confidenceReasons.unshift('shadow mode until 40 settled picks with positive 95% interval');
       } else if (isSpeculativeOnlyGoalRuns) {
         if (confAssessment.confidenceTier === 'HIGH') {
           confAssessment.confidenceTier = 'MEDIUM';
@@ -796,7 +865,7 @@ export class DixonColesV25Evaluator {
         qualStatus = 'NO_RECOMMENDATION';
       } else if (sanityTripwire || !passesMultiGoalsTightness) {
         qualStatus = 'UNQUALIFIED_MARGINAL';
-      } else if (isSpeculativeOnlyLeague || isSpeculativeOnlyGoalRuns) {
+      } else if (isSpeculativeOnlyLeague || isSpeculativeOnlyGoalRuns || isShadowShotsCand) {
         qualStatus = 'PROBABILITY_ANALYSIS_ONLY';
       } else if (hasNonPositiveSkillVsMarket || (cand.marketOdds && (ev ?? 0) <= 0)) {
         qualStatus = 'PROBABILITY_ANALYSIS_ONLY';
@@ -825,7 +894,8 @@ export class DixonColesV25Evaluator {
         calProb < candThreshold ||
         !passesMultiGoalsTightness ||
         isSpeculativeOnlyLeague ||
-        isSpeculativeOnlyGoalRuns
+        isSpeculativeOnlyGoalRuns ||
+        isShadowShotsCand
       ) {
         rankingScore = 0;
       } else if ((cand.marketOdds && (ev ?? 0) > 0) || (!cand.marketOdds && edgeOverBaseline > 0.010 && !isGenericPick)) {
@@ -998,6 +1068,12 @@ export class DixonColesV25Evaluator {
             expectedCornersHome: Number(context.expectedCornersHome.toFixed(2)),
             expectedCornersAway: Number(context.expectedCornersAway.toFixed(2)),
           } : {}),
+          ...(isLeagueShotsEnabled(context.competitionCode) && cap.hasShots && typeof context.expectedShotsHome === 'number' && context.expectedShotsHome > 0 ? {
+            expectedShotsHome: Number(context.expectedShotsHome.toFixed(2)),
+            expectedShotsAway: Number((context.expectedShotsAway ?? 0).toFixed(2)),
+            expectedSotHome: typeof context.expectedSotHome === 'number' ? Number(context.expectedSotHome.toFixed(2)) : undefined,
+            expectedSotAway: typeof context.expectedSotAway === 'number' ? Number(context.expectedSotAway.toFixed(2)) : undefined,
+          } : {}),
           ...(cap.hasCards && features.discipline.expectedTotalBookings > 0 ? {
             expectedCards: Number(features.discipline.expectedTotalBookings.toFixed(2)),
             expectedCardsHome: Number(features.discipline.expectedHomeCards.toFixed(2)),
@@ -1013,6 +1089,7 @@ export class DixonColesV25Evaluator {
           walkForwardMatches: gate.matches,
           h2hMeetings: h2hMeetingsCount,
           ...(cap.hasCorners ? { cornersMatches: Math.min(context.homeCornerSampleCount ?? leagueCfg?.corners?.sampleSize ?? 0, context.awayCornerSampleCount ?? leagueCfg?.corners?.sampleSize ?? 0) || leagueCfg?.corners?.sampleSize } : {}),
+          ...(isLeagueShotsEnabled(context.competitionCode) && cap.hasShots ? { shotsMatches: Math.min(context.homeShotsSampleCount ?? 0, context.awayShotsSampleCount ?? 0) || (context.homeShotsSampleCount ?? context.awayShotsSampleCount) } : {}),
           ...(cap.hasCards ? { cardsMatches: leagueCfg?.cards?.sampleSize } : {}),
           ...(features.discipline.refereeAnnounced ? { refereeMatches: features.discipline.refereeSampleSize } : {}),
         },
@@ -1113,6 +1190,8 @@ export class DixonColesV25Evaluator {
         settlementStatus: 'PENDING',
         evidenceTier: isSpeculativeOnlyGoalRuns
           ? 'Experimental (Speculative)'
+          : isShadowShotsCand
+          ? 'Shadow (Staged Promotion)'
           : isSpeculativeOnlyLeague
           ? 'Speculative (Backtest Unvalidated)'
           : confAssessment.confidenceTier === 'HIGH'
@@ -1155,10 +1234,10 @@ export class DixonColesV25Evaluator {
         homeAdvantageUnit: candHaUnit,
         edgeOverBaseline,
         isGenericPick,
-        isValidated: gate.isAllowed && !isSpeculativeOnlyLeague && !isSpeculativeOnlyGoalRuns,
-        isSpeculative: isSpeculativeOnlyLeague || isSpeculativeOnlyGoalRuns,
-        experimentalLabel: isGoalRunsCand ? 'Experimental' : undefined,
-        validationStatus: gate.isAllowed && !isSpeculativeOnlyLeague && !isSpeculativeOnlyGoalRuns ? 'validated' : 'unvalidated',
+        isValidated: gate.isAllowed && !isSpeculativeOnlyLeague && !isSpeculativeOnlyGoalRuns && !isShadowShotsCand,
+        isSpeculative: isSpeculativeOnlyLeague || isSpeculativeOnlyGoalRuns || isShadowShotsCand,
+        experimentalLabel: isGoalRunsCand ? 'Experimental' : isShadowShotsCand ? 'Shadow' : undefined,
+        validationStatus: gate.isAllowed && !isSpeculativeOnlyLeague && !isSpeculativeOnlyGoalRuns && !isShadowShotsCand ? 'validated' : 'unvalidated',
         brierSkillScore: gate.bss,
         sanityTripwire,
         tripwireReason: tripwireReason ? cleanDisplayText(tripwireReason) : undefined,
@@ -1360,6 +1439,61 @@ export class DixonColesV25Evaluator {
       winner.plainEnglishReason = winner.plainEnglishReason
         ? cleanDisplayText(`${winner.plainEnglishReason} Highest line clearing 70.0% (${wProbPct}%)${stricterNote}.`)
         : text;
+    }
+
+    // Also run highest-line-clearing-threshold collapse on shadow shots ladders so shadow logging
+    // records the exact winning line per ladder without promoting shadow picks live.
+    const shadowLadderWinners = new Map<string, MarketPrediction>();
+    for (const p of processed) {
+      const isShotsCat =
+        p.marketCategory === 'total_shots' ||
+        p.marketCategory === 'team_shots' ||
+        p.marketCategory === 'total_sot' ||
+        p.marketCategory === 'team_sot';
+      if (!isShotsCat || !p.isSpeculative) continue;
+      if (p.sanityTripwire || p.isGenericPick || (p.edgeOverBaseline ?? 0) <= 0.010) continue;
+      if (!p.evidence?.walkForwardValidation?.allowed) continue;
+      const pickProb = p.calibratedProbability ?? p.modelProbability;
+      if (pickProb < PICK_CONFIDENCE_THRESHOLD) continue;
+      const li = getLadderInfo(p);
+      if (!li) continue;
+      const existing = shadowLadderWinners.get(li.ladderKey);
+      if (!existing) {
+        shadowLadderWinners.set(li.ladderKey, p);
+      } else {
+        const existLi = getLadderInfo(existing)!;
+        if (li.kind === 'over' ? li.numericValue > existLi.numericValue : li.numericValue < existLi.numericValue) {
+          shadowLadderWinners.set(li.ladderKey, p);
+        }
+      }
+    }
+    for (const [ladderKey, winner] of shadowLadderWinners.entries()) {
+      winner.isShadowRecommended = true;
+      const wLi = getLadderInfo(winner)!;
+      const siblings = allLadderCandidates.get(ladderKey) || [];
+      let nextStricter: MarketPrediction | null = null;
+      for (const s of siblings) {
+        const sLi = getLadderInfo(s)!;
+        const isStricter = wLi.kind === 'over' ? sLi.numericValue > wLi.numericValue : sLi.numericValue < wLi.numericValue;
+        if (!isStricter) continue;
+        if (!nextStricter) nextStricter = s;
+        else {
+          const nsLi = getLadderInfo(nextStricter)!;
+          if (wLi.kind === 'over' ? sLi.numericValue < nsLi.numericValue : sLi.numericValue > nsLi.numericValue) {
+            nextStricter = s;
+          }
+        }
+      }
+      const wProbPct = ((winner.calibratedProbability ?? winner.modelProbability) * 100).toFixed(1);
+      let stricterNote = ' (strictest line on ladder)';
+      if (nextStricter) {
+        const nsProb = nextStricter.calibratedProbability ?? nextStricter.modelProbability;
+        stricterNote = `; next stricter line ${nextStricter.selection} fell below 70.0% (${(nsProb * 100).toFixed(1)}%)`;
+      }
+      const text = cleanDisplayText(`Shadow mode: highest line clearing 70.0% (${wProbPct}%)${stricterNote}.`);
+      if (winner.evidence) {
+        winner.evidence.whyLineChosen = text;
+      }
     }
 
     // Also update whyLineChosen on non-ladder eligible picks
@@ -2183,6 +2317,222 @@ export class DixonColesV25Evaluator {
           });
         }
       });
+    }
+
+    // 8b. Shots & Shots on Target (Negative Binomial + team attack/defence shot strengths + xG covariate + correlation; >= 85% coverage gate)
+    const hasShotsSample =
+      context.shotsEligible !== false &&
+      (context.homeShotsSampleCount === undefined || context.homeShotsSampleCount >= 6) &&
+      (context.awayShotsSampleCount === undefined || context.awayShotsSampleCount >= 6);
+    if (isLeagueShotsEnabled(context.competitionCode) && cap.hasShots && cap.hasShotsOnTarget && hasShotsSample) {
+      const shotsEval = evaluateShotsMarketsForFixture({
+        competitionCode: context.competitionCode,
+        homeXg: lambda,
+        awayXg: mu,
+        homeShotsForRatio: context.homeShotsForRatio,
+        homeShotsAgainstRatio: context.homeShotsAgainstRatio,
+        awayShotsForRatio: context.awayShotsForRatio,
+        awayShotsAgainstRatio: context.awayShotsAgainstRatio,
+        homeSotForRatio: context.homeSotForRatio,
+        homeSotAgainstRatio: context.homeSotAgainstRatio,
+        awaySotForRatio: context.awaySotForRatio,
+        awaySotAgainstRatio: context.awaySotAgainstRatio,
+        homeShotsSampleCount: context.homeShotsSampleCount ?? 12,
+        awayShotsSampleCount: context.awayShotsSampleCount ?? 12,
+      });
+      if (shotsEval) {
+        for (const row of shotsEval.totalShots) {
+          const codeSuf = String(row.line).replace('.', '');
+          list.push({
+            marketCode: `SHOTS_O${codeSuf}`,
+            optionType: 'shots',
+            marketCategory: 'total_shots',
+            marketName: `Match shots Over ${row.line}`,
+            selection: `Over ${row.line} shots`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `${SHOTS_PLAIN_ENGLISH}. Regular time combined match shots > ${row.line}.`,
+            rawProb: row.overRawProb,
+            calibratedProbOverride: row.overProb,
+            marketOdds: undefined,
+            plainEnglishReason: `${SHOTS_PLAIN_ENGLISH}. Correlated Negative Binomial model projects ${shotsEval.expectedTotalShots.toFixed(1)} total shots (${home} ${shotsEval.expectedHomeShots.toFixed(1)}, ${away} ${shotsEval.expectedAwayShots.toFixed(1)}).`,
+          });
+          list.push({
+            marketCode: `SHOTS_U${codeSuf}`,
+            optionType: 'shots',
+            marketCategory: 'total_shots',
+            marketName: `Match shots Under ${row.line}`,
+            selection: `Under ${row.line} shots`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `${SHOTS_PLAIN_ENGLISH}. Regular time combined match shots < ${row.line}.`,
+            rawProb: Number((1 - row.overRawProb).toFixed(4)),
+            calibratedProbOverride: row.underProb,
+            marketOdds: undefined,
+            plainEnglishReason: `${SHOTS_PLAIN_ENGLISH}. Correlated Negative Binomial model projects ${shotsEval.expectedTotalShots.toFixed(1)} total shots (${home} ${shotsEval.expectedHomeShots.toFixed(1)}, ${away} ${shotsEval.expectedAwayShots.toFixed(1)}).`,
+          });
+        }
+
+        for (const row of shotsEval.homeTeamShots) {
+          const codeSuf = String(row.line).replace('.', '');
+          list.push({
+            marketCode: `TEAM_SHOTS_HOME_O${codeSuf}`,
+            optionType: 'team_shots',
+            marketCategory: 'team_shots',
+            marketName: `${home} shots Over ${row.line}`,
+            selection: `${home} Over ${row.line} shots`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `${SHOTS_PLAIN_ENGLISH}. Regular time ${home} shots > ${row.line}.`,
+            rawProb: row.overRawProb,
+            calibratedProbOverride: row.overProb,
+            marketOdds: undefined,
+            plainEnglishReason: `${SHOTS_PLAIN_ENGLISH}. Negative Binomial shot model projects ${home} for ${shotsEval.expectedHomeShots.toFixed(1)} shots against ${away}.`,
+          });
+          list.push({
+            marketCode: `TEAM_SHOTS_HOME_U${codeSuf}`,
+            optionType: 'team_shots',
+            marketCategory: 'team_shots',
+            marketName: `${home} shots Under ${row.line}`,
+            selection: `${home} Under ${row.line} shots`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `${SHOTS_PLAIN_ENGLISH}. Regular time ${home} shots < ${row.line}.`,
+            rawProb: Number((1 - row.overRawProb).toFixed(4)),
+            calibratedProbOverride: row.underProb,
+            marketOdds: undefined,
+            plainEnglishReason: `${SHOTS_PLAIN_ENGLISH}. Negative Binomial shot model projects ${home} for ${shotsEval.expectedHomeShots.toFixed(1)} shots against ${away}.`,
+          });
+        }
+
+        for (const row of shotsEval.awayTeamShots) {
+          const codeSuf = String(row.line).replace('.', '');
+          list.push({
+            marketCode: `TEAM_SHOTS_AWAY_O${codeSuf}`,
+            optionType: 'team_shots',
+            marketCategory: 'team_shots',
+            marketName: `${away} shots Over ${row.line}`,
+            selection: `${away} Over ${row.line} shots`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `${SHOTS_PLAIN_ENGLISH}. Regular time ${away} shots > ${row.line}.`,
+            rawProb: row.overRawProb,
+            calibratedProbOverride: row.overProb,
+            marketOdds: undefined,
+            plainEnglishReason: `${SHOTS_PLAIN_ENGLISH}. Negative Binomial shot model projects ${away} for ${shotsEval.expectedAwayShots.toFixed(1)} shots at ${home}.`,
+          });
+          list.push({
+            marketCode: `TEAM_SHOTS_AWAY_U${codeSuf}`,
+            optionType: 'team_shots',
+            marketCategory: 'team_shots',
+            marketName: `${away} shots Under ${row.line}`,
+            selection: `${away} Under ${row.line} shots`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `${SHOTS_PLAIN_ENGLISH}. Regular time ${away} shots < ${row.line}.`,
+            rawProb: Number((1 - row.overRawProb).toFixed(4)),
+            calibratedProbOverride: row.underProb,
+            marketOdds: undefined,
+            plainEnglishReason: `${SHOTS_PLAIN_ENGLISH}. Negative Binomial shot model projects ${away} for ${shotsEval.expectedAwayShots.toFixed(1)} shots at ${home}.`,
+          });
+        }
+
+        for (const row of shotsEval.totalSot) {
+          const codeSuf = String(row.line).replace('.', '');
+          list.push({
+            marketCode: `SOT_O${codeSuf}`,
+            optionType: 'shots_on_target',
+            marketCategory: 'total_sot',
+            marketName: `Match shots on target Over ${row.line}`,
+            selection: `Over ${row.line} shots on target`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `Counts ${SOT_PLAIN_ENGLISH}. Regular time combined shots on target > ${row.line}.`,
+            rawProb: row.overRawProb,
+            calibratedProbOverride: row.overProb,
+            marketOdds: undefined,
+            plainEnglishReason: `Counts ${SOT_PLAIN_ENGLISH}. Correlated Negative Binomial model projects ${shotsEval.expectedTotalSot.toFixed(1)} total shots on target (${home} ${shotsEval.expectedHomeSot.toFixed(1)}, ${away} ${shotsEval.expectedAwaySot.toFixed(1)}).`,
+          });
+          list.push({
+            marketCode: `SOT_U${codeSuf}`,
+            optionType: 'shots_on_target',
+            marketCategory: 'total_sot',
+            marketName: `Match shots on target Under ${row.line}`,
+            selection: `Under ${row.line} shots on target`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `Counts ${SOT_PLAIN_ENGLISH}. Regular time combined shots on target < ${row.line}.`,
+            rawProb: Number((1 - row.overRawProb).toFixed(4)),
+            calibratedProbOverride: row.underProb,
+            marketOdds: undefined,
+            plainEnglishReason: `Counts ${SOT_PLAIN_ENGLISH}. Correlated Negative Binomial model projects ${shotsEval.expectedTotalSot.toFixed(1)} total shots on target (${home} ${shotsEval.expectedHomeSot.toFixed(1)}, ${away} ${shotsEval.expectedAwaySot.toFixed(1)}).`,
+          });
+        }
+
+        for (const row of shotsEval.homeTeamSot) {
+          const codeSuf = String(row.line).replace('.', '');
+          list.push({
+            marketCode: `TEAM_SOT_HOME_O${codeSuf}`,
+            optionType: 'team_shots_on_target',
+            marketCategory: 'team_sot',
+            marketName: `${home} shots on target Over ${row.line}`,
+            selection: `${home} Over ${row.line} shots on target`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `Counts ${SOT_PLAIN_ENGLISH}. Regular time ${home} shots on target > ${row.line}.`,
+            rawProb: row.overRawProb,
+            calibratedProbOverride: row.overProb,
+            marketOdds: undefined,
+            plainEnglishReason: `Counts ${SOT_PLAIN_ENGLISH}. Direct Negative Binomial model projects ${home} for ${shotsEval.expectedHomeSot.toFixed(1)} shots on target.`,
+          });
+          list.push({
+            marketCode: `TEAM_SOT_HOME_U${codeSuf}`,
+            optionType: 'team_shots_on_target',
+            marketCategory: 'team_sot',
+            marketName: `${home} shots on target Under ${row.line}`,
+            selection: `${home} Under ${row.line} shots on target`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `Counts ${SOT_PLAIN_ENGLISH}. Regular time ${home} shots on target < ${row.line}.`,
+            rawProb: Number((1 - row.overRawProb).toFixed(4)),
+            calibratedProbOverride: row.underProb,
+            marketOdds: undefined,
+            plainEnglishReason: `Counts ${SOT_PLAIN_ENGLISH}. Direct Negative Binomial model projects ${home} for ${shotsEval.expectedHomeSot.toFixed(1)} shots on target.`,
+          });
+        }
+
+        for (const row of shotsEval.awayTeamSot) {
+          const codeSuf = String(row.line).replace('.', '');
+          list.push({
+            marketCode: `TEAM_SOT_AWAY_O${codeSuf}`,
+            optionType: 'team_shots_on_target',
+            marketCategory: 'team_sot',
+            marketName: `${away} shots on target Over ${row.line}`,
+            selection: `${away} Over ${row.line} shots on target`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `Counts ${SOT_PLAIN_ENGLISH}. Regular time ${away} shots on target > ${row.line}.`,
+            rawProb: row.overRawProb,
+            calibratedProbOverride: row.overProb,
+            marketOdds: undefined,
+            plainEnglishReason: `Counts ${SOT_PLAIN_ENGLISH}. Direct Negative Binomial model projects ${away} for ${shotsEval.expectedAwaySot.toFixed(1)} shots on target.`,
+          });
+          list.push({
+            marketCode: `TEAM_SOT_AWAY_U${codeSuf}`,
+            optionType: 'team_shots_on_target',
+            marketCategory: 'team_sot',
+            marketName: `${away} shots on target Under ${row.line}`,
+            selection: `${away} Under ${row.line} shots on target`,
+            line: row.line,
+            period: 'REGULAR_TIME',
+            settlementRule: `Counts ${SOT_PLAIN_ENGLISH}. Regular time ${away} shots on target < ${row.line}.`,
+            rawProb: Number((1 - row.overRawProb).toFixed(4)),
+            calibratedProbOverride: row.underProb,
+            marketOdds: undefined,
+            plainEnglishReason: `Counts ${SOT_PLAIN_ENGLISH}. Direct Negative Binomial model projects ${away} for ${shotsEval.expectedAwaySot.toFixed(1)} shots on target.`,
+          });
+        }
+      }
     }
 
     // 9 & 10. Half-time & Highest Scoring Half (Gated strictly on hasHalfTimeGoals)

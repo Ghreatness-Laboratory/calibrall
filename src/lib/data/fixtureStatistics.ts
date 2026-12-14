@@ -16,6 +16,10 @@ import {
   getLeagueCapabilities,
   resolveLeagueGoalMeans,
 } from '../prediction/calibratedParams';
+import {
+  evaluateShotsMarketsForFixture,
+  isLeagueShotsEnabled,
+} from '../prediction/shotsModel';
 import { cleanDisplayText, displayName } from '../utils/formatText';
 import { matchesStore } from './matchesStore';
 
@@ -243,6 +247,21 @@ export interface FixtureStatisticalContext {
   rollingCardsBaseline?: FixtureContext['rollingCardsBaseline'];
   shadowRefereeMultiplier?: number;
   shadowDataDerivedRivalry?: FixtureContext['shadowDataDerivedRivalry'];
+  expectedShotsHome?: number;
+  expectedShotsAway?: number;
+  expectedSotHome?: number;
+  expectedSotAway?: number;
+  shotsEligible?: boolean;
+  homeShotsForRatio?: number;
+  homeShotsAgainstRatio?: number;
+  awayShotsForRatio?: number;
+  awayShotsAgainstRatio?: number;
+  homeSotForRatio?: number;
+  homeSotAgainstRatio?: number;
+  awaySotForRatio?: number;
+  awaySotAgainstRatio?: number;
+  homeShotsSampleCount?: number;
+  awayShotsSampleCount?: number;
 }
 
 export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContext {
@@ -493,11 +512,45 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     meetingsCount: h2hCardsMeetingsCount,
   };
 
+  const shotsCapEnabled = isLeagueShotsEnabled(compCode);
+  const shotsEligible = Boolean(
+    shotsCapEnabled &&
+    baseCap.hasShots !== false &&
+    baseCap.hasShotsOnTarget !== false &&
+    homeDb.shotsSampleCount >= 6 &&
+    awayDb.shotsSampleCount >= 6
+  );
+
+  const shotsEval = shotsEligible
+    ? evaluateShotsMarketsForFixture({
+        competitionCode: compCode || '',
+        homeXg,
+        awayXg,
+        homeShotsForRatio: homeDb.shotsForRating,
+        homeShotsAgainstRatio: homeDb.shotsAgainstRating,
+        awayShotsForRatio: awayDb.shotsForRating,
+        awayShotsAgainstRatio: awayDb.shotsAgainstRating,
+        homeSotForRatio: homeDb.sotForRating,
+        homeSotAgainstRatio: homeDb.sotAgainstRating,
+        awaySotForRatio: awayDb.sotForRating,
+        awaySotAgainstRatio: awayDb.sotAgainstRating,
+        homeShotsSampleCount: homeDb.shotsSampleCount,
+        awayShotsSampleCount: awayDb.shotsSampleCount,
+      })
+    : null;
+
+  const expectedShotsHome = shotsEval ? shotsEval.expectedHomeShots : 0;
+  const expectedShotsAway = shotsEval ? shotsEval.expectedAwayShots : 0;
+  const expectedSotHome = shotsEval ? shotsEval.expectedHomeSot : 0;
+  const expectedSotAway = shotsEval ? shotsEval.expectedAwaySot : 0;
+
   const effectiveCapabilities: LeagueColumnCapabilities = {
     ...baseCap,
     hasCorners: cornersEligible,
     hasHalfTimeGoals: Boolean(baseCap.hasHalfTimeGoals && leagueCfg?.halves),
     hasCards: Boolean(baseCap.hasCards && cardsCfg),
+    hasShots: shotsEligible,
+    hasShotsOnTarget: shotsEligible,
   };
 
   const sampleMatches = homeStoredCount + awayStoredCount;
@@ -695,6 +748,21 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     homeAdvantageGoalsDelta,
     homeAdvantageCornersDelta,
     shadowVenueRatings,
+    expectedShotsHome,
+    expectedShotsAway,
+    expectedSotHome,
+    expectedSotAway,
+    shotsEligible,
+    homeShotsForRatio: homeDb.shotsForRating,
+    homeShotsAgainstRatio: homeDb.shotsAgainstRating,
+    awayShotsForRatio: awayDb.shotsForRating,
+    awayShotsAgainstRatio: awayDb.shotsAgainstRating,
+    homeSotForRatio: homeDb.sotForRating,
+    homeSotAgainstRatio: homeDb.sotAgainstRating,
+    awaySotForRatio: awayDb.sotForRating,
+    awaySotAgainstRatio: awayDb.sotAgainstRating,
+    homeShotsSampleCount: homeDb.shotsSampleCount,
+    awayShotsSampleCount: awayDb.shotsSampleCount,
   };
 }
 
@@ -813,5 +881,20 @@ export function buildFixtureContextFromStats(
     homeAdvantageGoalsDelta: stats.homeAdvantageGoalsDelta,
     homeAdvantageCornersDelta: stats.homeAdvantageCornersDelta,
     shadowVenueRatings: stats.shadowVenueRatings,
+    expectedShotsHome: stats.expectedShotsHome,
+    expectedShotsAway: stats.expectedShotsAway,
+    expectedSotHome: stats.expectedSotHome,
+    expectedSotAway: stats.expectedSotAway,
+    shotsEligible: stats.shotsEligible,
+    homeShotsForRatio: stats.homeShotsForRatio,
+    homeShotsAgainstRatio: stats.homeShotsAgainstRatio,
+    awayShotsForRatio: stats.awayShotsForRatio,
+    awayShotsAgainstRatio: stats.awayShotsAgainstRatio,
+    homeSotForRatio: stats.homeSotForRatio,
+    homeSotAgainstRatio: stats.homeSotAgainstRatio,
+    awaySotForRatio: stats.awaySotForRatio,
+    awaySotAgainstRatio: stats.awaySotAgainstRatio,
+    homeShotsSampleCount: stats.homeShotsSampleCount,
+    awayShotsSampleCount: stats.awayShotsSampleCount,
   };
 }

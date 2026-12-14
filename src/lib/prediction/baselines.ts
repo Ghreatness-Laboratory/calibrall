@@ -4,6 +4,11 @@
 
 import { getLeagueCalibratedConfig, resolveLeagueGoalMeans } from './calibratedParams';
 import { poissonProb, calculateGoalRunProbability } from './math';
+import {
+  computeCorrelatedTotalOverProbs,
+  computeNegBinomialOverProbs,
+  getLeagueShotsParams,
+} from './shotsModel';
 
 export type MarketFamily = 
   | 'result' 
@@ -16,6 +21,10 @@ export type MarketFamily =
   | 'second_half_result' 
   | 'corners' 
   | 'bookings'
+  | 'total_shots'
+  | 'team_shots'
+  | 'total_sot'
+  | 'team_sot'
   | 'handicap'
   | 'multi_goals'
   | 'goal_runs';
@@ -31,6 +40,10 @@ export const MARKET_FAMILIES: MarketFamily[] = [
   'second_half_result',
   'corners',
   'bookings',
+  'total_shots',
+  'team_shots',
+  'total_sot',
+  'team_sot',
   'handicap',
   'multi_goals',
   'goal_runs',
@@ -726,6 +739,51 @@ export function getMarketBaseline(
     const runResult = calculateGoalRunProbability(comp.avgHomeGoals, comp.avgAwayGoals, k);
     const pYes = runResult.yesProb;
     compRate = Number((isYes ? pYes : 1 - pYes).toFixed(4));
+    teamRate = compRate;
+  }
+
+  // 13. Shots & Shots on Target (Total & Team)
+  else if (marketCode.startsWith('TEAM_SHOTS_')) {
+    marketFamily = 'team_shots';
+    const isHomeTeam = marketCode.includes('_HOME_');
+    const isOver = !marketCode.includes('_U');
+    const l = line ?? 11.5;
+    const sp = getLeagueShotsParams(competitionCode);
+    const mu = sp ? (isHomeTeam ? sp.avgHomeShots : sp.avgAwayShots) : (isHomeTeam ? 13.0 : 10.8);
+    const alpha = sp ? (isHomeTeam ? sp.alphaHomeShots : sp.alphaAwayShots) : 0.045;
+    const pOver = computeNegBinomialOverProbs(mu, alpha, [l], 36)[l];
+    compRate = Number((isOver ? pOver : 1 - pOver).toFixed(4));
+    teamRate = compRate;
+  } else if (marketCode.startsWith('SHOTS_')) {
+    marketFamily = 'total_shots';
+    const isOver = !marketCode.includes('_U');
+    const l = line ?? 24.5;
+    const sp = getLeagueShotsParams(competitionCode);
+    const pOver = sp
+      ? computeCorrelatedTotalOverProbs(sp.avgHomeShots, sp.alphaHomeShots, sp.avgAwayShots, sp.alphaAwayShots, sp.shotsCorr, [l], 36)[l]
+      : computeNegBinomialOverProbs(23.8, 0.045, [l], 50)[l];
+    compRate = Number((isOver ? pOver : 1 - pOver).toFixed(4));
+    teamRate = compRate;
+  } else if (marketCode.startsWith('TEAM_SOT_')) {
+    marketFamily = 'team_sot';
+    const isHomeTeam = marketCode.includes('_HOME_');
+    const isOver = !marketCode.includes('_U');
+    const l = line ?? 4.5;
+    const sp = getLeagueShotsParams(competitionCode);
+    const mu = sp ? (isHomeTeam ? sp.avgHomeSot : sp.avgAwaySot) : (isHomeTeam ? 4.5 : 3.7);
+    const alpha = sp ? (isHomeTeam ? sp.alphaHomeSot : sp.alphaAwaySot) : 0.038;
+    const pOver = computeNegBinomialOverProbs(mu, alpha, [l], 18)[l];
+    compRate = Number((isOver ? pOver : 1 - pOver).toFixed(4));
+    teamRate = compRate;
+  } else if (marketCode.startsWith('SOT_')) {
+    marketFamily = 'total_sot';
+    const isOver = !marketCode.includes('_U');
+    const l = line ?? 8.5;
+    const sp = getLeagueShotsParams(competitionCode);
+    const pOver = sp
+      ? computeCorrelatedTotalOverProbs(sp.avgHomeSot, sp.alphaHomeSot, sp.avgAwaySot, sp.alphaAwaySot, sp.sotCorr, [l], 18)[l]
+      : computeNegBinomialOverProbs(8.2, 0.038, [l], 28)[l];
+    compRate = Number((isOver ? pOver : 1 - pOver).toFixed(4));
     teamRate = compRate;
   }
 

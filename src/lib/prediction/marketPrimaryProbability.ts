@@ -73,6 +73,10 @@ const GAP_THRESHOLD = (disagreementArtifact.thresholdPp ?? 5) / 100;
 
 export function resolveMarketFamilyKey(marketCode: string): string {
   const c = String(marketCode || '').toUpperCase();
+  if (c.startsWith('TEAM_SHOTS_')) return 'TEAM_SHOTS';
+  if (c.startsWith('SHOTS_')) return 'TOTAL_SHOTS';
+  if (c.startsWith('TEAM_SOT_')) return 'TEAM_SOT';
+  if (c.startsWith('SOT_')) return 'TOTAL_SOT';
   if (c.startsWith('CORNERS_')) return 'CORNERS';
   if (c.startsWith('CARDS_') || c.startsWith('BOOKINGS_')) return 'CARDS';
   if (c.startsWith('BTTS_')) return 'BTTS';
@@ -93,6 +97,10 @@ export function isModelOnlyMarketFamily(marketCode: string): boolean {
   return (
     fam === 'CORNERS' ||
     fam === 'CARDS' ||
+    fam === 'TOTAL_SHOTS' ||
+    fam === 'TEAM_SHOTS' ||
+    fam === 'TOTAL_SOT' ||
+    fam === 'TEAM_SOT' ||
     fam === 'BTTS' ||
     fam === 'HALF_MARKETS' ||
     fam === 'TEAM_GOALS' ||

@@ -107,7 +107,7 @@ function parseSuffixNumericLine(raw: string): number | null {
 }
 
 interface MarketSemanticConstraint {
-  outcomes?: Set<'1' | 'X' | '2'>;
+  outcomes?: Set<string>;
   totalGoals?: [number, number];
   homeGoals?: [number, number];
   awayGoals?: [number, number];

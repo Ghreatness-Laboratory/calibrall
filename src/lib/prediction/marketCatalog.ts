@@ -185,6 +185,90 @@ export const SUPPORTED_OPTIONS_CATALOGUE: Record<SupportedOptionType, OptionType
     },
     isEnabled: true,
   },
+  shots: {
+    type: 'shots',
+    title: 'Match shots (Over / Under)',
+    category: 'total_shots',
+    period: 'REGULAR_TIME',
+    description: 'Counts all shots by the team, including blocked ones. Modeled with correlated Negative Binomial shot counts for leagues with verified >= 85% coverage.',
+    defaultSelections: ['Over 23.5 shots', 'Under 23.5 shots'],
+    supportedLines: [18.5, 19.5, 20.5, 21.5, 22.5, 23.5, 24.5, 25.5, 26.5, 27.5, 28.5, 29.5, 30.5],
+    settlementRule: 'Regular time only. Counts all official shots by both teams, including blocked ones. Void if either home or away shot count is missing.',
+    dataRequirements: {
+      minSampleSizeMatches: 10,
+      minDataCoverageScore: 0.85,
+      maxUncertaintyScore: 0.22,
+    },
+    qualificationCriteria: {
+      minProbability: 0.56,
+      minEv: 0.0,
+      minEdge: 0.02,
+    },
+    isEnabled: true,
+  },
+  team_shots: {
+    type: 'team_shots',
+    title: 'Team shots (Over / Under)',
+    category: 'team_shots',
+    period: 'REGULAR_TIME',
+    description: 'Counts all shots by the team, including blocked ones. Modeled with Negative Binomial team shot rates for leagues with verified >= 85% coverage.',
+    defaultSelections: ['Home Over 11.5 shots', 'Away Over 9.5 shots'],
+    supportedLines: [7.5, 8.5, 9.5, 10.5, 11.5, 12.5, 13.5, 14.5, 15.5],
+    settlementRule: 'Regular time only. Counts all shots by the selected team, including blocked ones. Void if either team shot count is missing.',
+    dataRequirements: {
+      minSampleSizeMatches: 10,
+      minDataCoverageScore: 0.85,
+      maxUncertaintyScore: 0.22,
+    },
+    qualificationCriteria: {
+      minProbability: 0.56,
+      minEv: 0.0,
+      minEdge: 0.02,
+    },
+    isEnabled: true,
+  },
+  shots_on_target: {
+    type: 'shots_on_target',
+    title: 'Match shots on target (Over / Under)',
+    category: 'total_sot',
+    period: 'REGULAR_TIME',
+    description: 'Shots that hit the target or were saved, not blocked. Modeled with correlated Negative Binomial shots on target counts.',
+    defaultSelections: ['Over 8.5 shots on target', 'Under 8.5 shots on target'],
+    supportedLines: [6.5, 7.5, 8.5, 9.5, 10.5, 11.5],
+    settlementRule: 'Regular time only. Counts shots that hit the target or were saved, not blocked. Void if either home or away shots on target count is missing.',
+    dataRequirements: {
+      minSampleSizeMatches: 10,
+      minDataCoverageScore: 0.85,
+      maxUncertaintyScore: 0.22,
+    },
+    qualificationCriteria: {
+      minProbability: 0.56,
+      minEv: 0.0,
+      minEdge: 0.02,
+    },
+    isEnabled: true,
+  },
+  team_shots_on_target: {
+    type: 'team_shots_on_target',
+    title: 'Team shots on target (Over / Under)',
+    category: 'team_sot',
+    period: 'REGULAR_TIME',
+    description: 'Shots that hit the target or were saved, not blocked. Modeled with Negative Binomial team shots on target counts.',
+    defaultSelections: ['Home Over 4.5 shots on target', 'Away Over 3.5 shots on target'],
+    supportedLines: [2.5, 3.5, 4.5, 5.5, 6.5],
+    settlementRule: 'Regular time only. Counts shots by the team that hit the target or were saved, not blocked. Void if either team shots on target count is missing.',
+    dataRequirements: {
+      minSampleSizeMatches: 10,
+      minDataCoverageScore: 0.85,
+      maxUncertaintyScore: 0.22,
+    },
+    qualificationCriteria: {
+      minProbability: 0.56,
+      minEv: 0.0,
+      minEdge: 0.02,
+    },
+    isEnabled: true,
+  },
   highest_scoring_half: {
     type: 'highest_scoring_half',
     title: 'Highest Scoring Half',
@@ -677,6 +761,14 @@ export function getOptionTypeLabel(type: SupportedOptionType | string): string {
       return '1st half multi goals';
     case 'goal_runs':
       return 'Goal runs';
+    case 'shots':
+      return 'Match shots';
+    case 'team_shots':
+      return 'Team shots';
+    case 'shots_on_target':
+      return 'Match shots on target';
+    case 'team_shots_on_target':
+      return 'Team shots on target';
     default:
       return type ? type.replace(/_/g, ' ') : '';
   }
@@ -690,7 +782,7 @@ export interface ScopedMarketLabel {
 }
 
 function extractOverUnderClause(raw: string, fallbackLine?: number): string {
-  const m = raw.match(/\b(Over|Under)\s+(\d+(?:\.\d+)?)(?:\s*(?:goals?|corners?|cards?|pts|points))?/i);
+  const m = raw.match(/\b(Over|Under)\s+(\d+(?:\.\d+)?)(?:\s*(?:goals?|corners?|cards?|shots on target|shots|pts|points))?/i);
   if (m) {
     const dir = m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase();
     return `${dir} ${m[2]}`;
@@ -966,6 +1058,44 @@ export function resolveFootballMarketLabelAndScope(params: {
       marketScope: 'Match cards',
       marketName: 'Match cards',
       selection: cleanDisplayText(`Match cards: ${ou} cards`),
+    };
+  }
+
+  // 4b. Shots and Shots on Target (Team & Match)
+  if (opt === 'team_shots' || cat === 'team_shots' || code.startsWith('TEAM_SHOTS_')) {
+    const side = detectTeamSide();
+    const team = side === 'away' ? away : home;
+    const ou = extractOverUnderClause(rawSel, params.line);
+    return {
+      marketScope: cleanDisplayText(`${team} shots`),
+      marketName: cleanDisplayText(`${team} team shots`),
+      selection: cleanDisplayText(`${team} team shots: ${ou} shots`),
+    };
+  }
+  if (opt === 'shots' || cat === 'total_shots' || code.startsWith('SHOTS_')) {
+    const ou = extractOverUnderClause(rawSel, params.line);
+    return {
+      marketScope: 'Match shots',
+      marketName: 'Match shots',
+      selection: cleanDisplayText(`Match shots: ${ou} shots`),
+    };
+  }
+  if (opt === 'team_shots_on_target' || cat === 'team_sot' || code.startsWith('TEAM_SOT_')) {
+    const side = detectTeamSide();
+    const team = side === 'away' ? away : home;
+    const ou = extractOverUnderClause(rawSel, params.line);
+    return {
+      marketScope: cleanDisplayText(`${team} shots on target`),
+      marketName: cleanDisplayText(`${team} team shots on target`),
+      selection: cleanDisplayText(`${team} team shots on target: ${ou}`),
+    };
+  }
+  if (opt === 'shots_on_target' || cat === 'total_sot' || code.startsWith('SOT_')) {
+    const ou = extractOverUnderClause(rawSel, params.line);
+    return {
+      marketScope: 'Match shots on target',
+      marketName: 'Match shots on target',
+      selection: cleanDisplayText(`Match shots on target: ${ou}`),
     };
   }
 

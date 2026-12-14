@@ -12,6 +12,7 @@ import {
   LeagueColumnCapabilities
 } from '@/types';
 import { getCalibratedParams, getLeagueCapabilities } from './calibratedParams';
+import { getMarketTeamNewsConfig } from './teamNewsConfig';
 
 // ====================================================================
 // 1. FACTOR DEFINITIONS & VALIDATED MARKET WEIGHTS
@@ -43,6 +44,10 @@ export const FACTOR_DEFINITIONS: Record<FactorCode, FactorDefinition> = {
       total_corners: 0.28,
       team_corners: 0.30,
       bookings: 0.18,
+      total_shots: 0.34,
+      team_shots: 0.36,
+      total_sot: 0.34,
+      team_sot: 0.36,
       match_result: 0.34,
       half_time: 0.22,
       double_chance: 0.32,
@@ -66,6 +71,10 @@ export const FACTOR_DEFINITIONS: Record<FactorCode, FactorDefinition> = {
       total_corners: 0.24,
       team_corners: 0.26,
       bookings: 0.15,
+      total_shots: 0.32,
+      team_shots: 0.34,
+      total_sot: 0.33,
+      team_sot: 0.35,
       match_result: 0.30,
       half_time: 0.20,
       double_chance: 0.28,
@@ -89,6 +98,10 @@ export const FACTOR_DEFINITIONS: Record<FactorCode, FactorDefinition> = {
       total_corners: 0.14,
       team_corners: 0.12,
       bookings: 0.38, // High importance for disciplinary cards
+      total_shots: 0.16,
+      team_shots: 0.15,
+      total_sot: 0.16,
+      team_sot: 0.15,
       match_result: 0.22,
       half_time: 0.16,
       double_chance: 0.20,
@@ -112,6 +125,10 @@ export const FACTOR_DEFINITIONS: Record<FactorCode, FactorDefinition> = {
       total_corners: 0.18, // Significant impact on late-game corner generation
       team_corners: 0.16,
       bookings: 0.16, // Tired tackles in late periods
+      total_shots: 0.16,
+      team_shots: 0.15,
+      total_sot: 0.15,
+      team_sot: 0.14,
       match_result: 0.15,
       half_time: 0.10,
       double_chance: 0.14,
@@ -135,6 +152,10 @@ export const FACTOR_DEFINITIONS: Record<FactorCode, FactorDefinition> = {
       total_corners: 0.42, // Dominant predictor for corner volume
       team_corners: 0.44,
       bookings: 0.26, // Central midfield duel density
+      total_shots: 0.36,
+      team_shots: 0.38,
+      total_sot: 0.32,
+      team_sot: 0.34,
       match_result: 0.20,
       half_time: 0.18,
       double_chance: 0.19,
@@ -158,6 +179,10 @@ export const FACTOR_DEFINITIONS: Record<FactorCode, FactorDefinition> = {
       total_corners: 0.02,
       team_corners: 0.02,
       bookings: 0.45, // Dominant driver for cards/bookings lines
+      total_shots: 0.04,
+      team_shots: 0.03,
+      total_sot: 0.04,
+      team_sot: 0.03,
       match_result: 0.06,
       half_time: 0.04,
       double_chance: 0.05,
@@ -227,6 +252,10 @@ export const FACTOR_DEFINITIONS: Record<FactorCode, FactorDefinition> = {
       total_corners: 0.06,
       team_corners: 0.06,
       bookings: 0.10,
+      total_shots: 0.09,
+      team_shots: 0.09,
+      total_sot: 0.09,
+      team_sot: 0.09,
       match_result: 0.12,
       half_time: 0.07,
       double_chance: 0.10,
@@ -304,15 +333,15 @@ export const STATE_TAG_REGISTRY: Record<StateTag, FixtureStateTagInfo> = {
     label: 'Key Absences (Primary Attacker/Defenders)',
     description: 'Verified pre-match absence of leading goal contributor or central defensive pillar due to suspension/injury.',
     uncertaintyMultiplier: 1.30,
-    affectedMarkets: ['total_goals', 'team_goals', 'total_corners'],
-    hypothesis: 'Absence of primary chance-creators/finishers depresses team xG by 18-25% and reduces box corner touches.',
+    affectedMarkets: ['total_goals', 'team_goals', 'total_corners', 'total_shots', 'team_shots', 'total_sot', 'team_sot'],
+    hypothesis: 'Absence of primary chance-creators/finishers depresses team xG, shots, and shots on target.',
   },
   'new-manager': {
     tag: 'new-manager',
     label: 'New Managerial Staff (< 5 Games)',
     description: 'Head coach appointed within past 30 days or fewer than 5 competitive matches in charge.',
     uncertaintyMultiplier: 1.35,
-    affectedMarkets: ['match_result', 'total_goals', 'team_goals'],
+    affectedMarkets: ['match_result', 'total_goals', 'team_goals', 'total_shots', 'team_shots', 'total_sot', 'team_sot'],
     hypothesis: 'Tactical system in flux; shrinkage applied aggressively toward league baseline, lowering model confidence.',
   },
   'low-sample': {
@@ -320,7 +349,7 @@ export const STATE_TAG_REGISTRY: Record<StateTag, FixtureStateTagInfo> = {
     label: 'Low Sample Size (< 10 Matches)',
     description: 'Early season or newly promoted team with fewer than 10 verified out-of-sample data points.',
     uncertaintyMultiplier: 1.40,
-    affectedMarkets: ['total_goals', 'btts', 'total_corners', 'bookings'],
+    affectedMarkets: ['total_goals', 'btts', 'total_corners', 'bookings', 'total_shots', 'team_shots', 'total_sot', 'team_sot'],
     hypothesis: 'Limited sample width requires heavy Empirical Bayes shrinkage toward competition prior parameters.',
   },
   'lineup-unconfirmed': {
@@ -328,7 +357,7 @@ export const STATE_TAG_REGISTRY: Record<StateTag, FixtureStateTagInfo> = {
     label: 'Lineups Unconfirmed (Pre-Lineup Mode)',
     description: 'Official verified team sheet not yet submitted to the referee (typically confirmed 60-75 mins before kickoff).',
     uncertaintyMultiplier: 1.22,
-    affectedMarkets: ['total_goals', 'team_goals', 'bookings', 'match_result'],
+    affectedMarkets: ['total_goals', 'team_goals', 'bookings', 'match_result', 'total_shots', 'team_shots', 'total_sot', 'team_sot'],
     hypothesis: 'Pre-lineup projections carry temporary uncertainty margin and must be automatically re-evaluated at T-60.',
   },
   'wing-heavy': {
@@ -1003,6 +1032,110 @@ export function evaluateContextFactors(params: {
         direction: 'positive',
         impactDescription: 'Early goal dynamics preserve transition counter-attacking spaces.',
         magnitude: 0.56,
+      },
+    ],
+    total_shots: [
+      {
+        factorCode: 'tactical_matchup',
+        factorName: 'Shot Creation & Concession Rates',
+        weight: 0.36,
+        direction: 'positive',
+        impactDescription: `Negative Binomial attack and defence shot strengths (${getMarketTeamNewsConfig('total_shots').primary.join(', ')} tracked).`,
+        magnitude: 0.88,
+      },
+      {
+        factorCode: 'team_form',
+        factorName: 'Calibrated Expected Goals Tempo',
+        weight: 0.34,
+        direction: 'positive',
+        impactDescription: `Combined xG ${(homeXg + awayXg).toFixed(2)} and home advantage anchor total shot volume.`,
+        magnitude: 0.80,
+      },
+      {
+        factorCode: 'squad_state',
+        factorName: 'Attacking Lineup Continuity',
+        weight: 0.32,
+        direction: hasKeyAbsences ? 'negative' : 'positive',
+        impactDescription: `Primary Team News sensitivity: key attacker out and multiple starters out; secondary: coach, goalkeeper, key defender.`,
+        magnitude: 0.72,
+      },
+    ],
+    team_shots: [
+      {
+        factorCode: 'tactical_matchup',
+        factorName: 'Team Shot Volume Differential',
+        weight: 0.38,
+        direction: 'positive',
+        impactDescription: 'Opponent adjusted team shot generation against opponent shots conceded rate.',
+        magnitude: 0.88,
+      },
+      {
+        factorCode: 'team_form',
+        factorName: 'Team Expected Goals Driver',
+        weight: 0.36,
+        direction: 'positive',
+        impactDescription: 'Rolling shots for/against and calibrated expected goals strength.',
+        magnitude: 0.80,
+      },
+      {
+        factorCode: 'squad_state',
+        factorName: 'Primary Attackers & Starters',
+        weight: 0.34,
+        direction: hasKeyAbsences ? 'negative' : 'positive',
+        impactDescription: 'Primary Team News signals: key attacker out and multiple starters out; secondary: new coach, goalkeeper out, key defender out.',
+        magnitude: 0.74,
+      },
+    ],
+    total_sot: [
+      {
+        factorCode: 'team_form',
+        factorName: 'Shots on Target Accuracy & Volume',
+        weight: 0.34,
+        direction: 'positive',
+        impactDescription: 'Direct Negative Binomial shots on target model combining attack accuracy and goalkeeper/defence exposure.',
+        magnitude: 0.86,
+      },
+      {
+        factorCode: 'squad_state',
+        factorName: 'Finisher & Goalkeeper Availability',
+        weight: 0.33,
+        direction: hasKeyAbsences ? 'negative' : 'positive',
+        impactDescription: 'Primary Team News: key attacker out, multiple starters out; secondary: new coach, goalkeeper out, key defender out.',
+        magnitude: 0.75,
+      },
+      {
+        factorCode: 'tactical_matchup',
+        factorName: 'Correlated Box Shot Quality',
+        weight: 0.32,
+        direction: 'positive',
+        impactDescription: 'Home and away shots on target correlation modeled jointly across league baseline.',
+        magnitude: 0.70,
+      },
+    ],
+    team_sot: [
+      {
+        factorCode: 'team_form',
+        factorName: 'Team On Target Efficiency',
+        weight: 0.36,
+        direction: 'positive',
+        impactDescription: 'Team shots on target rate paired with opponent shots on target conceded.',
+        magnitude: 0.86,
+      },
+      {
+        factorCode: 'squad_state',
+        factorName: 'Attacking Core & Rotation',
+        weight: 0.35,
+        direction: hasKeyAbsences ? 'negative' : 'positive',
+        impactDescription: 'Primary Team News: key attacker out and multiple starters out; secondary: new coach, goalkeeper out, key defender out.',
+        magnitude: 0.75,
+      },
+      {
+        factorCode: 'tactical_matchup',
+        factorName: 'Chance Creation Profile',
+        weight: 0.34,
+        direction: 'positive',
+        impactDescription: 'Balanced attack vs defence shot suppression across trailing fixtures.',
+        magnitude: 0.70,
       },
     ],
   };

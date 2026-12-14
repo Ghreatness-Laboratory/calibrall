@@ -134,6 +134,10 @@ export function getMarketFamily(optionType: SupportedOptionType, marketCode: str
   if (optionType === 'second_half_result' || marketCode.startsWith('2H_')) return 'second_half_result';
   if (optionType === 'highest_scoring_half' || marketCode.startsWith('HSH_')) return 'highest_scoring_half';
   if (optionType === 'corners' || optionType === 'corner_handicap' || marketCode.includes('CORNER')) return 'corners';
+  if (optionType === 'team_shots' || marketCategory === 'team_shots' || marketCode.startsWith('TEAM_SHOTS_')) return 'team_shots';
+  if (optionType === 'shots' || marketCategory === 'total_shots' || marketCode.startsWith('SHOTS_')) return 'total_shots';
+  if (optionType === 'team_shots_on_target' || marketCategory === 'team_sot' || marketCode.startsWith('TEAM_SOT_')) return 'team_sot';
+  if (optionType === 'shots_on_target' || marketCategory === 'total_sot' || marketCode.startsWith('SOT_')) return 'total_sot';
   if (optionType === 'bookings' || optionType === 'team_bookings' || optionType === 'booking_points' || marketCode.includes('CARD') || marketCode.includes('BOOKING')) return 'bookings';
   if (optionType === 'goal_runs' || marketCategory === 'goal_runs' || marketCode.startsWith('GOAL_RUN_')) return 'goal_runs';
   if (optionType === 'over_under_goals' || optionType === 'goal_bounds' || optionType === 'team_goal_bounds' || marketCode.startsWith('ANY_TEAM_') || marketCode.includes('GOAL') || marketCode.includes('GB_') || marketCode.includes('TGB_')) return 'goals_over_under';
@@ -522,6 +526,49 @@ export function evaluateFixtureMarkets(
         };
         shadowLearningLoop.recordShadowPair(shadowRecord);
         void shadowLearningLoop.persistShadowPairToDb(shadowRecord);
+
+        // Also record per-family shadow picks for shots & shots on target families in shadow mode
+        const seenShotsFamilies = new Set<string>();
+        for (const p of v25Result.predictions) {
+          if (!p.isShadowRecommended) continue;
+          const fam = resolvePromotionFamily(p.marketCode);
+          if (
+            fam !== 'total_shots' &&
+            fam !== 'team_shots' &&
+            fam !== 'total_sot' &&
+            fam !== 'team_sot'
+          ) {
+            continue;
+          }
+          if (seenShotsFamilies.has(fam)) continue;
+          seenShotsFamilies.add(fam);
+          const modelProb = p.calibratedProbability ?? p.modelProbability ?? 0.5;
+          const baseProb = p.baselineProbability ?? 0.5;
+          const shotsShadowRecord = {
+            fixtureId: context.fixtureId,
+            league: context.competitionCode || '',
+            recordedAt: shadowRecord.recordedAt,
+            family: fam,
+            servedBy: (shadowLearningLoop.isFamilyLive(p.marketCode) ? 'stacked' : 'v2.5') as 'stacked' | 'v2.5',
+            currentPick: {
+              marketCode: p.marketCode,
+              probability: baseProb,
+              tier: 'LOW' as const,
+              marketProbability: null,
+              price: null,
+            },
+            shadowPick: {
+              marketCode: p.marketCode,
+              probability: modelProb,
+              tier: p.confidenceTier ?? 'MEDIUM',
+              checksPassed: p.scorecardChecksPassed ?? 5,
+              marketProbability: null,
+              price: null,
+            },
+          };
+          shadowLearningLoop.recordShadowPair(shotsShadowRecord);
+          void shadowLearningLoop.persistShadowPairToDb(shotsShadowRecord);
+        }
       }
     } catch {
       // Non-blocking fallback to v2.5 result

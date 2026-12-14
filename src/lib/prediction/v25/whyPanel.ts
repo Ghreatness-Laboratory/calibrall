@@ -54,6 +54,9 @@ export class WhyPanelGenerator {
     const isBtts = selLower.includes('btts');
     const isCorners = optionType === 'corners' || optionType === 'corner_handicap';
     const isCards = optionType === 'bookings' || optionType === 'team_bookings' || optionType === 'booking_points';
+    const isShots = optionType === 'shots' || optionType === 'team_shots';
+    const isSot = optionType === 'shots_on_target' || optionType === 'team_shots_on_target';
+    const isTeamShots = optionType === 'team_shots' || optionType === 'team_shots_on_target';
     const isMultiGoals =
       optionType === 'multi_goals' ||
       optionType === 'team_multi_goals' ||
@@ -63,8 +66,8 @@ export class WhyPanelGenerator {
     const fmtSigned = (n: number) => `${n >= 0 ? '+' : '\u2212'}${Math.abs(n).toFixed(2)}`;
 
     // 1. Build Factors FOR (include real-number Home Advantage and strictly gate shadow venue effect)
-    if (isCards) {
-      // Active card drivers are added in the isCards branch below; do not push unused venue effect ahead of them.
+    if (isCards || isShots || isSot) {
+      // Dedicated drivers added below
     } else if (isCorners) {
       const haCorners = haContext?.cornersDelta ?? 0.45;
       factorsFor.push(`Home advantage adds ${fmtSigned(haCorners)} corners for ${homeClean}`);
@@ -140,6 +143,25 @@ export class WhyPanelGenerator {
             : `Both clubs own card issuance and cards conceded rates drive the Negative Binomial projection`
         );
       }
+    } else if (isShots || isSot) {
+      const targetClean = cleanDisplayText(targetTeam);
+      const oppClean = cleanDisplayText(oppTeam);
+      if (isSot) {
+        factorsFor.push(
+          isTeamShots
+            ? `${targetClean} shots on target creation rate vs ${oppClean} defence sets expected on target count`
+            : `Both clubs on target shot accuracy and defensive concession drive the Negative Binomial projection`
+        );
+        factorsFor.push(`Counts shots that hit the target or were saved, not blocked`);
+      } else {
+        factorsFor.push(
+          isTeamShots
+            ? `${targetClean} total shot volume vs ${oppClean} shots conceded aligns with this team line`
+            : `Combined attack and defence shot rates with home advantage drive match shot expectation`
+        );
+        factorsFor.push(`Counts all shots by the team, including blocked ones`);
+      }
+      factorsFor.push(`Fitted dispersion and home away correlation calibrated on historical league matches`);
     } else if (isTeamGoalsScope && isTotalOver) {
       factorsFor.push(`${cleanDisplayText(targetTeam)} rolling expected goals rate drives scoring upside`);
       factorsFor.push(`${cleanDisplayText(oppTeam)} defensive concession profile creates high quality chances`);
@@ -192,6 +214,8 @@ export class WhyPanelGenerator {
     if (
       !isCards &&
       !isCorners &&
+      !isShots &&
+      !isSot &&
       !isTeamGoalsScope &&
       !isTeamMultiGoals &&
       !isFirstHalfScope &&

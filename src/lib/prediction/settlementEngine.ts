@@ -32,6 +32,14 @@ export interface MatchStatsSummary {
   awayRedCards: number;
   totalCardPoints: number; // yellow=1, red=2
   hasRealCardData?: boolean;
+  homeShots: number;
+  awayShots: number;
+  totalShots: number;
+  hasRealShotsData?: boolean;
+  homeSot: number;
+  awaySot: number;
+  totalSot: number;
+  hasRealSotData?: boolean;
   goalEvents: GoalEvent[];
 }
 
@@ -95,6 +103,28 @@ export function extractMatchStats(fixture: Fixture): MatchStatsSummary {
   const awayRc = typeof fixture.awayRedCards === 'number' && !isNaN(fixture.awayRedCards) ? fixture.awayRedCards : 0;
   const totalCardPoints = (homeYc + awayYc) + ((homeRc + awayRc) * 2);
 
+  const hasRealShotsData =
+    typeof fixture.homeShots === 'number' &&
+    Number.isFinite(fixture.homeShots) &&
+    fixture.homeShots >= 0 &&
+    typeof fixture.awayShots === 'number' &&
+    Number.isFinite(fixture.awayShots) &&
+    fixture.awayShots >= 0;
+  const homeShots = hasRealShotsData ? fixture.homeShots! : 0;
+  const awayShots = hasRealShotsData ? fixture.awayShots! : 0;
+  const totalShots = homeShots + awayShots;
+
+  const hasRealSotData =
+    typeof fixture.homeShotsOnTarget === 'number' &&
+    Number.isFinite(fixture.homeShotsOnTarget) &&
+    fixture.homeShotsOnTarget >= 0 &&
+    typeof fixture.awayShotsOnTarget === 'number' &&
+    Number.isFinite(fixture.awayShotsOnTarget) &&
+    fixture.awayShotsOnTarget >= 0;
+  const homeSot = hasRealSotData ? fixture.homeShotsOnTarget! : 0;
+  const awaySot = hasRealSotData ? fixture.awayShotsOnTarget! : 0;
+  const totalSot = homeSot + awaySot;
+
   const realGoalEvents: GoalEvent[] = Array.isArray(fixture.goalEvents)
     ? fixture.goalEvents
         .slice()
@@ -124,6 +154,14 @@ export function extractMatchStats(fixture: Fixture): MatchStatsSummary {
     awayRedCards: awayRc,
     totalCardPoints,
     hasRealCardData,
+    homeShots,
+    awayShots,
+    totalShots,
+    hasRealShotsData,
+    homeSot,
+    awaySot,
+    totalSot,
+    hasRealSotData,
     goalEvents: realGoalEvents,
   };
 }
@@ -535,6 +573,70 @@ export function settleMarketPrediction(
       } else {
         status = 'LOST';
         comparisonText = `${scoreLabel}, ${cards} cards`;
+      }
+    }
+  }
+
+  // 6a. SHOTS ON TARGET OVER / UNDER (Match & Team)
+  else if (
+    code.startsWith('SOT_') ||
+    code.startsWith('TEAM_SOT_HOME_') ||
+    code.startsWith('TEAM_SOT_AWAY_') ||
+    prediction.optionType === 'shots_on_target' ||
+    prediction.optionType === 'team_shots_on_target'
+  ) {
+    if (stats.hasRealSotData !== true) {
+      actualValue = 'Shots on target data unavailable';
+      status = 'VOID';
+      comparisonText = 'Voided: official shots on target count missing for home or away team.';
+    } else {
+      const isHomeSot = code.startsWith('TEAM_SOT_HOME_');
+      const isAwaySot = code.startsWith('TEAM_SOT_AWAY_');
+      const targetSot = isHomeSot ? stats.homeSot : isAwaySot ? stats.awaySot : stats.totalSot;
+      const scopeLabel = isHomeSot ? 'home shots on target' : isAwaySot ? 'away shots on target' : 'total shots on target';
+      actualValue = targetSot;
+      const isOver = code.includes('_O') || (!code.includes('_U') && prediction.selection.toLowerCase().includes('over'));
+      if (targetSot === line) {
+        status = 'PUSH';
+        comparisonText = `${scoreLabel}, ${targetSot} ${scopeLabel} vs ${line} (Push)`;
+      } else if (isOver ? targetSot > line : targetSot < line) {
+        status = 'WON';
+        comparisonText = `${scoreLabel}, ${targetSot} ${scopeLabel} (${stats.homeSot} to ${stats.awaySot})`;
+      } else {
+        status = 'LOST';
+        comparisonText = `${scoreLabel}, ${targetSot} ${scopeLabel} (${stats.homeSot} to ${stats.awaySot})`;
+      }
+    }
+  }
+
+  // 6aa. TOTAL & TEAM SHOTS OVER / UNDER
+  else if (
+    code.startsWith('SHOTS_') ||
+    code.startsWith('TEAM_SHOTS_HOME_') ||
+    code.startsWith('TEAM_SHOTS_AWAY_') ||
+    prediction.optionType === 'shots' ||
+    prediction.optionType === 'team_shots'
+  ) {
+    if (stats.hasRealShotsData !== true) {
+      actualValue = 'Shots data unavailable';
+      status = 'VOID';
+      comparisonText = 'Voided: official shots count missing for home or away team.';
+    } else {
+      const isHomeShots = code.startsWith('TEAM_SHOTS_HOME_');
+      const isAwayShots = code.startsWith('TEAM_SHOTS_AWAY_');
+      const targetShots = isHomeShots ? stats.homeShots : isAwayShots ? stats.awayShots : stats.totalShots;
+      const scopeLabel = isHomeShots ? 'home shots' : isAwayShots ? 'away shots' : 'total shots';
+      actualValue = targetShots;
+      const isOver = code.includes('_O') || (!code.includes('_U') && prediction.selection.toLowerCase().includes('over'));
+      if (targetShots === line) {
+        status = 'PUSH';
+        comparisonText = `${scoreLabel}, ${targetShots} ${scopeLabel} vs ${line} (Push)`;
+      } else if (isOver ? targetShots > line : targetShots < line) {
+        status = 'WON';
+        comparisonText = `${scoreLabel}, ${targetShots} ${scopeLabel} (${stats.homeShots} to ${stats.awayShots})`;
+      } else {
+        status = 'LOST';
+        comparisonText = `${scoreLabel}, ${targetShots} ${scopeLabel} (${stats.homeShots} to ${stats.awayShots})`;
       }
     }
   }

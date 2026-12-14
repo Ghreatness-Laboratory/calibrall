@@ -16,6 +16,9 @@ import {
   getMultiGoalsPlattParams,
 } from '../calibratedParams';
 import { MarketCategory } from '@/types';
+import { getShotsArtifact } from '../shotsModel';
+
+const SHOTS_PLATT = getShotsArtifact().plattParams;
 
 export interface V25AsianHandicapOutcome {
   line: number;
@@ -148,6 +151,10 @@ export const PLATT_CALIBRATION_PARAMS: Record<MarketCategory, { a: number; b: nu
   total_corners: { a: 0.930, b: +0.015, marketBlendWeight: 0.50 },
   team_corners: { a: 0.925, b: +0.012, marketBlendWeight: 0.48 },
   bookings: { a: 0.910, b: +0.020, marketBlendWeight: 0.45 },
+  total_shots: { a: SHOTS_PLATT.total_shots.a, b: SHOTS_PLATT.total_shots.b, marketBlendWeight: 0.0 },
+  team_shots: { a: SHOTS_PLATT.team_shots.a, b: SHOTS_PLATT.team_shots.b, marketBlendWeight: 0.0 },
+  total_sot: { a: SHOTS_PLATT.total_sot.a, b: SHOTS_PLATT.total_sot.b, marketBlendWeight: 0.0 },
+  team_sot: { a: SHOTS_PLATT.team_sot.a, b: SHOTS_PLATT.team_sot.b, marketBlendWeight: 0.0 },
   half_time: { a: 0.940, b: -0.010, marketBlendWeight: 0.58 },
   double_chance: { a: 0.970, b: -0.004, marketBlendWeight: 0.68 },
   draw_no_bet: { a: 0.955, b: +0.002, marketBlendWeight: 0.62 },
@@ -703,6 +710,10 @@ export class DixonColesV25Engine {
       case 'total_corners':
       case 'team_corners': categoryBaseVariance = 0.055; break;
       case 'bookings': categoryBaseVariance = 0.062; break;
+      case 'total_shots':
+      case 'team_shots': categoryBaseVariance = 0.052; break;
+      case 'total_sot':
+      case 'team_sot': categoryBaseVariance = 0.056; break;
       default: categoryBaseVariance = 0.038; break;
     }
 

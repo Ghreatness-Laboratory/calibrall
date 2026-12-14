@@ -251,6 +251,16 @@ export interface DbTeamStatsSummary {
   avgFoulsCommitted: number | null;
   avgFoulsDrawn: number | null;
   foulsWindowCount: number;
+  shotsForRating: number;
+  shotsAgainstRating: number;
+  sotForRating: number;
+  sotAgainstRating: number;
+  shotsSampleCount: number;
+  avgShotsFor: number | null;
+  avgShotsAgainst: number | null;
+  avgSotFor: number | null;
+  avgSotAgainst: number | null;
+  shotsWindowCount: number;
   venueSplitShadow?: {
     shrinkageK: number;
     homeMatches: number;
@@ -2497,6 +2507,16 @@ class MatchesStore {
         avgFoulsCommitted: null,
         avgFoulsDrawn: null,
         foulsWindowCount: 0,
+        shotsForRating: 1.00,
+        shotsAgainstRating: 1.00,
+        sotForRating: 1.00,
+        sotAgainstRating: 1.00,
+        shotsSampleCount: 0,
+        avgShotsFor: null,
+        avgShotsAgainst: null,
+        avgSotFor: null,
+        avgSotAgainst: null,
+        shotsWindowCount: 0,
       };
       this.teamStatsMemo.set(memoKey, { stats: emptyResult, computedAt: Date.now() });
       return emptyResult;
@@ -2594,6 +2614,30 @@ class MatchesStore {
       }
     }
 
+    let recentShotsForSum = 0;
+    let recentShotsAgSum = 0;
+    let recentSotForSum = 0;
+    let recentSotAgSum = 0;
+    let recentShotsWindowCount = 0;
+    for (const m of matchesSorted) {
+      if (recentShotsWindowCount >= 10) break;
+      const hs = m.home_shots;
+      const as = m.away_shots;
+      const hst = m.home_shots_on_target;
+      const ast = m.away_shots_on_target;
+      if (
+        typeof hs === 'number' && typeof as === 'number' && !isNaN(hs) && !isNaN(as) &&
+        typeof hst === 'number' && typeof ast === 'number' && !isNaN(hst) && !isNaN(ast)
+      ) {
+        const isHome = this.matchSideForTeam(m, idVariants, normName) === 'home';
+        recentShotsForSum += isHome ? hs : as;
+        recentShotsAgSum += isHome ? as : hs;
+        recentSotForSum += isHome ? hst : ast;
+        recentSotAgSum += isHome ? ast : hst;
+        recentShotsWindowCount++;
+      }
+    }
+
     const avgYellowCards = recentCardsCount > 0 ? Number((recentYellowSum / recentCardsCount).toFixed(2)) : null;
     const avgRedCards = recentCardsCount > 0 ? Number((recentRedSum / recentCardsCount).toFixed(2)) : null;
     const avgCardsFor = recentCardsCount > 0 ? Number((recentCardsForSum / recentCardsCount).toFixed(2)) : null;
@@ -2602,6 +2646,10 @@ class MatchesStore {
     const avgCornersAgainst = recentCornersCount > 0 ? Number((recentCornersAgSum / recentCornersCount).toFixed(2)) : null;
     const avgFoulsCommitted = recentFoulsCount > 0 ? Number((recentFoulsForSum / recentFoulsCount).toFixed(2)) : null;
     const avgFoulsDrawn = recentFoulsCount > 0 ? Number((recentFoulsAgSum / recentFoulsCount).toFixed(2)) : null;
+    const avgShotsFor = recentShotsWindowCount > 0 ? Number((recentShotsForSum / recentShotsWindowCount).toFixed(2)) : null;
+    const avgShotsAgainst = recentShotsWindowCount > 0 ? Number((recentShotsAgSum / recentShotsWindowCount).toFixed(2)) : null;
+    const avgSotFor = recentShotsWindowCount > 0 ? Number((recentSotForSum / recentShotsWindowCount).toFixed(2)) : null;
+    const avgSotAgainst = recentShotsWindowCount > 0 ? Number((recentSotAgSum / recentShotsWindowCount).toFixed(2)) : null;
 
     if (storedMatchCount < 10) {
       const lowSampleResult: DbTeamStatsSummary = {
@@ -2648,6 +2696,16 @@ class MatchesStore {
         avgFoulsCommitted,
         avgFoulsDrawn,
         foulsWindowCount: recentFoulsCount,
+        shotsForRating: 1.00,
+        shotsAgainstRating: 1.00,
+        sotForRating: 1.00,
+        sotAgainstRating: 1.00,
+        shotsSampleCount: recentShotsWindowCount,
+        avgShotsFor,
+        avgShotsAgainst,
+        avgSotFor,
+        avgSotAgainst,
+        shotsWindowCount: recentShotsWindowCount,
       };
       this.teamStatsMemo.set(memoKey, { stats: lowSampleResult, computedAt: Date.now() });
       return lowSampleResult;
@@ -2685,6 +2743,13 @@ class MatchesStore {
     let cardWeightSum = 0;
     let weightedCardForRatio = 0;
     let weightedCardAgainstRatio = 0;
+
+    let shotsSampleCount = 0;
+    let shotsWeightSum = 0;
+    let weightedShotsForRatio = 0;
+    let weightedShotsAgainstRatio = 0;
+    let weightedSotForRatio = 0;
+    let weightedSotAgainstRatio = 0;
 
     // Shadow venue-split accumulators (Home vs Away separate from team pooled average)
     let homeVenueCount = 0;
@@ -2832,6 +2897,31 @@ class MatchesStore {
           wAwayCardAg += cardAgR * w;
         }
       }
+
+      // Shots and Shots on Target FOR and AGAINST (requires both HS/AS and HST/AST recorded)
+      const hsM = m.home_shots;
+      const asM = m.away_shots;
+      const hstM = m.home_shots_on_target;
+      const astM = m.away_shots_on_target;
+      if (
+        typeof hsM === 'number' && typeof asM === 'number' && !isNaN(hsM) && !isNaN(asM) &&
+        typeof hstM === 'number' && typeof astM === 'number' && !isNaN(hstM) && !isNaN(astM)
+      ) {
+        const sf = isHome ? hsM : asM;
+        const sa = isHome ? asM : hsM;
+        const tf = isHome ? hstM : astM;
+        const ta = isHome ? astM : hstM;
+        const baseSF = isHome ? 13.0 : 10.8;
+        const baseSA = isHome ? 10.8 : 13.0;
+        const baseTF = isHome ? 4.5 : 3.7;
+        const baseTA = isHome ? 3.7 : 4.5;
+        shotsSampleCount++;
+        shotsWeightSum += w;
+        weightedShotsForRatio += (sf / baseSF) * w;
+        weightedShotsAgainstRatio += (sa / baseSA) * w;
+        weightedSotForRatio += (tf / baseTF) * w;
+        weightedSotAgainstRatio += (ta / baseTA) * w;
+      }
     }
 
     let rawAttack = weightSum > 0 ? (weightedGoalForRatio / weightSum) : 1.00;
@@ -2878,6 +2968,21 @@ class MatchesStore {
       : 1.00;
     const cardAgainstRating = cardWeightSum > 0
       ? Number(Math.max(0.60, Math.min(1.65, ((cardsSampleCount * (weightedCardAgainstRatio / cardWeightSum)) + K_CARDS) / (cardsSampleCount + K_CARDS))).toFixed(3))
+      : 1.00;
+
+    // Shots & SOT FOR and AGAINST with Bayesian shrinkage K=14 toward 1.00
+    const K_SHOTS = 14;
+    const shotsForRating = shotsWeightSum > 0
+      ? Number(Math.max(0.55, Math.min(1.75, ((shotsSampleCount * (weightedShotsForRatio / shotsWeightSum)) + K_SHOTS) / (shotsSampleCount + K_SHOTS))).toFixed(3))
+      : 1.00;
+    const shotsAgainstRating = shotsWeightSum > 0
+      ? Number(Math.max(0.55, Math.min(1.75, ((shotsSampleCount * (weightedShotsAgainstRatio / shotsWeightSum)) + K_SHOTS) / (shotsSampleCount + K_SHOTS))).toFixed(3))
+      : 1.00;
+    const sotForRating = shotsWeightSum > 0
+      ? Number(Math.max(0.50, Math.min(1.85, ((shotsSampleCount * (weightedSotForRatio / shotsWeightSum)) + K_SHOTS) / (shotsSampleCount + K_SHOTS))).toFixed(3))
+      : 1.00;
+    const sotAgainstRating = shotsWeightSum > 0
+      ? Number(Math.max(0.50, Math.min(1.85, ((shotsSampleCount * (weightedSotAgainstRatio / shotsWeightSum)) + K_SHOTS) / (shotsSampleCount + K_SHOTS))).toFixed(3))
       : 1.00;
 
     // Shadow venue-split ratings shrunk with K=16 toward pooled ratings
@@ -2936,6 +3041,16 @@ class MatchesStore {
       avgFoulsCommitted,
       avgFoulsDrawn,
       foulsWindowCount: recentFoulsCount,
+      shotsForRating,
+      shotsAgainstRating,
+      sotForRating,
+      sotAgainstRating,
+      shotsSampleCount,
+      avgShotsFor,
+      avgShotsAgainst,
+      avgSotFor,
+      avgSotAgainst,
+      shotsWindowCount: recentShotsWindowCount,
       venueSplitShadow: {
         shrinkageK: K_VENUE_SHADOW,
         homeMatches: homeVenueCount,

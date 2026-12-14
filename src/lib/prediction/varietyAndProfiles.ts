@@ -65,22 +65,22 @@ export function classifyFixtureProfile(context: FixtureContext): FixtureProfile 
 export function getProfilePriorityFamilies(profile: FixtureProfile): MarketFamily[] {
   switch (profile) {
     case 'tight_low_scoring':
-      return ['goals_over_under', 'both_teams_to_score', 'first_half_goals', 'draw', 'corners'];
+      return ['goals_over_under', 'both_teams_to_score', 'first_half_goals', 'draw', 'corners', 'total_shots', 'total_sot'];
     case 'open_high_scoring':
-      return ['goals_over_under', 'both_teams_to_score', 'second_half_result', 'result'];
+      return ['goals_over_under', 'both_teams_to_score', 'second_half_result', 'result', 'total_shots', 'total_sot', 'team_shots'];
     case 'strong_favourite':
-      return ['result', 'goals_over_under', 'corners', 'second_half_result'];
+      return ['result', 'goals_over_under', 'corners', 'team_shots', 'team_sot', 'second_half_result'];
     case 'discipline_heavy':
-      return ['bookings', 'corners', 'draw', 'goals_over_under'];
+      return ['bookings', 'corners', 'draw', 'goals_over_under', 'total_shots'];
     case 'wing_set_piece':
-      return ['corners', 'goals_over_under', 'both_teams_to_score'];
+      return ['corners', 'goals_over_under', 'both_teams_to_score', 'total_shots', 'team_shots'];
     case 'one_man_dependent':
-      return ['both_teams_to_score', 'goals_over_under', 'draw', 'corners'];
+      return ['both_teams_to_score', 'goals_over_under', 'draw', 'corners', 'team_shots', 'team_sot'];
     case 'congested_rotation':
-      return ['both_teams_to_score', 'goals_over_under', 'corners'];
+      return ['both_teams_to_score', 'goals_over_under', 'corners', 'total_sot'];
     case 'balanced_competitive':
     default:
-      return ['goals_over_under', 'both_teams_to_score', 'corners', 'result', 'draw'];
+      return ['goals_over_under', 'both_teams_to_score', 'corners', 'total_shots', 'total_sot', 'team_shots', 'team_sot', 'result', 'draw'];
   }
 }
 

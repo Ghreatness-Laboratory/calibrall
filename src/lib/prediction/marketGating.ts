@@ -12,6 +12,12 @@ import {
   getTeamMultiGoalsLeagueValidation,
   WalkForwardMarketValidation,
 } from './calibratedParams';
+import {
+  getShotsWalkForwardStats,
+  isLeagueShotsEnabled,
+  ShotsMarketFamilyKey,
+  ShotsWalkForwardFamilyReport,
+} from './shotsModel';
 
 export interface FamilyValidationStatus {
   family: MarketFamily;
@@ -132,13 +138,54 @@ function buildStatusFromEntry(
   };
 }
 
+function isShotsFamily(family: MarketFamily): family is ShotsMarketFamilyKey {
+  return (
+    family === 'total_shots' ||
+    family === 'team_shots' ||
+    family === 'total_sot' ||
+    family === 'team_sot'
+  );
+}
+
+function buildStatusFromShotsReport(
+  family: ShotsMarketFamilyKey,
+  rep: ShotsWalkForwardFamilyReport
+): FamilyValidationStatus {
+  const isValidated = rep.nMatches >= 30 && rep.bss > 0 && rep.bssCi95[0] > 0;
+  return {
+    family,
+    sampleSize: rep.nMatches,
+    matchesCount: rep.nMatches,
+    modelBrierScore: rep.modelBrier,
+    competitionBaselineBrierScore: rep.baselineBrier,
+    teamAdjustedBaselineBrierScore: rep.baselineBrier,
+    brierSkillScoreComp: rep.bss,
+    brierSkillScoreTeam: rep.bss,
+    brierSkillScore: rep.bss,
+    bootstrapCi95Lower: rep.bssCi95[0],
+    bootstrapCi95Upper: rep.bssCi95[1],
+    minScoreThreshold: 0,
+    minSampleSize: 30,
+    isValidated,
+    status: isValidated ? 'validated' : 'unvalidated',
+    unvalidatedReason: isValidated ? undefined : `${family} OOS CI did not clear 0`,
+    cannotBeTopPick: !isValidated,
+    reason: `OOS walk-forward (${rep.nMatches} matches): BSS +${(rep.bss * 100).toFixed(2)}%, 95% CI [+${rep.bssCi95[0].toFixed(4)}, +${rep.bssCi95[1].toFixed(4)}]`,
+  };
+}
+
 export function getValidationRegistryForGroup(
   leagueGroup: 'UK_WITH_REF' | 'EURO_NO_REF' | 'EXTRA_GOALS_ONLY' = 'UK_WITH_REF'
 ): Record<MarketFamily, FamilyValidationStatus> {
   const wf = getCalibratedParams().walkForwardMarketValidation?.[leagueGroup] || {};
+  const shotsWf = getShotsWalkForwardStats() as Record<ShotsMarketFamilyKey, ShotsWalkForwardFamilyReport>;
   const out = {} as Record<MarketFamily, FamilyValidationStatus>;
   for (const fam of MARKET_FAMILIES) {
-    out[fam] = buildStatusFromEntry(fam, wf[fam]);
+    if (isShotsFamily(fam)) {
+      out[fam] = buildStatusFromShotsReport(fam, shotsWf[fam]);
+    } else {
+      out[fam] = buildStatusFromEntry(fam, wf[fam]);
+    }
   }
   return out;
 }
@@ -188,6 +235,37 @@ export function checkMarketGating(
       statusText: 'Experimental (Goal runs): speculative only until 100 picks settle with real goal order data',
       cannotBeTopPick: true,
       tierMode: 'SPECULATIVE_ONLY',
+    };
+  }
+
+  if (isShotsFamily(family)) {
+    if (compCode && !isLeagueShotsEnabled(compCode)) {
+      return {
+        isAllowed: false,
+        leagueGroup,
+        matches: 0,
+        bss: 0,
+        ciLower: -1,
+        ciUpper: 1,
+        statusText: `Disabled (${compCode}): shots coverage below 85% over last 3 seasons`,
+        cannotBeTopPick: true,
+        tierMode: 'DISABLED',
+      };
+    }
+    const rep = getShotsWalkForwardStats(family) as ShotsWalkForwardFamilyReport;
+    const isAllowed = rep.nMatches >= effectiveMinSample && rep.bss > 0 && rep.bssCi95[0] > 0;
+    return {
+      isAllowed,
+      leagueGroup,
+      matches: rep.nMatches,
+      bss: rep.bss,
+      ciLower: rep.bssCi95[0],
+      ciUpper: rep.bssCi95[1],
+      statusText: isAllowed
+        ? `Walk forward validated (${family}): BSS +${rep.bss.toFixed(4)}, 95% CI [+${rep.bssCi95[0].toFixed(4)}, +${rep.bssCi95[1].toFixed(4)}] (${rep.nMatches} matches); staged in shadow mode`
+        : `Unvalidated (${family}): walk forward CI did not clear 0`,
+      cannotBeTopPick: true,
+      tierMode: isAllowed ? 'SPECULATIVE_ONLY' : 'DISABLED',
     };
   }
 

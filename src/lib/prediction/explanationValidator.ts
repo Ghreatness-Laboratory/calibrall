@@ -46,6 +46,8 @@ export function resolveFootballTargetScope(pick?: {
     code.startsWith('TEAM_MULTI_GOALS_HOME') ||
     code.startsWith('TEAM_CORNERS_HOME') ||
     code.startsWith('TEAM_CARDS_HOME') ||
+    code.startsWith('TEAM_SHOTS_HOME') ||
+    code.startsWith('TEAM_SOT_HOME') ||
     code.startsWith('TGB_HOME') ||
     pick.multiGoalsMeta?.scope === 'home'
   ) {
@@ -57,6 +59,8 @@ export function resolveFootballTargetScope(pick?: {
     code.startsWith('TEAM_MULTI_GOALS_AWAY') ||
     code.startsWith('TEAM_CORNERS_AWAY') ||
     code.startsWith('TEAM_CARDS_AWAY') ||
+    code.startsWith('TEAM_SHOTS_AWAY') ||
+    code.startsWith('TEAM_SOT_AWAY') ||
     code.startsWith('TGB_AWAY') ||
     pick.multiGoalsMeta?.scope === 'away'
   ) {
@@ -65,11 +69,15 @@ export function resolveFootballTargetScope(pick?: {
 
   const isTeamCat =
     cat === 'team_goals' ||
+    cat === 'team_shots' ||
+    cat === 'team_sot' ||
     opt === 'team_multi_goals' ||
     opt === 'team_bookings' ||
     opt === 'team_goal_bounds' ||
+    opt === 'team_shots' ||
+    opt === 'team_shots_on_target' ||
     (cat === 'team_corners' && opt !== 'corner_handicap') ||
-    /\bteam\s+(?:goals|multi goals|corners|cards|goal bounds)\b/.test(sel);
+    /\bteam\s+(?:goals|multi goals|corners|cards|goal bounds|shots|shots on target)\b/.test(sel);
 
   if (isTeamCat) {
     const awayLower = awayTeam ? cleanDisplayText(awayTeam).toLowerCase() : '';
@@ -113,6 +121,18 @@ export function getAlternatePickFamily(pick: {
   }
   if (code.includes('CORNER') || opt === 'corners' || opt === 'corner_handicap') {
     return 'corners';
+  }
+  if (code.startsWith('TEAM_SHOTS_') || opt === 'team_shots' || cat === 'team_shots') {
+    return 'team_shots';
+  }
+  if (code.startsWith('SHOTS_') || opt === 'shots' || cat === 'total_shots') {
+    return 'total_shots';
+  }
+  if (code.startsWith('TEAM_SOT_') || opt === 'team_shots_on_target' || cat === 'team_sot') {
+    return 'team_sot';
+  }
+  if (code.startsWith('SOT_') || opt === 'shots_on_target' || cat === 'total_sot') {
+    return 'total_sot';
   }
   if (
     code.includes('CARD') ||
@@ -274,6 +294,8 @@ export function compareFootballPicksByRank(a: MarketPrediction, b: MarketPredict
 export type MarketEvidenceFamily =
   | 'cards'
   | 'corners'
+  | 'shots'
+  | 'sot'
   | 'multi_goals'
   | 'goal_runs'
   | 'goals'
@@ -312,6 +334,18 @@ export type AllowedEvidenceField =
   | 'wingHeavy'
   | 'h2hCornersMeetingsCount'
   | 'h2hAvgTotalCorners'
+  | 'expectedShotsHome'
+  | 'expectedShotsAway'
+  | 'expectedSotHome'
+  | 'expectedSotAway'
+  | 'homeAvgShotsFor'
+  | 'homeAvgShotsAgainst'
+  | 'awayAvgShotsFor'
+  | 'awayAvgShotsAgainst'
+  | 'homeAvgSotFor'
+  | 'homeAvgSotAgainst'
+  | 'awayAvgSotFor'
+  | 'awayAvgSotAgainst'
   | 'homeXg'
   | 'awayXg'
   | 'totalXg'
@@ -384,6 +418,34 @@ export const MARKET_EVIDENCE_FIELDS: Record<MarketEvidenceFamily, ReadonlySet<Al
     'squadAbsences',
     'lineupConfirmed',
     'marketPriceAndEv',
+    'homeAdvantageDelta',
+  ]),
+  shots: new Set<AllowedEvidenceField>([
+    'expectedShotsHome',
+    'expectedShotsAway',
+    'homeAvgShotsFor',
+    'homeAvgShotsAgainst',
+    'awayAvgShotsFor',
+    'awayAvgShotsAgainst',
+    'homeXg',
+    'awayXg',
+    'sampleDepth',
+    'squadAbsences',
+    'lineupConfirmed',
+    'homeAdvantageDelta',
+  ]),
+  sot: new Set<AllowedEvidenceField>([
+    'expectedSotHome',
+    'expectedSotAway',
+    'homeAvgSotFor',
+    'homeAvgSotAgainst',
+    'awayAvgSotFor',
+    'awayAvgSotAgainst',
+    'homeXg',
+    'awayXg',
+    'sampleDepth',
+    'squadAbsences',
+    'lineupConfirmed',
     'homeAdvantageDelta',
   ]),
   multi_goals: new Set<AllowedEvidenceField>([
@@ -555,6 +617,30 @@ export function getMarketEvidenceFamily(pick?: {
     code.includes('CORNER')
   ) {
     return 'corners';
+  }
+  if (
+    opt === 'shots' ||
+    opt === 'team_shots' ||
+    cat === 'total_shots' ||
+    cat === 'team_shots' ||
+    fam === 'total_shots' ||
+    fam === 'team_shots' ||
+    code.startsWith('SHOTS_') ||
+    code.startsWith('TEAM_SHOTS_')
+  ) {
+    return 'shots';
+  }
+  if (
+    opt === 'shots_on_target' ||
+    opt === 'team_shots_on_target' ||
+    cat === 'total_sot' ||
+    cat === 'team_sot' ||
+    fam === 'total_sot' ||
+    fam === 'team_sot' ||
+    code.startsWith('SOT_') ||
+    code.startsWith('TEAM_SOT_')
+  ) {
+    return 'sot';
   }
   if (
     opt === 'goal_runs' ||

@@ -14,6 +14,14 @@ function pluralCards(n: number): string {
   return n === 1 ? '1 card' : `${n} cards`;
 }
 
+function pluralShots(n: number): string {
+  return n === 1 ? '1 shot' : `${n} shots`;
+}
+
+function pluralSot(n: number): string {
+  return n === 1 ? '1 shot on target' : `${n} shots on target`;
+}
+
 function formatLineNumber(n: number): string {
   if (Number.isInteger(n)) return String(n);
   return String(Number(n.toFixed(2)));
@@ -483,6 +491,60 @@ export function getVerifiedPickMeaning(params: {
     });
   }
 
+  // 13b. Shots & Shots on Target (Match & Team)
+  if (code.startsWith('TEAM_SHOTS_HOME_') || code.startsWith('TEAM_SHOTS_AWAY_')) {
+    const isHome = code.startsWith('TEAM_SHOTS_HOME_');
+    const team = isHome ? home : away;
+    const line = parseOuLineFromCodeOrLine(code, prediction.line);
+    if (line === null) return null;
+    const direction = code.includes('_U') ? 'under' : 'over';
+    const base = buildOverUnderSentence({
+      subject: `${team} regular time shots`,
+      direction,
+      line,
+      unitPlural: pluralShots,
+    });
+    return cleanDisplayText(`${base} Counts all shots by the team, including blocked ones.`);
+  }
+  if (code.startsWith('SHOTS_O') || code.startsWith('SHOTS_U')) {
+    const line = parseOuLineFromCodeOrLine(code, prediction.line);
+    if (line === null) return null;
+    const direction = code.includes('_U') ? 'under' : 'over';
+    const base = buildOverUnderSentence({
+      subject: 'Combined regular time shots',
+      direction,
+      line,
+      unitPlural: pluralShots,
+    });
+    return cleanDisplayText(`${base} Counts all shots by the team, including blocked ones.`);
+  }
+  if (code.startsWith('TEAM_SOT_HOME_') || code.startsWith('TEAM_SOT_AWAY_')) {
+    const isHome = code.startsWith('TEAM_SOT_HOME_');
+    const team = isHome ? home : away;
+    const line = parseOuLineFromCodeOrLine(code, prediction.line);
+    if (line === null) return null;
+    const direction = code.includes('_U') ? 'under' : 'over';
+    const base = buildOverUnderSentence({
+      subject: `${team} regular time shots on target`,
+      direction,
+      line,
+      unitPlural: pluralSot,
+    });
+    return cleanDisplayText(`${base} Counts shots that hit the target or were saved, not blocked.`);
+  }
+  if (code.startsWith('SOT_O') || code.startsWith('SOT_U')) {
+    const line = parseOuLineFromCodeOrLine(code, prediction.line);
+    if (line === null) return null;
+    const direction = code.includes('_U') ? 'under' : 'over';
+    const base = buildOverUnderSentence({
+      subject: 'Combined regular time shots on target',
+      direction,
+      line,
+      unitPlural: pluralSot,
+    });
+    return cleanDisplayText(`${base} Counts shots that hit the target or were saved, not blocked.`);
+  }
+
   // 14. Half Markets
   if (code === 'GIBH_YES') {
     return cleanDisplayText(
@@ -711,6 +773,12 @@ export function findNextStricterLine(params: {
     'CARDS_',
     'TEAM_CARDS_HOME_',
     'TEAM_CARDS_AWAY_',
+    'SHOTS_',
+    'TEAM_SHOTS_HOME_',
+    'TEAM_SHOTS_AWAY_',
+    'SOT_',
+    'TEAM_SOT_HOME_',
+    'TEAM_SOT_AWAY_',
   ];
   for (const prefix of ouLadderPrefixes) {
     const isOver = code.startsWith(`${prefix}O`);
