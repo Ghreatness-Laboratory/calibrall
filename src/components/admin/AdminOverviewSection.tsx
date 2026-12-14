@@ -71,11 +71,6 @@ interface OverviewResponse {
       monthlyLimit: number;
       monthlyRemaining: number | null;
       monthlyUsed: number | null;
-      pctUsed?: number;
-      budgetStopped90Pct?: boolean;
-      stopThresholdPct?: number;
-      stopReason?: string | null;
-      avgCreditsPerDayThisMonth?: number;
       sharedDailyCap: number;
       footballCreditsToday: number;
       basketballCreditsToday: number;
@@ -91,32 +86,6 @@ interface OverviewResponse {
       budgetedCallsPerDay: number;
       resetsAtUtc?: string;
       unitLabel?: string;
-    }>;
-  };
-  oddsCoverageAudit?: {
-    evaluatedAt: string;
-    day: 'today';
-    totalUpcomingMatches: number;
-    totalEligibleLegs: number;
-    realPricedLegs: number;
-    freshPricedLegs: number;
-    stalePricedLegs: number;
-    modelFairOnlyLegs: number;
-    coveragePct: number;
-    freshCoveragePct: number;
-    monthlyCreditsUsed: number;
-    monthlyCreditsLimit: number;
-    monthlyBudgetPctUsed: number;
-    budgetStopped90Pct: boolean;
-    byMarket: Array<{
-      marketGroup: string;
-      marketLabel: string;
-      eligibleLegs: number;
-      realPricedLegs: number;
-      freshPricedLegs: number;
-      stalePricedLegs: number;
-      coveragePct: number;
-      freshCoveragePct: number;
     }>;
   };
   payments: {
@@ -933,37 +902,17 @@ export default function AdminOverviewSection() {
           </div>
 
           {data.providerBudget.monthlyOddsSummary && (
-            <div
-              className={`p-2.5 rounded-[8px] border space-y-1.5 text-[11.5px] ${
-                data.providerBudget.monthlyOddsSummary.budgetStopped90Pct
-                  ? 'bg-[var(--danger-muted)] border-[var(--danger)]'
-                  : 'bg-[var(--surface-2)] border-[var(--border)]'
-              }`}
-            >
+            <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)] space-y-1 text-[11.5px]">
               <div className="flex items-center justify-between gap-2 font-medium text-[var(--text)]">
                 <span>Monthly Odds API 500 credit pool</span>
                 <span className="font-mono tabular-nums">
                   {data.providerBudget.monthlyOddsSummary.monthlyUsed !== null
-                    ? `${data.providerBudget.monthlyOddsSummary.monthlyUsed} used / ${data.providerBudget.monthlyOddsSummary.monthlyLimit} (${
-                        data.providerBudget.monthlyOddsSummary.pctUsed ??
-                        Math.round((data.providerBudget.monthlyOddsSummary.monthlyUsed / data.providerBudget.monthlyOddsSummary.monthlyLimit) * 100)
-                      }%, ${data.providerBudget.monthlyOddsSummary.monthlyRemaining} left)`
+                    ? `${data.providerBudget.monthlyOddsSummary.monthlyUsed} used / ${data.providerBudget.monthlyOddsSummary.monthlyLimit} (${data.providerBudget.monthlyOddsSummary.monthlyRemaining} left)`
                     : `${data.providerBudget.monthlyOddsSummary.sharedDailyCap} per day cap of ${data.providerBudget.monthlyOddsSummary.monthlyLimit} monthly`}
                 </span>
               </div>
-              {data.providerBudget.monthlyOddsSummary.budgetStopped90Pct && (
-                <div className="font-medium text-[var(--danger)]">
-                  {cleanDisplayText(
-                    data.providerBudget.monthlyOddsSummary.stopReason ||
-                      'Automatic Odds API fetch stopped: monthly credit budget reached 90% (450/500).'
-                  )}
-                </div>
-              )}
               <div className="text-[11px] text-[var(--text-2)]">
-                {cleanDisplayText(data.providerBudget.monthlyOddsSummary.spendAllocationNote)} Today: {data.providerBudget.monthlyOddsSummary.footballCreditsToday} football + {data.providerBudget.monthlyOddsSummary.basketballCreditsToday} basketball credits
-                {typeof data.providerBudget.monthlyOddsSummary.avgCreditsPerDayThisMonth === 'number'
-                  ? ` · Month avg: ${data.providerBudget.monthlyOddsSummary.avgCreditsPerDayThisMonth} credits/day.`
-                  : '.'}
+                {cleanDisplayText(data.providerBudget.monthlyOddsSummary.spendAllocationNote)} Today: {data.providerBudget.monthlyOddsSummary.footballCreditsToday} football + {data.providerBudget.monthlyOddsSummary.basketballCreditsToday} basketball credits.
               </div>
             </div>
           )}
@@ -991,66 +940,6 @@ export default function AdminOverviewSection() {
           </div>
         </div>
       </div>
-
-      {/* Odds Ingest Coverage Audit by Market */}
-      {data.oddsCoverageAudit && (
-        <div
-          className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-3"
-          data-testid="admin-odds-coverage-audit"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
-                Today&apos;s odds ingest price coverage audit
-              </h3>
-              <p className="text-[12px] text-[var(--text-2)]">
-                Percent of today&apos;s eligible legs with a real stored bookmaker price (including 1X2-derived Double Chance) vs fair odds fill.
-              </p>
-            </div>
-            <div className="text-right text-[12px] font-mono tabular-nums">
-              <div className="font-semibold text-[var(--text)]">
-                {data.oddsCoverageAudit.coveragePct.toFixed(1)}% covered ({data.oddsCoverageAudit.realPricedLegs}/{data.oddsCoverageAudit.totalEligibleLegs} legs)
-              </div>
-              <div className="text-[11px] text-[var(--text-3)]">
-                Fresh (&lt;=6h): {data.oddsCoverageAudit.freshCoveragePct.toFixed(1)}% · Month credits: {data.oddsCoverageAudit.monthlyCreditsUsed}/{data.oddsCoverageAudit.monthlyCreditsLimit} ({data.oddsCoverageAudit.monthlyBudgetPctUsed.toFixed(1)}%)
-              </div>
-            </div>
-          </div>
-
-          {data.oddsCoverageAudit.byMarket.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-[12px] border-collapse">
-                <thead>
-                  <tr className="border-b border-[var(--border)] text-[var(--text-3)]">
-                    <th className="py-1.5 pr-3 font-medium">Market</th>
-                    <th className="py-1.5 px-2 font-medium text-right">Eligible legs</th>
-                    <th className="py-1.5 px-2 font-medium text-right">Real price</th>
-                    <th className="py-1.5 px-2 font-medium text-right">Fresh (&lt;=6h)</th>
-                    <th className="py-1.5 pl-2 font-medium text-right">Coverage %</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {data.oddsCoverageAudit.byMarket.map((row) => (
-                    <tr key={row.marketGroup} className="text-[var(--text)]">
-                      <td className="py-1.5 pr-3 font-medium">{cleanDisplayText(row.marketLabel)}</td>
-                      <td className="py-1.5 px-2 text-right font-mono tabular-nums">{row.eligibleLegs}</td>
-                      <td className="py-1.5 px-2 text-right font-mono tabular-nums">{row.realPricedLegs}</td>
-                      <td className="py-1.5 px-2 text-right font-mono tabular-nums">{row.freshPricedLegs}</td>
-                      <td className="py-1.5 pl-2 text-right font-mono tabular-nums font-semibold">
-                        {row.coveragePct.toFixed(1)}%
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="text-[12px] text-[var(--text-3)]">
-              0 upcoming eligible legs in today&apos;s database slate ({data.oddsCoverageAudit.totalUpcomingMatches} upcoming matches).
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Goal runs Experimental Calibration Sample Counter */}
       {data.goalRunsCalibration && (

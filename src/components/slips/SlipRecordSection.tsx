@@ -3,7 +3,6 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, Layers, ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
-import LogoLoader from '@/components/LogoLoader';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import type { DailySlipRecordRow, SlipRecordSummary } from '@/lib/slips/types';
@@ -70,7 +69,14 @@ export default function SlipRecordSection() {
       </div>
 
       {loading ? (
-        <LogoLoader size={34} label="Loading slip record" className="py-6" />
+        <div className="space-y-2 animate-pulse">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
+            <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
+            <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
+            <div className="h-16 bg-[var(--surface-2)] rounded-[12px]" />
+          </div>
+        </div>
       ) : summary ? (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -129,46 +135,6 @@ export default function SlipRecordSection() {
             <span className="leading-[1.45]">{cleanDisplayText(summary.smallSampleCaveat)}</span>
           </div>
 
-          {summary.bandRecords &&
-            summary.bandRecords.filter((b) => !b.hiddenSmallSample && b.sampleSize >= 30).length >
-              0 && (
-              <div className="rounded-[14px] border border-[var(--line)] bg-[var(--surface-2)]/50 p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[11.5px] font-bold text-[var(--text)]">
-                    Band record
-                  </span>
-                  <span className="text-[10.5px] text-[var(--text-3)]">
-                    Bands with 30+ settled slips
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {summary.bandRecords
-                    .filter((b) => !b.hiddenSmallSample && b.sampleSize >= 30)
-                    .map((b) => (
-                      <div
-                        key={b.bandId}
-                        className="rounded-[10px] bg-[var(--surface)] border border-[var(--line)] p-2.5 space-y-1 text-[11px] tabular-nums"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-[var(--text)]">
-                            {cleanDisplayText(b.bandLabel)}
-                          </span>
-                          <span className="font-bold text-[var(--accent)]">
-                            {b.hitRatePct !== null ? `${b.hitRatePct.toFixed(1)}%` : 'Pending'}
-                          </span>
-                        </div>
-                        <div className="text-[10.5px] text-[var(--text-2)] flex items-center justify-between gap-2 flex-wrap">
-                          <span>
-                            Slips {b.slips} · Hits {b.hits}
-                          </span>
-                          <span>Sample {b.sampleSize} settled</span>
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              </div>
-            )}
-
           {summary.realisedVsPredictedOverTime && summary.realisedVsPredictedOverTime.length > 0 && (
             <div className="rounded-[14px] border border-[var(--line)] bg-[var(--surface-2)]/50 p-3 space-y-2">
               <div className="text-[11.5px] font-bold text-[var(--text)]">
@@ -223,46 +189,22 @@ export default function SlipRecordSection() {
                           <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-[var(--surface)] border border-[var(--line)] text-[var(--text-2)]">
                             {sourceLabel}
                           </span>
-                          <span className="tabular-nums">
-                            {row.style === 'daily_best'
-                              ? 'Daily best'
-                              : row.bandId === '1.50_to_1.55' || (row.targetOdds >= 1.50 && row.targetOdds <= 1.55)
-                              ? '1.50 to 1.55 band'
-                              : `Target ${row.targetOdds.toFixed(1)}`}
-                          </span>
+                          <span className="tabular-nums">Target {row.targetOdds.toFixed(1)}</span>
                           <span>·</span>
                           <span className="tabular-nums">
-                            {row.legsCount}{' '}
-                            {row.style === 'daily_best'
-                              ? row.legsCount === 1
-                                ? 'pick'
-                                : 'picks'
-                              : row.legsCount === 1
-                              ? 'leg'
-                              : 'legs'}
+                            {row.legsCount} {row.legsCount === 1 ? 'leg' : 'legs'}
                           </span>
                         </div>
                         <div className="text-[11px] text-[var(--text-2)] tabular-nums mt-0.5">
-                          {row.style === 'daily_best' ? (
-                            <>
-                              Avg prob {(row.combinedProbability * 100).toFixed(1)}%
-                              {row.status !== 'PENDING'
-                                ? ` · Won ${row.legs.filter((l) => l.legStatus === 'WON').length}/${row.activeLegsCount}`
-                                : ''}
-                            </>
-                          ) : (
-                            <>
-                              Quoted {row.combinedOdds.toFixed(2)}
-                              {row.settledOdds !== null && row.voidedLegsCount > 0
-                                ? ` · Settled ${row.settledOdds.toFixed(2)} (${row.voidedLegsCount} void leg)`
-                                : ''}
-                              {' · '}
-                              Pred {(row.combinedProbability * 100).toFixed(1)}%
-                              {typeof row.totalMarginCostPct === 'number'
-                                ? ` · Margin ${row.totalMarginCostPct.toFixed(1)}%`
-                                : ''}
-                            </>
-                          )}
+                          Quoted {row.combinedOdds.toFixed(2)}
+                          {row.settledOdds !== null && row.voidedLegsCount > 0
+                            ? ` · Settled ${row.settledOdds.toFixed(2)} (${row.voidedLegsCount} void leg)`
+                            : ''}
+                          {' · '}
+                          Pred {(row.combinedProbability * 100).toFixed(1)}%
+                          {typeof row.totalMarginCostPct === 'number'
+                            ? ` · Margin ${row.totalMarginCostPct.toFixed(1)}%`
+                            : ''}
                         </div>
                       </div>
 
@@ -325,10 +267,8 @@ export default function SlipRecordSection() {
                               </div>
                               <div className="text-[10.5px] text-[var(--text-2)]">
                                 {leg.marketScope ? `${cleanDisplayText(leg.marketScope)} · ` : ''}
-                                {cleanDisplayText(leg.selection)} ·{' '}
-                                {leg.oddsSourceType === 'real_bookmaker' && leg.decimalOdds > 1.01
-                                  ? `${leg.decimalOdds.toFixed(2)} (${cleanDisplayText(leg.bookmakerName)}) · `
-                                  : 'Probability only · '}
+                                {cleanDisplayText(leg.selection)} · {leg.decimalOdds.toFixed(2)} (
+                                {cleanDisplayText(leg.bookmakerName)}) ·{' '}
                                 {(leg.calibratedProbability * 100).toFixed(1)}%
                                 {leg.probabilitySourceLabel
                                   ? ` (${cleanDisplayText(leg.probabilitySourceLabel)})`

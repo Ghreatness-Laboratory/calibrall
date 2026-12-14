@@ -633,7 +633,7 @@ function selectBoardAlternatives(params: {
       }
     } else if (hasRealPrice && finalOdds !== null && item.beProb !== null) {
       const evClause =
-        item.ev !== null ? ` (${formatSignedPct(item.ev)} return vs price)` : '';
+        item.ev !== null ? ` (${formatSignedPct(item.ev)} value)` : '';
       reason = cleanDisplayText(
         `${formatPct(item.prob)} model vs ${formatPct(
           item.beProb
@@ -1028,9 +1028,7 @@ async function buildOtherFixtureCandidatesForDays(params: {
         : getFlaggedExplanationFixtureIds().catch(() => new Set<string>()),
       supabase
         .from('fixtures')
-        .select(
-          'id, provider_id, competition_id, competition_code, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, venue, referee, source, updated_at, payload_json'
-        )
+        .select('*')
         .neq('competition_id', 'comp_nba')
         .gte('kickoff_time', minIso)
         .lt('kickoff_time', maxIso)

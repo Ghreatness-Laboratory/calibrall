@@ -1,20 +1,16 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
-import dynamic from 'next/dynamic';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
 import { useSport } from '@/lib/context/SportContext';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
-import { synthesizeClientFallbackFootballEval } from '@/lib/prediction/clientFallbackEval';
+import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
+import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
+import { syncSlateExplanations } from '@/lib/prediction/explanationGenerator';
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard from '@/components/nba/NBAGameCard';
+import NBAScoreProjectionTool from '@/components/nba/NBAScoreProjectionTool';
 import CompetitionFilter from '@/components/CompetitionFilter';
-import { FixtureListSkeleton } from '@/components/RouteSkeletons';
-
-const NBAScoreProjectionTool = dynamic(() => import('@/components/nba/NBAScoreProjectionTool'), {
-  loading: () => (
-    <div className="h-44 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
-  ),
-});
 import {
   CountryCompetitionGroup,
   buildCompetitionGroupsFromFixtures,
@@ -73,13 +69,12 @@ export default function DashboardPage() {
       });
   }, [sport, activeTab]);
 
-  const { fixtures, isLoading, lastUpdated, error, isOffline, isSavedCopy, evaluations, footballEvaluations } =
-    useLiveFixtures(
-      selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
-      'ALL',
-      sport,
-      activeTab === 'today' ? 'today' : 'ALL'
-    );
+  const { fixtures, lastUpdated, error, isOffline, isSavedCopy, evaluations } = useLiveFixtures(
+    selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
+    'ALL',
+    sport,
+    activeTab === 'today' ? 'today' : 'ALL'
+  );
 
   const { compGroups, totalCompFixtures } = useMemo(() => {
     const dayParam = activeTab === 'today' ? 'today' : 'ALL';
@@ -102,21 +97,29 @@ export default function DashboardPage() {
 
   const evaluatedFixtures = useMemo(() => {
     if (isBasketball) return [];
-    return fixtures
+    const canonical = fixtures
       .filter((f) => f.sport !== 'basketball')
       .map((fixture) => {
-        const evalResult =
-          footballEvaluations?.[fixture.id] ?? synthesizeClientFallbackFootballEval(fixture);
+        const stats = getFixtureStatistics(fixture);
+        const context = buildFixtureContextFromStats(fixture, stats);
+        const evalResult = applyCanonicalTopPick(
+          evaluateFixtureMarkets(context),
+          fixture.writtenExplanation,
+          fixture
+        );
+
         return {
           fixtureId: fixture.id,
           fixture,
+          context,
           predictions: evalResult.predictions,
           topPick: evalResult.topPick,
-          noRecommendationReason: evalResult.noRecommendationReason,
-          writtenExplanation: evalResult.writtenExplanation ?? fixture.writtenExplanation,
+          noRecommendationReason: evalResult.noRecommendationReason || stats.noRecommendationReason,
+          writtenExplanation: fixture.writtenExplanation,
         };
       });
-  }, [fixtures, footballEvaluations, isBasketball]);
+    return syncSlateExplanations(canonical);
+  }, [fixtures, isBasketball]);
 
   const footballEvalById = useMemo(() => {
     const map = new Map<string, (typeof evaluatedFixtures)[number]>();
@@ -336,9 +339,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Matchup Grid */}
-      {isLoading && fixtures.length === 0 ? (
-        <FixtureListSkeleton cards={6} />
-      ) : isMultiSport ? (
+      {isMultiSport ? (
         filteredAllSports.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {filteredAllSports.map((f) => {

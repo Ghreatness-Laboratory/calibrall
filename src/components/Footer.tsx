@@ -22,8 +22,8 @@ export default function Footer() {
           <Link href="/support" className="hover:text-[var(--text)] transition-colors">
             Support
           </Link>
-          <Link href="/company" className="hover:text-[var(--text)] transition-colors">
-            Company
+          <Link href="/creators" className="hover:text-[var(--text)] transition-colors">
+            Creators
           </Link>
           <Link href="/terms" className="hover:text-[var(--text)] transition-colors">
             Terms

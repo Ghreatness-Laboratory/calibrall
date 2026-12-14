@@ -2,11 +2,13 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
-import { synthesizeClientFallbackFootballEval } from '@/lib/prediction/clientFallbackEval';
+import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
+import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
+import { syncSlateExplanations } from '@/lib/prediction/explanationGenerator';
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard from '@/components/nba/NBAGameCard';
-import LogoLoader, { InlineUpdatingLoader } from '@/components/LogoLoader';
 import { useSport } from '@/lib/context/SportContext';
 import {
   getStoredSavedFixtures,
@@ -31,26 +33,8 @@ export default function SavedMatchesPage() {
   const [savedSlips, setSavedSlips] = useState<StoredSavedSlip[]>([]);
   const [copiedSlipId, setCopiedSlipId] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
-  const {
-    fixtures,
-    isLoading,
-    evaluations,
-    footballEvaluations,
-    liveDataAvailable,
-    lastUpdated,
-    error,
-    isOffline,
-    isSavedCopy,
-    refetch,
-  } = useLiveFixtures(undefined, undefined, sport);
-
-  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
-
-  useEffect(() => {
-    if (!isLoading) {
-      setHasLoadedOnce(true);
-    }
-  }, [isLoading]);
+  const { fixtures, evaluations, liveDataAvailable, lastUpdated, error, isOffline, isSavedCopy } =
+    useLiveFixtures(undefined, undefined, sport);
 
   useEffect(() => {
     setSavedIds(getStoredSavedFixtures());
@@ -65,21 +49,29 @@ export default function SavedMatchesPage() {
 
   const savedFixtures = useMemo(() => {
     if (sport === 'basketball') return [];
-    return fixtures
+    const canonical = fixtures
       .filter((f) => f.sport !== 'basketball' && savedIds.includes(f.id))
       .map((fixture) => {
-        const evalResult =
-          footballEvaluations?.[fixture.id] ?? synthesizeClientFallbackFootballEval(fixture);
+        const stats = getFixtureStatistics(fixture);
+        const context = buildFixtureContextFromStats(fixture, stats);
+        const evalResult = applyCanonicalTopPick(
+          evaluateFixtureMarkets(context),
+          fixture.writtenExplanation,
+          fixture
+        );
+
         return {
           fixtureId: fixture.id,
           fixture,
+          context,
           topPick: evalResult.topPick,
           predictions: evalResult.predictions,
-          noRecommendationReason: evalResult.noRecommendationReason,
-          writtenExplanation: evalResult.writtenExplanation ?? fixture.writtenExplanation,
+          noRecommendationReason: evalResult.noRecommendationReason || stats.noRecommendationReason,
+          writtenExplanation: fixture.writtenExplanation,
         };
       });
-  }, [fixtures, footballEvaluations, savedIds, sport]);
+    return syncSlateExplanations(canonical);
+  }, [fixtures, savedIds, sport]);
 
   const currentFixturesById = useMemo(() => {
     const map = new Map<
@@ -305,52 +297,28 @@ export default function SavedMatchesPage() {
         </section>
       )}
 
-      {!isLoaded || (isLoading && savedIds.length > 0 && fixtures.length === 0 && !hasLoadedOnce) ? (
-        <LogoLoader
-          size={56}
-          noun="Saved picks"
-          subtitle="Getting your bookmarked matches and slips."
-          onRetry={refetch}
-        />
-      ) : isLoaded &&
+      {isLoaded &&
       (savedBasketballFixtures.length > 0 || savedFixtures.length > 0) ? (
         <div className="space-y-3">
-          {isLoading && <InlineUpdatingLoader label="Updating saved picks..." />}
-          <div
-            className={`space-y-3 ${
-              isLoading
-                ? 'opacity-50 pointer-events-none transition-opacity duration-150'
-                : 'transition-opacity duration-150'
-            }`}
-            aria-busy={isLoading || undefined}
-          >
-            {savedBasketballFixtures.map((fixture) => (
-              <NBAGameCard
-                key={fixture.id}
-                fixture={fixture}
-                evaluation={evaluations?.[fixture.id]}
-                isSavedInitial={true}
-              />
-            ))}
-            {savedFixtures.map(({ fixture, topPick, noRecommendationReason, writtenExplanation }) => (
-              <FixtureCard
-                key={fixture.id}
-                fixture={fixture}
-                topPrediction={topPick}
-                noRecommendationReason={noRecommendationReason}
-                writtenExplanation={writtenExplanation}
-                isSavedInitial={true}
-              />
-            ))}
-          </div>
+          {savedBasketballFixtures.map((fixture) => (
+            <NBAGameCard
+              key={fixture.id}
+              fixture={fixture}
+              evaluation={evaluations?.[fixture.id]}
+              isSavedInitial={true}
+            />
+          ))}
+          {savedFixtures.map(({ fixture, topPick, noRecommendationReason, writtenExplanation }) => (
+            <FixtureCard
+              key={fixture.id}
+              fixture={fixture}
+              topPrediction={topPick}
+              noRecommendationReason={noRecommendationReason}
+              writtenExplanation={writtenExplanation}
+              isSavedInitial={true}
+            />
+          ))}
         </div>
-      ) : isLoaded && isLoading && savedIds.length > 0 ? (
-        <LogoLoader
-          size={56}
-          noun="Saved picks"
-          subtitle="Getting your bookmarked matches and slips."
-          onRetry={refetch}
-        />
       ) : isLoaded && savedIds.length > 0 && !liveDataAvailable ? (
         <div className="p-8 text-center bg-[var(--surface)] border border-[var(--line)] rounded-[18px] space-y-2.5">
           <Bookmark className="w-8 h-8 mx-auto text-[var(--text-3)]" />

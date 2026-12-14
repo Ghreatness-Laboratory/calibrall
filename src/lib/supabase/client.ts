@@ -1137,31 +1137,13 @@ export function getLocalDatabase(): any {
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_api_response_logs_created_at ON api_response_logs(created_at DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_api_response_logs_route_created ON api_response_logs(route, created_at DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_fixtures_comp_kickoff ON fixtures(competition_id, kickoff_time ASC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_fixtures_comp_code_kickoff ON fixtures(competition_code, kickoff_time ASC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_fixtures_status_kickoff ON fixtures(status, kickoff_time ASC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_fixtures_comp_status_kickoff ON fixtures(competition_id, status, kickoff_time ASC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_fixtures_kickoff_id ON fixtures(kickoff_time ASC, id ASC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_fixtures_updated_at ON fixtures(updated_at DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_kickoff ON football_picks(kickoff_time);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_comp_kickoff ON football_picks(competition_code, kickoff_time DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_tier ON football_picks(confidence_tier);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_market_kickoff ON football_picks(market_code, kickoff_time DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_hidden_kickoff ON football_picks(is_hidden, kickoff_time DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_matches_comp_kickoff ON matches(competition_code, kickoff_time DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_odds_snapshots_match_obs ON odds_snapshots(match_id, snapshot_type, observed_at DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_odds_snapshots_obs ON odds_snapshots(observed_at DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_lineups_fixture ON lineups(fixture_id);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_games_date_status ON bb_games(game_date, status);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_games_league_date ON bb_games(league, game_date DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_games_kickoff ON bb_games(kickoff_utc);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_game_top ON bb_picks(game_id, is_top_pick);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_top_kickoff ON bb_picks(is_top_pick, kickoff_utc DESC);'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_kickoff ON bb_picks(kickoff_utc);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_league_kickoff ON bb_picks(league, kickoff_utc DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_market ON bb_picks(market_category, kickoff_utc DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_settlements_status ON bb_settlements(settlement_status);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_settlements_game ON bb_settlements(game_id);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_odds_game ON bb_odds_snapshots(game_id, observed_at DESC);'); } catch (_) {}
       try { db.exec('ALTER TABLE matches ADD COLUMN referee TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE matches ADD COLUMN result TEXT;'); } catch (_) {}
       try { db.exec('ALTER TABLE matches ADD COLUMN home_fouls INTEGER;'); } catch (_) {}
@@ -1183,15 +1165,6 @@ export function getLocalDatabase(): any {
       try { db.exec("ALTER TABLE competitions ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]';"); } catch (_) {}
       try { db.exec('ALTER TABLE competitions ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 100;'); } catch (_) {}
       try { db.exec('CREATE INDEX IF NOT EXISTS idx_competitions_sport_sort ON competitions(sport, sort_order, name);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_football_picks_recorded_fix ON football_picks(recorded_at DESC, fixture_id ASC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_recorded_id ON bb_picks(recorded_at DESC, id ASC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_qual_kickoff ON bb_picks(qualification_status, kickoff_utc DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_picks_hidden_rec ON bb_picks(is_hidden, recorded_at DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_games_status_kickoff ON bb_games(status, kickoff_utc DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_bb_games_updated_at ON bb_games(updated_at DESC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_matches_kickoff_id ON matches(kickoff_time DESC, id ASC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_profiles_created_id ON profiles(created_at DESC, id ASC);'); } catch (_) {}
-      try { db.exec('CREATE INDEX IF NOT EXISTS idx_provider_call_logs_prov_ts ON provider_call_logs(provider, timestamp DESC);'); } catch (_) {}
       try {
         const upsertComp = db.prepare(`
           INSERT INTO competitions (
@@ -1394,16 +1367,7 @@ function createLocalSupabaseClient(): any {
 
             const sql = `
               WITH ${ctes.join(', ')}
-              SELECT
-                id, provider_id, competition_code, season, matchday,
-                home_team_id, away_team_id, home_team_name, away_team_name,
-                kickoff_time, kickoff_date, status, home_score, away_score,
-                home_half_time_score, away_half_time_score,
-                home_corners, away_corners, home_first_half_corners, away_first_half_corners,
-                home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards,
-                home_shots, away_shots, home_shots_on_target, away_shots_on_target,
-                home_fouls, away_fouls, referee, result, tournament, is_playoff, source
-              FROM matches
+              SELECT * FROM matches
               WHERE id IN (${unionSelects.join(' UNION ')})
               ORDER BY kickoff_time DESC, id ASC
             `;
@@ -1414,12 +1378,7 @@ function createLocalSupabaseClient(): any {
           if (fixtureIds.length > 0) {
             const oddsPlaceholders = fixtureIds.map(() => '?').join(', ');
             odds = db
-              .prepare(
-                `SELECT id, match_id, bookmaker, market_code, selection, decimal_odds, observed_at, snapshot_type, source
-                 FROM odds_snapshots
-                 WHERE match_id IN (${oddsPlaceholders})
-                 ORDER BY id ASC`
-              )
+              .prepare(`SELECT * FROM odds_snapshots WHERE match_id IN (${oddsPlaceholders}) ORDER BY id ASC`)
               .all(...fixtureIds) as any[];
           }
 

@@ -2,16 +2,18 @@
 
 import React, { useState, useMemo, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter, usePathname } from 'next/navigation';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
 import { useSport } from '@/lib/context/SportContext';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
+import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
+import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import {
-  buildFocusedPickExplanation,
-  synthesizeClientFallbackFootballEval,
-} from '@/lib/prediction/clientFallbackEval';
+  generateFootballExplanation,
+  syncSlateExplanations,
+} from '@/lib/prediction/explanationGenerator';
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard, { BasketballMarketGroupFilter } from '@/components/nba/NBAGameCard';
 import CompetitionFilter from '@/components/CompetitionFilter';
-import LogoLoader, { InlineUpdatingLoader } from '@/components/LogoLoader';
 import {
   CountryCompetitionGroup,
   UnmappedFixtureEntry,
@@ -226,7 +228,6 @@ function MatchesPageInner() {
     failedProvider,
     quotaHeaders,
     evaluations,
-    footballEvaluations,
     refetch,
     loadMore,
   } = useLiveFixtures(
@@ -234,7 +235,7 @@ function MatchesPageInner() {
     selectedStatus,
     sport,
     activeTab === 'results' ? 'ALL' : selectedDay,
-    25,
+    50,
     activeTab
   );
 
@@ -367,21 +368,28 @@ function MatchesPageInner() {
 
   const evaluatedFootballFixtures = useMemo(() => {
     if (isBasketball) return [];
-    return fixtures
-      .filter((f) => f.sport !== 'basketball')
-      .map((fixture) => {
-        const evalResult =
-          footballEvaluations?.[fixture.id] ?? synthesizeClientFallbackFootballEval(fixture);
-        return {
-          fixtureId: fixture.id,
-          fixture,
-          topPick: evalResult.topPick,
-          predictions: evalResult.predictions,
-          noRecommendationReason: evalResult.noRecommendationReason,
-          writtenExplanation: evalResult.writtenExplanation ?? fixture.writtenExplanation,
-        };
-      });
-  }, [fixtures, footballEvaluations, isBasketball]);
+    const footballOnly = fixtures.filter((f) => f.sport !== 'basketball');
+    const canonical = footballOnly.map((fixture) => {
+      const stats = getFixtureStatistics(fixture);
+      const context = buildFixtureContextFromStats(fixture, stats);
+      const evalResult = applyCanonicalTopPick(
+        evaluateFixtureMarkets(context),
+        fixture.writtenExplanation,
+        fixture
+      );
+
+      return {
+        fixtureId: fixture.id,
+        fixture,
+        context,
+        topPick: evalResult.topPick,
+        predictions: evalResult.predictions,
+        noRecommendationReason: evalResult.noRecommendationReason || stats.noRecommendationReason,
+        writtenExplanation: fixture.writtenExplanation,
+      };
+    });
+    return syncSlateExplanations(canonical);
+  }, [fixtures, isBasketball]);
 
   const footballEvalById = useMemo(() => {
     const map = new Map<string, (typeof evaluatedFootballFixtures)[number]>();
@@ -556,53 +564,23 @@ function MatchesPageInner() {
     return `/markets?family=${encodeURIComponent(familyMap[selectedFootballGroup])}`;
   }, [selectedFootballGroup]);
 
-  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
-  const [lastVisibleLists, setLastVisibleLists] = useState<{
-    sport: string;
-    allSports: Fixture[];
-    basketball: Fixture[];
-    football: typeof filteredFootball;
-  }>({ sport, allSports: [], basketball: [], football: [] });
-
-  useEffect(() => {
-    setHasLoadedOnce(false);
-    setLastVisibleLists({ sport, allSports: [], basketball: [], football: [] });
-  }, [sport]);
-
-  useEffect(() => {
-    if (!isSwitching && !isLoading) {
-      setHasLoadedOnce(true);
-      setLastVisibleLists({
-        sport,
-        allSports: filteredAllSports,
-        basketball: filteredBasketball,
-        football: filteredFootball,
-      });
-    }
-  }, [isSwitching, isLoading, sport, filteredAllSports, filteredBasketball, filteredFootball]);
-
-  const isInitialLoading =
-    isSwitching || (isLoading && !hasLoadedOnce && fixtures.length === 0);
-  const isUpdatingList = !isInitialLoading && (isLoading || isRefreshing);
-
-  const displayAllSports =
-    isLoading && filteredAllSports.length === 0 && lastVisibleLists.sport === sport
-      ? lastVisibleLists.allSports
-      : filteredAllSports;
-  const displayBasketball =
-    isLoading && filteredBasketball.length === 0 && lastVisibleLists.sport === sport
-      ? lastVisibleLists.basketball
-      : filteredBasketball;
-  const displayFootball =
-    isLoading && filteredFootball.length === 0 && lastVisibleLists.sport === sport
-      ? lastVisibleLists.football
-      : filteredFootball;
+  if (isSwitching) {
+    return (
+      <div className="space-y-4 py-2 animate-pulse">
+        <div className="h-4 w-32 bg-[var(--surface)] rounded-[8px]" />
+        <div className="h-8 w-40 bg-[var(--surface)] rounded-[8px]" />
+        <div className="h-11 bg-[var(--surface)] rounded-[12px]" />
+        <div className="h-48 bg-[var(--surface)] rounded-[18px]" />
+        <div className="h-48 bg-[var(--surface)] rounded-[18px]" />
+      </div>
+    );
+  }
 
   const displayedCount = isBasketball
-    ? displayBasketball.length
+    ? filteredBasketball.length
     : isMultiSport
-    ? displayAllSports.length
-    : displayFootball.length;
+    ? filteredAllSports.length
+    : filteredFootball.length;
 
   const totalBadgeCount =
     totalAvailableFixtures > displayedCount && !debouncedSearchQuery.trim() && selectedFootballGroup === 'ALL' && selectedBbGroup === 'ALL'
@@ -631,8 +609,11 @@ function MatchesPageInner() {
 
   return (
     <div className="space-y-4 py-1">
-      {/* Segmented Switch: Fixtures | By market (non-sticky so it never covers chips or list content) */}
-      <div className="-mx-1 px-1 pb-1">
+      {/* Sticky 44px Segmented Switch: Fixtures | By market */}
+      <div
+        className="sticky z-30 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-sm"
+        style={{ top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))' }}
+      >
         <nav
           aria-label="Fixtures or market view switch"
           data-testid="fixtures-market-switch"
@@ -653,48 +634,6 @@ function MatchesPageInner() {
           </Link>
         </nav>
       </div>
-
-      {/* Selected Competition Removable Chips in dedicated space below the tab bar */}
-      {selectedCompIds.length > 0 && (
-        <div
-          className="flex items-center flex-wrap gap-2 pt-2.5 pb-1"
-          data-testid="selected-competition-chips"
-          aria-label="Active competition filters"
-        >
-          {selectedCompIds.map((id) => {
-            const meta = compMetaById.get(id);
-            const fallbackName = CANONICAL_COMPETITIONS_CATALOG[id]?.name || id;
-            const label = cleanDisplayText(meta?.name || fallbackName);
-            const count = meta?.count;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => applyCompetitionIds(selectedCompIds.filter((x) => x !== id))}
-                className="min-h-[44px] pl-3.5 pr-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/45 text-[var(--accent)] text-[12.5px] font-semibold inline-flex items-center gap-2 touch-press"
-                aria-label={`Remove ${label} filter`}
-              >
-                <span>{label}</span>
-                {typeof count === 'number' && (
-                  <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-[var(--accent)]/15 tabular-nums">
-                    {count}
-                  </span>
-                )}
-                <X className="w-3.5 h-3.5 shrink-0" strokeWidth={2.4} />
-              </button>
-            );
-          })}
-          {selectedCompIds.length > 1 && (
-            <button
-              type="button"
-              onClick={() => applyCompetitionIds([])}
-              className="min-h-[44px] px-3 rounded-full border border-[var(--line)] bg-[var(--surface)] text-[12px] text-[var(--text-2)] hover:text-[var(--text)] touch-press"
-            >
-              Clear all
-            </button>
-          )}
-        </div>
-      )}
 
       {/* Top Status & Large Title */}
       <div className="space-y-2 pt-1">
@@ -855,7 +794,7 @@ function MatchesPageInner() {
 
       {/* Quick League Filter Chips */}
       {quickLeagueChips.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-1.5" role="group" aria-label="League quick filter">
+        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5" role="group" aria-label="League quick filter">
           <button
             type="button"
             onClick={() => applyCompetitionIds([])}
@@ -1004,7 +943,47 @@ function MatchesPageInner() {
         </div>
       )}
 
-      {/* Selected competition chips rendered in dedicated space below the Fixtures/By market bar */}
+      {/* Selected Competition Removable Chips Above the List */}
+      {selectedCompIds.length > 0 && (
+        <div
+          className="flex items-center flex-wrap gap-2 pt-0.5"
+          data-testid="selected-competition-chips"
+          aria-label="Active competition filters"
+        >
+          {selectedCompIds.map((id) => {
+            const meta = compMetaById.get(id);
+            const fallbackName = CANONICAL_COMPETITIONS_CATALOG[id]?.name || id;
+            const label = cleanDisplayText(meta?.name || fallbackName);
+            const count = meta?.count;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => applyCompetitionIds(selectedCompIds.filter((x) => x !== id))}
+                className="min-h-[44px] pl-3.5 pr-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/45 text-[var(--accent)] text-[12.5px] font-semibold inline-flex items-center gap-2 touch-press"
+                aria-label={`Remove ${label} filter`}
+              >
+                <span>{label}</span>
+                {typeof count === 'number' && (
+                  <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-[var(--accent)]/15 tabular-nums">
+                    {count}
+                  </span>
+                )}
+                <X className="w-3.5 h-3.5 shrink-0" strokeWidth={2.4} />
+              </button>
+            );
+          })}
+          {selectedCompIds.length > 1 && (
+            <button
+              type="button"
+              onClick={() => applyCompetitionIds([])}
+              className="min-h-[44px] px-3 rounded-full border border-[var(--line)] bg-[var(--surface)] text-[12px] text-[var(--text-2)] hover:text-[var(--text)] touch-press"
+            >
+              Clear all
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Notices */}
       {(storedHistoryMode || hasFreeFixturesSource === false) && !isBasketball && (
@@ -1075,209 +1054,242 @@ function MatchesPageInner() {
         </div>
       )}
 
-      {/* Fixtures List / LogoLoader */}
-      {isInitialLoading ? (
-        <LogoLoader
-          size={56}
-          noun="Fixtures"
-          subtitle="Getting today's matches and picks."
-          onRetry={handleRefresh}
-          retryDisabled={isRefreshing}
-        />
-      ) : (
-        <div className="space-y-3">
-          {isUpdatingList && <InlineUpdatingLoader label="Updating fixtures..." />}
-
-          <div
-            className={
-              isUpdatingList
-                ? 'opacity-50 pointer-events-none transition-opacity duration-150'
-                : 'transition-opacity duration-150'
-            }
-            aria-busy={isUpdatingList || undefined}
-          >
-            {isMultiSport ? (
-              displayAllSports.length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {displayAllSports.map((f) => {
-                    if (f.sport === 'basketball') {
-                      return (
-                        <NBAGameCard
-                          key={f.id}
-                          fixture={f}
-                          evaluation={evaluations?.[f.id]}
-                        />
-                      );
-                    }
-                    const ev = footballEvalById.get(f.id);
-                    return (
-                      <FixtureCard
-                        key={f.id}
-                        fixture={f}
-                        topPrediction={ev?.topPick}
-                        noRecommendationReason={ev?.noRecommendationReason}
-                        writtenExplanation={ev?.writtenExplanation}
-                      />
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3">
-                  <div className="w-[46px] h-[46px] rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] mx-auto">
-                    <Calendar className="w-5 h-5" strokeWidth={2} />
-                  </div>
-                  <div className="font-display text-[15px] font-semibold text-[var(--text)]">
-                    No games scheduled
-                  </div>
-                  <p className="text-[12.5px] text-[var(--text-2)] max-w-xs mx-auto leading-[1.5]">
-                    No fixtures matched your active search and competition filters.
-                  </p>
-                  {hasActiveFilters && (
-                    <div>
-                      <button
-                        onClick={handleClearFilters}
-                        type="button"
-                        className="min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--surface)] text-[12.5px] font-medium text-[var(--text)] transition-colors touch-press"
-                      >
-                        Clear filters
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )
-            ) : isBasketball ? (
-              displayBasketball.length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {displayBasketball.map((f) => (
-                    <NBAGameCard
-                      key={f.id}
-                      fixture={f}
-                      evaluation={evaluations?.[f.id]}
-                      marketGroupFilter={selectedBbGroup}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3">
-                  <div className="w-[46px] h-[46px] rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] mx-auto">
-                    <Calendar className="w-5 h-5" strokeWidth={2} />
-                  </div>
-                  <div className="font-display text-[15px] font-semibold text-[var(--text)]">
-                    {selectedDay === 'today' ? 'No games today' : 'No games scheduled'}
-                  </div>
-                  <p className="text-[12.5px] text-[var(--text-2)] max-w-xs mx-auto leading-[1.5]">
-                    No basketball matchups matched the active filters.
-                  </p>
-                  {hasActiveFilters && (
-                    <div>
-                      <button
-                        onClick={handleClearFilters}
-                        type="button"
-                        className="min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--surface)] text-[12.5px] font-medium text-[var(--text)] transition-colors touch-press"
-                      >
-                        Clear filters
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )
-            ) : displayFootball.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {displayFootball.map(({ fixture, topPick, predictions, noRecommendationReason, writtenExplanation }) => {
-                  const focusedPick =
-                    selectedFootballGroup === 'multi_goals' && topPick?.marketCategory !== 'multi_goals'
-                      ? predictions.find(
-                          (p) =>
-                            matchesFootballMarketGroup(p, 'multi_goals') &&
-                            !p.isSpeculative &&
-                            Boolean(p.isValidated) &&
-                            (p.rankingScore ?? 0) > 0
-                        ) || topPick
-                      : selectedFootballGroup === 'goal_runs' && topPick?.marketCategory !== 'goal_runs'
-                      ? predictions
-                          .filter((p) => matchesFootballMarketGroup(p, 'goal_runs'))
-                          .sort(
-                            (a, b) =>
-                              (b.calibratedProbability ?? b.modelProbability) -
-                              (a.calibratedProbability ?? a.modelProbability)
-                          )[0] || topPick
-                      : topPick;
-                  const syncedWrittenExplanation =
-                    focusedPick && topPick?.marketCode !== focusedPick.marketCode
-                      ? buildFocusedPickExplanation(fixture, focusedPick, writtenExplanation)
-                      : writtenExplanation;
-                  return (
-                    <FixtureCard
-                      key={fixture.id}
-                      fixture={fixture}
-                      topPrediction={focusedPick}
-                      noRecommendationReason={noRecommendationReason}
-                      writtenExplanation={syncedWrittenExplanation}
-                    />
-                  );
-                })}
+      {/* Fixtures List / Skeleton Loaders */}
+      {isLoading ? (
+        <div className="space-y-3" aria-busy="true" aria-label="Loading fixtures">
+          {[1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className="bg-[var(--surface)] rounded-[18px] border border-[var(--line)] animate-pulse p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <div className="h-3.5 w-36 bg-[var(--surface-2)] rounded" />
+                <div className="h-3.5 w-14 bg-[var(--surface-2)] rounded" />
               </div>
-            ) : !storedHistoryMode && (error || !liveDataAvailable) && fixtures.length === 0 ? (
-              <div className="border border-[var(--danger)]/30 bg-[var(--danger-soft)] rounded-[18px] p-6 text-center space-y-3">
-                <div className="w-[46px] h-[46px] rounded-full bg-[var(--danger)]/20 text-[var(--danger)] flex items-center justify-center mx-auto">
-                  <AlertCircle className="w-6 h-6" />
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-7 h-7 rounded-full bg-[var(--surface-2)]" />
+                  <div className="h-4 w-44 bg-[var(--surface-2)] rounded" />
                 </div>
-                <div className="font-display text-[16px] font-bold text-[var(--text)]">
-                  {isOffline
-                    ? 'Offline: browser is not connected'
-                    : error || `Fixtures unavailable${serverStatus ? ` (${serverStatus})` : ''}`}
+                <div className="flex items-center gap-2.5">
+                  <div className="w-7 h-7 rounded-full bg-[var(--surface-2)]" />
+                  <div className="h-4 w-40 bg-[var(--surface-2)] rounded" />
                 </div>
-                <p className="text-[12.5px] text-[var(--text-2)] max-w-sm mx-auto leading-[1.5]">
-                  {isOffline
-                    ? 'Your browser appears offline and no saved copy exists for this filter.'
-                    : `Request could not load fresh fixtures${lastUpdated ? ` (last updated ${lastUpdated})` : ''}.`}
-                </p>
-                {failedProvider && (
-                  <div className="text-[12px] text-[var(--danger)]">
-                    Failed provider: <span className="font-semibold">{failedProvider}</span>
-                  </div>
-                )}
-                {quotaHeaders && Object.keys(quotaHeaders).length > 0 && (
-                  <div className="mt-2 p-2.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-left max-w-sm mx-auto text-[11px] text-[var(--text-2)] space-y-1">
-                    <div className="text-[var(--text)] font-semibold">Quota response headers</div>
-                    {Object.entries(quotaHeaders).map(([key, val]) => (
-                      <div key={key} className="flex justify-between tabular-nums">
-                        <span className="text-[var(--text-3)]">{key}:</span>
-                        <span className="text-[var(--text)]">{val}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
-            ) : (
-              <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3">
-                <div className="w-[46px] h-[46px] rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] mx-auto">
-                  <Calendar className="w-5 h-5" strokeWidth={2} />
-                </div>
-                <div className="font-display text-[15px] font-semibold text-[var(--text)]">
-                  No games scheduled
-                </div>
-                <p className="text-[12.5px] text-[var(--text-2)] max-w-xs mx-auto leading-[1.5]">
-                  No football matches matched your current search and filter parameters.
-                </p>
-                {hasActiveFilters && (
-                  <div>
-                    <button
-                      onClick={handleClearFilters}
-                      type="button"
-                      className="min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--surface)] text-[12.5px] font-medium text-[var(--text)] transition-colors touch-press"
-                    >
-                      Clear filters
-                    </button>
-                  </div>
-                )}
+              <div className="h-24 bg-[var(--surface-2)] rounded-[12px]" />
+              <div className="h-5 w-32 bg-[var(--surface-2)] rounded" />
+            </div>
+          ))}
+        </div>
+      ) : isMultiSport ? (
+        filteredAllSports.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {filteredAllSports.map((f) => {
+              if (f.sport === 'basketball') {
+                return (
+                  <NBAGameCard
+                    key={f.id}
+                    fixture={f}
+                    evaluation={evaluations?.[f.id]}
+                  />
+                );
+              }
+              const ev = footballEvalById.get(f.id);
+              return (
+                <FixtureCard
+                  key={f.id}
+                  fixture={f}
+                  topPrediction={ev?.topPick}
+                  noRecommendationReason={ev?.noRecommendationReason}
+                  writtenExplanation={ev?.writtenExplanation}
+                />
+              );
+            })}
+          </div>
+        ) : (
+          <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3">
+            <div className="w-[46px] h-[46px] rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] mx-auto">
+              <Calendar className="w-5 h-5" strokeWidth={2} />
+            </div>
+            <div className="font-display text-[15px] font-semibold text-[var(--text)]">
+              No games scheduled
+            </div>
+            <p className="text-[12.5px] text-[var(--text-2)] max-w-xs mx-auto leading-[1.5]">
+              No fixtures matched your active search and competition filters.
+            </p>
+            {hasActiveFilters && (
+              <div>
+                <button
+                  onClick={handleClearFilters}
+                  type="button"
+                  className="min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--surface)] text-[12.5px] font-medium text-[var(--text)] transition-colors touch-press"
+                >
+                  Clear filters
+                </button>
               </div>
             )}
           </div>
+        )
+      ) : isBasketball ? (
+        filteredBasketball.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {filteredBasketball.map((f) => (
+              <NBAGameCard
+                key={f.id}
+                fixture={f}
+                evaluation={evaluations?.[f.id]}
+                marketGroupFilter={selectedBbGroup}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3">
+            <div className="w-[46px] h-[46px] rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] mx-auto">
+              <Calendar className="w-5 h-5" strokeWidth={2} />
+            </div>
+            <div className="font-display text-[15px] font-semibold text-[var(--text)]">
+              {selectedDay === 'today' ? 'No games today' : 'No games scheduled'}
+            </div>
+            <p className="text-[12.5px] text-[var(--text-2)] max-w-xs mx-auto leading-[1.5]">
+              No basketball matchups matched the active filters.
+            </p>
+            {hasActiveFilters && (
+              <div>
+                <button
+                  onClick={handleClearFilters}
+                  type="button"
+                  className="min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--surface)] text-[12.5px] font-medium text-[var(--text)] transition-colors touch-press"
+                >
+                  Clear filters
+                </button>
+              </div>
+            )}
+          </div>
+        )
+      ) : filteredFootball.length > 0 ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {filteredFootball.map(({ fixture, context, topPick, predictions, noRecommendationReason, writtenExplanation }) => {
+            const focusedPick =
+              selectedFootballGroup === 'multi_goals' && topPick?.marketCategory !== 'multi_goals'
+                ? predictions.find(
+                    (p) =>
+                      matchesFootballMarketGroup(p, 'multi_goals') &&
+                      !p.isSpeculative &&
+                      Boolean(p.isValidated) &&
+                      (p.rankingScore ?? 0) > 0
+                  ) || topPick
+                : selectedFootballGroup === 'goal_runs' && topPick?.marketCategory !== 'goal_runs'
+                ? predictions
+                    .filter((p) => matchesFootballMarketGroup(p, 'goal_runs'))
+                    .sort(
+                      (a, b) =>
+                        (b.calibratedProbability ?? b.modelProbability) -
+                        (a.calibratedProbability ?? a.modelProbability)
+                    )[0] || topPick
+                : topPick;
+            const syncedWrittenExplanation =
+              focusedPick &&
+              topPick?.marketCode !== focusedPick.marketCode
+                ? (() => {
+                    const regenerated = generateFootballExplanation({
+                      fixture,
+                      evaluation: {
+                        topPick: focusedPick,
+                        predictions,
+                        noRecommendationReason,
+                      },
+                      context,
+                    });
+                    if (writtenExplanation?.tierLocked) {
+                      return {
+                        ...regenerated,
+                        fullSummary: '',
+                        driverTiles: [],
+                        reasoning: {},
+                        alternates: [],
+                        marketBoard: [],
+                        tierLocked: true,
+                        dailySummaryLimitReached: Boolean(writtenExplanation.dailySummaryLimitReached),
+                      };
+                    }
+                    return writtenExplanation
+                      ? {
+                          ...regenerated,
+                          tierLocked: writtenExplanation.tierLocked,
+                          dailySummaryLimitReached: writtenExplanation.dailySummaryLimitReached,
+                        }
+                      : regenerated;
+                  })()
+                : writtenExplanation;
+            return (
+              <FixtureCard
+                key={fixture.id}
+                fixture={fixture}
+                topPrediction={focusedPick}
+                noRecommendationReason={noRecommendationReason}
+                writtenExplanation={syncedWrittenExplanation}
+              />
+            );
+          })}
+        </div>
+      ) : !storedHistoryMode && (error || !liveDataAvailable) && fixtures.length === 0 ? (
+        <div className="border border-[var(--danger)]/30 bg-[var(--danger-soft)] rounded-[18px] p-6 text-center space-y-3">
+          <div className="w-[46px] h-[46px] rounded-full bg-[var(--danger)]/20 text-[var(--danger)] flex items-center justify-center mx-auto">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <div className="font-display text-[16px] font-bold text-[var(--text)]">
+            {isOffline
+              ? 'Offline: browser is not connected'
+              : error || `Fixtures unavailable${serverStatus ? ` (${serverStatus})` : ''}`}
+          </div>
+          <p className="text-[12.5px] text-[var(--text-2)] max-w-sm mx-auto leading-[1.5]">
+            {isOffline
+              ? 'Your browser appears offline and no saved copy exists for this filter.'
+              : `Request could not load fresh fixtures${lastUpdated ? ` (last updated ${lastUpdated})` : ''}.`}
+          </p>
+          {failedProvider && (
+            <div className="text-[12px] text-[var(--danger)]">
+              Failed provider: <span className="font-semibold">{failedProvider}</span>
+            </div>
+          )}
+          {quotaHeaders && Object.keys(quotaHeaders).length > 0 && (
+            <div className="mt-2 p-2.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-left max-w-sm mx-auto text-[11px] text-[var(--text-2)] space-y-1">
+              <div className="text-[var(--text)] font-semibold">Quota response headers</div>
+              {Object.entries(quotaHeaders).map(([key, val]) => (
+                <div key={key} className="flex justify-between tabular-nums">
+                  <span className="text-[var(--text-3)]">{key}:</span>
+                  <span className="text-[var(--text)]">{val}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3">
+          <div className="w-[46px] h-[46px] rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] mx-auto">
+            <Calendar className="w-5 h-5" strokeWidth={2} />
+          </div>
+          <div className="font-display text-[15px] font-semibold text-[var(--text)]">
+            No games scheduled
+          </div>
+          <p className="text-[12.5px] text-[var(--text-2)] max-w-xs mx-auto leading-[1.5]">
+            No football matches matched your current search and filter parameters.
+          </p>
+          {hasActiveFilters && (
+            <div>
+              <button
+                onClick={handleClearFilters}
+                type="button"
+                className="min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--surface)] text-[12.5px] font-medium text-[var(--text)] transition-colors touch-press"
+              >
+                Clear filters
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {!isInitialLoading && !isLoading && hasMore && (
+      {!isLoading && hasMore && (
         <div className="pt-2 flex justify-center">
           <button
             type="button"
@@ -1302,12 +1314,11 @@ export default function MatchesPage() {
   return (
     <Suspense
       fallback={
-        <LogoLoader
-          fullScreen
-          size={56}
-          noun="Fixtures"
-          subtitle="Getting today's matches and picks."
-        />
+        <div className="space-y-4 py-2 animate-pulse">
+          <div className="h-8 w-40 bg-[var(--surface)] rounded-[8px]" />
+          <div className="h-11 bg-[var(--surface)] rounded-[12px]" />
+          <div className="h-48 bg-[var(--surface)] rounded-[18px]" />
+        </div>
       }
     >
       <MatchesPageInner />

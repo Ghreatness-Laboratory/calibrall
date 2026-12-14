@@ -1,12 +1,6 @@
 import React, { Suspense } from 'react';
 import type { Metadata } from 'next';
-import nextDynamic from 'next/dynamic';
-import LogoLoader from '@/components/LogoLoader';
-
-const AdminConsoleClient = nextDynamic(() => import('@/components/admin/AdminConsoleClient'), {
-  ssr: false,
-  loading: () => <LogoLoader fullScreen size={46} label="Loading admin console" />,
-});
+import AdminConsoleClient from '@/components/admin/AdminConsoleClient';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +15,11 @@ export const metadata: Metadata = {
 export default function AdminPage() {
   return (
     <Suspense
-      fallback={<LogoLoader fullScreen size={46} label="Loading admin console" />}
+      fallback={
+        <div className="p-6 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] text-[13px] text-[var(--text-2)]">
+          Loading admin console...
+        </div>
+      }
     >
       <AdminConsoleClient />
     </Suspense>

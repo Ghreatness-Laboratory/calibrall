@@ -47,17 +47,6 @@ import {
   getLeagueH2HModeSync,
   isH2HPromotedForLeagueMarket,
 } from '../h2hConfigStore';
-import {
-  BOTH_TEAMS_CARDS_LABEL,
-  BOTH_TEAMS_CARDS_MARKET_NO,
-  BOTH_TEAMS_CARDS_MARKET_YES,
-  BOTH_TEAMS_CARDS_PLAIN_ENGLISH,
-  computeBothTeamsCardsProbability,
-  evaluateBothTeamsCardsSide,
-  isBothTeamsCardsMarketCode,
-  isBothTeamsCardsPromoted,
-} from '../bothTeamsCards';
-import { buildCardsSupportingStats } from '../cardsEvidence';
 
 export const PICK_CONFIDENCE_THRESHOLD = 0.70;
 export const MULTI_GOALS_HIGH_THRESHOLD = 0.60;
@@ -510,12 +499,7 @@ export class DixonColesV25Evaluator {
       let skillVsDeviggedMarket: number | null | undefined = undefined;
       let calProb = cand.rawProb;
 
-      if (isBothTeamsCardsMarketCode(cand.marketCode)) {
-        // Already calibrated via fitted correlation + Platt parameters in computeBothTeamsCardsProbability
-        calProb = cand.rawProb;
-        deviggedMarketProb = undefined;
-        skillVsDeviggedMarket = null;
-      } else if (cand.marketCategory === 'multi_goals' && cand.multiGoalsMeta) {
+      if (cand.marketCategory === 'multi_goals' && cand.multiGoalsMeta) {
         const calibration = DixonColesV25Engine.calibrateMultiGoalsPrediction(
           cand.rawProb,
           cand.multiGoalsMeta.scope,
@@ -999,7 +983,7 @@ export class DixonColesV25Evaluator {
           ? `Below ${candThresholdPct}% confidence threshold (${(calProb * 100).toFixed(1)}% calibrated).`
           : cand.marketOdds
           ? `Cleared ${candThresholdPct}% threshold (${(calProb * 100).toFixed(1)}%) with real price @${cand.marketOdds.toFixed(2)} (devigged ${((deviggedMarketProb ?? 0) * 100).toFixed(1)}%, EV ${(ev ?? 0) >= 0 ? '+' : ''}${((ev ?? 0) * 100).toFixed(1)}%).`
-          : `Cleared ${candThresholdPct}% threshold (${(calProb * 100).toFixed(1)}% vs ${(baseRate * 100).toFixed(1)}% baseline, +${(edgeOverBaseline * 100).toFixed(1)}% lift); no bookmaker odds stored so no price claim made.`
+          : `Cleared ${candThresholdPct}% threshold (${(calProb * 100).toFixed(1)}% vs ${(baseRate * 100).toFixed(1)}% baseline, +${(edgeOverBaseline * 100).toFixed(1)}% edge); no bookmaker odds stored so no EV claimed.`
       );
 
       const evidence: PickEvidence = {
@@ -1035,35 +1019,10 @@ export class DixonColesV25Evaluator {
         referee: {
           announced: features.discipline.refereeAnnounced,
           name: features.discipline.refereeAnnounced ? cleanDisplayText(features.discipline.refereeName) : undefined,
-          rawAvgCardsPerMatch:
-            features.discipline.refereeAnnounced &&
-            features.discipline.refereeSampleSize > 0 &&
-            typeof features.discipline.refereeRawAvgCards === 'number'
-              ? Number(features.discipline.refereeRawAvgCards.toFixed(2))
-              : undefined,
           shrunkCardsPerMatch: features.discipline.refereeAnnounced ? Number(features.discipline.refereeCardsPerMatch.toFixed(2)) : undefined,
           leagueBaseline: features.discipline.refereeLeagueBaseline > 0 ? Number(features.discipline.refereeLeagueBaseline.toFixed(2)) : undefined,
           explanation: cleanDisplayText(features.discipline.refereeExplanation),
         },
-        ...(fam === 'bookings' || cand.marketCategory === 'bookings'
-          ? {
-              cardsEvidence:
-                buildCardsSupportingStats({
-                  homeTeamName: context.homeTeamName,
-                  awayTeamName: context.awayTeamName,
-                  homeVenueCardedCount: context.homeVenueCardedCount,
-                  homeVenueCardedSample: context.homeVenueCardedSample,
-                  awayVenueCardedCount: context.awayVenueCardedCount,
-                  awayVenueCardedSample: context.awayVenueCardedSample,
-                  leagueBaseRate: baseRate,
-                  leagueAvgCards: features.discipline.cardsLeagueBaseline,
-                  referee: features.discipline.refereeAnnounced ? features.discipline.refereeName : undefined,
-                  refereeAnnounced: features.discipline.refereeAnnounced,
-                  refereeRawAvgCards: features.discipline.refereeRawAvgCards,
-                  refereeMatchCount: features.discipline.refereeSampleSize,
-                }) ?? undefined,
-            }
-          : {}),
         h2h: {
           meetingsCount: h2hBundle?.meetingsCount ?? h2hMeetingsCount,
           shrunkGoalDiff: Number(features.h2h.shrunkGoalDiff.toFixed(3)),
@@ -1262,14 +1221,6 @@ export class DixonColesV25Evaluator {
         const span = p.multiGoalsMeta.span;
         if (span >= 5) return false;
         if (span === 4 && pickProb <= 0.80) return false;
-      }
-
-      if (isBothTeamsCardsMarketCode(p.marketCode)) {
-        if (!isBothTeamsCardsPromoted()) return false;
-        const side = p.marketCode === BOTH_TEAMS_CARDS_MARKET_YES ? 'YES' : 'NO';
-        if (!evaluateBothTeamsCardsSide(side, pickProb, context.competitionCode).qualified) {
-          return false;
-        }
       }
 
       if (p.marketOdds && p.marketOdds > 1.0) {
@@ -2232,47 +2183,6 @@ export class DixonColesV25Evaluator {
           });
         }
       });
-
-      // 8b. Both teams to receive a card (Yes / No) — strictly hidden from live predictions until promoted from shadow
-      if (isBothTeamsCardsPromoted()) {
-        const btc = computeBothTeamsCardsProbability({
-          competitionCode: context.competitionCode,
-          expectedHomeCards: cards.expectedHomeCards,
-          expectedAwayCards: cards.expectedAwayCards,
-          leagueAvgTotalCards: features.discipline.cardsLeagueBaseline,
-          shadowRefereeMultiplier: features.discipline.shadowRefereeMultiplier,
-        });
-        const evalYes = evaluateBothTeamsCardsSide('YES', btc.pYes, context.competitionCode);
-        if (evalYes.qualified) {
-          list.push({
-            marketCode: BOTH_TEAMS_CARDS_MARKET_YES,
-            optionType: 'bookings',
-            marketCategory: 'bookings',
-            marketName: BOTH_TEAMS_CARDS_LABEL,
-            selection: `${BOTH_TEAMS_CARDS_LABEL}: Yes`,
-            period: 'REGULAR_TIME',
-            settlementRule: BOTH_TEAMS_CARDS_PLAIN_ENGLISH,
-            rawProb: btc.pYes,
-            marketOdds: undefined,
-            plainEnglishReason: `${BOTH_TEAMS_CARDS_PLAIN_ENGLISH} ${evalYes.reason}`,
-          });
-        }
-        const evalNo = evaluateBothTeamsCardsSide('NO', btc.pNo, context.competitionCode);
-        if (evalNo.qualified) {
-          list.push({
-            marketCode: BOTH_TEAMS_CARDS_MARKET_NO,
-            optionType: 'bookings',
-            marketCategory: 'bookings',
-            marketName: BOTH_TEAMS_CARDS_LABEL,
-            selection: `${BOTH_TEAMS_CARDS_LABEL}: No`,
-            period: 'REGULAR_TIME',
-            settlementRule: BOTH_TEAMS_CARDS_PLAIN_ENGLISH,
-            rawProb: btc.pNo,
-            marketOdds: undefined,
-            plainEnglishReason: `${BOTH_TEAMS_CARDS_PLAIN_ENGLISH} ${evalNo.reason}`,
-          });
-        }
-      }
     }
 
     // 9 & 10. Half-time & Highest Scoring Half (Gated strictly on hasHalfTimeGoals)

@@ -1292,7 +1292,7 @@ export default function SlipStage2Results({
                           </div>
                         </div>
                         <div className="min-w-0">
-                          <div className="text-[10.5px] text-[var(--text-3)]">Return vs price</div>
+                          <div className="text-[10.5px] text-[var(--text-3)]">Value vs price</div>
                           <div
                             className={`font-mono font-semibold tabular-nums truncate ${
                               eff.ev !== null && eff.ev >= 0
@@ -1435,7 +1435,6 @@ export default function SlipStage2Results({
                   src={sharePreview.dataUrl}
                   width={sharePreview.width}
                   height={sharePreview.height}
-                  loading="lazy"
                   alt="Calibrall slip verdict share card"
                   data-testid="share-result-preview-img"
                   className="w-full max-w-[300px] h-auto max-h-[60dvh] rounded-[14px] mx-auto block object-contain border border-[var(--line)]"

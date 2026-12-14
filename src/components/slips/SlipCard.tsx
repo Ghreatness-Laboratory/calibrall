@@ -10,10 +10,14 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Clock,
+  ShieldCheck,
   PlusCircle,
   RotateCcw,
+  ExternalLink,
   Shield,
   TrendingUp,
+  CheckCircle2,
 } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { BOLD_LEG_CONFIG } from '@/lib/tiers';
@@ -25,16 +29,7 @@ import {
   pushSlipOddsUp,
   removeBoldLegsFromSlip,
 } from '@/lib/slips/slipProbability';
-import {
-  SLIP_MARKET_OPTIONS,
-  type BuiltSlip,
-  type SlipCalibrationLegRow,
-  type SlipCandidateLeg,
-} from '@/lib/slips/types';
-import {
-  formatBuilderComparisonLine,
-  legDiffersFromFixtures,
-} from '@/lib/slips/comparisonCopy';
+import type { BuiltSlip, SlipCalibrationLegRow, SlipCandidateLeg } from '@/lib/slips/types';
 
 interface SlipCardProps {
   slip: BuiltSlip;
@@ -50,78 +45,12 @@ interface SlipCardProps {
   onUpdateSlip?: (updated: BuiltSlip, previousSlipId?: string) => void;
 }
 
-const LONG_TZ_ABBREV_MAP: Record<string, string> = {
-  'West Africa Standard Time': 'WAT',
-  'West Africa Time': 'WAT',
-  'Central Africa Time': 'CAT',
-  'East Africa Time': 'EAT',
-  'South Africa Standard Time': 'SAST',
-  'Greenwich Mean Time': 'GMT',
-  'British Summer Time': 'BST',
-  'Central European Standard Time': 'CET',
-  'Central European Summer Time': 'CEST',
-  'Central European Time': 'CET',
-  'Eastern European Standard Time': 'EET',
-  'Eastern European Summer Time': 'EEST',
-};
-
-export function getLocalTimezoneAbbrev(date: Date): string {
-  try {
-    const shortParts = new Intl.DateTimeFormat('en-US', {
-      timeZoneName: 'short',
-    }).formatToParts(date);
-    const shortVal =
-      shortParts.find((p) => p.type === 'timeZoneName')?.value || '';
-    if (shortVal && !/^(GMT|UTC)[+-]\d/.test(shortVal)) {
-      return shortVal;
-    }
-
-    const longParts = new Intl.DateTimeFormat('en-US', {
-      timeZoneName: 'long',
-    }).formatToParts(date);
-    const longVal =
-      longParts.find((p) => p.type === 'timeZoneName')?.value || '';
-    if (longVal && LONG_TZ_ABBREV_MAP[longVal]) {
-      return LONG_TZ_ABBREV_MAP[longVal];
-    }
-
-    const tzId = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (tzId) {
-      const ngShort = new Intl.DateTimeFormat('en-NG', {
-        timeZoneName: 'short',
-        timeZone: tzId,
-      })
-        .formatToParts(date)
-        .find((p) => p.type === 'timeZoneName')?.value;
-      if (ngShort && !/^(GMT|UTC)[+-]\d/.test(ngShort)) {
-        return ngShort;
-      }
-    }
-
-    return shortVal || 'Local';
-  } catch {
-    return 'Local';
-  }
-}
-
-export function formatLocalKickoffWithTz(iso: string): string {
+function formatLocalKickoff(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return 'Scheduled';
-  try {
-    const day = new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d);
-    let time = new Intl.DateTimeFormat('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(d);
-    if (time.startsWith('24:')) {
-      time = `00:${time.slice(3)}`;
-    }
-    const tz = getLocalTimezoneAbbrev(d);
-    return cleanDisplayText(`${day} ${time} (${tz})`);
-  } catch {
-    return 'Scheduled';
-  }
+  const day = d.toLocaleDateString([], { weekday: 'short' });
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  return cleanDisplayText(`${day} ${time}`);
 }
 
 function getRiskLabel(slip: BuiltSlip): string {
@@ -136,94 +65,110 @@ function getTierDisplayLabel(tier: SlipCandidateLeg['confidenceTier']): string {
   return 'Medium';
 }
 
-function getMarketFamilyLabel(leg: SlipCandidateLeg): string {
-  if (leg.marketGroup === 'match_result') return 'Match result';
-  if (leg.marketGroup === 'goal_runs') return 'Goal runs';
-  const matched = SLIP_MARKET_OPTIONS.find((opt) => opt.key === leg.marketGroup);
-  if (matched) return cleanDisplayText(matched.label);
-  return cleanDisplayText(leg.marketScope || leg.marketName);
-}
-
-function formatPctIntOrOneDecimal(pct: number): string {
-  if (!Number.isFinite(pct)) return '0%';
-  return pct >= 1 ? `${Math.round(pct)}%` : `${pct.toFixed(1)}%`;
-}
-
-function formatRangeCompact(range?: [number, number]): string | null {
-  if (!range || range.length !== 2) return null;
-  const low = range[0] >= 10 ? Math.round(range[0]) : Number(range[0].toFixed(1));
-  const high = range[1] >= 10 ? Math.round(range[1]) : Number(range[1].toFixed(1));
-  return `${low}–${high}%`;
+function formatBuilderComparisonLine(leg: SlipCandidateLeg, targetOdds: number): string {
+  const ref = leg.fixturesPickRef;
+  if (ref && ref.selection) {
+    const fxSel = cleanDisplayText(ref.selection);
+    const fxPct = Math.round(ref.calibratedProbability * 100);
+    const bSel = cleanDisplayText(leg.selection);
+    const bPct = Math.round(leg.calibratedProbability * 100);
+    const targetStr =
+      targetOdds >= 100
+        ? Math.round(targetOdds).toLocaleString('en-US')
+        : targetOdds.toFixed(2);
+    const reason =
+      leg.calibratedProbability > ref.calibratedProbability + 0.005
+        ? `safer for a ${targetStr} slip`
+        : `better odds fit for a ${targetStr} slip`;
+    return `Fixtures pick: ${fxSel} \u00b7 ${fxPct}%  \u2192  Builder: ${bSel} \u00b7 ${bPct}% (${reason})`;
+  }
+  return cleanDisplayText(
+    leg.alternateReason || 'Builder pick chosen from all markets for target slip'
+  );
 }
 
 export function formatSlipAsPlainText(slip: BuiltSlip): string {
   const lines: string[] = [];
   const variantTag = slip.variantLabel ? ` [${slip.variantLabel}]` : '';
   lines.push(`Calibrall Slip ${slip.rank}${variantTag} (${getRiskLabel(slip)})`);
-
-  const firstKickoffIso =
-    slip.firstKickoffUtc || slip.legs[0]?.kickoffTime || slip.createdAt;
-  const localKickoff = formatLocalKickoffWithTz(firstKickoffIso);
-  const pctStr = formatPctIntOrOneDecimal(slip.estimatedHitChancePct);
-
-  if (slip.legsCount === 1) {
-    lines.push(`1 leg, ${pctStr} chance. Kicks off ${localKickoff}.`);
-  } else {
-    const weakestText = cleanDisplayText(
-      slip.weakestLegLabel ||
-        `${slip.legs[0]?.matchLabel || ''} ${slip.legs[0]?.selection || ''}`
-    );
-    lines.push(
-      `${slip.legsCount} legs, ${pctStr} chance. Weakest leg: ${weakestText}. First kickoff ${localKickoff}.`
-    );
+  if (slip.summaryLine) {
+    lines.push(cleanDisplayText(slip.summaryLine));
   }
-
-  const isBookableSlip = slip.isBookable !== false && !slip.includesModelFairOdds;
-  const slipOddsLabel = isBookableSlip ? 'Bookmaker odds' : 'Fair odds';
-  const rangeStr = formatRangeCompact(slip.hitChanceRangePct);
+  const rangeTxt =
+    slip.hitChanceRangePct && slip.hitChanceRangePct.length === 2
+      ? ` (${slip.hitChanceRangePct[0].toFixed(1)}% to ${slip.hitChanceRangePct[1].toFixed(1)}%)`
+      : '';
   lines.push(
-    `Combined odds: ${formatOddsNumber(slip.combinedOdds)} (${slipOddsLabel}) | Hit chance: ${pctStr}${
-      rangeStr ? ` (range ${rangeStr})` : ''
-    } | Slip locks at ${localKickoff}`
+    `Combined odds: ${formatOddsNumber(slip.combinedOdds)} | Hit chance: ${slip.estimatedHitChancePct.toFixed(
+      slip.estimatedHitChancePct < 1 ? 2 : 1
+    )}%${rangeTxt} | ${slip.legsCount} ${slip.legsCount === 1 ? 'leg' : 'legs'}`
   );
-  if (!isBookableSlip) {
-    const fairTotalText = formatOddsNumber(slip.fairTotalOdds ?? slip.combinedOdds);
-    lines.push(
-      `Play only if your bookmaker offers at least ${fairTotalText}. Lower is not worth it.`
-    );
+  if (slip.locksAtText) {
+    lines.push(cleanDisplayText(slip.locksAtText));
+  }
+  if (slip.startsSoonNotice) {
+    lines.push(cleanDisplayText(slip.startsSoonNotice));
+  }
+  if (slip.bandTradeoffText) {
+    lines.push(`Band trade off: ${cleanDisplayText(slip.bandTradeoffText)}`);
+  }
+  if (slip.closestLabel) {
+    lines.push(cleanDisplayText(slip.closestLabel));
+  }
+  if (slip.includesModelFairOdds && slip.modelFairWarning) {
+    lines.push(cleanDisplayText(slip.modelFairWarning));
   }
   lines.push('');
-
   slip.legs.forEach((leg, idx) => {
-    const showWeakest =
-      slip.legsCount >= 2 &&
-      leg.matchId === slip.weakestLegMatchId &&
-      leg.marketCode === slip.weakestLegMarketCode;
+    const isWeakest =
+      leg.matchId === slip.weakestLegMatchId && leg.marketCode === slip.weakestLegMarketCode;
+    const isBoldLeg = Boolean(
+      leg.isBold || leg.isAddedBoldLeg || leg.calibratedProbability < 0.60
+    );
     const tierText = getTierDisplayLabel(leg.confidenceTier);
-    const comparisonLine = formatBuilderComparisonLine(leg, {
-      bandId: slip.bandId,
-      riskLevel: slip.riskLevel,
-      targetOdds: slip.targetOdds,
-      legsCount: slip.legsCount,
-      mutationAction: slip.mutationDelta?.action ?? null,
-    });
+    const sourceTag = leg.isAlternate ? ' [Builder pick]' : '';
     lines.push(
       `${idx + 1}. ${cleanDisplayText(leg.matchLabel)} (${cleanDisplayText(
         leg.competitionName
-      )}, ${formatLocalKickoffWithTz(leg.kickoffTime)})`
+      )}, ${formatLocalKickoff(leg.kickoffTime)})`
     );
     lines.push(
-      `   Pick: ${cleanDisplayText(leg.selection)} (${getMarketFamilyLabel(leg)}) | Odds: ${leg.decimalOdds.toFixed(
-        2
-      )} | Prob: ${Math.round(leg.calibratedProbability * 100)}% | Tier: ${tierText}${
-        showWeakest ? ' [Weakest leg]' : ''
+      `   Pick: ${cleanDisplayText(leg.selection)} (${cleanDisplayText(
+        leg.marketScope || leg.marketName
+      )})${sourceTag}`
+    );
+    if (leg.isAlternate) {
+      lines.push(`   ${formatBuilderComparisonLine(leg, slip.targetOdds)}`);
+    }
+    const bookLabel =
+      leg.oddsSourceType === 'real_bookmaker'
+        ? cleanDisplayText(leg.bookmakerName)
+        : 'Fair odds (model)';
+    lines.push(
+      `   Price: ${leg.decimalOdds.toFixed(2)} (${bookLabel}, ${cleanDisplayText(
+        leg.priceAgeLabel
+      )}) | Prob: ${(leg.calibratedProbability * 100).toFixed(1)}% (${cleanDisplayText(
+        leg.probabilitySourceLabel ||
+          (leg.oddsSourceType === 'real_bookmaker'
+            ? 'same as fixtures'
+            : 'model estimate, no market price')
+      )}) | Tier: ${tierText}${
+        leg.isSpeculative ? ' [Speculative]' : ''
+      }${leg.marketGroup === 'goal_runs' ? ' [Goal runs]' : ''}${
+        leg.passedBacktest === false && leg.marketGroup !== 'goal_runs'
+          ? ' [Unvalidated market]'
+          : ''
+      }${isBoldLeg ? ' [Risky]' : ''}${leg.isExperimental ? ' [Experimental]' : ''}${
+        isWeakest ? ' [Weakest leg]' : ''
       }`
     );
-    if (comparisonLine) {
-      lines.push(`   ${comparisonLine}`);
-    }
+    lines.push(`   Why: ${cleanDisplayText(leg.oneLineWhy)}`);
   });
   lines.push('');
+  if (slip.correlationBreakdownText) lines.push(cleanDisplayText(slip.correlationBreakdownText));
+  if (slip.marginBreakdownText) lines.push(cleanDisplayText(slip.marginBreakdownText));
+  if (slip.winFrequencyNote) lines.push(cleanDisplayText(slip.winFrequencyNote));
+  lines.push(cleanDisplayText(slip.honestNotice));
   lines.push(cleanDisplayText(slip.responsibleFooter));
   return lines.join('\n');
 }
@@ -233,7 +178,7 @@ function BookmakerComparisonToggle({ leg }: { leg: SlipCandidateLeg }) {
   if (!leg.bookmakerQuotes || leg.bookmakerQuotes.length <= 1) return null;
 
   return (
-    <div className="pt-1">
+    <div className="pt-1.5">
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
@@ -242,7 +187,7 @@ function BookmakerComparisonToggle({ leg }: { leg: SlipCandidateLeg }) {
         <span>
           {expanded
             ? 'Hide bookmaker prices'
-            : `Compare ${leg.bookmakerQuotes.length} bookmaker prices`}
+            : `Compare ${leg.bookmakerQuotes.length} stored bookmakers`}
         </span>
         {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
       </button>
@@ -260,8 +205,6 @@ function BookmakerComparisonToggle({ leg }: { leg: SlipCandidateLeg }) {
                 </span>
                 <span className="text-[10px] text-[var(--text-3)]">
                   {cleanDisplayText(q.ageLabel)}
-                  {q.derivedFrom1X2 ? ' · Derived from 1X2 (approximate)' : ''}
-                  {q.isStalePrice || q.isStale ? ' · Stale (>6h)' : ''}
                 </span>
               </div>
               <span
@@ -284,6 +227,9 @@ export default function SlipCard({
   bestPriceComparison,
   isSaved,
   onSaveSlip,
+  isTracked = false,
+  isTracking = false,
+  onTrackSlip,
   fixtureAlternatives = [],
   boldCandidates = [],
   calibrationRows,
@@ -291,7 +237,6 @@ export default function SlipCard({
 }: SlipCardProps) {
   const [copied, setCopied] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [boldNote, setBoldNote] = useState<string | null>(slip.boldDeltaText ?? null);
 
   useEffect(() => {
@@ -369,95 +314,101 @@ export default function SlipCard({
     }
     try {
       await navigator.clipboard.writeText(text);
-      setShareFeedback('Copied');
+      setShareFeedback('Copied to share');
       setTimeout(() => setShareFeedback(null), 1800);
     } catch {
       setShareFeedback(null);
     }
   };
 
-  const isBookableSlip = slip.isBookable !== false && !slip.includesModelFairOdds;
-  const fairTotalDisplay = formatOddsNumber(slip.fairTotalOdds ?? slip.combinedOdds);
-  const fairWarningMessage = `Play only if your bookmaker offers at least ${fairTotalDisplay}. Lower is not worth it.`;
-
-  const firstKickoffIso =
-    slip.firstKickoffUtc || slip.legs[0]?.kickoffTime || slip.createdAt;
-  const localFirstKickoff = formatLocalKickoffWithTz(firstKickoffIso);
-  const hitChanceDisplay = formatPctIntOrOneDecimal(slip.estimatedHitChancePct);
-  const rangeDisplay = formatRangeCompact(slip.hitChanceRangePct);
-  const weakestLegText = cleanDisplayText(
-    slip.weakestLegLabel ||
-      `${slip.legs[0]?.matchLabel || ''} ${slip.legs[0]?.selection || ''}`
-  );
-  const summaryBoxText =
-    slip.legsCount === 1
-      ? `1 leg, ${hitChanceDisplay} chance. Kicks off ${localFirstKickoff}.`
-      : `${slip.legsCount} legs, ${hitChanceDisplay} chance. Weakest leg: ${weakestLegText}. First kickoff ${localFirstKickoff}.`;
-
-  const showAdjustBox = Boolean(
-    onUpdateSlip && (saferPreview || pushOddsPreview || slip.mutationDelta)
-  );
-
   return (
-    <article className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 sm:p-4 space-y-3">
-      {/* Row 1: Slip N + Risk chip on left; FAIR ODDS / BOOKMAKER ODDS + large lime total odds on right */}
-      <div className="space-y-1.5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2 flex-wrap min-w-0 pt-0.5">
-            <span className="font-display text-[16px] font-bold text-[var(--text)] whitespace-nowrap">
+    <article className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3.5">
+      {/* Plain-English top summary line */}
+      {slip.summaryLine && (
+        <div className="rounded-[12px] px-3 py-2 bg-[var(--accent-soft)]/50 border border-[var(--accent)]/30 text-[12.5px] font-semibold text-[var(--text)] leading-[1.4]">
+          {cleanDisplayText(slip.summaryLine)}
+        </div>
+      )}
+
+      {/* Header summary */}
+      <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--line)]">
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-display text-[15px] font-bold text-[var(--text)]">
               {slip.variantLabel ? cleanDisplayText(slip.variantLabel) : `Slip ${slip.rank}`}
             </span>
-            <span className="px-2 py-0.5 rounded-[7px] text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)] whitespace-nowrap">
+            <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
               {getRiskLabel(slip)}
             </span>
-            {slip.isClosestFallback && (
-              <span className="px-2 py-0.5 rounded-[7px] text-[10.5px] font-semibold bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[var(--medium)] whitespace-nowrap">
-                Closest match
+            <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)] tabular-nums">
+              {slip.legsCount} {slip.legsCount === 1 ? 'leg' : 'legs'}
+            </span>
+            {slip.isBestForTarget && !slip.isClosestFallback && (
+              <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-bold bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)]">
+                Best for target
+              </span>
+            )}
+            {slip.isClosestFallback && slip.closestLabel && (
+              <span className="px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[var(--medium)]">
+                {cleanDisplayText(slip.closestLabel)}
               </span>
             )}
           </div>
 
-          <div className="text-right shrink-0">
-            <div className="text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-3)] font-bold leading-none">
-              {isBookableSlip ? 'BOOKMAKER ODDS' : 'FAIR ODDS'}
-            </div>
-            <div className="font-display text-[22px] font-bold text-[var(--accent)] tabular-nums leading-tight mt-0.5">
-              {formatOddsNumber(slip.combinedOdds)}
-            </div>
-          </div>
-        </div>
-
-        {/* Row 2: Bold hit chance + muted range on left; single status chip on right */}
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="min-w-0 flex items-baseline gap-1.5 flex-wrap tabular-nums">
-            <span className="text-[14px] font-bold text-[var(--text)]">
-              {hitChanceDisplay}
+          <div className="text-[12px] text-[var(--text-2)] flex items-center gap-x-2.5 gap-y-0.5 flex-wrap">
+            <span className="font-semibold text-[var(--accent)] tabular-nums">
+              Hit chance{' '}
+              {slip.estimatedHitChancePct.toFixed(slip.estimatedHitChancePct < 1 ? 2 : 1)}%
+              {slip.hitChanceRangePct && slip.hitChanceRangePct.length === 2
+                ? ` (${slip.hitChanceRangePct[0].toFixed(1)}% to ${slip.hitChanceRangePct[1].toFixed(1)}%)`
+                : ''}
             </span>
-            <span className="text-[12px] text-[var(--text-2)]">
-              {rangeDisplay ? `chance · range ${rangeDisplay}` : 'chance'}
-            </span>
+            <span>{cleanDisplayText(slip.targetProximityLabel)}</span>
           </div>
 
-          <span
-            className={`px-2 py-0.5 rounded-[7px] text-[10.5px] font-bold border shrink-0 whitespace-nowrap ${
-              isBookableSlip
-                ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
-                : 'bg-[var(--medium-soft)] border-[var(--medium)]/40 text-[var(--medium)]'
-            }`}
-          >
-            {isBookableSlip ? 'Live price' : 'No live price'}
-          </span>
-        </div>
-      </div>
+          {slip.locksAtText && (
+            <div className="text-[11px] font-medium text-[var(--text-2)] flex items-center gap-1.5 tabular-nums">
+              <Clock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span>{cleanDisplayText(slip.locksAtText)}</span>
+            </div>
+          )}
 
-      {/* Summary box: single line */}
-      <div className="rounded-[12px] px-3 py-2 bg-[var(--surface-2)] border border-[var(--line)] text-[12px] font-medium text-[var(--text)] leading-[1.4] tabular-nums">
-        {cleanDisplayText(summaryBoxText)}
+          {slip.weakestLegLabel && (
+            <div className="text-[11px] text-[var(--text-3)]">
+              Weakest leg: <span className="font-semibold text-[var(--text-2)]">{cleanDisplayText(slip.weakestLegLabel)}</span>
+            </div>
+          )}
+
+          {slip.bandTradeoffText && (
+            <div className="text-[11px] font-medium text-[var(--text-2)] tabular-nums">
+              Trade off: {cleanDisplayText(slip.bandTradeoffText)}
+            </div>
+          )}
+          {slip.closestWarningText && (
+            <div className="text-[11px] font-semibold text-[var(--medium)]">
+              {cleanDisplayText(slip.closestWarningText)}
+            </div>
+          )}
+          {slip.calibrationMessage && (
+            <div className="text-[10.5px] text-[var(--text-3)]">
+              {cleanDisplayText(slip.calibrationMessage)}
+            </div>
+          )}
+        </div>
+
+        <div className="text-right shrink-0">
+          <div className="text-[10.5px] uppercase tracking-wide text-[var(--text-3)] font-semibold">
+            Total odds
+          </div>
+          <div className="font-display text-[22px] font-bold text-[var(--text)] tabular-nums leading-tight">
+            {formatOddsNumber(slip.combinedOdds)}
+          </div>
+        </div>
       </div>
 
       {/* Kickoff within 30 minutes warning notice */}
       {slip.startsSoonNotice && (
-        <div className="rounded-[12px] px-3 py-2 bg-[var(--medium-soft)] border border-[var(--medium)]/45 flex items-start gap-2 text-[11.5px] font-semibold text-[var(--text)]">
+        <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/45 flex items-start gap-2 text-[12px] font-semibold text-[var(--text)]">
           <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
           <span>{cleanDisplayText(slip.startsSoonNotice)}</span>
         </div>
@@ -481,144 +432,16 @@ export default function SlipCard({
         </div>
       )}
 
-      {/* Legs */}
-      <div className="space-y-2.5">
-        {slip.legs.map((leg, idx) => {
-          const isWeakestMatch =
-            leg.matchId === slip.weakestLegMatchId &&
-            leg.marketCode === slip.weakestLegMarketCode;
-          const showWeakest = slip.legsCount >= 2 && isWeakestMatch;
-          const isBoldLeg = Boolean(
-            leg.isBold || leg.isAddedBoldLeg || leg.calibratedProbability < 0.60
-          );
-          const comparisonLine = formatBuilderComparisonLine(leg, {
-            bandId: slip.bandId,
-            riskLevel: slip.riskLevel,
-            targetOdds: slip.targetOdds,
-            legsCount: slip.legsCount,
-            mutationAction: slip.mutationDelta?.action ?? null,
-          });
-          const isGoalRunsLeg = leg.marketGroup === 'goal_runs';
-          const isUnvalidatedMarket = leg.passedBacktest === false && !isGoalRunsLeg;
-          const tierLabel = getTierDisplayLabel(leg.confidenceTier);
-          const marketFamilyLabel = getMarketFamilyLabel(leg);
-
-          return (
-            <div
-              key={`${leg.matchId}_${leg.marketCode}_${idx}`}
-              className={`rounded-[14px] p-3 border space-y-2 ${
-                showWeakest
-                  ? 'bg-[var(--medium-soft)]/35 border-[var(--medium)]/40'
-                  : 'bg-[var(--surface-2)]/70 border-[var(--line)]'
-              }`}
-            >
-              {/* Leg row 1: league + kickoff on left, tier chip (+ Weakest leg if 2+ legs) on right */}
-              <div className="flex items-center justify-between gap-2 min-w-0">
-                <div className="min-w-0 flex-1 flex items-center gap-1.5 text-[11px] text-[var(--text-3)]">
-                  <span className="truncate">{cleanDisplayText(leg.competitionName)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums whitespace-nowrap shrink-0">
-                    {formatLocalKickoffWithTz(leg.kickoffTime)}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {leg.isSpeculative && (
-                    <span className="px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/45 text-[var(--medium)] whitespace-nowrap">
-                      Speculative
-                    </span>
-                  )}
-                  {isGoalRunsLeg && (
-                    <span className="px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/45 text-[var(--medium)] whitespace-nowrap">
-                      Goal runs
-                    </span>
-                  )}
-                  {isUnvalidatedMarket && (
-                    <span className="px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/45 text-[var(--medium)] whitespace-nowrap">
-                      Unvalidated
-                    </span>
-                  )}
-                  {isBoldLeg && leg.confidenceTier !== 'LOW' && !leg.isSpeculative && (
-                    <span className="px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/45 text-[var(--medium)] whitespace-nowrap">
-                      Risky
-                    </span>
-                  )}
-                  {showWeakest && (
-                    <span className="px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/45 text-[var(--medium)] whitespace-nowrap">
-                      Weakest leg
-                    </span>
-                  )}
-                  <span
-                    className={`px-2 py-0.5 rounded-[6px] text-[10px] font-bold border whitespace-nowrap ${
-                      leg.confidenceTier === 'HIGH'
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
-                        : leg.confidenceTier === 'LOW'
-                        ? 'bg-[var(--medium-soft)] border-[var(--medium)]/45 text-[var(--medium)]'
-                        : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
-                    }`}
-                  >
-                    {tierLabel}
-                  </span>
-                </div>
-              </div>
-
-              {/* Match name */}
-              <div className="min-w-0">
-                <Link
-                  href={`/matches/${leg.matchId}`}
-                  className="text-[13.5px] sm:text-[14px] font-semibold leading-[1.3] text-[var(--text)] hover:text-[var(--accent)] transition-colors block break-words"
-                >
-                  {cleanDisplayText(leg.matchLabel)}
-                </Link>
-              </div>
-
-              {/* Pick in lime + market family once on left; price & prob on right */}
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="text-[13px] font-bold text-[var(--accent)] leading-[1.3]">
-                    {cleanDisplayText(leg.selection)}
-                  </div>
-                  <div className="text-[11px] text-[var(--text-3)] leading-[1.35]">
-                    {marketFamilyLabel}
-                    {leg.oddsSourceType === 'real_bookmaker' && leg.bookmakerName
-                      ? ` · ${cleanDisplayText(leg.bookmakerName)}`
-                      : ''}
-                  </div>
-                </div>
-
-                <div className="text-right shrink-0 tabular-nums">
-                  <div className="text-[14px] font-bold text-[var(--text)] leading-[1.2]">
-                    {leg.decimalOdds.toFixed(2)}
-                  </div>
-                  <div className="text-[11px] font-semibold text-[var(--text-2)]">
-                    {Math.round(leg.calibratedProbability * 100)}%
-                  </div>
-                </div>
-              </div>
-
-              {/* Thin divider + one line of why ONLY when it differs from Fixtures pick */}
-              {comparisonLine && legDiffersFromFixtures(leg) && (
-                <div className="pt-2 border-t border-[var(--line)] text-[11px] text-[var(--text-2)] leading-[1.4]">
-                  {cleanDisplayText(comparisonLine)}
-                </div>
-              )}
-
-              {bestPriceComparison && <BookmakerComparisonToggle leg={leg} />}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Amber warning box ONLY for slips with fair-odds legs */}
-      {!isBookableSlip && (
-        <div className="rounded-[12px] px-3 py-2.5 bg-[var(--medium-soft)] border border-[var(--medium)]/45 flex items-start gap-2 text-[12px] font-medium text-[var(--text)]">
+      {/* Model fair warning banner */}
+      {slip.includesModelFairOdds && slip.modelFairWarning && (
+        <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
           <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
-          <span className="leading-[1.4]">{fairWarningMessage}</span>
+          <span className="leading-[1.45]">{slip.modelFairWarning}</span>
         </div>
       )}
 
-      {/* Optional adjust controls (shown only when real same-match swaps exist) */}
-      {showAdjustBox && (
+      {/* Adjust this slip: Make it safer / Push odds up */}
+      {onUpdateSlip && (
         <div className="rounded-[12px] p-2.5 bg-[var(--surface-2)] border border-[var(--line)] space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -642,7 +465,7 @@ export default function SlipCard({
             </button>
           </div>
 
-          {slip.mutationDelta && (
+          {slip.mutationDelta ? (
             <div className="text-[11px] font-medium text-[var(--text)] tabular-nums leading-[1.4]">
               {cleanDisplayText(
                 `${
@@ -653,14 +476,20 @@ export default function SlipCard({
                   1
                 )}%, odds ${formatOddsNumber(slip.mutationDelta.beforeOdds)} to ${formatOddsNumber(
                   slip.mutationDelta.afterOdds
-                )}`
+                )} (correlation updated)`
               )}
+            </div>
+          ) : (
+            <div className="text-[10.5px] text-[var(--text-3)]">
+              {saferPreview || pushOddsPreview
+                ? 'Swap a leg on the same match to shift hit chance or total odds with correlation recalculated.'
+                : 'No stronger or higher odds alternative available on the same fixtures under active filters.'}
             </div>
           )}
         </div>
       )}
 
-      {/* Risky-only add-on leg controls */}
+      {/* Risky-only add-on leg controls + live delta */}
       {onUpdateSlip && (slip.riskLevel === 'bold' || slip.style === 'bold') && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3 py-2 bg-[var(--surface-2)] border border-[var(--line)]">
           <div className="flex items-center gap-2 flex-wrap">
@@ -681,7 +510,7 @@ export default function SlipCard({
                 className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)] text-[11.5px] font-semibold touch-press"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>Remove added</span>
+                <span>Remove added risky legs</span>
               </button>
             )}
           </div>
@@ -692,53 +521,246 @@ export default function SlipCard({
                 ? `Limit ${BOLD_LEG_CONFIG.maxAddedBoldLegs} risky legs reached`
                 : nextBoldPreview
                 ? `Next risky leg: +${nextBoldPreview.decimalOdds.toFixed(2)}`
-                : 'No risky leg matches active filters')}
+                : 'No risky leg (50% to 62%) matches active filters')}
           </div>
         </div>
       )}
 
-      {/* Compact expandable probability/margin math + footer */}
-      <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-3)] pt-0.5">
-        <button
-          type="button"
-          onClick={() => setDetailsOpen((prev) => !prev)}
-          className="inline-flex items-center gap-1 font-medium text-[var(--text-2)] hover:text-[var(--text)]"
-        >
-          <span>{detailsOpen ? 'Hide probability details' : 'Probability & margin details'}</span>
-          {detailsOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-        </button>
-        <span>{cleanDisplayText(slip.responsibleFooter)}</span>
+      {/* Legs */}
+      <div className="space-y-2.5">
+        {slip.legs.map((leg, idx) => {
+          const isWeakest =
+            leg.matchId === slip.weakestLegMatchId &&
+            leg.marketCode === slip.weakestLegMarketCode;
+          const isBoldLeg = Boolean(
+            leg.isBold || leg.isAddedBoldLeg || leg.calibratedProbability < 0.60
+          );
+          const isAlternateLeg = Boolean(leg.isAlternate);
+          const isGoalRunsLeg = leg.marketGroup === 'goal_runs';
+          const isUnvalidatedMarket = leg.passedBacktest === false && !isGoalRunsLeg;
+          const tierLabel = getTierDisplayLabel(leg.confidenceTier);
+
+          return (
+            <div
+              key={`${leg.matchId}_${leg.marketCode}_${idx}`}
+              className={`rounded-[14px] p-3 border space-y-2 ${
+                isWeakest
+                  ? 'bg-[var(--medium-soft)]/45 border-[var(--medium)]/40'
+                  : 'bg-[var(--surface-2)]/70 border-[var(--line)]'
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 min-w-0 text-[11px] text-[var(--text-3)]">
+                  <span className="min-w-0 flex-1 truncate">
+                    {cleanDisplayText(leg.competitionName)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 tabular-nums shrink-0 whitespace-nowrap">
+                    <Clock className="w-3 h-3 shrink-0" />
+                    <span>{formatLocalKickoff(leg.kickoffTime)}</span>
+                  </span>
+                </div>
+
+                <div className="flex min-w-0">
+                  <div className="min-w-0 flex-1 text-[13.5px] font-semibold leading-[1.3] text-[var(--text)] line-clamp-2 break-words">
+                    {cleanDisplayText(leg.matchLabel)}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {isAlternateLeg && (
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] whitespace-nowrap">
+                      Builder pick
+                    </span>
+                  )}
+                  {leg.confidenceTier === 'LOW' && (
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
+                      Low tier
+                    </span>
+                  )}
+                  {leg.isSpeculative && (
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
+                      Speculative
+                    </span>
+                  )}
+                  {isGoalRunsLeg && (
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
+                      Goal runs
+                    </span>
+                  )}
+                  {isUnvalidatedMarket && (
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
+                      Unvalidated market
+                    </span>
+                  )}
+                  {isBoldLeg && leg.confidenceTier !== 'LOW' && !leg.isSpeculative && (
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/50 text-[var(--medium)] whitespace-nowrap">
+                      Risky
+                    </span>
+                  )}
+                  {leg.isExperimental && (
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] whitespace-nowrap">
+                      Experimental
+                    </span>
+                  )}
+                  {isWeakest && (
+                    <span className="px-2 py-0.5 rounded-[6px] text-[10px] font-bold bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[var(--medium)] whitespace-nowrap">
+                      Weakest leg
+                    </span>
+                  )}
+                  <span
+                    className={`px-2 py-0.5 rounded-[6px] text-[10px] font-bold border whitespace-nowrap ${
+                      leg.confidenceTier === 'HIGH'
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                        : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
+                    }`}
+                  >
+                    {tierLabel}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 bg-[var(--bg)]/60 rounded-[10px] px-2.5 py-2 border border-[var(--line)]">
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-bold text-[var(--text)]">
+                    {cleanDisplayText(leg.selection)}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-2)]">
+                    {cleanDisplayText(leg.marketScope || leg.marketName)}
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <div className="text-[14px] font-bold text-[var(--text)] tabular-nums">
+                    {leg.decimalOdds.toFixed(2)}
+                  </div>
+                  <div className="text-[10.5px] text-[var(--accent)] font-semibold tabular-nums">
+                    Prob {(leg.calibratedProbability * 100).toFixed(1)}%
+                  </div>
+                </div>
+              </div>
+
+              {isAlternateLeg && (
+                <div className="text-[11px] font-medium text-[var(--text-2)] leading-[1.4]">
+                  {formatBuilderComparisonLine(leg, slip.targetOdds)}
+                </div>
+              )}
+
+              <div className="text-[11px] text-[var(--text-2)] flex items-center justify-between gap-x-2.5 gap-y-0.5 flex-wrap">
+                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {leg.oddsSourceType === 'real_bookmaker' ? (
+                    <>
+                      <span className="font-semibold text-[var(--text)]">
+                        {cleanDisplayText(leg.bookmakerName)}
+                      </span>
+                      <span>{cleanDisplayText(leg.priceAgeLabel)}</span>
+                      {typeof leg.overround === 'number' && leg.overround > 0 && (
+                        <span className="tabular-nums text-[var(--text-3)]">
+                          Book {(leg.overround * 100).toFixed(1)}%
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[var(--medium)] font-semibold text-[10.5px]">
+                      Fair odds (model)
+                    </span>
+                  )}
+                </span>
+
+                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums text-[var(--text-3)]">
+                  <span>
+                    {leg.oddsSourceType === 'real_bookmaker'
+                      ? cleanDisplayText(leg.probabilitySourceLabel || 'same as fixtures')
+                      : 'No live bookmaker price'}
+                  </span>
+                </span>
+              </div>
+
+              {leg.teamNewsLowered && leg.teamNewsNote && (
+                <div className="text-[10.5px] text-[var(--medium)]">
+                  {cleanDisplayText(leg.teamNewsNote)}
+                </div>
+              )}
+
+              <div className="flex items-end justify-between gap-2">
+                <p className="text-[11.5px] leading-[1.45] text-[var(--text-2)] flex-1">
+                  {cleanDisplayText(leg.oneLineWhy)}
+                </p>
+                <Link
+                  href={`/matches/${leg.matchId}`}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline shrink-0 whitespace-nowrap"
+                >
+                  <span>See analysis</span>
+                  <ExternalLink className="w-3 h-3" />
+                </Link>
+              </div>
+
+              {bestPriceComparison && <BookmakerComparisonToggle leg={leg} />}
+            </div>
+          );
+        })}
       </div>
 
-      {detailsOpen && (
-        <div className="rounded-[12px] p-3 bg-[var(--surface-2)] border border-[var(--line)] space-y-1 text-[11px] text-[var(--text-2)] leading-[1.45]">
-          <p className="font-medium text-[var(--text)]">{cleanDisplayText(slip.honestNotice)}</p>
-          {slip.correlationBreakdownText && (
-            <p className="tabular-nums">Hit chance math: {cleanDisplayText(slip.correlationBreakdownText)}</p>
-          )}
-          {slip.marginBreakdownText && (
-            <p className="tabular-nums">Margin cost: {cleanDisplayText(slip.marginBreakdownText)}</p>
-          )}
-          <p className="text-[var(--text-3)]">{cleanDisplayText(slip.independenceNote)}</p>
+      {/* Correlation, Margin & Honest Breakdown */}
+      <div className="rounded-[12px] p-3 bg-[var(--surface-2)] border border-[var(--line)] space-y-1.5 text-[11.5px]">
+        <p className="font-semibold text-[var(--text)] leading-[1.45]">
+          {cleanDisplayText(slip.honestNotice)}
+        </p>
+        {slip.correlationBreakdownText && (
+          <p className="text-[var(--text-2)] leading-[1.45] tabular-nums">
+            Hit chance math: {cleanDisplayText(slip.correlationBreakdownText)}
+          </p>
+        )}
+        {slip.marginBreakdownText && (
+          <p className="text-[var(--text-2)] leading-[1.45] tabular-nums">
+            Margin cost: {cleanDisplayText(slip.marginBreakdownText)}
+          </p>
+        )}
+        <p className="text-[var(--text-3)] leading-[1.45]">
+          {cleanDisplayText(slip.independenceNote)}
+        </p>
+        {slip.penaltiesApplied && slip.penaltiesApplied.length > 0 && (
+          <p className="text-[10.5px] text-[var(--text-3)] leading-[1.4]">
+            Adjustments: {slip.penaltiesApplied.map((p) => cleanDisplayText(p)).join(' · ')}
+          </p>
+        )}
+        <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-3)] pt-0.5">
+          <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent)]" />
+          <span>{cleanDisplayText(slip.responsibleFooter)}</span>
         </div>
-      )}
+      </div>
 
-      {/* Action row: three equal buttons (Copy, Share, Save slip highlighted in lime) */}
-      <div className="grid grid-cols-3 gap-2 pt-0.5">
+      {/* Actions */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5">
+        {onTrackSlip && (
+          <button
+            type="button"
+            onClick={() => onTrackSlip(slip)}
+            disabled={isTracked || isTracking}
+            className={`min-h-[44px] px-2.5 rounded-[12px] border text-[12px] font-bold flex items-center justify-center gap-1.5 touch-press sm:col-span-1 ${
+              isTracked
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)]'
+                : 'bg-[var(--accent-fill)] border-transparent text-[var(--accent-ink)] hover:opacity-95 disabled:opacity-60'
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span>{isTracked ? 'Tracked' : isTracking ? 'Saving...' : 'Track this slip'}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={handleCopy}
-          className="min-h-[44px] px-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--bg)] text-[12px] font-semibold text-[var(--text)] flex items-center justify-center gap-1.5 whitespace-nowrap touch-press"
+          className="min-h-[44px] px-2.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--bg)] text-[12px] font-semibold text-[var(--text)] flex items-center justify-center gap-1.5 touch-press"
         >
           {copied ? (
             <>
-              <Check className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
               <span>Copied</span>
             </>
           ) : (
             <>
-              <Copy className="w-3.5 h-3.5 shrink-0" />
-              <span>Copy</span>
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copy slip</span>
             </>
           )}
         </button>
@@ -746,22 +768,22 @@ export default function SlipCard({
         <button
           type="button"
           onClick={handleShare}
-          className="min-h-[44px] px-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--bg)] text-[12px] font-semibold text-[var(--text)] flex items-center justify-center gap-1.5 whitespace-nowrap touch-press"
+          className="min-h-[44px] px-2.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--bg)] text-[12px] font-semibold text-[var(--text)] flex items-center justify-center gap-1.5 touch-press"
         >
-          <Share2 className="w-3.5 h-3.5 shrink-0" />
+          <Share2 className="w-3.5 h-3.5" />
           <span>{shareFeedback || 'Share'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => onSaveSlip(slip)}
-          className={`min-h-[44px] px-2 rounded-[12px] border text-[12px] font-bold flex items-center justify-center gap-1.5 whitespace-nowrap touch-press ${
+          className={`min-h-[44px] px-2.5 rounded-[12px] border text-[12px] font-semibold flex items-center justify-center gap-1.5 touch-press ${
             isSaved
-              ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)]'
-              : 'bg-[var(--accent-fill)] border-transparent text-[var(--accent-ink)] hover:opacity-95'
+              ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+              : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)] hover:bg-[var(--bg)]'
           }`}
         >
-          <Bookmark className={`w-3.5 h-3.5 shrink-0 ${isSaved ? 'fill-[var(--accent)]' : ''}`} />
+          <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-[var(--accent)]' : ''}`} />
           <span>{isSaved ? 'Saved' : 'Save slip'}</span>
         </button>
       </div>

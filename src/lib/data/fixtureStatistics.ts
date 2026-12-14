@@ -181,7 +181,6 @@ export interface FixtureStatisticalContext {
   referee?: string;
   refereeAnnounced?: boolean;
   refereeMatchCount?: number;
-  refereeRawAvgCards?: number | null;
   refereeShrunkRate?: number;
   refereeLeagueBaseline?: number;
   isDerby?: boolean;
@@ -207,15 +206,11 @@ export interface FixtureStatisticalContext {
   homeAvgCardsFor?: number | null;
   homeAvgCardsAgainst?: number | null;
   homeCardsWindow?: number;
-  homeVenueCardedCount?: number;
-  homeVenueCardedSample?: number;
   awayAvgYellowCards?: number | null;
   awayAvgRedCards?: number | null;
   awayAvgCardsFor?: number | null;
   awayAvgCardsAgainst?: number | null;
   awayCardsWindow?: number;
-  awayVenueCardedCount?: number;
-  awayVenueCardedSample?: number;
   homeAvgCornersFor?: number | null;
   homeAvgCornersAgainst?: number | null;
   homeCornersWindow?: number;
@@ -652,7 +647,6 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     referee: fixture.referee || undefined,
     refereeAnnounced: refProfile.announced,
     refereeMatchCount: refProfile.sampleSize,
-    refereeRawAvgCards: refProfile.rawAvgCards,
     refereeShrunkRate: refProfile.shrunkRate,
     refereeLeagueBaseline: refProfile.leagueBaseline,
     isDerby: derbyInfo.isDerby,
@@ -678,15 +672,11 @@ export function getFixtureStatistics(fixture: Fixture): FixtureStatisticalContex
     homeAvgCardsFor: homeDb.avgCardsFor,
     homeAvgCardsAgainst: homeDb.avgCardsAgainst,
     homeCardsWindow: homeDb.cardsWindowCount,
-    homeVenueCardedCount: homeDb.homeVenueCardedCount,
-    homeVenueCardedSample: homeDb.homeVenueCardedSample,
     awayAvgYellowCards: awayDb.avgYellowCards,
     awayAvgRedCards: awayDb.avgRedCards,
     awayAvgCardsFor: awayDb.avgCardsFor,
     awayAvgCardsAgainst: awayDb.avgCardsAgainst,
     awayCardsWindow: awayDb.cardsWindowCount,
-    awayVenueCardedCount: awayDb.awayVenueCardedCount,
-    awayVenueCardedSample: awayDb.awayVenueCardedSample,
     homeAvgCornersFor: homeDb.avgCornersFor,
     homeAvgCornersAgainst: homeDb.avgCornersAgainst,
     homeCornersWindow: homeDb.cornersWindowCount,
@@ -763,7 +753,6 @@ export function buildFixtureContextFromStats(
     referee: fixture.referee || stats.referee,
     refereeAnnounced: stats.refereeAnnounced,
     refereeMatchCount: stats.refereeMatchCount,
-    refereeRawAvgCards: stats.refereeRawAvgCards,
     refereeShrunkRate: stats.refereeShrunkRate,
     refereeLeagueBaseline: stats.refereeLeagueBaseline,
     isDerby: stats.isDerby,
@@ -800,15 +789,11 @@ export function buildFixtureContextFromStats(
     homeAvgCardsFor: stats.homeAvgCardsFor,
     homeAvgCardsAgainst: stats.homeAvgCardsAgainst,
     homeCardsWindow: stats.homeCardsWindow,
-    homeVenueCardedCount: stats.homeVenueCardedCount,
-    homeVenueCardedSample: stats.homeVenueCardedSample,
     awayAvgYellowCards: stats.awayAvgYellowCards,
     awayAvgRedCards: stats.awayAvgRedCards,
     awayAvgCardsFor: stats.awayAvgCardsFor,
     awayAvgCardsAgainst: stats.awayAvgCardsAgainst,
     awayCardsWindow: stats.awayCardsWindow,
-    awayVenueCardedCount: stats.awayVenueCardedCount,
-    awayVenueCardedSample: stats.awayVenueCardedSample,
     homeAvgCornersFor: stats.homeAvgCornersFor,
     homeAvgCornersAgainst: stats.homeAvgCornersAgainst,
     homeCornersWindow: stats.homeCornersWindow,

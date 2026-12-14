@@ -68,7 +68,7 @@ export const creators: CreatorsConfig = {
     description:
       'Ghreatness Labs is a technology holding group and IT solutions provider. Through one unified platform, we give businesses a full suite of digital and IT services, and we incubate and scale technology brands with shared infrastructure and strategic leadership.',
     founded: '2024',
-    location: 'Nigeria',
+    location: '',
     website: '',
     logo: '',
   },

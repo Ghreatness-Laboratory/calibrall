@@ -45,9 +45,6 @@ export interface SlipBookmakerQuote {
   ageMinutes: number | null;
   ageLabel: string;
   isConsensus: boolean;
-  derivedFrom1X2?: boolean;
-  isStalePrice?: boolean;
-  isStale?: boolean;
 }
 
 export type SlipProbabilitySourceType =
@@ -75,17 +72,12 @@ export interface SlipCandidateLeg {
   line: number | null;
   decimalOdds: number;
   oddsSourceType: 'real_bookmaker' | 'model_fair';
-  oddsSourceLabel?: 'Bookmaker price' | 'Fair odds (no live price)';
-  minimumRequiredOdds?: number | null;
-  derivedFrom1X2?: boolean;
-  isStalePrice?: boolean;
   bookmakerName: string;
   observedAt: string | null;
   priceAgeMinutes: number | null;
   priceAgeLabel: string;
   calibratedProbability: number;
   modelProbability?: number;
-  liftOverBaseRate?: number | null;
   fairProbability?: number | null;
   overround?: number | null;
   probabilitySource?: SlipProbabilitySourceType;
@@ -122,7 +114,7 @@ export interface SlipCandidateLeg {
   teamNewsNote: string | null;
   oneLineWhy: string;
   bookmakerQuotes: SlipBookmakerQuote[];
-  bestQuoteApplied?: boolean;
+  bestQuoteApplied: boolean;
   uncertaintySpread?: number | null;
 }
 
@@ -216,9 +208,6 @@ export interface BuiltSlip {
   boldDeltaText?: string | null;
   bandTradeoffText?: string | null;
   includesModelFairOdds: boolean;
-  isBookable: boolean;
-  oddsSourceLabel: 'Bookmaker price' | 'Fair odds (no live price)';
-  fairTotalOdds: number | null;
   modelFairWarning: string | null;
   averageMarketEdge: number | null;
   weakestLegMatchId: string;
@@ -227,7 +216,6 @@ export interface BuiltSlip {
   variant?: 'safest' | 'balanced' | 'max_odds';
   variantLabel?: 'Safest' | 'Balanced' | 'Max odds';
   hitChanceRangePct?: [number, number];
-  bandId?: '1.50_to_1.55' | '1.55_to_1.60' | null;
   firstKickoffUtc?: string;
   locksAtText?: string;
   startsSoonNotice?: string | null;
@@ -250,79 +238,11 @@ export interface BuiltSlip {
 export type SlipSelectionMode = 'auto' | 'builder' | 'fixtures';
 
 export type SlipOddsBandId =
-  | '1.50_to_1.55'
   | '1.5_to_2.5'
   | '2.5_to_4.5'
   | '4.5_to_10'
   | '10_to_50'
   | '50_plus';
-
-export interface SlipBandRecordCard {
-  bandId: string;
-  bandLabel: string;
-  slips: number;
-  settledSlips: number;
-  hits: number;
-  hitRatePct: number | null;
-  sampleSize: number;
-  ci90LowerPct: number | null;
-  ci90UpperPct: number | null;
-  hiddenSmallSample: boolean;
-}
-
-export interface DailyBestBacktestRow {
-  n: number;
-  settledPicks: number;
-  wonPicks: number;
-  lostPicks: number;
-  picksTotal: number;
-  activeDays: number;
-  totalMatchdays: number;
-  picksPerDay: number;
-  hitRatePct: number | null;
-  ci90LowerPct: number | null;
-  ci90UpperPct: number | null;
-  hiddenSmallSample: boolean;
-}
-
-export interface DailyBestPick {
-  matchId: string;
-  sport: 'football' | 'basketball';
-  matchLabel: string;
-  competitionId: string;
-  competitionCode: string;
-  competitionName: string;
-  kickoffTime: string;
-  marketCode: string;
-  marketGroup: SlipMarketGroupKey;
-  marketScope?: string;
-  marketName: string;
-  selection: string;
-  line: number | null;
-  calibratedProbability: number;
-  liftOverBaseRate: number;
-  confidenceTier: 'HIGH' | 'MEDIUM';
-  decimalOdds: number | null;
-  oddsSourceType: 'real_bookmaker' | 'model_estimate';
-  bookmakerName: string | null;
-  priceAgeLabel: string | null;
-  oneLineWhy: string;
-}
-
-export interface DailyBestResponse {
-  recordDate: string;
-  defaultN: number;
-  selectedN: number;
-  bestN: number;
-  totalQualifyingToday: number;
-  picks: DailyBestPick[];
-  backtestRows: DailyBestBacktestRow[];
-  oosWindowLabel: string;
-  oosMatchdays: number;
-  savedRecordId: string | null;
-  savedToRecord: boolean;
-  emptyMessage: string | null;
-}
 
 export interface SlipAbBandStats {
   bandId: SlipOddsBandId;
@@ -338,8 +258,6 @@ export interface SlipAbBandStats {
   ci90LowerPctPoints: number | null;
   ci90UpperPctPoints: number | null;
   passesGate: boolean;
-  reverted: boolean;
-  servedVariant: 'builder' | 'control';
   statusLabel: string;
 }
 
@@ -356,14 +274,12 @@ export interface SlipAbGateStatus {
   bandLabel: string;
   sampleSize: number;
   passesGate: boolean;
-  reverted: boolean;
   servedVariant: 'builder' | 'control';
   statusLabel: string;
 }
 
 export interface SlipBuildRequest {
   targetOdds: number;
-  bandId?: '1.50_to_1.55' | '1.55_to_1.60' | null;
   day: SlipDayFilter;
   sport: SlipSportFilter;
   competitionIds: string[];
@@ -463,8 +379,6 @@ export interface SlipBuildResponse {
   };
   abGate?: SlipAbGateStatus;
   abComparison?: SlipAbComparisonSummary;
-  dailyBest?: DailyBestResponse;
-  bandRecords?: SlipBandRecordCard[];
   generatedAt: string;
 }
 
@@ -483,10 +397,6 @@ export interface DailySlipLegRecord {
   line: number | null;
   decimalOdds: number;
   oddsSourceType: 'real_bookmaker' | 'model_fair';
-  oddsSourceLabel?: 'Bookmaker price' | 'Fair odds (no live price)';
-  minimumRequiredOdds?: number | null;
-  derivedFrom1X2?: boolean;
-  isStalePrice?: boolean;
   bookmakerName: string;
   priceAgeLabel: string;
   calibratedProbability: number;
@@ -513,9 +423,7 @@ export interface DailySlipRecordRow {
   recordSource?: 'daily_preset' | 'built_slip';
   recordDate: string;
   targetOdds: number;
-  rankIndex?: number;
-  bandId?: string | null;
-  style: SlipBuildStyle | 'daily_best';
+  style: SlipBuildStyle;
   oddsBasis: SlipOddsBasis;
   combinedOdds: number;
   combinedProbability: number;
@@ -560,7 +468,6 @@ export interface SlipRecordSummary {
   isSmallSample: boolean;
   smallSampleCaveat: string;
   records: DailySlipRecordRow[];
-  bandRecords?: SlipBandRecordCard[];
   abComparison?: SlipAbComparisonSummary;
   generatedAt: string;
 }

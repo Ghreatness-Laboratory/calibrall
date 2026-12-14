@@ -334,9 +334,6 @@ export async function saveConfirmedScannedSlip(params: {
   throw new Error('Persistence store unavailable');
 }
 
-const SCANNED_SLIP_COLUMNS =
-  'id, user_id, bookmaker_name, total_odds, total_odds_read, total_odds_recomputed, stake, legs, legs_json, confirmed_for_stage2, created_at, updated_at';
-
 export async function listUserSavedScannedSlips(
   userId: string,
   limit: number = 25
@@ -349,7 +346,7 @@ export async function listUserSavedScannedSlips(
     if (backend.isRemoteSupabase && serviceClient) {
       const { data, error } = await serviceClient
         .from('scanned_slips')
-        .select('id, user_id, bookmaker_name, total_odds, total_odds_read, total_odds_recomputed, stake, legs, confirmed_for_stage2, created_at, updated_at')
+        .select('*')
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .limit(safeLimit);
@@ -364,7 +361,7 @@ export async function listUserSavedScannedSlips(
       if (db) {
         ensureLocalSlipScanTables(db);
         const rows = db
-          .prepare(`SELECT ${SCANNED_SLIP_COLUMNS} FROM scanned_slips WHERE user_id = ? ORDER BY created_at DESC LIMIT ?`)
+          .prepare('SELECT * FROM scanned_slips WHERE user_id = ? ORDER BY created_at DESC LIMIT ?')
           .all(userId, safeLimit);
         return (rows || []).map(mapSavedRow);
       }

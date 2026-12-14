@@ -19,8 +19,6 @@ import {
 } from './footballPickPersistence';
 import { extractMatchStats, settleMarketPrediction } from './settlementEngine';
 import { demarginOdds } from './marketPrimaryProbability';
-import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
-import { isBothTeamsCardsMarketCode } from './bothTeamsCards';
 
 export const FORWARD_MARKET_COMPARE_MIN_SAMPLE = 200;
 
@@ -548,8 +546,7 @@ export function hydrateFootballPickItem(row: any, fixRow: any): FootballForwardP
   };
 }
 
-export function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: string): FootballForwardSummary {
-  let countedTotalPicks = 0;
+function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: string): FootballForwardSummary {
   let settledCount = 0;
   let settledTodayCount = 0;
   let pendingCount = 0;
@@ -608,12 +605,6 @@ export function summarizeFootballRows(items: FootballForwardPickItem[], todayDat
   const mvmAgg = new Map<string, MvmAgg>();
 
   for (const item of items) {
-    if (item.settlementStatus === 'VOID' && isBothTeamsCardsMarketCode(item.marketCode)) {
-      // Voided Both teams to receive a card fixtures (missing card data) do not count in any record
-      continue;
-    }
-
-    countedTotalPicks++;
     if (item.hasRealPrice) pricedTotalCount++;
 
     const lg = ensureAgg(leagueAgg, item.competitionCode, item.competitionName);
@@ -738,7 +729,7 @@ export function summarizeFootballRows(items: FootballForwardPickItem[], todayDat
   const decisive = wonCount + halfWonCount + lostCount;
   return {
     sport: 'football',
-    totalPicks: countedTotalPicks,
+    totalPicks: items.length,
     settledCount,
     settledTodayCount,
     pendingCount,
@@ -788,12 +779,6 @@ export function summarizeFootballRows(items: FootballForwardPickItem[], todayDat
   };
 }
 
-const FOOTBALL_PICK_FORWARD_COLUMNS =
-  'fixture_id, competition_code, kickoff_time, market_code, market_name, selection, line, calibrated_probability, confidence_tier, price_source, bookmaker_odds, bookmaker_name, odds_recorded_at, record_hash, reasoning_json, model_version, recorded_at, is_hidden, voided_reason';
-
-const FIXTURE_FORWARD_COLUMNS =
-  'id, competition_id, competition_code, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, updated_at, payload_json';
-
 export async function loadRawFootballPickAndFixtureRows(): Promise<{
   picks: any[];
   fixturesById: Map<string, any>;
@@ -806,7 +791,7 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
     const { data: picks } = await fetchAllRows<any>((from, to) =>
       serviceClient
         .from('football_picks')
-        .select(FOOTBALL_PICK_FORWARD_COLUMNS)
+        .select('*')
         .not('market_code', 'is', null)
         .order('kickoff_time', { ascending: false })
         .range(from, to)
@@ -817,7 +802,7 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
     for (const chunk of chunkArray(ids, 200)) {
       const { data: fx } = await serviceClient
         .from('fixtures')
-        .select(FIXTURE_FORWARD_COLUMNS)
+        .select('*')
         .in('id', chunk);
       for (const f of fx || []) {
         fixturesById.set(String(f.id), f);
@@ -837,7 +822,7 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
 
   const pickRows = db
     .prepare(
-      `SELECT ${FOOTBALL_PICK_FORWARD_COLUMNS}
+      `SELECT *
        FROM football_picks
        WHERE market_code IS NOT NULL
        ORDER BY kickoff_time DESC, recorded_at DESC`
@@ -850,7 +835,7 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
     const chunk = ids.slice(i, i + 200);
     const placeholders = chunk.map(() => '?').join(', ');
     const fxRows = db
-      .prepare(`SELECT ${FIXTURE_FORWARD_COLUMNS} FROM fixtures WHERE id IN (${placeholders})`)
+      .prepare(`SELECT * FROM fixtures WHERE id IN (${placeholders})`)
       .all(...chunk) as any[];
     for (const f of fxRows) {
       fixturesById.set(String(f.id), f);
@@ -860,8 +845,13 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
   return { picks: pickRows, fixturesById };
 }
 
-const getCachedHydratedFootballItems = cachedQuery(
-  async (): Promise<FootballForwardPickItem[]> => {
+export async function queryFootballForwardRecord(
+  filters: FootballForwardQueryFilters = {}
+): Promise<FootballForwardRecordResult> {
+  const pageSize = Math.max(1, Math.min(50, Number(filters.pageSize) || 20));
+  const requestedPage = Math.max(1, Number(filters.page) || 1);
+
+  try {
     const { picks, fixturesById } = await loadRawFootballPickAndFixtureRows();
     const hydrated: FootballForwardPickItem[] = [];
 
@@ -878,23 +868,6 @@ const getCachedHydratedFootballItems = cachedQuery(
       if (kb !== ka) return kb - ka;
       return (Date.parse(b.recordedAt) || 0) - (Date.parse(a.recordedAt) || 0);
     });
-    return hydrated;
-  },
-  ['football-forward-record-items-v1'],
-  { revalidate: 120, tags: [CACHE_TAGS.picks, CACHE_TAGS.performance, CACHE_TAGS.fixtures] }
-);
-
-export async function queryFootballForwardRecord(
-  filters: FootballForwardQueryFilters = {}
-): Promise<FootballForwardRecordResult> {
-  const pageSize = Math.max(1, Math.min(50, Number(filters.pageSize) || 20));
-  const requestedPage = Math.max(1, Number(filters.page) || 1);
-
-  try {
-    const rawHydrated = await getCachedHydratedFootballItems();
-    const hydrated = rawHydrated.filter(
-      (item) => !(item.settlementStatus === 'VOID' && isBothTeamsCardsMarketCode(item.marketCode))
-    );
 
     const todayUtc = new Date().toISOString().slice(0, 10);
     const summary = summarizeFootballRows(hydrated, todayUtc);

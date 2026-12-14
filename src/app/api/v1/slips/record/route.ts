@@ -11,7 +11,7 @@ import type { BuiltSlip, SlipOddsBasis } from '@/lib/slips/types';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-const RECORD_SUMMARY_CACHE_KEY = 'daily_slip_record_summary:v3';
+const RECORD_SUMMARY_CACHE_KEY = 'daily_slip_record_summary:v2';
 
 export async function GET(request: Request) {
   const auth = await requireApiUser(request);
@@ -63,17 +63,6 @@ export async function POST(request: Request) {
   if (!slip || !Array.isArray(slip.legs) || slip.legs.length === 0) {
     return NextResponse.json(
       { error: 'A valid slip with at least one leg is required' },
-      { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } }
-    );
-  }
-
-  if (
-    slip.includesModelFairOdds ||
-    slip.isBookable === false ||
-    slip.legs.some((l) => l.oddsSourceType === 'model_fair')
-  ) {
-    return NextResponse.json(
-      { error: 'Fair odds slips are not bookable and cannot be recorded.' },
       { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
   }

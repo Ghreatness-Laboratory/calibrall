@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Fixture, Sport } from '@/types';
 import type { BasketballGameEvaluation } from '@/lib/basketball/picker';
-import type { ClientFootballEvaluationPayload } from '@/lib/prediction/clientFallbackEval';
 
 export interface SkippedLeagueDiagnostic {
   leagueCode: string;
@@ -38,7 +37,6 @@ export interface LiveFixturesHookResult {
   quotaHeaders?: Record<string, string>;
   skippedLeagues?: SkippedLeagueDiagnostic[];
   evaluations?: Record<string, BasketballGameEvaluation>;
-  footballEvaluations?: Record<string, ClientFootballEvaluationPayload>;
   refetch: () => Promise<void>;
   loadMore: () => Promise<void>;
 }
@@ -47,7 +45,6 @@ interface SavedFixturesPayload {
   fixtures: Fixture[];
   total?: number;
   evaluations?: Record<string, BasketballGameEvaluation>;
-  footballEvaluations?: Record<string, ClientFootballEvaluationPayload>;
   lastUpdated: string;
   lastSyncTimestamp: string | null;
   providerUsed?: string;
@@ -225,11 +222,11 @@ export function useLiveFixtures(
   status?: string,
   sport: Sport | 'all' = 'football',
   day?: string,
-  limit = 25,
+  limit = 50,
   view?: 'main' | 'results'
 ): LiveFixturesHookResult {
   const normalizedCompId = normalizeCompParam(competitionId);
-  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 25)));
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 50)));
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [total, setTotal] = useState<number>(0);
   const [page, setPage] = useState<number>(1);
@@ -254,12 +251,8 @@ export function useLiveFixtures(
   const [quotaHeaders, setQuotaHeaders] = useState<Record<string, string> | undefined>();
   const [skippedLeagues, setSkippedLeagues] = useState<SkippedLeagueDiagnostic[]>([]);
   const [evaluations, setEvaluations] = useState<Record<string, BasketballGameEvaluation>>({});
-  const [footballEvaluations, setFootballEvaluations] = useState<
-    Record<string, ClientFootballEvaluationPayload>
-  >({});
   const fixturesRef = useRef<Fixture[]>([]);
   const evaluationsRef = useRef<Record<string, BasketballGameEvaluation>>({});
-  const footballEvaluationsRef = useRef<Record<string, ClientFootballEvaluationPayload>>({});
   const lastUpdatedRef = useRef<string>('');
   const pageRef = useRef<number>(1);
   const lastFetchedAtRef = useRef<number>(0);
@@ -282,13 +275,11 @@ export function useLiveFixtures(
       if (stored && stored.fixtures.length > 0) {
         fixturesRef.current = stored.fixtures;
         evaluationsRef.current = stored.evaluations || {};
-        footballEvaluationsRef.current = stored.footballEvaluations || {};
         lastUpdatedRef.current = stored.lastUpdated || lastUpdatedRef.current;
         setFixtures(stored.fixtures);
         setTotal(stored.total ?? stored.fixtures.length);
         setHasMore(false);
         setEvaluations(stored.evaluations || {});
-        setFootballEvaluations(stored.footballEvaluations || {});
         if (stored.lastUpdated) setLastUpdated(stored.lastUpdated);
         if (stored.lastSyncTimestamp) setLastSyncTimestamp(stored.lastSyncTimestamp);
         if (stored.providerUsed) setProviderUsed(stored.providerUsed);
@@ -346,12 +337,10 @@ export function useLiveFixtures(
             } catch {}
             fixturesRef.current = [];
             evaluationsRef.current = {};
-            footballEvaluationsRef.current = {};
             setFixtures([]);
             setTotal(0);
             setHasMore(false);
             setEvaluations({});
-            setFootballEvaluations({});
             setLiveDataAvailable(false);
             setIsSavedCopy(false);
             setServerStatus(res.status);
@@ -381,14 +370,9 @@ export function useLiveFixtures(
         const incomingList: Fixture[] = json.data || [];
         const incomingEvals: Record<string, BasketballGameEvaluation> =
           json.evaluations && typeof json.evaluations === 'object' ? json.evaluations : {};
-        const incomingFbEvals: Record<string, ClientFootballEvaluationPayload> =
-          json.footballEvaluations && typeof json.footballEvaluations === 'object'
-            ? json.footballEvaluations
-            : {};
 
         let mergedFixtures = incomingList;
         let mergedEvals = incomingEvals;
-        let mergedFbEvals = incomingFbEvals;
         if (append) {
           const seen = new Set(fixturesRef.current.map((f) => f.id));
           mergedFixtures = [
@@ -396,7 +380,6 @@ export function useLiveFixtures(
             ...incomingList.filter((f) => !seen.has(f.id)),
           ];
           mergedEvals = { ...evaluationsRef.current, ...incomingEvals };
-          mergedFbEvals = { ...footballEvaluationsRef.current, ...incomingFbEvals };
         }
 
         const serverTotal = typeof json.total === 'number' ? json.total : mergedFixtures.length;
@@ -410,13 +393,11 @@ export function useLiveFixtures(
         if (mergedFixtures.length > 0) {
           fixturesRef.current = mergedFixtures;
           evaluationsRef.current = mergedEvals;
-          footballEvaluationsRef.current = mergedFbEvals;
           if (!swSavedCopyHeader) {
             writeSavedFixturesToStorage(storageKey, {
               fixtures: mergedFixtures,
               total: serverTotal,
               evaluations: mergedEvals,
-              footballEvaluations: mergedFbEvals,
               lastUpdated: json.lastUpdated || '',
               lastSyncTimestamp: json.lastSyncTimestamp || null,
               providerUsed: json.providerUsed,
@@ -432,7 +413,6 @@ export function useLiveFixtures(
         setHasMore(serverHasMore);
         setFixtures(mergedFixtures);
         setEvaluations(mergedEvals);
-        setFootballEvaluations(mergedFbEvals);
         setLiveDataAvailable(Boolean(json.liveDataAvailable || mergedFixtures.length > 0));
         setIsDelayed(Boolean(json.isDelayed || swSavedCopyHeader));
         if (typeof json.staleLimitMinutes === 'number') {
@@ -508,21 +488,17 @@ export function useLiveFixtures(
     if (stored) {
       fixturesRef.current = stored.fixtures;
       evaluationsRef.current = stored.evaluations || {};
-      footballEvaluationsRef.current = stored.footballEvaluations || {};
       lastUpdatedRef.current = stored.lastUpdated || '';
       setFixtures(stored.fixtures);
       setTotal(stored.total ?? stored.fixtures.length);
       setEvaluations(stored.evaluations || {});
-      setFootballEvaluations(stored.footballEvaluations || {});
     } else {
       fixturesRef.current = [];
       evaluationsRef.current = {};
-      footballEvaluationsRef.current = {};
       lastUpdatedRef.current = '';
       setFixtures([]);
       setTotal(0);
       setEvaluations({});
-      setFootballEvaluations({});
     }
     load();
   }, [normalizedCompId, status, sport, day, view, load]);
@@ -552,7 +528,6 @@ export function useLiveFixtures(
     quotaHeaders,
     skippedLeagues,
     evaluations,
-    footballEvaluations,
     refetch: forceRefetch,
     loadMore,
   };

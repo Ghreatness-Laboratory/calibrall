@@ -6,10 +6,6 @@ import {
   SLIP_RISK_RULES,
 } from '@/lib/tiers';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
-import {
-  isBothTeamsCardsMarketCode,
-  isBothTeamsCardsPromoted,
-} from '@/lib/prediction/bothTeamsCards';
 import { canonicalizeCompetitionId } from '@/lib/data/competitionSearch';
 import { matchesDayFilter } from '@/lib/utils/dateWindow';
 import { cleanDisplayText } from '@/lib/utils/formatText';
@@ -112,24 +108,11 @@ function computeHitChanceRangePct(
   return [lowPct, highPct];
 }
 
-const SAME_MATCH_CARD_CORR_MULT = 0.90;
-
-function isCardMarketLeg(leg: Pick<SlipCandidateLeg, 'marketCode' | 'marketGroup'>): boolean {
-  const code = String(leg.marketCode || '').toUpperCase();
-  return (
-    leg.marketGroup === 'cards' ||
-    code.startsWith('CARDS_') ||
-    code.startsWith('TEAM_CARDS_') ||
-    code.startsWith('BOOKING_POINTS_')
-  );
-}
-
 export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
   correlationMultiplier: number;
   extraSameLeagueSameDayPairs: number;
   extraHeavyFavoritePairs: number;
   extraTotalOverPairs: number;
-  extraSameMatchCardPairs: number;
 } {
   const corrCfg = SLIP_MODEL_CONFIG.sameLeagueSameDayCorrelation;
   const pairMult = corrCfg?.perPairDiscountMultiplier ?? 0.985;
@@ -138,12 +121,10 @@ export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
   const leagueDayAll = new Map<string, number>();
   const leagueDayFav = new Map<string, number>();
   const leagueDayOver = new Map<string, number>();
-  const matchCardLegs = new Map<string, { totalCardLegs: number; hasBothTeamsCards: boolean }>();
 
   let extraSameLeagueSameDayPairs = 0;
   let extraHeavyFavoritePairs = 0;
   let extraTotalOverPairs = 0;
-  let extraSameMatchCardPairs = 0;
 
   for (const l of legs) {
     const dayKey = String(l.kickoffTime || '').slice(0, 10) || 'unknown';
@@ -167,21 +148,6 @@ export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
       leagueDayOver.set(key, overCount);
       if (overCount >= 2) extraTotalOverPairs++;
     }
-
-    if (l.matchId && isCardMarketLeg(l)) {
-      const prev = matchCardLegs.get(l.matchId) || {
-        totalCardLegs: 0,
-        hasBothTeamsCards: false,
-      };
-      const isBtc = isBothTeamsCardsMarketCode(l.marketCode);
-      if (prev.totalCardLegs >= 1 && (isBtc || prev.hasBothTeamsCards)) {
-        extraSameMatchCardPairs++;
-      }
-      matchCardLegs.set(l.matchId, {
-        totalCardLegs: prev.totalCardLegs + 1,
-        hasBothTeamsCards: prev.hasBothTeamsCards || isBtc,
-      });
-    }
   }
 
   let mult = 1.0;
@@ -195,16 +161,12 @@ export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
   if (extraTotalOverPairs > 0) {
     mult *= Math.pow(0.992, extraTotalOverPairs);
   }
-  if (extraSameMatchCardPairs > 0) {
-    mult *= Math.pow(SAME_MATCH_CARD_CORR_MULT, extraSameMatchCardPairs);
-  }
 
   return {
     correlationMultiplier: roundProb(Math.max(0.75, Math.min(1.0, mult))),
     extraSameLeagueSameDayPairs,
     extraHeavyFavoritePairs,
     extraTotalOverPairs,
-    extraSameMatchCardPairs,
   };
 }
 
@@ -250,27 +212,14 @@ export function computeCalibratedSlipProbabilityFromRows(
   const corrPctText = (correlationAdjustedProbability * 100).toFixed(
     correlationAdjustedProbability * 100 < 1 ? 2 : 1
   );
-  const corrBreakdownParts: string[] = [];
-  if (corrInfo.extraSameLeagueSameDayPairs > 0) {
-    corrBreakdownParts.push(
-      `${corrInfo.extraSameLeagueSameDayPairs} same league day ${
-        corrInfo.extraSameLeagueSameDayPairs === 1 ? 'pair' : 'pairs'
-      }`
-    );
-  }
-  if (corrInfo.extraSameMatchCardPairs > 0) {
-    corrBreakdownParts.push(
-      `${corrInfo.extraSameMatchCardPairs} same match card ${
-        corrInfo.extraSameMatchCardPairs === 1 ? 'pair' : 'pairs'
-      }`
-    );
-  }
   const correlationBreakdownText =
-    corrBreakdownParts.length > 0
+    corrInfo.extraSameLeagueSameDayPairs > 0
       ? cleanDisplayText(
           `Product ${rawPctText}% · Correlation factor x${correlationMultiplier.toFixed(
             3
-          )} (${corrBreakdownParts.join(', ')}) → ${corrPctText}%`
+          )} (${corrInfo.extraSameLeagueSameDayPairs} same league day ${
+            corrInfo.extraSameLeagueSameDayPairs === 1 ? 'pair' : 'pairs'
+          }) → ${corrPctText}%`
         )
       : cleanDisplayText(
           `Product ${rawPctText}% · Independent leagues (x1.000) → ${corrPctText}%`
@@ -288,16 +237,6 @@ export function computeCalibratedSlipProbabilityFromRows(
       `Same league and day correlation adjustment x${correlationMultiplier.toFixed(3)} (${
         corrInfo.extraSameLeagueSameDayPairs
       } ${corrInfo.extraSameLeagueSameDayPairs === 1 ? 'pair' : 'pairs'})`
-    );
-  }
-  if (corrInfo.extraSameMatchCardPairs > 0) {
-    penaltiesApplied.push(
-      `Same match card correlation penalty x${Math.pow(
-        SAME_MATCH_CARD_CORR_MULT,
-        corrInfo.extraSameMatchCardPairs
-      ).toFixed(3)} (${corrInfo.extraSameMatchCardPairs} ${
-        corrInfo.extraSameMatchCardPairs === 1 ? 'pair' : 'pairs'
-      })`
     );
   }
 
@@ -333,12 +272,7 @@ export function computeCalibratedSlipProbabilityFromRows(
     0.00001,
     Math.min(0.99, roundProb(adjusted))
   );
-  const estimatedHitChancePct =
-    calibratedProbability < 0.001
-      ? Math.round(calibratedProbability * 100000) / 1000
-      : calibratedProbability < 0.01
-      ? Math.round(calibratedProbability * 10000) / 100
-      : Math.round(calibratedProbability * 1000) / 10;
+  const estimatedHitChancePct = Math.round(calibratedProbability * 1000) / 10;
 
   return {
     rawJointProbability: roundProb(rawJointProbability),
@@ -387,31 +321,11 @@ export function buildSlipObject(params: {
   bandTradeoffText?: string | null;
   variant?: SlipVariantKey;
   variantLabel?: 'Safest' | 'Balanced' | 'Max odds';
-  bandId?: '1.50_to_1.55' | '1.55_to_1.60' | null;
   mutationDelta?: BuiltSlip['mutationDelta'];
 }): BuiltSlip {
-  const sortedLegs = [...params.legs]
-    .sort((a, b) => new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime())
-    .map((l) => {
-      if (l.oddsSourceType === 'model_fair') {
-        const minOdds =
-          typeof l.minimumRequiredOdds === 'number' && Number.isFinite(l.minimumRequiredOdds)
-            ? l.minimumRequiredOdds
-            : Math.max(1.03, roundOdds(1 / Math.max(0.02, l.calibratedProbability)));
-        return {
-          ...l,
-          oddsSourceLabel: 'Fair odds (no live price)' as const,
-          minimumRequiredOdds: minOdds,
-          bookmakerName: 'Fair odds (no live price)',
-          priceAgeLabel: 'Fair odds (no live price)',
-        };
-      }
-      return {
-        ...l,
-        oddsSourceLabel: 'Bookmaker price' as const,
-        minimumRequiredOdds: null,
-      };
-    });
+  const sortedLegs = [...params.legs].sort(
+    (a, b) => new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime()
+  );
   const rawCombinedOdds = sortedLegs.reduce((acc, l) => acc * l.decimalOdds, 1);
   const combinedOdds = roundOdds(rawCombinedOdds);
 
@@ -425,11 +339,6 @@ export function buildSlipObject(params: {
   }
 
   const includesModelFairOdds = sortedLegs.some((l) => l.oddsSourceType === 'model_fair');
-  const isBookable = !includesModelFairOdds;
-  const oddsSourceLabel: 'Bookmaker price' | 'Fair odds (no live price)' = includesModelFairOdds
-    ? 'Fair odds (no live price)'
-    : 'Bookmaker price';
-  const fairTotalOdds = includesModelFairOdds ? combinedOdds : null;
   const realLegs = sortedLegs.filter(
     (l) => l.oddsSourceType === 'real_bookmaker' && l.marketEdge !== null
   );
@@ -526,18 +435,15 @@ export function buildSlipObject(params: {
     );
   }
 
-  const weakestLegLabel =
-    sortedLegs.length >= 2
-      ? cleanDisplayText(`${weakestLeg.matchLabel} ${weakestLeg.selection}`)
-      : undefined;
+  const weakestLegLabel = cleanDisplayText(
+    `${weakestLeg.matchLabel} ${weakestLeg.selection}`
+  );
   const summaryPctNum =
     cal.estimatedHitChancePct >= 1
       ? Math.round(cal.estimatedHitChancePct)
       : Number(cal.estimatedHitChancePct.toFixed(1));
   const summaryLine = cleanDisplayText(
-    sortedLegs.length === 1
-      ? `1 leg, ${summaryPctNum}% chance.`
-      : `${sortedLegs.length} legs, ${summaryPctNum}% chance. Weakest leg: ${weakestLegLabel}.`
+    `${sortedLegs.length} ${sortedLegs.length === 1 ? 'leg' : 'legs'}, ${summaryPctNum}% chance. Weakest leg: ${weakestLegLabel}.`
   );
 
   return {
@@ -572,14 +478,7 @@ export function buildSlipObject(params: {
     penaltiesApplied: cal.penaltiesApplied,
     targetOdds: roundOdds(params.targetOdds),
     targetDeltaPct: prox.deltaPct,
-    targetProximityLabel:
-      isClosestFallback
-        ? closestLabel || prox.label
-        : params.bandId === '1.50_to_1.55'
-        ? 'Within 1.50 to 1.55 band'
-        : params.bandId === '1.55_to_1.60'
-        ? 'Within 1.55 to 1.60 band'
-        : closestLabel || prox.label,
+    targetProximityLabel: closestLabel || prox.label,
     isClosestFallback,
     closestLabel,
     closestWarningText: params.closestWarningText ?? null,
@@ -590,11 +489,8 @@ export function buildSlipObject(params: {
     boldDeltaText: params.boldDeltaText ?? null,
     bandTradeoffText: params.bandTradeoffText ?? null,
     includesModelFairOdds,
-    isBookable,
-    oddsSourceLabel,
-    fairTotalOdds,
     modelFairWarning: includesModelFairOdds
-      ? `Play only if your bookmaker offers at least ${combinedOdds.toFixed(2)}. Lower is not worth it.`
+      ? 'Includes model estimates with no live bookmaker prices'
       : null,
     averageMarketEdge,
     weakestLegMatchId: weakestLeg.matchId,
@@ -602,7 +498,6 @@ export function buildSlipObject(params: {
     weakestLegLabel,
     variant: params.variant,
     variantLabel: params.variantLabel,
-    bandId: params.bandId ?? null,
     firstKickoffUtc,
     locksAtText,
     startsSoonNotice,
@@ -617,14 +512,11 @@ export function buildSlipObject(params: {
         1
       )}%), then applies thin history and uncertainty checks.`
     ),
-    honestNotice:
-      params.bandId === '1.50_to_1.55' || params.bandId === '1.55_to_1.60'
-        ? 'At these odds a slip lands about 2 times in 3 at best.'
-        : cleanDisplayText(
-            `Every slip carries loss risk. At combined odds of ${combinedOdds.toFixed(
-              2
-            )}, 1 divided by odds implies ${fairChancePct.toFixed(1)}%.`
-          ),
+    honestNotice: cleanDisplayText(
+      `Every slip carries loss risk. At combined odds of ${combinedOdds.toFixed(
+        2
+      )}, 1 divided by odds implies ${fairChancePct.toFixed(1)}%.`
+    ),
     responsibleFooter: '18+ · Gamble responsibly',
     createdAt: params.nowIso,
   };
@@ -644,11 +536,6 @@ export function validateSlipAgainstFilters(
     nowMs?: number;
     skipDayFilter?: boolean;
     maxLegsAllowed?: number;
-    minLegsAllowed?: number;
-    minCombinedOdds?: number;
-    maxCombinedOdds?: number;
-    minLegProbabilityOverride?: number;
-    strictRealOnly?: boolean;
   }
 ): { valid: boolean; reasons: string[] } {
   const reasons: string[] = [];
@@ -656,31 +543,15 @@ export function validateSlipAgainstFilters(
   const maxAge = request.maxPriceAgeMinutes ?? SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes;
   const risk = normalizeSlipRiskLevel(request.riskLevel);
   const riskCfg = SLIP_RISK_RULES[risk];
-  const minLegProbFloor =
-    typeof options?.minLegProbabilityOverride === 'number'
-      ? options.minLegProbabilityOverride
-      : riskCfg.minCalibratedProbability;
 
-  if (slip.legs.length < (options?.minLegsAllowed ?? SLIP_BUILDER_GLOBAL_BOUNDS.minLegs)) {
-    reasons.push(`Fewer than ${options?.minLegsAllowed ?? SLIP_BUILDER_GLOBAL_BOUNDS.minLegs} leg`);
+  if (slip.legs.length < SLIP_BUILDER_GLOBAL_BOUNDS.minLegs) {
+    reasons.push(`Fewer than ${SLIP_BUILDER_GLOBAL_BOUNDS.minLegs} leg`);
   }
   if (
     typeof options?.maxLegsAllowed === 'number' &&
     slip.legs.length > options.maxLegsAllowed
   ) {
     reasons.push(`Exceeds max legs (${options.maxLegsAllowed})`);
-  }
-  if (
-    typeof options?.minCombinedOdds === 'number' &&
-    slip.combinedOdds < options.minCombinedOdds - 1e-9
-  ) {
-    reasons.push(`Combined odds ${slip.combinedOdds.toFixed(2)} below ${options.minCombinedOdds.toFixed(2)}`);
-  }
-  if (
-    typeof options?.maxCombinedOdds === 'number' &&
-    slip.combinedOdds > options.maxCombinedOdds + 1e-9
-  ) {
-    reasons.push(`Combined odds ${slip.combinedOdds.toFixed(2)} above ${options.maxCombinedOdds.toFixed(2)}`);
   }
 
   const compSet =
@@ -701,9 +572,6 @@ export function validateSlipAgainstFilters(
   for (const leg of slip.legs) {
     if (isDisabledRecommendationMarket(leg)) {
       reasons.push(`Disabled market ${leg.marketCode}`);
-    }
-    if (isBothTeamsCardsMarketCode(leg.marketCode) && !isBothTeamsCardsPromoted()) {
-      reasons.push(`Shadow-only market ${leg.marketCode}`);
     }
     if (seenMatches.has(leg.matchId)) {
       reasons.push(`Duplicate match ${leg.matchId}`);
@@ -744,6 +612,9 @@ export function validateSlipAgainstFilters(
       if (leg.passedBacktest === false) {
         reasons.push(`Unvalidated market allowed only in Risky mode (${leg.matchId})`);
       }
+      if (leg.isRecommendedByFixtures === false) {
+        reasons.push(`Non recommended pick allowed only in Risky mode (${leg.matchId})`);
+      }
     }
     if (
       !Number.isFinite(leg.decimalOdds) ||
@@ -759,7 +630,7 @@ export function validateSlipAgainstFilters(
     }
     if (
       !leg.isAddedBoldLeg &&
-      leg.calibratedProbability < minLegProbFloor - 1e-9
+      leg.calibratedProbability < riskCfg.minCalibratedProbability - 1e-9
     ) {
       reasons.push(
         `Probability ${(leg.calibratedProbability * 100).toFixed(1)}% below ${riskCfg.label} floor`
@@ -768,7 +639,7 @@ export function validateSlipAgainstFilters(
     if (leg.calibratedProbability < 0.60) {
       under60Count++;
     }
-    if (options?.strictRealOnly) {
+    if (request.oddsBasis === 'real') {
       if (leg.oddsSourceType !== 'real_bookmaker') {
         reasons.push(`Model fair leg in strict real price mode (${leg.matchId})`);
       } else if (
@@ -912,7 +783,6 @@ function isCandidateEligibleForMutation(
     return false;
   }
   if (isDisabledRecommendationMarket(cand)) return false;
-  if (isBothTeamsCardsMarketCode(cand.marketCode) && !isBothTeamsCardsPromoted()) return false;
   const kMs = Date.parse(cand.kickoffTime);
   if (Number.isFinite(kMs) && kMs <= nowMs) return false;
   if (
@@ -938,7 +808,8 @@ function isCandidateEligibleForMutation(
       cand.isSpeculative === true ||
       cand.isExperimental === true ||
       cand.marketGroup === 'goal_runs' ||
-      cand.passedBacktest === false
+      cand.passedBacktest === false ||
+      cand.isRecommendedByFixtures === false
     ) {
       return false;
     }

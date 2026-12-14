@@ -156,15 +156,8 @@ function mapDailySlipRow(
     recordSource,
     recordDate: String(raw.record_date || raw.slip_date || ''),
     targetOdds: Number(raw.target_odds),
-    rankIndex:
-      raw.rank_index !== null && raw.rank_index !== undefined
-        ? Number(raw.rank_index)
-        : undefined,
     style:
-      raw.style === 'balanced' ||
-      raw.style === 'bold' ||
-      raw.style === 'safe' ||
-      raw.style === 'daily_best'
+      raw.style === 'balanced' || raw.style === 'bold' || raw.style === 'safe'
         ? raw.style
         : 'safest',
     oddsBasis: raw.odds_basis === 'model_fair' ? 'model_fair' : 'real',
@@ -200,15 +193,6 @@ function mapDailySlipRow(
   };
 }
 
-const DAILY_SLIP_COLUMNS =
-  'id, record_date, slip_date, target_odds, rank_index, style, odds_basis, combined_odds, combined_probability, raw_joint_probability, total_margin_cost_pct, settled_odds, status, legs_count, active_legs_count, voided_legs_count, legs_json, created_at, first_kickoff_utc, settled_at';
-
-const BUILT_SLIP_COLUMNS =
-  'id, record_date, target_odds, style, odds_basis, combined_odds, combined_probability, raw_joint_probability, total_margin_cost_pct, settled_odds, status, legs_count, active_legs_count, voided_legs_count, legs_json, created_at, first_kickoff_utc, settled_at';
-
-const SLIP_AB_PAIR_COLUMNS =
-  'id, parent_source, record_date, odds_band, target_odds, risk_level, odds_basis, served_variant, builder_combined_odds, builder_combined_probability, builder_legs_json, builder_status, builder_settled_odds, control_combined_odds, control_combined_probability, control_legs_json, control_status, control_settled_odds, created_at, settled_at';
-
 export async function getDailySlipsForDate(dateIso: string): Promise<DailySlipRecordRow[]> {
   try {
     const backend = persistenceBackendInfo();
@@ -216,7 +200,7 @@ export async function getDailySlipsForDate(dateIso: string): Promise<DailySlipRe
     if (backend.isRemoteSupabase && serviceClient) {
       const { data, error } = await serviceClient
         .from('daily_slip_sets')
-        .select(DAILY_SLIP_COLUMNS)
+        .select('*')
         .eq('slip_date', dateIso)
         .order('target_odds', { ascending: true });
       if (!error && Array.isArray(data)) {
@@ -230,7 +214,7 @@ export async function getDailySlipsForDate(dateIso: string): Promise<DailySlipRe
       if (db) {
         const rows = db
           .prepare(
-            `SELECT ${DAILY_SLIP_COLUMNS} FROM daily_slip_sets WHERE COALESCE(record_date, slip_date) = ? ORDER BY target_odds ASC`
+            'SELECT * FROM daily_slip_sets WHERE COALESCE(record_date, slip_date) = ? ORDER BY target_odds ASC'
           )
           .all(dateIso);
         return (rows || []).map((r: any) => mapDailySlipRow(r, 'daily_preset'));
@@ -243,14 +227,14 @@ export async function getDailySlipsForDate(dateIso: string): Promise<DailySlipRe
 }
 
 export async function listDailySlipRecordRows(limit: number = 90): Promise<DailySlipRecordRow[]> {
-  const safeLimit = Math.max(1, Math.min(2000, limit));
+  const safeLimit = Math.max(1, Math.min(250, limit));
   try {
     const backend = persistenceBackendInfo();
     const serviceClient = getSupabaseServiceClient();
     if (backend.isRemoteSupabase && serviceClient) {
       const { data, error } = await serviceClient
         .from('daily_slip_sets')
-        .select(DAILY_SLIP_COLUMNS)
+        .select('*')
         .order('slip_date', { ascending: false })
         .order('target_odds', { ascending: true })
         .limit(safeLimit);
@@ -265,7 +249,7 @@ export async function listDailySlipRecordRows(limit: number = 90): Promise<Daily
       if (db) {
         const rows = db
           .prepare(
-            `SELECT ${DAILY_SLIP_COLUMNS} FROM daily_slip_sets ORDER BY COALESCE(record_date, slip_date) DESC, target_odds ASC LIMIT ?`
+            'SELECT * FROM daily_slip_sets ORDER BY COALESCE(record_date, slip_date) DESC, target_odds ASC LIMIT ?'
           )
           .all(safeLimit);
         return (rows || []).map((r: any) => mapDailySlipRow(r, 'daily_preset'));
@@ -278,14 +262,14 @@ export async function listDailySlipRecordRows(limit: number = 90): Promise<Daily
 }
 
 export async function listBuiltSlipRecordRows(limit: number = 120): Promise<DailySlipRecordRow[]> {
-  const safeLimit = Math.max(1, Math.min(2000, limit));
+  const safeLimit = Math.max(1, Math.min(300, limit));
   try {
     const backend = persistenceBackendInfo();
     const serviceClient = getSupabaseServiceClient();
     if (backend.isRemoteSupabase && serviceClient) {
       const { data, error } = await serviceClient
         .from('built_slip_records')
-        .select(BUILT_SLIP_COLUMNS)
+        .select('*')
         .order('record_date', { ascending: false })
         .order('created_at', { ascending: false })
         .limit(safeLimit);
@@ -300,7 +284,7 @@ export async function listBuiltSlipRecordRows(limit: number = 120): Promise<Dail
       if (db) {
         const rows = db
           .prepare(
-            `SELECT ${BUILT_SLIP_COLUMNS} FROM built_slip_records ORDER BY record_date DESC, created_at DESC LIMIT ?`
+            'SELECT * FROM built_slip_records ORDER BY record_date DESC, created_at DESC LIMIT ?'
           )
           .all(safeLimit);
         return (rows || []).map((r: any) => mapDailySlipRow(r, 'built_slip'));
@@ -334,7 +318,7 @@ export async function saveDailySlipRecordRows(rows: DailySlipRecordRow[]): Promi
       slip_date: r.recordDate,
       sport_scope: 'all',
       target_odds: r.targetOdds,
-      rank_index: r.rankIndex ?? idx + 1,
+      rank_index: idx + 1,
       style: r.style,
       status: r.status,
       combined_odds: r.combinedOdds,
@@ -775,7 +759,7 @@ export async function listSlipAbPairRows(limit: number = 1000): Promise<SlipAbSt
     if (backend.isRemoteSupabase && serviceClient) {
       const { data, error } = await serviceClient
         .from('slip_ab_records')
-        .select(SLIP_AB_PAIR_COLUMNS)
+        .select('*')
         .order('record_date', { ascending: false })
         .order('created_at', { ascending: false })
         .limit(safeLimit);
@@ -789,9 +773,7 @@ export async function listSlipAbPairRows(limit: number = 1000): Promise<SlipAbSt
       const db = getLocalDatabase();
       if (db) {
         const rows = db
-          .prepare(
-            `SELECT ${SLIP_AB_PAIR_COLUMNS} FROM slip_ab_records ORDER BY record_date DESC, created_at DESC LIMIT ?`
-          )
+          .prepare('SELECT * FROM slip_ab_records ORDER BY record_date DESC, created_at DESC LIMIT ?')
           .all(safeLimit);
         return (rows || []).map(mapSlipAbPairRow);
       }
@@ -946,7 +928,7 @@ export async function getBuiltSlipRecordById(id: string): Promise<DailySlipRecor
     if (backend.isRemoteSupabase && serviceClient) {
       const { data, error } = await serviceClient
         .from('built_slip_records')
-        .select(BUILT_SLIP_COLUMNS)
+        .select('*')
         .eq('id', id)
         .maybeSingle();
       if (!error && data) {
@@ -959,7 +941,7 @@ export async function getBuiltSlipRecordById(id: string): Promise<DailySlipRecor
       const db = getLocalDatabase();
       if (db) {
         const row = db
-          .prepare(`SELECT ${BUILT_SLIP_COLUMNS} FROM built_slip_records WHERE id = ?`)
+          .prepare('SELECT * FROM built_slip_records WHERE id = ?')
           .get(id);
         return row ? mapDailySlipRow(row, 'built_slip') : null;
       }

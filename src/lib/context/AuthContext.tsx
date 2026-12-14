@@ -11,10 +11,9 @@ import React, {
 import { useRouter } from 'next/navigation';
 import {
   clearClientAuthCookiesAndStorage,
-  hasBrowserSupabaseSessionArtifact,
+  getSupabaseBrowserClient,
   isBrowserSupabaseConfigured,
-} from '@/lib/supabase/browserConfig';
-import type { SupabaseClient } from '@supabase/supabase-js';
+} from '@/lib/supabase/browser';
 import { clearAllClientUserCaches } from '@/lib/storage/userStorage';
 import type { AccountRole, AccountTier, EntitlementStatus } from '@/lib/supabase/serverAuth';
 
@@ -87,7 +86,7 @@ export function AuthProvider({
   const inFlightRefreshRef = useRef<Promise<AuthUserSummary | null> | null>(null);
   const refreshFailureHandledRef = useRef<boolean>(false);
 
-  const clearBrokenSessionOnce = useCallback(async (supabaseClient: SupabaseClient | null) => {
+  const clearBrokenSessionOnce = useCallback(async (supabaseClient: ReturnType<typeof getSupabaseBrowserClient>) => {
     if (refreshFailureHandledRef.current) return;
     refreshFailureHandledRef.current = true;
     clearClientAuthCookiesAndStorage();
@@ -195,40 +194,21 @@ export function AuthProvider({
 
   useEffect(() => {
     let active = true;
-    let subscription: { unsubscribe: () => void } | null = null;
     const browserConfigured = isBrowserSupabaseConfigured();
-    const shouldInitBrowserSupabase =
-      browserConfigured && (Boolean(initialUser) || hasBrowserSupabaseSessionArtifact());
+    const supabase = browserConfigured ? getSupabaseBrowserClient() : null;
 
     let hardTimeoutId: ReturnType<typeof setTimeout> | undefined;
-
-    if (!initialUser && browserConfigured && !shouldInitBrowserSupabase) {
-      setIsLoading(false);
-      return () => {
-        active = false;
-      };
-    }
-
     if (!initialUser) {
-      // Hard 3s ceiling: never stay stuck waiting for session resolution
+      // Hard 3s ceiling: never stay stuck in "Checking your session..."
       hardTimeoutId = setTimeout(() => {
         if (!active) return;
         userRef.current = null;
         setUser(null);
         setIsLoading(false);
       }, AUTH_SESSION_TIMEOUT_MS);
-    }
 
-    (async () => {
-      let supabase: SupabaseClient | null = null;
-      try {
-        if (shouldInitBrowserSupabase) {
-          const mod = await import('@/lib/supabase/browser');
-          if (!active) return;
-          supabase = mod.getSupabaseBrowserClient();
-        }
-
-        if (!initialUser) {
+      (async () => {
+        try {
           if (supabase) {
             const sessionRes = await withClientTimeout(
               supabase.auth.getSession(),
@@ -250,79 +230,82 @@ export function AuthProvider({
                 return;
               }
               await refreshProfile();
+              return;
             }
           } else {
             await refreshProfile();
+            return;
+          }
+        } catch {
+          if (supabase) {
+            await clearBrokenSessionOnce(supabase);
+          }
+        } finally {
+          if (hardTimeoutId !== undefined) clearTimeout(hardTimeoutId);
+          if (active && !inFlightRefreshRef.current) {
+            setIsLoading(false);
           }
         }
+      })();
+    }
 
-        if (supabase && active) {
-          const {
-            data: { subscription: authSub },
-          } = supabase.auth.onAuthStateChange(async (event, session) => {
-            if (!active) return;
-            if (event === 'SIGNED_OUT') {
-              userRef.current = null;
-              lastRefreshedAtRef.current = 0;
-              setUser(null);
-              setIsLoading(false);
-              clearClientAuthCookiesAndStorage();
-              await clearAllClientUserCaches();
-            } else if (event === 'INITIAL_SESSION') {
-              if (session) {
-                if (userRef.current?.id === session.user.id) {
-                  setIsLoading(false);
-                } else {
-                  await refreshProfile();
-                }
-              } else if (!inFlightRefreshRef.current) {
-                setIsLoading(false);
-              }
-            } else if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
-              refreshFailureHandledRef.current = false;
-              await refreshProfile();
-            } else if (event === 'TOKEN_REFRESHED') {
-              if (!session) {
-                await clearBrokenSessionOnce(supabase);
-                return;
-              }
-              const sameUser = session?.user?.id && userRef.current?.id === session.user.id;
-              const recentlyRefreshed = Date.now() - lastRefreshedAtRef.current < 300_000;
-              if (!sameUser || !recentlyRefreshed) {
-                await refreshProfile();
-              }
-            }
-          });
-          subscription = authSub;
-        }
-      } catch {
-        if (supabase) {
-          await clearBrokenSessionOnce(supabase);
-        }
-      } finally {
+    if (!supabase) {
+      return () => {
+        active = false;
         if (hardTimeoutId !== undefined) clearTimeout(hardTimeoutId);
-        if (active && !inFlightRefreshRef.current) {
+      };
+    }
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (!active) return;
+      if (event === 'SIGNED_OUT') {
+        userRef.current = null;
+        lastRefreshedAtRef.current = 0;
+        setUser(null);
+        setIsLoading(false);
+        clearClientAuthCookiesAndStorage();
+        await clearAllClientUserCaches();
+      } else if (event === 'INITIAL_SESSION') {
+        if (session) {
+          if (userRef.current?.id === session.user.id) {
+            setIsLoading(false);
+          } else {
+            await refreshProfile();
+          }
+        } else if (!inFlightRefreshRef.current) {
           setIsLoading(false);
         }
+      } else if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
+        refreshFailureHandledRef.current = false;
+        await refreshProfile();
+      } else if (event === 'TOKEN_REFRESHED') {
+        if (!session) {
+          await clearBrokenSessionOnce(supabase);
+          return;
+        }
+        const sameUser = session?.user?.id && userRef.current?.id === session.user.id;
+        const recentlyRefreshed = Date.now() - lastRefreshedAtRef.current < 300_000;
+        if (!sameUser || !recentlyRefreshed) {
+          await refreshProfile();
+        }
       }
-    })();
+    });
 
     return () => {
       active = false;
       if (hardTimeoutId !== undefined) clearTimeout(hardTimeoutId);
-      subscription?.unsubscribe();
+      subscription.unsubscribe();
     };
   }, [initialUser, refreshProfile, clearBrokenSessionOnce]);
 
   const signOutAndClearCaches = useCallback(
     async (redirectTo: string = '/login') => {
       try {
-        if (isBrowserSupabaseConfigured()) {
-          const { getSupabaseBrowserClient } = await import('@/lib/supabase/browser');
-          const supabase = getSupabaseBrowserClient();
-          if (supabase) {
-            await supabase.auth.signOut().catch(() => {});
-          }
+        const supabase = getSupabaseBrowserClient();
+        if (supabase) {
+          await supabase.auth.signOut().catch(() => {});
         }
         await fetch('/api/auth/logout', { method: 'POST', cache: 'no-store' }).catch(() => {});
       } finally {

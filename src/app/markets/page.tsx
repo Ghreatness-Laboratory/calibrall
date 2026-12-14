@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Grid3X3,
   Info,
   Layers,
   Lock,
@@ -21,9 +20,6 @@ import {
   X,
 } from 'lucide-react';
 import TeamCrest from '@/components/TeamCrest';
-import CardsEvidenceRow from '@/components/CardsEvidenceRow';
-import CorrectScoreDetailModal from '@/components/CorrectScoreDetailModal';
-import LogoLoader, { InlineUpdatingLoader } from '@/components/LogoLoader';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
@@ -38,19 +34,12 @@ import type {
   MarketFinderSort,
   MarketFinderViewMode,
 } from '@/lib/markets/marketFinderService';
-import type {
-  CorrectScoreMatchRow,
-  CorrectScoreResponse,
-  CorrectScoreSort,
-} from '@/lib/markets/correctScoreService';
 import {
   addManualSlipLeg,
   getStoredManualSlipLegs,
   getStoredSavedFixtures,
   toggleStoredSavedFixture,
 } from '@/lib/storage/userStorage';
-
-type MarketsPageMode = MarketFinderViewMode | 'correct_score';
 
 const CLIENT_CACHE_TTL_MS = 120_000;
 const PAGE_SIZE = 20;
@@ -69,35 +58,6 @@ function formatKickoffDisplay(iso: string): string {
     d.getUTCFullYear() === tomorrow.getUTCFullYear() &&
     d.getUTCMonth() === tomorrow.getUTCMonth() &&
     d.getUTCDate() === tomorrow.getUTCDate();
-  const timeStr = d.toLocaleTimeString('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-  if (isToday) return cleanDisplayText(`Today ${timeStr}`);
-  if (isTomorrow) return cleanDisplayText(`Tomorrow ${timeStr}`);
-  const dayStr = d.toLocaleDateString('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  });
-  return cleanDisplayText(`${dayStr}, ${timeStr}`);
-}
-
-function formatLocalKickoffDisplay(iso: string): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return 'Scheduled';
-  const d = new Date(ts);
-  const now = new Date();
-  const isToday =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const isTomorrow =
-    d.getFullYear() === tomorrow.getFullYear() &&
-    d.getMonth() === tomorrow.getMonth() &&
-    d.getDate() === tomorrow.getDate();
   const timeStr = d.toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
@@ -139,14 +99,13 @@ export default function MarketFinderPage() {
   const router = useRouter();
   const fallbackCatalog = useMemo(() => getMarketFinderCatalog(), []);
 
-  const [viewMode, setViewMode] = useState<MarketsPageMode>('top_picks');
+  const [viewMode, setViewMode] = useState<MarketFinderViewMode>('top_picks');
   const [familyId, setFamilyId] = useState<string>('goals');
   const [marketCode, setMarketCode] = useState<string>('TOTAL_GOALS_O15');
   const [day, setDay] = useState<MarketFinderDay>('today');
   const [league, setLeague] = useState<string>('ALL');
   const [minTier, setMinTier] = useState<MarketFinderMinTier>('MEDIUM');
   const [sort, setSort] = useState<MarketFinderSort>('lift');
-  const [csSort, setCsSort] = useState<CorrectScoreSort>('kickoff');
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
@@ -154,12 +113,6 @@ export default function MarketFinderPage() {
   const [data, setData] = useState<MarketFinderResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const [csData, setCsData] = useState<CorrectScoreResponse | null>(null);
-  const [csLoading, setCsLoading] = useState<boolean>(false);
-  const [csError, setCsError] = useState<string | null>(null);
-  const [selectedCsMatch, setSelectedCsMatch] = useState<CorrectScoreMatchRow | null>(null);
-
   const [showExcluded, setShowExcluded] = useState<boolean>(false);
   const [expandedScorecards, setExpandedScorecards] = useState<Record<string, boolean>>({});
   const [savedFixtureIds, setSavedFixtureIds] = useState<Set<string>>(new Set());
@@ -167,9 +120,6 @@ export default function MarketFinderPage() {
 
   const clientCacheRef = useRef<
     Map<string, { data: MarketFinderResponse; expiresAt: number }>
-  >(new Map());
-  const csClientCacheRef = useRef<
-    Map<string, { data: CorrectScoreResponse; expiresAt: number }>
   >(new Map());
 
   useEffect(() => {
@@ -179,17 +129,9 @@ export default function MarketFinderPage() {
 
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      const requestedView = (params.get('view') || '').toLowerCase();
       const requestedFamily = params.get('family');
       const requestedMarket = params.get('market');
-      if (
-        requestedView === 'correct_score' ||
-        requestedFamily?.toLowerCase() === 'correct_score' ||
-        requestedMarket?.toUpperCase() === 'CORRECT_SCORE'
-      ) {
-        setViewMode('correct_score');
-        setCsSort('kickoff');
-      } else if (requestedFamily) {
+      if (requestedFamily) {
         const matched = fallbackCatalog.find((f) => f.id === requestedFamily);
         if (matched) {
           setViewMode('by_market');
@@ -229,11 +171,10 @@ export default function MarketFinderPage() {
 
   const activeVariants = activeFamily?.variants || [];
 
-  const handleViewModeChange = (nextMode: MarketsPageMode) => {
+  const handleViewModeChange = (nextMode: MarketFinderViewMode) => {
     setViewMode(nextMode);
     setPage(1);
     setShowExcluded(false);
-    setSelectedCsMatch(null);
     if (nextMode === 'top_picks' && sort === 'confidence') {
       setSort('lift');
     } else if (nextMode === 'by_market' && sort === 'lift') {
@@ -242,10 +183,6 @@ export default function MarketFinderPage() {
   };
 
   const handleFamilyChange = (nextFamilyId: string) => {
-    if (nextFamilyId === '__correct_score__') {
-      handleViewModeChange('correct_score');
-      return;
-    }
     const nextFamily =
       catalog.find((f) => f.id === nextFamilyId) || fallbackCatalog[0];
     setViewMode('by_market');
@@ -256,11 +193,9 @@ export default function MarketFinderPage() {
     if (sort === 'lift') setSort('confidence');
     setPage(1);
     setShowExcluded(false);
-    setSelectedCsMatch(null);
   };
 
   const fetchMarketFinder = useCallback(async () => {
-    if (viewMode === 'correct_score') return;
     const qs = new URLSearchParams({
       view: viewMode,
       day,
@@ -314,62 +249,9 @@ export default function MarketFinderPage() {
     }
   }, [viewMode, familyId, marketCode, day, league, minTier, sort, debouncedSearch, page]);
 
-  const fetchCorrectScore = useCallback(async () => {
-    if (viewMode !== 'correct_score') return;
-    const qs = new URLSearchParams({
-      day,
-      league,
-      sort: csSort,
-      page: String(page),
-      pageSize: String(PAGE_SIZE),
-    });
-    if (debouncedSearch) {
-      qs.set('q', debouncedSearch);
-    }
-
-    const cacheKey = qs.toString();
-    const cached = csClientCacheRef.current.get(cacheKey);
-    const now = Date.now();
-    if (cached && cached.expiresAt > now) {
-      setCsData(cached.data);
-      setCsLoading(false);
-      setCsError(null);
-      return;
-    }
-
-    setCsLoading(true);
-    setCsError(null);
-    try {
-      const res = await cachedFetchJson<CorrectScoreResponse | { error?: string }>(
-        `/api/v1/markets/correct-score?${cacheKey}`,
-        { ttlMs: CLIENT_CACHE_TTL_MS }
-      );
-      if (!res.ok || !res.data || 'error' in res.data) {
-        setCsError(
-          cleanDisplayText((res.data as any)?.error || 'Could not load correct score results.')
-        );
-        setCsLoading(false);
-        return;
-      }
-      csClientCacheRef.current.set(cacheKey, {
-        data: res.data as CorrectScoreResponse,
-        expiresAt: Date.now() + CLIENT_CACHE_TTL_MS,
-      });
-      setCsData(res.data as CorrectScoreResponse);
-    } catch {
-      setCsError('Network error while loading correct score results.');
-    } finally {
-      setCsLoading(false);
-    }
-  }, [viewMode, day, league, csSort, debouncedSearch, page]);
-
   useEffect(() => {
-    if (viewMode === 'correct_score') {
-      void fetchCorrectScore();
-    } else {
-      void fetchMarketFinder();
-    }
-  }, [viewMode, fetchMarketFinder, fetchCorrectScore]);
+    fetchMarketFinder();
+  }, [fetchMarketFinder]);
 
   const handleToggleSave = (
     e: React.MouseEvent<HTMLButtonElement>,
@@ -439,7 +321,6 @@ export default function MarketFinderPage() {
     setShowExcluded(false);
   };
 
-  const isCorrectScore = viewMode === 'correct_score';
   const manualLegCount = addedSlipKeys.size;
   // Instant client-side filter as user types, backed by debounced server query across all pages
   const qLower = searchInput.trim().toLowerCase();
@@ -457,20 +338,6 @@ export default function MarketFinderPage() {
       ].some((v) => v.toLowerCase().includes(qLower))
     );
   }, [data?.rows, qLower]);
-  const csRows = useMemo(() => {
-    const serverRows = csData?.rows || [];
-    if (!qLower) return serverRows;
-    return serverRows.filter((row) =>
-      [
-        row.homeTeamName,
-        row.awayTeamName,
-        row.homeTeamAbbr || '',
-        row.awayTeamAbbr || '',
-        row.competitionName,
-        row.competitionCode,
-      ].some((v) => v.toLowerCase().includes(qLower))
-    );
-  }, [csData?.rows, qLower]);
   const excluded = data?.excluded || [];
   const pagination = data?.pagination || {
     page,
@@ -478,22 +345,15 @@ export default function MarketFinderPage() {
     totalRows: rows.length,
     totalPages: 1,
   };
-  const csPagination = csData?.pagination || {
-    page,
-    pageSize: PAGE_SIZE,
-    totalRows: csRows.length,
-    totalPages: 1,
-  };
   const agreementStats = data?.marketAgreementStats;
-  const activeLeagues = isCorrectScore
-    ? csData?.availableLeagues || []
-    : data?.availableLeagues || [];
-  const activeError = isCorrectScore ? csError : errorMessage;
 
   return (
     <div className="space-y-4 py-1 max-w-4xl mx-auto">
-      {/* Segmented Switch: Fixtures | By market */}
-      <div className="-mx-1 px-1 pb-1">
+      {/* Sticky 44px Segmented Switch: Fixtures | By market */}
+      <div
+        className="sticky z-30 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-sm"
+        style={{ top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))' }}
+      >
         <nav
           aria-label="Fixtures or market view switch"
           data-testid="markets-fixtures-switch"
@@ -521,18 +381,10 @@ export default function MarketFinderPage() {
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="font-display text-[24px] sm:text-[26px] font-bold leading-[1.15] text-[var(--text)] tracking-[-0.02em] flex items-center gap-2">
-                {isCorrectScore ? (
-                  <Grid3X3 className="w-5 h-5 text-[var(--accent)] shrink-0" />
-                ) : (
-                  <Search className="w-5 h-5 text-[var(--accent)] shrink-0" />
-                )}
-                <span>{isCorrectScore ? 'Correct score' : 'Market finder'}</span>
+                <Search className="w-5 h-5 text-[var(--accent)] shrink-0" />
+                <span>Market finder</span>
               </h1>
-              {isCorrectScore ? (
-                <span className="px-2.5 py-1 rounded-[9px] border text-[11px] font-semibold bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35">
-                  Most likely scores
-                </span>
-              ) : viewMode === 'top_picks' ? (
+              {viewMode === 'top_picks' ? (
                 <span className="px-2.5 py-1 rounded-[9px] border text-[11px] font-semibold bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35">
                   Top picks today
                 </span>
@@ -551,9 +403,7 @@ export default function MarketFinderPage() {
               )}
             </div>
             <p className="text-[12.5px] text-[var(--text-2)] leading-[1.45]">
-              {isCorrectScore
-                ? 'Model score probability matrix for every upcoming match with expected goals. Regular time 90m scores only.'
-                : viewMode === 'top_picks'
+              {viewMode === 'top_picks'
                 ? 'Best qualifying pick per fixture ranked by lift over league base rate, capped at 30% from one market and 2 per league.'
                 : data?.evidence
                 ? cleanDisplayText(data.evidence.detail)
@@ -561,17 +411,15 @@ export default function MarketFinderPage() {
             </p>
           </div>
 
-          {!isCorrectScore && (
-            <Link
-              href="/slips"
-              className="min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]/80 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Layers className="w-4 h-4 shrink-0" />
-              <span>
-                Slip builder{manualLegCount > 0 ? ` (${manualLegCount})` : ''}
-              </span>
-            </Link>
-          )}
+          <Link
+            href="/slips"
+            className="min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]/80 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Layers className="w-4 h-4 shrink-0" />
+            <span>
+              Slip builder{manualLegCount > 0 ? ` (${manualLegCount})` : ''}
+            </span>
+          </Link>
         </div>
       </header>
 
@@ -580,52 +428,39 @@ export default function MarketFinderPage() {
         aria-label="Market finder filters"
         className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 space-y-3"
       >
-        {/* Top Picks Today | By Market | Correct score Mode + Search Box */}
-        <div className="flex flex-col md:flex-row gap-2.5">
+        {/* Top Picks Today | By Market Mode + Search Box */}
+        <div className="flex flex-col sm:flex-row gap-2.5">
           <div
             role="tablist"
             aria-label="Market finder mode"
-            className="grid grid-cols-3 p-1 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] gap-1 md:w-[370px] shrink-0"
+            className="grid grid-cols-2 p-1 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] gap-1 sm:w-[270px] shrink-0"
           >
             <button
               type="button"
               role="tab"
               aria-selected={viewMode === 'top_picks'}
               onClick={() => handleViewModeChange('top_picks')}
-              className={`min-h-[38px] px-1.5 sm:px-2 min-w-0 rounded-[9px] text-[11.5px] sm:text-[12px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+              className={`min-h-[38px] px-2.5 rounded-[9px] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
                 viewMode === 'top_picks'
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
                   : 'text-[var(--text-2)] hover:text-[var(--text)]'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
-              <span>Top picks</span>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>Top picks today</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={viewMode === 'by_market'}
               onClick={() => handleViewModeChange('by_market')}
-              className={`min-h-[38px] px-1.5 sm:px-2 min-w-0 rounded-[9px] text-[11.5px] sm:text-[12px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+              className={`min-h-[38px] px-2.5 rounded-[9px] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
                 viewMode === 'by_market'
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
                   : 'text-[var(--text-2)] hover:text-[var(--text)]'
               }`}
             >
               <span>By market</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={isCorrectScore}
-              onClick={() => handleViewModeChange('correct_score')}
-              className={`min-h-[38px] px-1.5 sm:px-2 min-w-0 rounded-[9px] text-[11.5px] sm:text-[12px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
-                isCorrectScore
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
-                  : 'text-[var(--text-2)] hover:text-[var(--text)]'
-              }`}
-            >
-              <span>Correct score</span>
             </button>
           </div>
 
@@ -663,22 +498,18 @@ export default function MarketFinderPage() {
         </div>
 
         {/* All Filters Stay Available Below */}
-        <div
-          className={`grid grid-cols-1 sm:grid-cols-2 ${
-            isCorrectScore ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
-          } gap-2.5`}
-        >
-          {/* 1. Market Family (includes Correct score) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {/* 1. Market Family */}
           <div className="space-y-1 min-w-0">
             <label
               htmlFor="mf-family"
               className="block text-[11px] font-semibold text-[var(--text-2)]"
             >
-              {isCorrectScore ? 'Market' : 'Market family'}
+              Market family
             </label>
             <select
               id="mf-family"
-              value={isCorrectScore ? '__correct_score__' : familyId}
+              value={familyId}
               onChange={(e) => handleFamilyChange(e.target.value)}
               className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
@@ -687,39 +518,36 @@ export default function MarketFinderPage() {
                   {cleanDisplayText(fam.label)}
                 </option>
               ))}
-              <option value="__correct_score__">Correct score</option>
             </select>
           </div>
 
-          {/* 2. Line or Variant (not shown for Correct score) */}
-          {!isCorrectScore && (
-            <div className="space-y-1 min-w-0">
-              <label
-                htmlFor="mf-variant"
-                className="block text-[11px] font-semibold text-[var(--text-2)]"
-              >
-                Line or variant
-              </label>
-              <select
-                id="mf-variant"
-                value={marketCode}
-                onChange={(e) => {
-                  setViewMode('by_market');
-                  setMarketCode(e.target.value);
-                  if (sort === 'lift') setSort('confidence');
-                  setPage(1);
-                  setShowExcluded(false);
-                }}
-                className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
-              >
-                {activeVariants.map((variant) => (
-                  <option key={variant.marketCode} value={variant.marketCode}>
-                    {cleanDisplayText(variant.label)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          {/* 2. Line or Variant */}
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="mf-variant"
+              className="block text-[11px] font-semibold text-[var(--text-2)]"
+            >
+              Line or variant
+            </label>
+            <select
+              id="mf-variant"
+              value={marketCode}
+              onChange={(e) => {
+                setViewMode('by_market');
+                setMarketCode(e.target.value);
+                if (sort === 'lift') setSort('confidence');
+                setPage(1);
+                setShowExcluded(false);
+              }}
+              className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+            >
+              {activeVariants.map((variant) => (
+                <option key={variant.marketCode} value={variant.marketCode}>
+                  {cleanDisplayText(variant.label)}
+                </option>
+              ))}
+            </select>
+          </div>
 
           {/* 3. Day */}
           <div className="space-y-1 min-w-0">
@@ -764,7 +592,7 @@ export default function MarketFinderPage() {
               className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
             >
               <option value="ALL">All leagues</option>
-              {activeLeagues.map((lg) => (
+              {(data?.availableLeagues || []).map((lg) => (
                 <option key={lg.id} value={lg.id}>
                   {cleanDisplayText(`${lg.name} (${lg.fixtureCount})`)}
                 </option>
@@ -772,30 +600,28 @@ export default function MarketFinderPage() {
             </select>
           </div>
 
-          {/* 5. Minimum Tier (not shown for Correct score) */}
-          {!isCorrectScore && (
-            <div className="space-y-1 min-w-0">
-              <label
-                htmlFor="mf-min-tier"
-                className="block text-[11px] font-semibold text-[var(--text-2)]"
-              >
-                Minimum tier
-              </label>
-              <select
-                id="mf-min-tier"
-                value={minTier}
-                onChange={(e) => {
-                  setMinTier(e.target.value as MarketFinderMinTier);
-                  setPage(1);
-                }}
-                className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
-              >
-                <option value="HIGH">High only</option>
-                <option value="MEDIUM">Medium and above</option>
-                <option value="LOW">Low and above</option>
-              </select>
-            </div>
-          )}
+          {/* 5. Minimum Tier */}
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="mf-min-tier"
+              className="block text-[11px] font-semibold text-[var(--text-2)]"
+            >
+              Minimum tier
+            </label>
+            <select
+              id="mf-min-tier"
+              value={minTier}
+              onChange={(e) => {
+                setMinTier(e.target.value as MarketFinderMinTier);
+                setPage(1);
+              }}
+              className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+            >
+              <option value="HIGH">High only</option>
+              <option value="MEDIUM">Medium and above</option>
+              <option value="LOW">Low and above</option>
+            </select>
+          </div>
 
           {/* 6. Sort */}
           <div className="space-y-1 min-w-0">
@@ -805,46 +631,31 @@ export default function MarketFinderPage() {
             >
               Sort
             </label>
-            {isCorrectScore ? (
-              <select
-                id="mf-sort"
-                value={csSort}
-                onChange={(e) => {
-                  setCsSort(e.target.value as CorrectScoreSort);
-                  setPage(1);
-                }}
-                className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
-              >
-                <option value="kickoff">Earliest kickoff</option>
-                <option value="top_score">Most likely top score</option>
-              </select>
-            ) : (
-              <select
-                id="mf-sort"
-                value={sort}
-                onChange={(e) => {
-                  setSort(e.target.value as MarketFinderSort);
-                  setPage(1);
-                }}
-                className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
-              >
-                <option value="lift">Lift over base rate</option>
-                <option value="confidence">Confidence and checks</option>
-                <option value="probability">Highest probability</option>
-                <option value="kickoff">Earliest kickoff</option>
-              </select>
-            )}
+            <select
+              id="mf-sort"
+              value={sort}
+              onChange={(e) => {
+                setSort(e.target.value as MarketFinderSort);
+                setPage(1);
+              }}
+              className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+            >
+              <option value="lift">Lift over base rate</option>
+              <option value="confidence">Confidence and checks</option>
+              <option value="probability">Highest probability</option>
+              <option value="kickoff">Earliest kickoff</option>
+            </select>
           </div>
         </div>
       </section>
 
       {/* Error State */}
-      {activeError && (
+      {errorMessage && (
         <div className="rounded-[16px] p-3.5 bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[12.5px] text-[var(--text)] flex items-center justify-between gap-2">
-          <span>{activeError}</span>
+          <span>{errorMessage}</span>
           <button
             type="button"
-            onClick={isCorrectScore ? fetchCorrectScore : fetchMarketFinder}
+            onClick={fetchMarketFinder}
             className="min-h-[38px] px-3 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] font-semibold text-[var(--accent)] shrink-0"
           >
             Retry
@@ -852,280 +663,9 @@ export default function MarketFinderPage() {
         </div>
       )}
 
-      {/* Correct Score View */}
-      {isCorrectScore ? (
-        <>
-          {/* Correct score Scorecard (Information only; does not gate anything) */}
-          {csData && (
-            <section
-              aria-label="Correct score scorecard"
-              className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-3.5 space-y-2.5"
-            >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="space-y-0.5">
-                  <h2 className="text-[13px] font-bold text-[var(--text)]">
-                    Correct score scorecard
-                  </h2>
-                  <div className="text-[11.5px] text-[var(--text-2)]">
-                    {cleanDisplayText(csData.scorecard.settlementBasis)}
-                  </div>
-                </div>
-                <span className="px-2.5 py-1 rounded-[8px] bg-[var(--surface-2)] border border-[var(--line)] text-[11.5px] font-semibold text-[var(--text-2)] tabular-nums">
-                  Settled matches: {csData.scorecard.settledCount}
-                </span>
-              </div>
-
-              {!csData.scorecard.hasSufficientSample ? (
-                <div className="rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[12.5px] font-semibold text-[var(--text)]">
-                    Collecting results
-                  </span>
-                  <span className="text-[12px] text-[var(--text-2)] tabular-nums">
-                    {csData.scorecard.settledCount} of {csData.scorecard.minSampleRequired} settled matches
-                  </span>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] p-2.5 space-y-0.5">
-                    <div className="text-[11px] text-[var(--text-3)]">
-                      Top 1 exact score hit rate
-                    </div>
-                    <div className="text-[15px] font-bold text-[var(--accent)] tabular-nums">
-                      {((csData.scorecard.top1Rate ?? 0) * 100).toFixed(1)}%
-                    </div>
-                    {csData.scorecard.top1Ci95 && (
-                      <div className="text-[11px] text-[var(--text-2)] tabular-nums">
-                        95% CI {(csData.scorecard.top1Ci95[0] * 100).toFixed(1)}% to{' '}
-                        {(csData.scorecard.top1Ci95[1] * 100).toFixed(1)}% ({csData.scorecard.top1Hits} of{' '}
-                        {csData.scorecard.settledCount})
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] p-2.5 space-y-0.5">
-                    <div className="text-[11px] text-[var(--text-3)]">
-                      Top 3 scores hit rate
-                    </div>
-                    <div className="text-[15px] font-bold text-[var(--text)] tabular-nums">
-                      {((csData.scorecard.top3Rate ?? 0) * 100).toFixed(1)}%
-                    </div>
-                    {csData.scorecard.top3Ci95 && (
-                      <div className="text-[11px] text-[var(--text-2)] tabular-nums">
-                        95% CI {(csData.scorecard.top3Ci95[0] * 100).toFixed(1)}% to{' '}
-                        {(csData.scorecard.top3Ci95[1] * 100).toFixed(1)}% ({csData.scorecard.top3Hits} of{' '}
-                        {csData.scorecard.settledCount})
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </section>
-          )}
-
-          {csData && (
-            <div className="rounded-[14px] bg-[var(--surface)] border border-[var(--line)] px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[12.5px] font-semibold text-[var(--text)] tabular-nums">
-                {cleanDisplayText(csData.summaryLine)}
-              </span>
-              <span className="text-[11.5px] text-[var(--text-2)]">
-                Most likely scores · Local kickoff time
-              </span>
-            </div>
-          )}
-
-          <section aria-label="Correct score matches" className="space-y-3 pb-6">
-            {csLoading && !csData ? (
-              <LogoLoader
-                size={56}
-                noun="Correct score"
-                subtitle="Computing joint score matrices for upcoming matches."
-                onRetry={fetchCorrectScore}
-              />
-            ) : (
-              <div className="space-y-3">
-                {csLoading && <InlineUpdatingLoader label="Updating score matrices..." />}
-                <div
-                  className={`space-y-3 ${
-                    csLoading
-                      ? 'opacity-50 pointer-events-none transition-opacity duration-150'
-                      : 'transition-opacity duration-150'
-                  }`}
-                  aria-busy={csLoading || undefined}
-                >
-                  {csRows.length === 0 ? (
-                    <div className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-6 text-center space-y-3">
-                      <div className="w-10 h-10 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] mx-auto flex items-center justify-center text-[var(--text-2)]">
-                        <Grid3X3 className="w-5 h-5" />
-                      </div>
-                      <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-                        No matches with score matrices
-                      </h2>
-                      <p className="text-[12.5px] text-[var(--text-2)] max-w-md mx-auto leading-[1.5]">
-                        {cleanDisplayText(
-                          qLower
-                            ? `No matches match "${searchInput.trim()}". Try clearing your search or switching day.`
-                            : csData?.emptyMessage ||
-                                'No upcoming matches with a score matrix in this window.'
-                        )}
-                      </p>
-                      <div className="pt-1 flex items-center justify-center">
-                        <button
-                          type="button"
-                          onClick={handleRelaxFilters}
-                          className="min-h-[44px] px-4 rounded-[11px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold inline-flex items-center gap-1.5 touch-press"
-                        >
-                          <RotateCcw className="w-4 h-4 shrink-0" />
-                          <span>Reset filters</span>
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    csRows.map((row) => {
-                      const kickoffLabel = formatLocalKickoffDisplay(row.kickoffTime);
-                      const homeClean = cleanDisplayText(row.homeTeamName);
-                      const awayClean = cleanDisplayText(row.awayTeamName);
-
-                      return (
-                        <button
-                          key={row.fixtureId}
-                          type="button"
-                          onClick={() => setSelectedCsMatch(row)}
-                          className="w-full text-left rounded-[18px] bg-[var(--surface)] border border-[var(--line)] hover:border-[var(--accent)]/50 p-3.5 sm:p-4 space-y-3 transition-colors"
-                        >
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <div className="flex items-center gap-2 min-w-0 text-[11.5px] text-[var(--text-2)]">
-                              <span className="font-semibold text-[var(--text)] truncate">
-                                {cleanDisplayText(row.competitionName)}
-                              </span>
-                              <span aria-hidden="true">&middot;</span>
-                              <span className="tabular-nums whitespace-nowrap">
-                                {kickoffLabel}
-                              </span>
-                            </div>
-
-                            <span className="text-[11px] font-medium text-[var(--text-3)] inline-flex items-center gap-1 shrink-0">
-                              <span>Score breakdown</span>
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </span>
-                          </div>
-
-                          <div className="space-y-1.5 min-w-0">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <TeamCrest
-                                crestUrl={row.homeCrestUrl}
-                                teamName={homeClean}
-                                teamAbbr={row.homeTeamAbbr}
-                                canonicalTeamId={row.homeTeamId}
-                                size={24}
-                              />
-                              <span className="text-[14px] font-bold text-[var(--text)] truncate">
-                                {homeClean}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 min-w-0">
-                              <TeamCrest
-                                crestUrl={row.awayCrestUrl}
-                                teamName={awayClean}
-                                teamAbbr={row.awayTeamAbbr}
-                                canonicalTeamId={row.awayTeamId}
-                                size={24}
-                              />
-                              <span className="text-[14px] font-bold text-[var(--text)] truncate">
-                                {awayClean}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <div className="text-[11px] font-semibold text-[var(--text-3)]">
-                              Most likely scores
-                            </div>
-                            <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-                              {row.top3.map((score, idx) => {
-                                const isTop = idx === 0;
-                                return (
-                                  <div
-                                    key={score.key}
-                                    className={`px-2 sm:px-3 py-2 rounded-[11px] border flex items-baseline justify-between gap-1 min-w-0 ${
-                                      isTop
-                                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)]'
-                                        : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)]'
-                                    }`}
-                                  >
-                                    <span className="text-[13px] sm:text-[13.5px] font-bold tabular-nums truncate">
-                                      {score.label}
-                                    </span>
-                                    <span
-                                      className={`text-[11.5px] sm:text-[12px] font-semibold tabular-nums shrink-0 ${
-                                        isTop ? 'text-[var(--accent)]' : 'text-[var(--text-2)]'
-                                      }`}
-                                    >
-                                      {(score.probability * 100).toFixed(1)}%
-                                    </span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
-
-            {!csLoading && csData && csPagination.totalPages > 1 && (
-              <nav
-                aria-label="Correct score pagination"
-                className="rounded-[14px] bg-[var(--surface)] border border-[var(--line)] p-3 flex flex-wrap items-center justify-between gap-2"
-              >
-                <button
-                  type="button"
-                  disabled={csPagination.page <= 1}
-                  onClick={() => {
-                    setPage((p) => Math.max(1, p - 1));
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[12.5px] font-semibold text-[var(--text)] disabled:opacity-40 inline-flex items-center gap-1.5"
-                >
-                  <ChevronLeft className="w-4 h-4 shrink-0" />
-                  <span>Previous</span>
-                </button>
-
-                <span className="text-[12px] font-semibold text-[var(--text-2)] tabular-nums">
-                  Page {csPagination.page} of {csPagination.totalPages} ({csPagination.totalRows} matches)
-                </span>
-
-                <button
-                  type="button"
-                  disabled={csPagination.page >= csPagination.totalPages}
-                  onClick={() => {
-                    setPage((p) => Math.min(csPagination.totalPages, p + 1));
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="min-h-[44px] px-3 rounded-[10px] bg-[var(--surface-2)] border border-[var(--line)] text-[12.5px] font-semibold text-[var(--text)] disabled:opacity-40 inline-flex items-center gap-1.5"
-                >
-                  <span>Next</span>
-                  <ChevronRight className="w-4 h-4 shrink-0" />
-                </button>
-              </nav>
-            )}
-          </section>
-
-          <CorrectScoreDetailModal
-            row={selectedCsMatch}
-            kickoffLabel={
-              selectedCsMatch ? formatLocalKickoffDisplay(selectedCsMatch.kickoffTime) : ''
-            }
-            onClose={() => setSelectedCsMatch(null)}
-          />
-        </>
-      ) : (
-        <>
-          {/* Summary & Excluded Toggle */}
-          {data && (
-        <div className={`space-y-2.5 ${isLoading ? 'opacity-50 pointer-events-none transition-opacity' : ''}`}>
+      {/* Summary & Excluded Toggle */}
+      {!isLoading && data && (
+        <div className="space-y-2.5">
           <div className="rounded-[14px] bg-[var(--surface)] border border-[var(--line)] px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
             <span className="text-[12.5px] font-semibold text-[var(--text)] tabular-nums">
               {cleanDisplayText(data.summaryLine)}
@@ -1236,53 +776,58 @@ export default function MarketFinderPage() {
 
       {/* Results List */}
       <section aria-label="Qualifying games" className="space-y-3 pb-6">
-        {isLoading && !data ? (
-          <LogoLoader
-            size={56}
-            noun="Markets"
-            subtitle="Finding qualifying games for each market."
-            onRetry={fetchMarketFinder}
-          />
-        ) : (
-          <div className="space-y-3">
-            {isLoading && <InlineUpdatingLoader label="Updating markets..." />}
-            <div
-              className={`space-y-3 ${
-                isLoading
-                  ? 'opacity-50 pointer-events-none transition-opacity duration-150'
-                  : 'transition-opacity duration-150'
-              }`}
-              aria-busy={isLoading || undefined}
-            >
-              {rows.length === 0 ? (
-                <div className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-6 text-center space-y-3">
-                  <div className="w-10 h-10 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] mx-auto flex items-center justify-center text-[var(--text-2)]">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                  <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-                    No qualifying games
-                  </h2>
-                  <p className="text-[12.5px] text-[var(--text-2)] max-w-md mx-auto leading-[1.5]">
-                    {cleanDisplayText(
-                      qLower
-                        ? `No qualifying picks match "${searchInput.trim()}". Try clearing your search or relaxing filters.`
-                        : data?.emptyMessage ||
-                            'No game qualifies right now. The model abstains when evidence is weak.'
-                    )}
-                  </p>
-                  <div className="pt-1 flex items-center justify-center">
-                    <button
-                      type="button"
-                      onClick={handleRelaxFilters}
-                      className="min-h-[44px] px-4 rounded-[11px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold inline-flex items-center gap-1.5 touch-press"
-                    >
-                      <RotateCcw className="w-4 h-4 shrink-0" />
-                      <span>Relax filters</span>
-                    </button>
-                  </div>
+        {isLoading ? (
+          <div className="space-y-3" aria-busy="true" aria-label="Loading market finder results">
+            {[1, 2, 3].map((idx) => (
+              <div
+                key={idx}
+                className="rounded-[18px] bg-[var(--surface)] border border-[var(--line)] p-4 space-y-3 animate-pulse"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-3.5 w-36 rounded bg-[var(--surface-2)]" />
+                  <div className="h-5 w-16 rounded-full bg-[var(--surface-2)]" />
                 </div>
-              ) : (
-                rows.map((row) => {
+                <div className="flex items-center gap-3">
+                  <div className="w-7 h-7 rounded-full bg-[var(--surface-2)]" />
+                  <div className="h-4 w-48 rounded bg-[var(--surface-2)]" />
+                </div>
+                <div className="h-10 rounded-[10px] bg-[var(--surface-2)]" />
+                <div className="flex gap-2">
+                  <div className="h-11 flex-1 rounded-[11px] bg-[var(--surface-2)]" />
+                  <div className="h-11 flex-1 rounded-[11px] bg-[var(--surface-2)]" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-6 text-center space-y-3">
+            <div className="w-10 h-10 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] mx-auto flex items-center justify-center text-[var(--text-2)]">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
+              No qualifying games
+            </h2>
+            <p className="text-[12.5px] text-[var(--text-2)] max-w-md mx-auto leading-[1.5]">
+              {cleanDisplayText(
+                qLower
+                  ? `No qualifying picks match "${searchInput.trim()}". Try clearing your search or relaxing filters.`
+                  : data?.emptyMessage ||
+                      'No game qualifies right now. The model abstains when evidence is weak.'
+              )}
+            </p>
+            <div className="pt-1 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={handleRelaxFilters}
+                className="min-h-[44px] px-4 rounded-[11px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold inline-flex items-center gap-1.5 touch-press"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>Relax filters</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          rows.map((row) => {
             const tierMeta = tierBadgeStyle(row.tier);
             const isSaved = savedFixtureIds.has(row.fixtureId);
             const slipKey = `${row.fixtureId}::${row.marketCode}`;
@@ -1434,10 +979,6 @@ export default function MarketFinderPage() {
                   )}
                 </div>
 
-                {row.supportingStats && (
-                  <CardsEvidenceRow stats={row.supportingStats} surfaceTone="base" />
-                )}
-
                 {/* Short why line (Basic and above) */}
                 {row.oneLineWhy ? (
                   <p className="text-[12px] text-[var(--text-2)] leading-[1.45]">
@@ -1572,12 +1113,9 @@ export default function MarketFinderPage() {
             );
           })
         )}
-            </div>
-          </div>
-        )}
 
         {/* Pagination Controls (20 rows per page) */}
-        {!isLoading && data && pagination.totalPages > 1 && (
+        {!isLoading && pagination.totalPages > 1 && (
           <nav
             aria-label="Market finder pagination"
             className="rounded-[14px] bg-[var(--surface)] border border-[var(--line)] p-3 flex items-center justify-between gap-2"
@@ -1614,8 +1152,6 @@ export default function MarketFinderPage() {
           </nav>
         )}
       </section>
-        </>
-      )}
     </div>
   );
 }

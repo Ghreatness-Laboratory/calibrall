@@ -11,7 +11,6 @@ import {
   RECOMPUTE_MAX_DURATION_SECONDS,
   RECOMPUTE_TIME_BUDGET_MS,
 } from '@/lib/prediction/recomputeBatched';
-import { CACHE_TAGS, invalidateCacheTags } from '@/lib/cache/nextDataCache';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -100,7 +99,6 @@ export async function POST(req: NextRequest) {
       batchSize,
       timeBudgetMs,
     });
-    invalidateCacheTags([CACHE_TAGS.picks, CACHE_TAGS.markets, CACHE_TAGS.performance, CACHE_TAGS.fixtures]);
     return NextResponse.json(
       {
         ...result,

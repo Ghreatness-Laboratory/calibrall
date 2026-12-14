@@ -1,14 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { Fixture, FixtureLineupState, MarketPrediction, WrittenMatchExplanation } from '@/types';
+import { Fixture, MarketPrediction, WrittenMatchExplanation } from '@/types';
 import { Bookmark, ChevronRight, CheckCircle2, XCircle, MinusCircle } from 'lucide-react';
 import { toggleStoredSavedFixture, getStoredSavedFixtures } from '@/lib/storage/userStorage';
 import TeamCrest from '@/components/TeamCrest';
 import LineupChip from '@/components/LineupChip';
-import { isTeamNewsEnabled } from '@/lib/prediction/featureFlags';
+import { getFixtureLineupState } from '@/lib/data/lineupsService';
 import { formatExpectedValue, formatSelectionName, getRiskTierBadge, formatOdds, resolveFootballMarketLabelAndScope } from '@/lib/prediction/marketCatalog';
 import {
   cleanDisplayText,
@@ -20,12 +19,7 @@ import {
 } from '@/lib/utils/formatText';
 import { settleMarketPrediction, extractMatchStats } from '@/lib/prediction/settlementEngine';
 import { getMarketEvidenceFamily } from '@/lib/prediction/explanationValidator';
-import { extractCardsSupportingStats } from '@/lib/prediction/cardsEvidence';
-import CardsEvidenceRow from '@/components/CardsEvidenceRow';
-
-const WhyThisPickSheet = dynamic(() => import('@/components/WhyThisPickSheet'), {
-  ssr: false,
-});
+import WhyThisPickSheet from '@/components/WhyThisPickSheet';
 
 interface Props {
   fixture: Fixture;
@@ -195,22 +189,9 @@ export default function FixtureCard({
   const probProgress =
     topPrediction && probPercent ? Math.min(100, Math.max(0, parseFloat(probPercent))) : 0;
 
-  const [lineupState, setLineupState] = useState<FixtureLineupState | null>(null);
-  useEffect(() => {
-    if (isFinished || isPastKickoff || !isTeamNewsEnabled()) {
-      setLineupState(null);
-      return;
-    }
-    let cancelled = false;
-    import('@/lib/data/lineupClient').then((mod) => {
-      if (!cancelled) {
-        setLineupState(mod.getFixtureLineupState(fixture));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [fixture, isFinished, isPastKickoff]);
+  const lineupState = useMemo(() => {
+    return getFixtureLineupState(fixture);
+  }, [fixture]);
 
   const fullExplanation = useMemo(() => {
     if (!topPrediction) return '';
@@ -243,16 +224,6 @@ export default function FixtureCard({
     }
     return 'Referee unannounced';
   }, [topPrediction]);
-
-  const cardsSupportingStats = useMemo(
-    () =>
-      extractCardsSupportingStats({
-        prediction: topPrediction,
-        fixture,
-        explanation: activeExplanation,
-      }),
-    [topPrediction, fixture, activeExplanation]
-  );
 
   return (
     <article className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
@@ -479,8 +450,6 @@ export default function FixtureCard({
               )}
           </div>
 
-          {cardsSupportingStats && <CardsEvidenceRow stats={cardsSupportingStats} surfaceTone="inset" />}
-
           {/* Settlement banner when finished */}
           {settledTopPrediction && (
             <div
@@ -563,7 +532,7 @@ export default function FixtureCard({
               activeExplanation?.oneLineSummary ||
                 (noRecommendationReason && noRecommendationReason !== 'Not enough data'
                   ? noRecommendationReason
-                  : `${homeName} and ${awayName} lack qualifying predictive lift above the 70.0% calibration threshold.`)
+                  : `${homeName} and ${awayName} lack qualifying predictive edge above the 70.0% calibration threshold.`)
             )}
           </p>
           {activeExplanation && (
@@ -587,15 +556,13 @@ export default function FixtureCard({
         <ChevronRight className="w-4 h-4 shrink-0" strokeWidth={2.2} />
       </Link>
 
-      {whySheetOpen && (
-        <WhyThisPickSheet
-          open={whySheetOpen}
-          onClose={() => setWhySheetOpen(false)}
-          matchTitle={`${homeName} vs ${awayName}`}
-          pickLabel={scopedPickTitle}
-          explanation={activeExplanation}
-        />
-      )}
+      <WhyThisPickSheet
+        open={whySheetOpen}
+        onClose={() => setWhySheetOpen(false)}
+        matchTitle={`${homeName} vs ${awayName}`}
+        pickLabel={scopedPickTitle}
+        explanation={activeExplanation}
+      />
     </article>
   );
 }

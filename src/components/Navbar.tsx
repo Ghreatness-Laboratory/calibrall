@@ -129,7 +129,7 @@ export default function Navbar() {
     { label: 'Markets', href: gatedHref('/markets'), matchPrefixes: ['/markets'] },
     { label: 'Record', href: gatedHref('/performance'), matchPrefixes: ['/performance', '/record'] },
     { label: 'Watchlist', href: gatedHref('/saved'), matchPrefixes: ['/saved'] },
-    { label: 'Company', href: '/company', matchPrefixes: ['/company', '/creators'] },
+    { label: 'Creators', href: '/creators', matchPrefixes: ['/creators'] },
   ];
 
   const userInitial = (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase();
@@ -210,14 +210,14 @@ export default function Navbar() {
                   About
                 </Link>
                 <Link
-                  href="/company"
+                  href="/creators"
                   className={`min-h-[44px] px-3 flex items-center rounded-[12px] text-[13px] font-medium whitespace-nowrap transition-colors ${
-                    pathname === '/company' || pathname === '/creators'
+                    pathname === '/creators'
                       ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
                       : 'text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
                   }`}
                 >
-                  Company
+                  Creators
                 </Link>
               </nav>
             )}
@@ -316,12 +316,12 @@ export default function Navbar() {
                       </Link>
 
                       <Link
-                        href="/company"
+                        href="/creators"
                         onClick={() => setUserDropdownOpen(false)}
                         className="min-h-[44px] flex items-center px-3.5 text-[var(--text-2)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] text-[12.5px]"
                       >
                         <User className="w-4 h-4 mr-2.5 text-[var(--text-2)]" strokeWidth={2} />
-                        Company
+                        Creators
                       </Link>
 
                       {isAdmin && (
@@ -410,14 +410,14 @@ export default function Navbar() {
               About
             </Link>
             <Link
-              href="/company"
+              href="/creators"
               className={`min-h-[36px] px-2.5 flex items-center rounded-[9px] text-[12px] font-medium whitespace-nowrap ${
-                pathname === '/company' || pathname === '/creators'
+                pathname === '/creators'
                   ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
                   : 'text-[var(--text-2)]'
               }`}
             >
-              Company
+              Creators
             </Link>
           </nav>
         )}

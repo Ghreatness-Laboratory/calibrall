@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyAdminSecretHeader } from '@/lib/auth/adminAuth';
 import { requireAdminApiUser } from '@/lib/supabase/serverAuth';
 import { AdminServiceError, triggerCatchupResultsBatch } from '@/lib/admin/adminService';
-import { ALL_READ_CACHE_TAGS, invalidateCacheTags } from '@/lib/cache/nextDataCache';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -51,8 +50,6 @@ export async function POST(req: NextRequest) {
     ]).finally(() => {
       if (timer) clearTimeout(timer);
     });
-
-    invalidateCacheTags(ALL_READ_CACHE_TAGS);
 
     return NextResponse.json(
       {

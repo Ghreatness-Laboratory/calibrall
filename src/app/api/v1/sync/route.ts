@@ -12,7 +12,6 @@ import {
   SyncStepName,
 } from '@/lib/data/syncStepService';
 import { logApiResponseTime } from '@/lib/data/apiResponseLogger';
-import { ALL_READ_CACHE_TAGS, invalidateCacheTags } from '@/lib/cache/nextDataCache';
 import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
@@ -134,9 +133,6 @@ async function handleSync(request: Request) {
       timeBudgetMs: 42_000,
     });
     results.stepRun = stepOut;
-    if (stepOut.ok) {
-      invalidateCacheTags(ALL_READ_CACHE_TAGS);
-    }
 
     const statusCode = stepOut.ok ? 200 : 500;
     const durationMs = Math.max(0, Date.now() - t0);
@@ -249,7 +245,6 @@ async function handleSync(request: Request) {
   }
 
   const hasFatalError = !fixOut.ok || !dbHealthy;
-  invalidateCacheTags(ALL_READ_CACHE_TAGS);
   const durationMs = Math.max(0, Date.now() - t0);
   await logApiResponseTime({
     route: '/api/v1/sync',

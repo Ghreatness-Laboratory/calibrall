@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { requireAdminApiUser } from '@/lib/supabase/serverAuth';
 import { checkRateLimit } from '@/lib/auth/rateLimit';
 import { AdminServiceError, triggerAdminSync } from '@/lib/admin/adminService';
-import { ALL_READ_CACHE_TAGS, invalidateCacheTags } from '@/lib/cache/nextDataCache';
 import type { SyncMode } from '@/lib/data/providerBudget';
 
 export const dynamic = 'force-dynamic';
@@ -48,7 +47,6 @@ export async function POST(request: Request) {
     const resetCursor = Boolean(body?.resetCursor);
 
     const result = await triggerAdminSync(auth.session, { sport, mode, step, resetCursor });
-    invalidateCacheTags(ALL_READ_CACHE_TAGS);
     return NextResponse.json(result, { headers: JSON_HEADERS });
   } catch (err: any) {
     const status = err instanceof AdminServiceError ? err.status : 500;

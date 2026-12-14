@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LogIn, Mail, Lock, AlertCircle, Loader2 } from 'lucide-react';
-import { isBrowserSupabaseConfigured } from '@/lib/supabase/browserConfig';
+import { getSupabaseBrowserClient, isBrowserSupabaseConfigured } from '@/lib/supabase/browser';
 import { useAuth } from '@/lib/context/AuthContext';
 import {
   getClientAuthOrigin,
@@ -12,7 +12,6 @@ import {
   saveNextRedirectCookie,
 } from '@/lib/auth/redirectUtils';
 import { isExpiredAllowedPagePath } from '@/lib/auth/routeAccess';
-import LogoLoader from '@/components/LogoLoader';
 
 function LoginForm() {
   const router = useRouter();
@@ -58,7 +57,8 @@ function LoginForm() {
     e.preventDefault();
     setErrorMsg(null);
 
-    if (!isBrowserSupabaseConfigured()) {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
       setSubmitting(true);
       try {
         const res = await fetch('/api/auth/local', {
@@ -88,12 +88,6 @@ function LoginForm() {
 
     setSubmitting(true);
     try {
-      const { getSupabaseBrowserClient } = await import('@/lib/supabase/browser');
-      const supabase = getSupabaseBrowserClient();
-      if (!supabase) {
-        setErrorMsg('Supabase authentication is not configured in this environment.');
-        return;
-      }
       const { error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
@@ -138,19 +132,13 @@ function LoginForm() {
 
   const handleGoogleLogin = async () => {
     setErrorMsg(null);
-    if (!isBrowserSupabaseConfigured()) {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
       setErrorMsg('Supabase authentication is not configured in this environment.');
       return;
     }
     setOauthLoading(true);
     try {
-      const { getSupabaseBrowserClient } = await import('@/lib/supabase/browser');
-      const supabase = getSupabaseBrowserClient();
-      if (!supabase) {
-        setErrorMsg('Supabase authentication is not configured in this environment.');
-        setOauthLoading(false);
-        return;
-      }
       const origin = getClientAuthOrigin();
       saveNextRedirectCookie(nextTarget);
       const redirectTo = `${origin}/auth/callback?next=${encodeURIComponent(nextTarget)}`;
@@ -172,7 +160,10 @@ function LoginForm() {
     if (isAuthenticated || !sessionTimedOut) {
       return (
         <div className="max-w-md mx-auto py-12 flex flex-col items-center justify-center gap-3 text-center">
-          <LogoLoader size={42} label={isAuthenticated ? 'Redirecting to Calibrall...' : undefined} />
+          <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
+          <p className="text-[13px] font-medium text-[var(--text-2)]">
+            {isAuthenticated ? 'Redirecting to Calibrall...' : 'Checking your session...'}
+          </p>
         </div>
       );
     }
@@ -316,7 +307,7 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<LogoLoader fullScreen size={42} />}>
+    <Suspense fallback={<div className="max-w-md mx-auto py-10 text-center text-[13px] text-[var(--text-2)]">Loading sign in...</div>}>
       <LoginForm />
     </Suspense>
   );

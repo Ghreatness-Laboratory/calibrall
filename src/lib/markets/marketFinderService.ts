@@ -35,12 +35,6 @@ import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
 import { findMarketFinderVariant, getMarketEvidenceSummary, getMarketFinderCatalog, isHiddenOrUnsupportedMarketCode, type MarketEvidenceSummary, type MarketFinderFamily, type MarketFinderVariant } from './marketFinderCatalog';
 import { demarginOdds } from '@/lib/prediction/marketPrimaryProbability';
 import { hydrateFootballPickItem, loadRawFootballPickAndFixtureRows } from '@/lib/prediction/footballForwardRecord';
-import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
-import {
-  buildCardsSupportingStats,
-  isCardsPickMarket,
-  type CardsSupportingStats,
-} from '@/lib/prediction/cardsEvidence';
 
 export type MarketFinderDay = 'today' | 'tomorrow' | 'next7';
 export type MarketFinderMinTier = 'HIGH' | 'MEDIUM' | 'LOW';
@@ -99,7 +93,6 @@ export interface MarketFinderRow {
   primaryPrice?: MarketFinderBookmakerPrice;
   bestOdds?: MarketFinderBookmakerPrice[];
   alternatives?: MarketFinderAlternativeRow[];
-  supportingStats?: CardsSupportingStats | null;
   isTopPick: boolean;
 }
 
@@ -862,18 +855,6 @@ function evaluateFixtureMarketCandidate(params: {
     nowMs,
   } = params;
 
-  if (
-    isDisabledRecommendationMarket({
-      marketCode: variant.marketCode,
-      optionType: variant.optionType,
-      marketCategory: variant.marketCategory,
-      selection: variant.label,
-    }) ||
-    isHiddenOrUnsupportedMarketCode(variant.marketCode)
-  ) {
-    return { exclusionReason: 'Market not promoted live' };
-  }
-
   if (isFlagged || !bundle || !bundle.writtenExplanation) {
     return {
       exclusionReason: buildHumanExclusionReason({
@@ -1045,7 +1026,7 @@ function evaluateFixtureMarketCandidate(params: {
     boardEntry.selection || variant.label
   );
 
-  if (!isDataFresh) {
+  if (scorecard.recommendedTier === 'ABSTAIN') {
     return {
       exclusionReason: buildHumanExclusionReason({
         boardEntry,
@@ -1072,8 +1053,7 @@ function evaluateFixtureMarketCandidate(params: {
       ? 'MEDIUM'
       : 'LOW';
 
-  // Strict SSOT: preserve stored Fixtures confidence tier without scorecard downgrade/re-abstention
-  let effectiveTier: ConfidenceTier = storedTier;
+  let effectiveTier: ConfidenceTier = minTierOf(storedTier, scorecard.recommendedTier);
   if (gate.tierMode === 'SPECULATIVE_ONLY') {
     effectiveTier = 'LOW';
   }
@@ -1136,39 +1116,6 @@ function evaluateFixtureMarketCandidate(params: {
 
   const liftOverBaseRate = Number((calProb - baseline.baseRate).toFixed(4));
 
-  const isCardsMarket = isCardsPickMarket({
-    marketCode: variant.marketCode,
-    optionType: boardEntry.optionType || variant.optionType,
-    marketCategory: boardEntry.marketCategory || variant.marketCategory,
-  });
-  const supportingStats = isCardsMarket
-    ? buildCardsSupportingStats({
-        homeTeamName: homeClean,
-        awayTeamName: awayClean,
-        homeVenueCardedCount:
-          serverStats?.homeVenueCardedCount ?? reasoning.homeVenueCardedCount ?? null,
-        homeVenueCardedSample:
-          serverStats?.homeVenueCardedSample ?? reasoning.homeVenueCardedSample ?? 0,
-        awayVenueCardedCount:
-          serverStats?.awayVenueCardedCount ?? reasoning.awayVenueCardedCount ?? null,
-        awayVenueCardedSample:
-          serverStats?.awayVenueCardedSample ?? reasoning.awayVenueCardedSample ?? 0,
-        leagueBaseRate: Number(baseline.baseRate.toFixed(4)),
-        leagueAvgCards:
-          serverStats?.rollingCardsBaseline?.avgTotalCards ??
-          serverStats?.refereeLeagueBaseline ??
-          (typeof reasoning.refereeLeagueBaseline === 'number'
-            ? reasoning.refereeLeagueBaseline
-            : null),
-        referee: serverStats?.referee ?? fixture.referee ?? reasoning.referee ?? null,
-        refereeAnnounced: Boolean(serverStats?.refereeAnnounced ?? reasoning.referee),
-        refereeRawAvgCards:
-          serverStats?.refereeRawAvgCards ?? reasoning.refereeRawAvgCards ?? null,
-        refereeMatchCount:
-          serverStats?.refereeMatchCount ?? reasoning.refereeMatchCount ?? 0,
-      })
-    : null;
-
   const fullRow: MarketFinderRow = {
     fixtureId: fixture.id,
     homeTeamId: String(fixture.homeTeam?.id || ''),
@@ -1212,7 +1159,6 @@ function evaluateFixtureMarketCandidate(params: {
     primaryPrice: primaryQuote || undefined,
     bestOdds: freshQuotes.length > 0 ? freshQuotes : undefined,
     alternatives: alts,
-    supportingStats,
     isTopPick: Boolean(boardEntry.isTopPick),
   };
 
@@ -1277,7 +1223,6 @@ function redactRowForTier(
       : row.primaryPrice
       ? 'Premium required for live market price'
       : 'probability only, no market price',
-    ...(row.supportingStats ? { supportingStats: row.supportingStats } : {}),
   };
 
   if (tierPolicy.showOneLineWhy && row.oneLineWhy) {
@@ -1786,10 +1731,7 @@ export function evaluateMarketFinderSlate(params: {
   });
 }
 
-const MARKET_FINDER_FIXTURE_COLUMNS =
-  'id, provider_id, competition_id, competition_code, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, venue, referee, source, updated_at, payload_json';
-
-async function loadUpcomingWindowFootballFixturesUncached(
+async function loadUpcomingWindowFootballFixtures(
   day: MarketFinderDay,
   nowMs: number
 ): Promise<Fixture[]> {
@@ -1800,7 +1742,7 @@ async function loadUpcomingWindowFootballFixturesUncached(
   if (isSupabaseConfigured && supabase && isRemote) {
     const { data, error } = await supabase
       .from('fixtures')
-      .select(MARKET_FINDER_FIXTURE_COLUMNS)
+      .select('*')
       .neq('competition_id', 'comp_nba')
       .gte('kickoff_time', bounds.startIso)
       .lt('kickoff_time', bounds.endIso)
@@ -1834,7 +1776,7 @@ async function loadUpcomingWindowFootballFixturesUncached(
       try {
         const rows = db
           .prepare(
-            `SELECT ${MARKET_FINDER_FIXTURE_COLUMNS} FROM fixtures
+            `SELECT * FROM fixtures
              WHERE competition_id != 'comp_nba'
                AND kickoff_time >= ?
                AND kickoff_time < ?
@@ -1863,113 +1805,86 @@ async function loadUpcomingWindowFootballFixturesUncached(
   return [];
 }
 
-const getCachedUpcomingWindowFootballFixtures = cachedQuery(
-  async (day: MarketFinderDay, minuteBucketMs: number): Promise<Fixture[]> =>
-    loadUpcomingWindowFootballFixturesUncached(day, minuteBucketMs),
-  ['market-finder-upcoming-fixtures-v1'],
-  { revalidate: 60, tags: [CACHE_TAGS.fixtures, CACHE_TAGS.markets] }
-);
-
-export async function loadUpcomingWindowFootballFixtures(
-  day: MarketFinderDay,
-  nowMs: number
-): Promise<Fixture[]> {
-  const minuteBucketMs = Math.floor(nowMs / 60_000) * 60_000;
-  const list = await getCachedUpcomingWindowFootballFixtures(day, minuteBucketMs);
-  return list.filter((fx) => {
-    const kMs = Date.parse(fx.kickoffTime);
-    return Number.isFinite(kMs) && kMs > nowMs;
-  });
-}
-
 const AGREEMENT_STATS_CACHE_KEY = 'market_finder:agreement_stats:v1';
 const AGREEMENT_STATS_TTL_SEC = 300;
-
-const computeSettledAgreementStatsCached = cachedQuery(
-  async (): Promise<MarketAgreementStats> => {
-    const observations: Array<{
-      calibratedProbability: number;
-      demarginedMarketProbability: number | null;
-      won: number;
-    }> = [];
-
-    try {
-      const { picks, fixturesById } = await loadRawFootballPickAndFixtureRows();
-      const seenPickKeys = new Set<string>();
-      for (const row of picks) {
-        const item = hydrateFootballPickItem(row, fixturesById.get(String(row.fixture_id)) || null);
-        if (!item) continue;
-        if (
-          item.settlementStatus !== 'WON' &&
-          item.settlementStatus !== 'HALF_WON' &&
-          item.settlementStatus !== 'LOST'
-        ) {
-          continue;
-        }
-        const mktProb =
-          typeof item.impliedProbability === 'number' &&
-          item.impliedProbability > 0.01 &&
-          item.impliedProbability < 0.99
-            ? item.impliedProbability
-            : item.hasRealPrice && item.bookmakerOdds && item.bookmakerOdds > 1.01
-            ? demarginOdds(item.bookmakerOdds).demargined
-            : null;
-        if (mktProb === null) continue;
-        seenPickKeys.add(`${item.fixtureId}::${canonicalizeMarketCode(item.marketCode)}`);
-        observations.push({
-          calibratedProbability: item.calibratedProbability,
-          demarginedMarketProbability: mktProb,
-          won: item.settlementStatus === 'WON' ? 1 : item.settlementStatus === 'HALF_WON' ? 0.5 : 0,
-        });
-      }
-
-      // Also include settled shadow picks with stored market probability if forward picks are sparse
-      if (observations.length < AGREEMENT_RELIABILITY_MIN_SAMPLE * 2 && typeof window === 'undefined' && !isProductionRuntime()) {
-        const db = getLocalDatabase();
-        if (db) {
-          const shadowRows = db
-            .prepare(
-              `SELECT fixture_id, market, probability, market_probability, outcome
-               FROM shadow_picks
-               WHERE is_pick = 1
-                 AND settled_at IS NOT NULL
-                 AND outcome IS NOT NULL
-                 AND market_probability IS NOT NULL
-                 AND market_probability > 0.01
-                 AND market_probability < 0.99`
-            )
-            .all() as any[];
-          for (const s of shadowRows) {
-            const key = `${String(s.fixture_id)}::${canonicalizeMarketCode(String(s.market || ''))}`;
-            if (seenPickKeys.has(key)) continue;
-            const outcomeNum = Number(s.outcome);
-            const calP = Number(s.probability);
-            const mktP = Number(s.market_probability);
-            if (!Number.isFinite(outcomeNum) || !Number.isFinite(calP) || !Number.isFinite(mktP)) continue;
-            if (outcomeNum !== 0 && outcomeNum !== 1 && outcomeNum !== 0.5) continue;
-            observations.push({
-              calibratedProbability: calP,
-              demarginedMarketProbability: mktP,
-              won: outcomeNum,
-            });
-          }
-        }
-      }
-    } catch {
-      // Non-fatal: fail closed with insufficient sample stats
-    }
-
-    return computeAgreementReliabilityStats(observations, AGREEMENT_RELIABILITY_MIN_SAMPLE);
-  },
-  ['market-finder-agreement-stats-v1'],
-  { revalidate: 300, tags: [CACHE_TAGS.markets, CACHE_TAGS.performance, CACHE_TAGS.picks] }
-);
 
 export async function loadSettledAgreementStats(): Promise<MarketAgreementStats> {
   const cached = await serverCache.get<MarketAgreementStats>(AGREEMENT_STATS_CACHE_KEY);
   if (cached) return cached;
 
-  const stats = await computeSettledAgreementStatsCached();
+  const observations: Array<{
+    calibratedProbability: number;
+    demarginedMarketProbability: number | null;
+    won: number;
+  }> = [];
+
+  try {
+    const { picks, fixturesById } = await loadRawFootballPickAndFixtureRows();
+    const seenPickKeys = new Set<string>();
+    for (const row of picks) {
+      const item = hydrateFootballPickItem(row, fixturesById.get(String(row.fixture_id)) || null);
+      if (!item) continue;
+      if (
+        item.settlementStatus !== 'WON' &&
+        item.settlementStatus !== 'HALF_WON' &&
+        item.settlementStatus !== 'LOST'
+      ) {
+        continue;
+      }
+      const mktProb =
+        typeof item.impliedProbability === 'number' &&
+        item.impliedProbability > 0.01 &&
+        item.impliedProbability < 0.99
+          ? item.impliedProbability
+          : item.hasRealPrice && item.bookmakerOdds && item.bookmakerOdds > 1.01
+          ? demarginOdds(item.bookmakerOdds).demargined
+          : null;
+      if (mktProb === null) continue;
+      seenPickKeys.add(`${item.fixtureId}::${canonicalizeMarketCode(item.marketCode)}`);
+      observations.push({
+        calibratedProbability: item.calibratedProbability,
+        demarginedMarketProbability: mktProb,
+        won: item.settlementStatus === 'WON' ? 1 : item.settlementStatus === 'HALF_WON' ? 0.5 : 0,
+      });
+    }
+
+    // Also include settled shadow picks with stored market probability if forward picks are sparse
+    if (observations.length < AGREEMENT_RELIABILITY_MIN_SAMPLE * 2 && typeof window === 'undefined' && !isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        const shadowRows = db
+          .prepare(
+            `SELECT fixture_id, market, probability, market_probability, outcome
+             FROM shadow_picks
+             WHERE is_pick = 1
+               AND settled_at IS NOT NULL
+               AND outcome IS NOT NULL
+               AND market_probability IS NOT NULL
+               AND market_probability > 0.01
+               AND market_probability < 0.99`
+          )
+          .all() as any[];
+        for (const s of shadowRows) {
+          const key = `${String(s.fixture_id)}::${canonicalizeMarketCode(String(s.market || ''))}`;
+          if (seenPickKeys.has(key)) continue;
+          const outcomeNum = Number(s.outcome);
+          const calP = Number(s.probability);
+          const mktP = Number(s.market_probability);
+          if (!Number.isFinite(outcomeNum) || !Number.isFinite(calP) || !Number.isFinite(mktP)) continue;
+          if (outcomeNum !== 0 && outcomeNum !== 1 && outcomeNum !== 0.5) continue;
+          observations.push({
+            calibratedProbability: calP,
+            demarginedMarketProbability: mktP,
+            won: outcomeNum,
+          });
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: fail closed with insufficient sample stats
+  }
+
+  const stats = computeAgreementReliabilityStats(observations, AGREEMENT_RELIABILITY_MIN_SAMPLE);
   await serverCache.set(AGREEMENT_STATS_CACHE_KEY, stats, AGREEMENT_STATS_TTL_SEC);
   return stats;
 }

@@ -155,13 +155,6 @@ import {
   resolvePromotionFamily,
   shadowLearningLoop,
 } from './shadowLearningLoop';
-import {
-  BOTH_TEAMS_CARDS_MARKET_YES,
-  computeBothTeamsCardsProbability,
-  evaluateBothTeamsCardsSide,
-  isBothTeamsCardsMarketCode,
-  isBothTeamsCardsPromoted,
-} from './bothTeamsCards';
 
 export function evaluateFixtureMarkets(
   context: FixtureContext, 
@@ -529,49 +522,6 @@ export function evaluateFixtureMarkets(
         };
         shadowLearningLoop.recordShadowPair(shadowRecord);
         void shadowLearningLoop.persistShadowPairToDb(shadowRecord);
-
-        if (
-          v25Result.features?.discipline &&
-          v25Result.features.discipline.expectedTotalBookings > 0
-        ) {
-          const disc = v25Result.features.discipline;
-          const btcProb = computeBothTeamsCardsProbability({
-            competitionCode: context.competitionCode,
-            expectedHomeCards: disc.expectedHomeCards,
-            expectedAwayCards: disc.expectedAwayCards,
-            leagueAvgTotalCards: disc.cardsLeagueBaseline,
-            shadowRefereeMultiplier: disc.shadowRefereeMultiplier,
-          });
-          const btcEval = evaluateBothTeamsCardsSide(
-            'YES',
-            btcProb.pYes,
-            context.competitionCode
-          );
-          const btcShadowRecord = {
-            fixtureId: context.fixtureId,
-            league: context.competitionCode || '',
-            recordedAt: new Date().toISOString(),
-            family: 'both_teams_cards' as const,
-            servedBy: (isBothTeamsCardsPromoted() ? 'stacked' : 'v2.5') as 'stacked' | 'v2.5',
-            currentPick: {
-              marketCode: BOTH_TEAMS_CARDS_MARKET_YES,
-              probability: btcEval.leagueBaseRate,
-              tier: 'LOW' as const,
-              marketProbability: null,
-              price: null,
-            },
-            shadowPick: {
-              marketCode: BOTH_TEAMS_CARDS_MARKET_YES,
-              probability: btcProb.pYes,
-              tier: btcEval.tier,
-              checksPassed: btcEval.qualified ? 6 : 3,
-              marketProbability: null,
-              price: null,
-            },
-          };
-          shadowLearningLoop.recordShadowPair(btcShadowRecord);
-          void shadowLearningLoop.persistShadowPairToDb(btcShadowRecord);
-        }
       }
     } catch {
       // Non-blocking fallback to v2.5 result
@@ -1962,7 +1912,7 @@ export function evaluateFixtureMarkets(
     } else if (c.requiresDisciplinaryData && !hasAdequateDisciplinaryData) {
       dataDeficiencyReason = 'Insufficient data: Disciplinary records not available for this fixture.';
     } else if (isTriviallySafeRejected) {
-      dataDeficiencyReason = 'Trivially safe line: Outcome is driven by high naive league base rate rather than model lift.';
+      dataDeficiencyReason = 'Trivially safe line: Outcome is driven by high naive league base rate rather than model edge.';
     }
 
     const isSubOnly = isSubstituteOnly(c.optionType);
@@ -2022,7 +1972,7 @@ export function evaluateFixtureMarkets(
 
     // Qualification Logic based on Edge Over Baseline and EV
     let qualificationStatus: QualificationStatus = 'UNQUALIFIED_MARGINAL';
-    let evidenceTier = 'Unqualified: Marginal Lift';
+    let evidenceTier = 'Unqualified: Marginal Edge';
 
     if (dataDeficiencyReason) {
       qualificationStatus = 'UNQUALIFIED_HIGH_UNCERTAINTY';
@@ -2040,10 +1990,10 @@ export function evaluateFixtureMarkets(
       // 1X2 out-of-sample benchmark audit: -3.1% skill vs sharp closing lines.
       // Rule 4: "If the model cannot beat the market on a family, label its picks 'probability analysis', not 'value'."
       qualificationStatus = 'QUALIFIED_PROBABILITY';
-      evidenceTier = 'Probability Analysis Only: Model does not beat sharp closing lines (-3.1% skill vs market); no price claim made';
+      evidenceTier = 'Probability Analysis Only: Model does not beat sharp closing lines (-3.1% skill vs market); no betting value claimed';
     } else if (edgeOverBaseline >= 0.05 && c.modelProbability >= 0.50) {
       qualificationStatus = 'QUALIFIED_PROBABILITY';
-      evidenceTier = 'Tier 1: Qualified Lift Over Baseline (probability only)';
+      evidenceTier = 'Tier 1: Qualified Lift Over Baseline (no market edge claimed)';
     } else if (edgeOverBaseline >= 0.02 && c.modelProbability >= 0.45) {
       qualificationStatus = 'QUALIFIED_PROBABILITY';
       evidenceTier = 'Tier 2: Validated Model Lean';
@@ -2372,7 +2322,7 @@ export function evaluateFixtureMarkets(
         topPick.selection
       );
     } else {
-      noRecommendationReason = `No qualified pick for ${homeDisplay} vs ${awayDisplay}: evaluated lines did not clear minimum calibrated probability, lift, or validation gates.`;
+      noRecommendationReason = `No qualified pick for ${homeDisplay} vs ${awayDisplay}: evaluated lines did not clear minimum calibrated probability, edge, or validation gates.`;
     }
   } else {
     noRecommendationReason = `No qualified pick for ${homeDisplay} vs ${awayDisplay}: all evaluated market families failed calibrated probability, validation, or uncertainty thresholds.`;
@@ -2504,7 +2454,7 @@ function generateGroundedExplanation(params: {
 
   if (odds && implied && ev !== undefined && ev !== null && edge !== undefined) {
     keySupportingFactors.push(
-      `Market price at ${odds.toFixed(2)} decimal odds implies ${(implied * 100).toFixed(1)}%, yielding an estimated +${(edge * 100).toFixed(1)}% statistical lift (EV: +${(ev * 100).toFixed(1)}%).`
+      `Market price at ${odds.toFixed(2)} decimal odds implies ${(implied * 100).toFixed(1)}%, yielding an estimated +${(edge * 100).toFixed(1)}% statistical edge (EV: +${(ev * 100).toFixed(1)}%).`
     );
   } else if (isProbabilityBasedAnalysis) {
     keySupportingFactors.push(
@@ -2543,19 +2493,19 @@ function generateGroundedExplanation(params: {
   dataLimitations.push(`Pre-match projection only; in-play red cards, early penalties, and referee variance can alter dynamic distributions.`);
 
   const headline = qualificationStatus === 'QUALIFIED_VALUE'
-    ? `Statistically Supported Opportunity: ${selection} (+${((edge ?? 0) * 100).toFixed(1)}% Lift)`
+    ? `Strong Value Opportunity: ${selection} (+${((edge ?? 0) * 100).toFixed(1)}% Edge)`
     : qualificationStatus === 'QUALIFIED_PROBABILITY'
     ? (isProbabilityBasedAnalysis || selection.includes('Win') || selection.includes('Draw'))
-      ? `Probability Analysis Only: ${selection} (${(modelProbability * 100).toFixed(1)}% Prob - Probability Analysis)`
+      ? `Probability Analysis Only: ${selection} (${(modelProbability * 100).toFixed(1)}% Prob - No Market Edge Claimed)`
       : `Statistically Supported Market: ${selection} (${(modelProbability * 100).toFixed(1)}% Prob)`
     : `Marginal Market: ${selection} (${(modelProbability * 100).toFixed(1)}% Prob)`;
 
   const summary = `${selection} evaluated at ${(modelProbability * 100).toFixed(1)}% probability [${lineupStatus.toUpperCase()}]. ${
     isProbabilityBasedAnalysis || selection.includes('Win') || selection.includes('Draw')
-      ? `This is a probability analysis derived from calibrated joint metrics (sharp market closing lines beat model in 1X2; no price claim made).`
+      ? `This is a probability analysis derived from calibrated joint metrics (sharp market closing lines beat model in 1X2; no betting value claimed).`
       : qualificationStatus === 'QUALIFIED_VALUE'
-      ? `Compared against the market price of ${odds?.toFixed(2)}, the model identifies a quantifiable statistical lift above bookmaker overround.`
-      : `Outcome fails to meet the required margin of safety or evidence threshold.`
+      ? `Compared against the market price of ${odds?.toFixed(2)}, the model identifies a quantifiable statistical edge exceeding bookmaker overround.`
+      : `Outcome fails to meet the required margin of safety or value threshold.`
   }`;
 
   return {
@@ -2567,7 +2517,7 @@ function generateGroundedExplanation(params: {
     counterarguments,
     dataLimitations,
     alternativeComparisons: alternativesRejected,
-    whyRankedAboveAlternatives: `Superior risk-adjusted statistical lift with regularized factor weights and verified state tag bounds.`,
+    whyRankedAboveAlternatives: `Superior risk-adjusted statistical edge with regularized factor weights and verified state tag bounds.`,
     modelType: 'Dixon-Coles Bivariate Poisson & NegBinomial (Context-Weighted)',
     sampleSize: context.sampleSizeMatches,
     generatedAt: new Date().toISOString()
@@ -2595,25 +2545,15 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
   items: T[],
   maxFamilyShare: number = 0.30,
   options?: { minSlateActiveCount?: number }
-): Array<T & { noRecommendationReason?: string }> {
+): T[] {
   const MAX_IDENTICAL_PER_LEAGUE = 2;
   const MAX_ROUTED_MARKET_SHARE = 0.40;
   const isConflictRoutedPick = (p: MarketPrediction | null): boolean =>
     Boolean(p?.headlineSelectionReason && p.headlineSelectionReason.includes('Pick moved from'));
 
-  const isBlockedBothTeamsCards = (p: MarketPrediction | null | undefined): boolean =>
-    Boolean(p && isBothTeamsCardsMarketCode(p.marketCode) && !isBothTeamsCardsPromoted());
-
   const result = items.map(item => {
-    const cleanPreds = item.predictions.filter(
-      p => !isDisabledRecommendationMarket(p) && !isBlockedBothTeamsCards(p)
-    );
-    let cleanTop =
-      item.topPick &&
-      !isDisabledRecommendationMarket(item.topPick) &&
-      !isBlockedBothTeamsCards(item.topPick)
-        ? item.topPick
-        : null;
+    const cleanPreds = item.predictions.filter(p => !isDisabledRecommendationMarket(p));
+    let cleanTop = item.topPick && !isDisabledRecommendationMarket(item.topPick) ? item.topPick : null;
     let reason = item.noRecommendationReason;
     if (item.topPick && !cleanTop) {
       const replacement = cleanPreds

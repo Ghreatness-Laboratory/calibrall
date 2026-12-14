@@ -22,8 +22,7 @@ export const SLIP_AB_BANDS: Array<{
   minOdds: number;
   maxOdds: number | null;
 }> = [
-  { bandId: '1.50_to_1.55', bandLabel: '1.50 to 1.55', minOdds: 1.5, maxOdds: 1.55 },
-  { bandId: '1.5_to_2.5', bandLabel: '1.55 to 2.5', minOdds: 1.55, maxOdds: 2.5 },
+  { bandId: '1.5_to_2.5', bandLabel: '1.5 to 2.5', minOdds: 1.5, maxOdds: 2.5 },
   { bandId: '2.5_to_4.5', bandLabel: '2.5 to 4.5', minOdds: 2.5, maxOdds: 4.5 },
   { bandId: '4.5_to_10', bandLabel: '4.5 to 10', minOdds: 4.5, maxOdds: 10 },
   { bandId: '10_to_50', bandLabel: '10 to 50', minOdds: 10, maxOdds: 50 },
@@ -40,12 +39,6 @@ export function classifySlipOddsBand(targetOdds: number): {
   for (const band of SLIP_AB_BANDS) {
     if (band.maxOdds === null) {
       return band;
-    }
-    if (band.bandId === '1.50_to_1.55') {
-      if (odds <= band.maxOdds + 1e-9) {
-        return band;
-      }
-      continue;
     }
     if (odds < band.maxOdds) {
       return band;
@@ -173,22 +166,16 @@ export function evaluateSlipAbComparison(
     const seed = (bandIdx + 1) * 10007 + sampleSize * 97 + builderWon * 13 + controlWon * 7;
     const { ci90LowerPctPoints, ci90UpperPctPoints } = computePairedBootstrapCi90(outcomes, seed);
 
-    const reverted = Boolean(
+    const passesGate = Boolean(
       sampleSize >= minSamplePerBand &&
         builderHitRatePct !== null &&
         controlHitRatePct !== null &&
-        builderHitRatePct < controlHitRatePct - 1e-9 &&
-        ci90UpperPctPoints !== null &&
-        ci90UpperPctPoints < 0
+        builderHitRatePct >= controlHitRatePct - 1e-9 &&
+        ci90LowerPctPoints !== null &&
+        ci90LowerPctPoints >= 0
     );
 
-    const passesGate = !reverted;
-    const servedVariant: 'builder' | 'control' = reverted ? 'control' : 'builder';
-    const statusLabel = reverted
-      ? 'Reverted: not better in our record'
-      : sampleSize < minSamplePerBand
-      ? `Builder picks - proof building (${sampleSize} of ${minSamplePerBand} settled)`
-      : 'Builder picks active';
+    const statusLabel = passesGate ? 'Default (proven)' : 'Not yet proven better';
 
     return {
       bandId: bandDef.bandId,
@@ -204,8 +191,6 @@ export function evaluateSlipAbComparison(
       ci90LowerPctPoints,
       ci90UpperPctPoints,
       passesGate,
-      reverted,
-      servedVariant,
       statusLabel,
     };
   });
@@ -225,26 +210,14 @@ export function getGateStatusForTargetOdds(
 ): SlipAbGateStatus {
   const bandMeta = classifySlipOddsBand(targetOdds);
   const stats = summary.bands.find((b) => b.bandId === bandMeta.bandId);
-  const sampleSize = stats?.sampleSize ?? 0;
-  const reverted = Boolean(stats?.reverted);
-  const passesGate = !reverted;
-  const servedVariant: 'builder' | 'control' = reverted ? 'control' : 'builder';
-  const statusLabel =
-    stats?.statusLabel ||
-    (reverted
-      ? 'Reverted: not better in our record'
-      : sampleSize < summary.minSamplePerBand
-      ? `Builder picks - proof building (${sampleSize} of ${summary.minSamplePerBand} settled)`
-      : 'Builder picks active');
-
+  const passesGate = Boolean(stats?.passesGate);
   return {
     bandId: bandMeta.bandId,
     bandLabel: bandMeta.bandLabel,
-    sampleSize,
+    sampleSize: stats?.sampleSize ?? 0,
     passesGate,
-    reverted,
-    servedVariant,
-    statusLabel,
+    servedVariant: passesGate ? 'builder' : 'control',
+    statusLabel: passesGate ? 'Default (proven)' : 'Not yet proven better',
   };
 }
 

@@ -16,11 +16,8 @@ import {
   getProviderSyncState,
   upsertProviderSyncState,
   getTheOddsApiCreditsUsedToday,
-  getTheOddsApiMonthlyBudgetStatus,
   SHARED_DAILY_ODDS_CAP,
-  THE_ODDS_API_MIN_REMAINING,
 } from '@/lib/data/providerCallLogger';
-import { evaluateOddsRefreshWindow } from '@/lib/data/providerBudget';
 import { BasketballLeague, BasketballMarketCategory } from './markets';
 import { resolveBasketballTeam, normalizeBasketballAlias } from './canonicalTeams';
 import { StoredBbGame } from './store';
@@ -479,11 +476,7 @@ export async function syncBasketballOdds(params: {
     };
   }
 
-  const nowMs = Date.now();
-  const [usageToday, monthlyBudget] = await Promise.all([
-    getTheOddsApiCreditsUsedToday(),
-    getTheOddsApiMonthlyBudgetStatus(nowMs),
-  ]);
+  const usageToday = await getTheOddsApiCreditsUsedToday();
   const creditsUsedBefore = usageToday.basketball;
   const totalUsedBefore = usageToday.total;
   let dailyRemaining = Math.max(
@@ -493,27 +486,9 @@ export async function syncBasketballOdds(params: {
       SHARED_DAILY_ODDS_CAP - totalUsedBefore
     )
   );
-  let monthlyRemaining = monthlyBudget.monthlyRemaining;
+  let monthlyRemaining = await getSharedMonthlyQuotaRemaining();
 
-  if (monthlyBudget.budgetStopped90Pct || monthlyRemaining <= THE_ODDS_API_MIN_REMAINING) {
-    return {
-      status: 'SKIPPED_BUDGET_CAP',
-      callsMade: 0,
-      creditsSpentThisRun: 0,
-      creditsUsedTodayBeforeRun: creditsUsedBefore,
-      dailyBudgetCap: BB_DAILY_ODDS_CREDIT_CAP,
-      monthlyQuotaRemaining: monthlyRemaining,
-      quotesUpserted: 0,
-      leaguesQueried: [],
-      perEventGamesQueried: 0,
-      notes: [
-        monthlyBudget.stopReason ||
-          `90% monthly Odds API budget stop reached (remaining=${monthlyRemaining}).`,
-      ],
-    };
-  }
-
-  if (dailyRemaining < 2) {
+  if (dailyRemaining < 1) {
     return {
       status: 'SKIPPED_BUDGET_CAP',
       callsMade: 0,
@@ -530,59 +505,33 @@ export async function syncBasketballOdds(params: {
     };
   }
 
+  if (monthlyRemaining !== null && monthlyRemaining <= 5) {
+    return {
+      status: 'SKIPPED_BUDGET_CAP',
+      callsMade: 0,
+      creditsSpentThisRun: 0,
+      creditsUsedTodayBeforeRun: creditsUsedBefore,
+      dailyBudgetCap: BB_DAILY_ODDS_CREDIT_CAP,
+      monthlyQuotaRemaining: monthlyRemaining,
+      quotesUpserted: 0,
+      leaguesQueried: [],
+      perEventGamesQueried: 0,
+      notes: [`Shared 500-credit monthly Odds API cap safety floor reached (remaining=${monthlyRemaining}).`],
+    };
+  }
+
   const syncMode = params.syncMode || 'schedule';
-  const nowIso = new Date(nowMs).toISOString();
-  const todayYmd = nowIso.slice(0, 10);
-  const tomorrowYmd = new Date(nowMs + 86_400_000).toISOString().slice(0, 10);
-  const targetGames = params.upcomingGames.filter(
-    (g) => g.status === 'SCHEDULED' && (g.game_date === todayYmd || g.game_date === tomorrowYmd)
-  );
-
-  if (targetGames.length === 0) {
-    return {
-      status: 'ONLINE',
-      callsMade: 0,
-      creditsSpentThisRun: 0,
-      creditsUsedTodayBeforeRun: creditsUsedBefore,
-      dailyBudgetCap: BB_DAILY_ODDS_CREDIT_CAP,
-      monthlyQuotaRemaining: monthlyRemaining,
-      quotesUpserted: 0,
-      leaguesQueried: [],
-      perEventGamesQueried: 0,
-      notes: ['No scheduled basketball games for today or tomorrow UTC.'],
-    };
-  }
-
-  const refreshWindow = evaluateOddsRefreshWindow(
-    nowMs,
-    targetGames.map((g) => g.kickoff_utc || `${g.game_date}T19:00:00Z`)
-  );
-  if (!refreshWindow.inWindow) {
-    return {
-      status: 'ONLINE',
-      callsMade: 0,
-      creditsSpentThisRun: 0,
-      creditsUsedTodayBeforeRun: creditsUsedBefore,
-      dailyBudgetCap: BB_DAILY_ODDS_CREDIT_CAP,
-      monthlyQuotaRemaining: monthlyRemaining,
-      quotesUpserted: 0,
-      leaguesQueried: [],
-      perEventGamesQueried: 0,
-      notes: [refreshWindow.reason],
-    };
-  }
-
+  const nowIso = new Date().toISOString();
   let callsMade = 0;
   let creditsSpent = 0;
-  const perEventGamesQueried = 0;
+  let perEventGamesQueried = 0;
   const leaguesQueried: BasketballLeague[] = [];
   const collectedQuotes: BbOddsQuote[] = [];
   const notes: string[] = [];
   let lastError: string | undefined;
 
   const canSpend = (minCredits: number) =>
-    dailyRemaining >= minCredits &&
-    (monthlyRemaining === null || monthlyRemaining - minCredits >= THE_ODDS_API_MIN_REMAINING);
+    dailyRemaining >= minCredits && (monthlyRemaining === null || monthlyRemaining - minCredits >= 5);
 
   const recordSpend = (spent: number, quotaHeaders: Record<string, string>, quotaRemStr: string | null) => {
     creditsSpent += spent;
@@ -593,22 +542,27 @@ export async function syncBasketballOdds(params: {
     } else if (monthlyRemaining !== null) {
       monthlyRemaining = Math.max(0, monthlyRemaining - spent);
     }
-    const hitStop = monthlyRemaining !== null && monthlyRemaining <= THE_ODDS_API_MIN_REMAINING;
     if (quotaHeaders['x-requests-remaining'] || quotaRemStr) {
       void upsertProviderSyncState('provider:the-odds-api', {
         sport: 'odds',
         providerName: 'The Odds API v4',
-        status: hitStop ? 'BUDGET_STOPPED_90PCT' : 'ONLINE',
+        status: 'ONLINE',
         lastAttemptAt: nowIso,
         lastSuccessAt: nowIso,
-        lastError: hitStop
-          ? `90% monthly Odds API credit budget reached (${monthlyRemaining} remaining)`
-          : null,
         quotaRemaining: quotaRemStr || quotaHeaders['x-requests-remaining'] || null,
         quotaHeaders,
       });
     }
   };
+
+  // Track matched Odds API event IDs for NBA & EuroLeague per-event HIGH-tier upgrades
+  const matchedEventsForPerEvent: Array<{
+    game: StoredBbGame;
+    sportKey: string;
+    eventId: string;
+    homeTeam: { id: string; name: string; aliases: string[] };
+    awayTeam: { id: string; name: string; aliases: string[] };
+  }> = [];
 
   const matchUpcomingGame = (
     league: BasketballLeague,
@@ -617,7 +571,7 @@ export async function syncBasketballOdds(params: {
     commenceIso: string
   ): StoredBbGame | null => {
     const evDateMs = Date.parse(commenceIso);
-    const leagueGames = targetGames.filter((g) => g.league === league);
+    const leagueGames = params.upcomingGames.filter((g) => g.league === league && g.status === 'SCHEDULED');
 
     for (const g of leagueGames) {
       const homeTeam = params.teamLookup.get(g.home_id) || { id: g.home_id, name: g.home_id, aliases: [] };
@@ -636,23 +590,22 @@ export async function syncBasketballOdds(params: {
     return null;
   };
 
-  // Per-league only (zero per-event requests): 1 region + markets=h2h,totals (2 credits/league)
-  for (const league of ['NBA', 'EUROLEAGUE', 'NCAAB'] as BasketballLeague[]) {
-    const hasUpcoming = targetGames.some((g) => g.league === league);
+  // Step 1: Batched 'totals' (1 credit each) for NBA & EuroLeague
+  for (const league of ['NBA', 'EUROLEAGUE'] as BasketballLeague[]) {
+    const hasUpcoming = params.upcomingGames.some((g) => g.league === league && g.status === 'SCHEDULED');
     if (!hasUpcoming) {
-      notes.push(`${league}: no upcoming today/tomorrow scheduled games.`);
+      notes.push(`${league}: no upcoming scheduled games.`);
       continue;
     }
-    if (!canSpend(2)) {
-      notes.push(`${league}: skipped due to daily or 90% monthly credit budget.`);
+    if (!canSpend(1)) {
+      notes.push(`${league}: skipped totals due to credit budget.`);
       continue;
     }
 
     const sportKey = BASKETBALL_ODDS_SPORT_KEYS[league];
-    const region = league === 'EUROLEAGUE' ? 'eu' : 'us';
     const url = `https://api.the-odds-api.com/v4/sports/${sportKey}/odds/?apiKey=${encodeURIComponent(
       apiKey
-    )}&regions=${region}&markets=h2h,totals&oddsFormat=decimal`;
+    )}&regions=us,eu&markets=totals&oddsFormat=decimal`;
 
     callsMade++;
     const res = await loggedProviderFetch('the-odds-api', url, {
@@ -660,13 +613,13 @@ export async function syncBasketballOdds(params: {
       syncMode,
       timeoutMs: 8000,
     });
-    const cost = estimateCallCreditCost(res.quotaHeaders, 2);
+    const cost = estimateCallCreditCost(res.quotaHeaders, 1);
     recordSpend(cost, res.quotaHeaders, res.quotaRemaining);
     leaguesQueried.push(league);
 
     if (!res.ok || !Array.isArray(res.json)) {
       lastError = res.error || `HTTP ${res.status}`;
-      notes.push(`${league} odds error: ${lastError}`);
+      notes.push(`${league} totals error: ${lastError}`);
       continue;
     }
 
@@ -697,8 +650,139 @@ export async function syncBasketballOdds(params: {
           )
         );
       }
+
+      if (ev?.id && params.highTierGameIds.has(matched.id)) {
+        const homeTeam = params.teamLookup.get(matched.home_id) || { id: matched.home_id, name: matched.home_id, aliases: [] };
+        const awayTeam = params.teamLookup.get(matched.away_id) || { id: matched.away_id, name: matched.away_id, aliases: [] };
+        matchedEventsForPerEvent.push({
+          game: matched,
+          sportKey,
+          eventId: String(ev.id),
+          homeTeam,
+          awayTeam,
+        });
+      }
     }
-    notes.push(`${league} (${region}, h2h+totals): matched ${matchedCount} today/tomorrow games.`);
+    notes.push(`${league} totals: matched ${matchedCount} scheduled games.`);
+  }
+
+  // Step 2: Reserve 1 credit if NCAAB also needs batched totals and budget permits, else spend up to remaining on HIGH-tier NBA/EuroLeague per-event markets
+  const hasUpcomingNcaab = params.upcomingGames.some((g) => g.league === 'NCAAB' && g.status === 'SCHEDULED');
+  const reserveForNcaab = hasUpcomingNcaab ? 1 : 0;
+
+  for (const target of matchedEventsForPerEvent) {
+    // Per-event team_totals + totals_h1 typically costs ~2 credits (1 per market)
+    if (dailyRemaining - 2 < reserveForNcaab || !canSpend(2)) {
+      notes.push(`Per-event cap reached before ${target.game.id}; skipping remaining per-event queries.`);
+      break;
+    }
+
+    const url = `https://api.the-odds-api.com/v4/sports/${target.sportKey}/events/${encodeURIComponent(
+      target.eventId
+    )}/odds?apiKey=${encodeURIComponent(apiKey)}&regions=us,eu&markets=team_totals,totals_h1&oddsFormat=decimal`;
+
+    callsMade++;
+    perEventGamesQueried++;
+    const res = await loggedProviderFetch('the-odds-api', url, {
+      leagueCode: `BB_${target.game.league}`,
+      syncMode,
+      timeoutMs: 8000,
+    });
+    const cost = estimateCallCreditCost(res.quotaHeaders, 2);
+    recordSpend(cost, res.quotaHeaders, res.quotaRemaining);
+
+    if (!res.ok || !res.json) {
+      notes.push(`Per-event ${target.game.id} error: ${res.error || res.status}`);
+      continue;
+    }
+
+    const bookmakers = Array.isArray(res.json?.bookmakers) ? res.json.bookmakers : [];
+    const h1Quote = extractConsensusTotalsQuote(
+      bookmakers,
+      'totals_h1',
+      target.game.id,
+      target.game.league,
+      'h1_game_total',
+      nowIso
+    );
+    if (h1Quote) {
+      collectedQuotes.push(h1Quote);
+      collectedQuotes.push(
+        ...extractIndividualBookmakerTotalsQuotes(
+          bookmakers,
+          'totals_h1',
+          target.game.id,
+          target.game.league,
+          'h1_game_total',
+          h1Quote.line,
+          nowIso
+        )
+      );
+    }
+
+    const teamQuotes = extractTeamTotalsQuotes(
+      bookmakers,
+      target.game.id,
+      target.game.league,
+      target.homeTeam,
+      target.awayTeam,
+      nowIso
+    );
+    collectedQuotes.push(...teamQuotes);
+  }
+
+  // Step 3: Batched 'totals' ONLY for NCAAB when credits allow (never per-event)
+  if (hasUpcomingNcaab) {
+    if (canSpend(1)) {
+      callsMade++;
+      const url = `https://api.the-odds-api.com/v4/sports/${BASKETBALL_ODDS_SPORT_KEYS.NCAAB}/odds/?apiKey=${encodeURIComponent(
+        apiKey
+      )}&regions=us,eu&markets=totals&oddsFormat=decimal`;
+      const res = await loggedProviderFetch('the-odds-api', url, {
+        leagueCode: 'BB_NCAAB',
+        syncMode,
+        timeoutMs: 8000,
+      });
+      const cost = estimateCallCreditCost(res.quotaHeaders, 1);
+      recordSpend(cost, res.quotaHeaders, res.quotaRemaining);
+      leaguesQueried.push('NCAAB');
+
+      if (res.ok && Array.isArray(res.json)) {
+        let matchedCount = 0;
+        for (const ev of res.json) {
+          const matched = matchUpcomingGame(
+            'NCAAB',
+            String(ev?.home_team || ''),
+            String(ev?.away_team || ''),
+            String(ev?.commence_time || '')
+          );
+          if (!matched) continue;
+          matchedCount++;
+          const bookmakers = Array.isArray(ev?.bookmakers) ? ev.bookmakers : [];
+          const q = extractConsensusTotalsQuote(bookmakers, 'totals', matched.id, 'NCAAB', 'game_total', nowIso);
+          if (q) {
+            collectedQuotes.push(q);
+            collectedQuotes.push(
+              ...extractIndividualBookmakerTotalsQuotes(
+                bookmakers,
+                'totals',
+                matched.id,
+                'NCAAB',
+                'game_total',
+                q.line,
+                nowIso
+              )
+            );
+          }
+        }
+        notes.push(`NCAAB totals: matched ${matchedCount} scheduled games.`);
+      } else {
+        lastError = res.error || `HTTP ${res.status}`;
+        notes.push(`NCAAB totals error: ${lastError}`);
+      }
+    } else {
+      notes.push('NCAAB totals skipped: daily or monthly basketball odds credit cap reached.');
+    }
   }
 
   const { upserted: quotesUpserted, unchangedSkipped } =

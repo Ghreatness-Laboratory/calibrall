@@ -33,11 +33,6 @@ import { PROMOTED_BRAZIL_2026_IDS } from './backfillCatalog';
 import { getCalibratedParams, getLeagueCalibratedConfig, getCanonicalLeagueKey } from '@/lib/prediction/calibratedParams';
 import type { Fixture, VerifiedMatchOdds } from '@/types';
 
-const MATCH_COLUMNS =
-  'id, provider_id, competition_code, season, matchday, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, kickoff_date, status, home_score, away_score, home_half_time_score, away_half_time_score, home_corners, away_corners, home_first_half_corners, away_first_half_corners, home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards, home_shots, away_shots, home_shots_on_target, away_shots_on_target, home_fouls, away_fouls, referee, result, tournament, is_playoff, source';
-const ODDS_SNAPSHOT_COLUMNS =
-  'id, match_id, bookmaker, market_code, selection, decimal_odds, observed_at, snapshot_type, source';
-
 export interface FormMatchRecord {
   id: string;
   provider_id: string;
@@ -250,10 +245,6 @@ export interface DbTeamStatsSummary {
   avgCardsFor: number | null;
   avgCardsAgainst: number | null;
   cardsWindowCount: number;
-  homeVenueCardedCount: number;
-  homeVenueCardedSample: number;
-  awayVenueCardedCount: number;
-  awayVenueCardedSample: number;
   avgCornersFor: number | null;
   avgCornersAgainst: number | null;
   cornersWindowCount: number;
@@ -709,7 +700,7 @@ class MatchesStore {
         this.inMemoryMatches.clear();
       }
 
-      const rows = db.prepare(`SELECT ${MATCH_COLUMNS} FROM matches`).all() as StoredMatch[];
+      const rows = db.prepare('SELECT * FROM matches').all() as StoredMatch[];
       for (const row of rows) {
         this.inMemoryMatches.set(row.provider_id, row);
       }
@@ -1010,7 +1001,7 @@ class MatchesStore {
               for (const idBatch of chunkArray(missingOddsIds, 400)) {
                 const placeholders = idBatch.map(() => '?').join(', ');
                 const oddsRows = db
-                  .prepare(`SELECT ${ODDS_SNAPSHOT_COLUMNS} FROM odds_snapshots WHERE match_id IN (${placeholders})`)
+                  .prepare(`SELECT * FROM odds_snapshots WHERE match_id IN (${placeholders})`)
                   .all(...idBatch) as StoredOddsSnapshot[];
                 for (const o of oddsRows) {
                   const uniqueKey = `${o.match_id}:${o.bookmaker}:${o.market_code}:${o.source}`;
@@ -1049,7 +1040,7 @@ class MatchesStore {
             return fetchAllRows<StoredMatch>((from, to) =>
               supabase
                 .from('matches')
-                .select(MATCH_COLUMNS)
+                .select('*')
                 .or(orParts.join(','))
                 .gte('kickoff_time', h2hCutoffIso)
                 .not('home_score', 'is', null)
@@ -1106,7 +1097,7 @@ class MatchesStore {
         const leagueRes = await fetchAllRows<StoredMatch>((from, to) =>
           supabase
             .from('matches')
-            .select(MATCH_COLUMNS)
+            .select('*')
             .in('competition_code', uniqCodes)
             .gte('kickoff_time', leagueSeasonCutoffIso)
             .not('home_score', 'is', null)
@@ -1253,7 +1244,7 @@ class MatchesStore {
               return fetchAllRows<StoredMatch>((from, to) =>
                 supabase
                   .from('matches')
-                  .select(MATCH_COLUMNS)
+                  .select('*')
                   .or(orFilter)
                   .gte('kickoff_time', decayCutoffIso)
                   .not('home_score', 'is', null)
@@ -1331,7 +1322,7 @@ class MatchesStore {
           return fetchAllRows<StoredMatch>((from, to) =>
             supabase
               .from('matches')
-              .select(MATCH_COLUMNS)
+              .select('*')
               .or(orFilter)
               .gte('kickoff_time', decayCutoffIso)
               .not('home_score', 'is', null)
@@ -1347,7 +1338,7 @@ class MatchesStore {
           fetchAllRows<StoredMatch>((from, to) =>
             supabase
               .from('matches')
-              .select(MATCH_COLUMNS)
+              .select('*')
               .in('referee', refBatch)
               .gte('kickoff_time', decayCutoffIso)
               .not('home_score', 'is', null)
@@ -1363,7 +1354,7 @@ class MatchesStore {
           fetchAllRows<StoredOddsSnapshot>((from, to) =>
             supabase
               .from('odds_snapshots')
-              .select(ODDS_SNAPSHOT_COLUMNS)
+              .select('*')
               .in('match_id', idBatch)
               .order('id', { ascending: true })
               .range(from, to)
@@ -1457,7 +1448,7 @@ class MatchesStore {
       try {
         const { data, error } = await supabase
           .from('matches')
-          .select(MATCH_COLUMNS)
+          .select('*')
           .or(`id.eq.${cleanId},provider_id.eq.${cleanId}`)
           .limit(1);
 
@@ -2070,7 +2061,7 @@ class MatchesStore {
         const { data, error } = await fetchAllRows<StoredMatch>((from, to) => {
           let query = supabase
             .from('matches')
-            .select(MATCH_COLUMNS)
+            .select('*')
             .order('kickoff_time', { ascending: false })
             .order('id', { ascending: true })
             .range(from, to);
@@ -2129,7 +2120,7 @@ class MatchesStore {
           .join(',');
         const { count, error } = await supabase
           .from('matches')
-          .select('id', { count: 'exact', head: true })
+          .select('*', { count: 'exact', head: true })
           .or(orFilter)
           .eq('status', 'FINISHED');
         if (!error && typeof count === 'number') {
@@ -2177,7 +2168,7 @@ class MatchesStore {
         const { data, error } = await fetchAllRows<StoredMatch>((from, to) =>
           supabase
             .from('matches')
-            .select(MATCH_COLUMNS)
+            .select('*')
             .or(orFilter)
             .order('kickoff_time', { ascending: false })
             .order('id', { ascending: true })
@@ -2500,10 +2491,6 @@ class MatchesStore {
         avgCardsFor: null,
         avgCardsAgainst: null,
         cardsWindowCount: 0,
-        homeVenueCardedCount: 0,
-        homeVenueCardedSample: 0,
-        awayVenueCardedCount: 0,
-        awayVenueCardedSample: 0,
         avgCornersFor: null,
         avgCornersAgainst: null,
         cornersWindowCount: 0,
@@ -2557,37 +2544,23 @@ class MatchesStore {
     let recentCardsForSum = 0;
     let recentCardsAgSum = 0;
     let recentCardsCount = 0;
-    let homeVenueCardedCount = 0;
-    let homeVenueCardedSample = 0;
-    let awayVenueCardedCount = 0;
-    let awayVenueCardedSample = 0;
     for (const m of matchesSorted) {
-      if (recentCardsCount >= 10 && homeVenueCardedSample >= 10 && awayVenueCardedSample >= 10) break;
+      if (recentCardsCount >= 10) break;
       const hy = m.home_yellow_cards;
       const ay = m.away_yellow_cards;
       if (typeof hy === 'number' && typeof ay === 'number' && !isNaN(hy) && !isNaN(ay)) {
         const isHome = this.matchSideForTeam(m, idVariants, normName) === 'home';
         const hr = typeof m.home_red_cards === 'number' && !isNaN(m.home_red_cards) ? m.home_red_cards : 0;
         const ar = typeof m.away_red_cards === 'number' && !isNaN(m.away_red_cards) ? m.away_red_cards : 0;
-        const teamCards = isHome ? hy + hr : ay + ar;
-        if (recentCardsCount < 10) {
-          const ty = isHome ? hy : ay;
-          const tr = isHome ? hr : ar;
-          const oy = isHome ? ay : hy;
-          const or = isHome ? ar : hr;
-          recentYellowSum += ty;
-          recentRedSum += tr;
-          recentCardsForSum += ty + tr;
-          recentCardsAgSum += oy + or;
-          recentCardsCount++;
-        }
-        if (isHome && homeVenueCardedSample < 10) {
-          homeVenueCardedSample++;
-          if (teamCards >= 1) homeVenueCardedCount++;
-        } else if (!isHome && awayVenueCardedSample < 10) {
-          awayVenueCardedSample++;
-          if (teamCards >= 1) awayVenueCardedCount++;
-        }
+        const ty = isHome ? hy : ay;
+        const tr = isHome ? hr : ar;
+        const oy = isHome ? ay : hy;
+        const or = isHome ? ar : hr;
+        recentYellowSum += ty;
+        recentRedSum += tr;
+        recentCardsForSum += ty + tr;
+        recentCardsAgSum += oy + or;
+        recentCardsCount++;
       }
     }
 
@@ -2669,10 +2642,6 @@ class MatchesStore {
         avgCardsFor,
         avgCardsAgainst,
         cardsWindowCount: recentCardsCount,
-        homeVenueCardedCount,
-        homeVenueCardedSample,
-        awayVenueCardedCount,
-        awayVenueCardedSample,
         avgCornersFor,
         avgCornersAgainst,
         cornersWindowCount: recentCornersCount,
@@ -2961,10 +2930,6 @@ class MatchesStore {
       avgCardsFor,
       avgCardsAgainst,
       cardsWindowCount: recentCardsCount,
-      homeVenueCardedCount,
-      homeVenueCardedSample,
-      awayVenueCardedCount,
-      awayVenueCardedSample,
       avgCornersFor,
       avgCornersAgainst,
       cornersWindowCount: recentCornersCount,
@@ -3838,7 +3803,7 @@ class MatchesStore {
           const { data, error } = await fetchAllRows<StoredMatch>((from, to) =>
             supabase
               .from('matches')
-              .select(MATCH_COLUMNS)
+              .select('*')
               .or(pairFilter)
               .gte('kickoff_time', h2hCutoffIso)
               .not('home_score', 'is', null)
@@ -3887,7 +3852,7 @@ class MatchesStore {
 
     if (isSupabaseConfigured && supabase) {
       try {
-        let query = supabase.from('odds_snapshots').select(ODDS_SNAPSHOT_COLUMNS).eq('match_id', matchId);
+        let query = supabase.from('odds_snapshots').select('*').eq('match_id', matchId);
         if (preKickoffOnly) {
           query = query.in('snapshot_type', ['csv_pre_match', 'live_pre_kickoff']);
         }
@@ -3942,7 +3907,7 @@ class MatchesStore {
           const db = getLocalDatabase();
           if (db) {
             rows = db
-              .prepare(`SELECT ${ODDS_SNAPSHOT_COLUMNS} FROM odds_snapshots WHERE match_id = ?`)
+              .prepare(`SELECT * FROM odds_snapshots WHERE match_id = ?`)
               .all(matchId) as StoredOddsSnapshot[];
             for (const o of rows) {
               const uniqueKey = `${o.match_id}:${o.bookmaker}:${o.market_code}:${o.source}`;
@@ -4061,13 +4026,12 @@ class MatchesStore {
       out[row.match_id] = list;
     };
 
-    const oddsColumns = 'id, match_id, bookmaker, market_code, selection, decimal_odds, observed_at, snapshot_type, source';
     const isRemote = persistenceBackendInfo().isRemoteSupabase;
     if (isSupabaseConfigured && supabase && isRemote) {
       for (const batch of chunkArray(cleanIds, 200)) {
         const { data, error } = await supabase
           .from('odds_snapshots')
-          .select(oddsColumns)
+          .select('*')
           .in('match_id', batch)
           .in('snapshot_type', ['live_pre_kickoff', 'csv_pre_match']);
         if (!error && Array.isArray(data)) {
@@ -4085,7 +4049,7 @@ class MatchesStore {
             const placeholders = batch.map(() => '?').join(', ');
             const rows = db
               .prepare(
-                `SELECT ${oddsColumns} FROM odds_snapshots WHERE match_id IN (${placeholders}) AND snapshot_type IN ('live_pre_kickoff', 'csv_pre_match') ORDER BY observed_at DESC, decimal_odds DESC`
+                `SELECT * FROM odds_snapshots WHERE match_id IN (${placeholders}) AND snapshot_type IN ('live_pre_kickoff', 'csv_pre_match') ORDER BY observed_at DESC, decimal_odds DESC`
               )
               .all(...batch) as StoredOddsSnapshot[];
             for (const r of rows) addRow(r);
@@ -5535,163 +5499,6 @@ class MatchesStore {
       oddsHomeWin: (m as any).odds_home_win || null,
       provenance: m.source || '',
     }));
-  }
-
-  getHealthSummaryFast(): {
-    storeStats: {
-      totalMatches: number;
-      earliestDate: string | null;
-      latestDate: string | null;
-      uniqueLeagues: number;
-      uniqueTeams: number;
-    };
-    newestResultPerLeague: Array<{
-      league: string;
-      latestDate: string;
-      fixture: string;
-      score: string;
-      totalMatches: number;
-    }>;
-    fullStatsCount: number;
-    partialStatsCount: number;
-    scoreOnlyCount: number;
-    footballDataCoUkCount: number;
-  } {
-    if (typeof window === 'undefined' && !isProductionRuntime() && !persistenceBackendInfo().isRemoteSupabase) {
-      try {
-        const db = getLocalDatabase();
-        if (db) {
-          const agg = db
-            .prepare(
-              `SELECT
-                COUNT(*) AS totalMatches,
-                MIN(substr(kickoff_time, 1, 10)) AS earliestDate,
-                MAX(substr(kickoff_time, 1, 10)) AS latestDate,
-                COUNT(DISTINCT competition_code) AS uniqueLeagues,
-                SUM(CASE WHEN home_corners IS NOT NULL AND home_yellow_cards IS NOT NULL AND home_shots IS NOT NULL AND 0 = 1 THEN 1 ELSE 0 END) AS fullStatsCount,
-                SUM(CASE WHEN home_corners IS NOT NULL OR home_yellow_cards IS NOT NULL THEN 1 ELSE 0 END) AS partialStatsCount,
-                SUM(CASE WHEN source LIKE '%football-data.co.uk%' THEN 1 ELSE 0 END) AS footballDataCoUkCount
-              FROM matches`
-            )
-            .get() as Record<string, any> | undefined;
-
-          const teamsAgg = db
-            .prepare(
-              `SELECT COUNT(*) AS uniqueTeams FROM (
-                SELECT home_team_name AS name FROM matches WHERE home_team_name IS NOT NULL
-                UNION
-                SELECT away_team_name AS name FROM matches WHERE away_team_name IS NOT NULL
-              )`
-            )
-            .get() as { uniqueTeams?: number } | undefined;
-
-          const latestPerLeagueRows = db
-            .prepare(
-              `SELECT
-                m.competition_code AS league,
-                substr(m.kickoff_time, 1, 10) AS latestDate,
-                m.home_team_name AS homeTeamName,
-                m.away_team_name AS awayTeamName,
-                m.home_score AS homeScore,
-                m.away_score AS awayScore,
-                counts.totalMatches AS totalMatches
-              FROM (
-                SELECT competition_code, MAX(kickoff_time) AS max_ko, COUNT(*) AS totalMatches
-                FROM matches
-                GROUP BY competition_code
-              ) counts
-              JOIN matches m
-                ON m.competition_code = counts.competition_code
-               AND m.kickoff_time = counts.max_ko
-              GROUP BY m.competition_code
-              ORDER BY latestDate DESC`
-            )
-            .all() as Array<Record<string, any>>;
-
-          const totalMatches = Number(agg?.totalMatches) || 0;
-          const fullStatsCount = Number(agg?.fullStatsCount) || 0;
-          const partialStatsCount = Number(agg?.partialStatsCount) || 0;
-          const scoreOnlyCount = Math.max(0, totalMatches - fullStatsCount - partialStatsCount);
-
-          return {
-            storeStats: {
-              totalMatches,
-              earliestDate: agg?.earliestDate || null,
-              latestDate: agg?.latestDate || null,
-              uniqueLeagues: Number(agg?.uniqueLeagues) || 0,
-              uniqueTeams: Number(teamsAgg?.uniqueTeams) || 0,
-            },
-            newestResultPerLeague: latestPerLeagueRows.map((r) => ({
-              league: String(r.league || ''),
-              latestDate: String(r.latestDate || ''),
-              fixture: `${r.homeTeamName || ''} vs ${r.awayTeamName || ''}`,
-              score: `${r.homeScore ?? 0}-${r.awayScore ?? 0}`,
-              totalMatches: Number(r.totalMatches) || 0,
-            })),
-            fullStatsCount,
-            partialStatsCount,
-            scoreOnlyCount,
-            footballDataCoUkCount: Number(agg?.footballDataCoUkCount) || 0,
-          };
-        }
-      } catch {
-        // Fallback to in-memory summary below
-      }
-    }
-
-    const allMatches = this.getAllMatches();
-    const storeStats = this.getStats();
-    const leagueLatestMap = new Map<
-      string,
-      { league: string; latestDate: string; fixture: string; score: string; totalMatches: number }
-    >();
-    let fullStatsCount = 0;
-    let partialStatsCount = 0;
-    let scoreOnlyCount = 0;
-    let footballDataCoUkCount = 0;
-
-    for (const m of allMatches) {
-      const existing = leagueLatestMap.get(m.competitionCode);
-      if (!existing || m.date > existing.latestDate) {
-        leagueLatestMap.set(m.competitionCode, {
-          league: m.competitionCode,
-          latestDate: m.date,
-          fixture: `${m.homeTeamName} vs ${m.awayTeamName}`,
-          score: `${m.homeScore}-${m.awayScore}`,
-          totalMatches: (existing?.totalMatches || 0) + 1,
-        });
-      } else {
-        existing.totalMatches += 1;
-      }
-
-      const hasCorners = m.homeCorners !== undefined && m.homeCorners !== null;
-      const hasCards = m.homeYellowCards !== undefined && m.homeYellowCards !== null;
-      const hasShots = m.homeShots !== undefined && m.homeShots !== null;
-      const hasOdds = Boolean(m.oddsHomeWin);
-
-      if (hasCorners && hasCards && hasShots && hasOdds) {
-        fullStatsCount++;
-      } else if (hasCorners || hasCards) {
-        partialStatsCount++;
-      } else {
-        scoreOnlyCount++;
-      }
-
-      if (m.provenance && m.provenance.includes('football-data.co.uk')) {
-        footballDataCoUkCount++;
-      }
-    }
-
-    return {
-      storeStats,
-      newestResultPerLeague: Array.from(leagueLatestMap.values()).sort((a, b) =>
-        b.latestDate.localeCompare(a.latestDate)
-      ),
-      fullStatsCount,
-      partialStatsCount,
-      scoreOnlyCount,
-      footballDataCoUkCount,
-    };
   }
 
   getStats(): {

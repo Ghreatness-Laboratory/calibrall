@@ -162,9 +162,7 @@ export async function getRecentExplanationIssues(limit = 50): Promise<{
       const [rowsRes, totalRes, recentRes] = await Promise.all([
         serviceClient
           .from('explanation_issues')
-          .select(
-            'id, sport, fixture_id, match_title, market_code, selection, issue_code, issue_detail, severity, fallback_applied, detected_at'
-          )
+          .select('*')
           .order('detected_at', { ascending: false })
           .range(0, safeLimit - 1),
         serviceClient.from('explanation_issues').select('id', { count: 'exact', head: true }),
@@ -201,9 +199,7 @@ export async function getRecentExplanationIssues(limit = 50): Promise<{
           .prepare(`SELECT COUNT(*) AS c FROM explanation_issues WHERE detected_at >= ?`)
           .get(ago24h) as { c: number } | undefined;
         const rows = db
-          .prepare(
-            `SELECT id, sport, fixture_id, match_title, market_code, selection, issue_code, issue_detail, severity, fallback_applied, detected_at FROM explanation_issues ORDER BY detected_at DESC LIMIT ?`
-          )
+          .prepare(`SELECT * FROM explanation_issues ORDER BY detected_at DESC LIMIT ?`)
           .all(safeLimit) as any[];
         const items: ExplanationIssueRecord[] = rows.map((r) => ({
           id: String(r.id),
