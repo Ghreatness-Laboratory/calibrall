@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
-import type { ServerAuthSession } from '@/lib/supabase/authCore';
+import {
+  AUTH_CALL_TIMEOUT_MS,
+  getMiddlewareAuthSession,
+  isSafeRedirectPath,
+  withAuthTimeout,
+  type ServerAuthSession,
+} from '@/lib/supabase/authCore';
 import {
   isAdminPagePath,
   isAuthEntryPath,
   isExpiredAllowedPagePath,
   isPublicPagePath,
 } from '@/lib/auth/routeAccess';
-import { resolveCallbackOrigin, sanitizeNextRedirect } from '@/lib/auth/redirectUtils';
+import { resolveCallbackOrigin } from '@/lib/auth/redirectUtils';
 import { extractClientIp, shouldBlockApiCrawler } from '@/lib/auth/botProtection';
 import { checkRateLimit } from '@/lib/auth/rateLimit';
 import { LOCAL_SESSION_COOKIE_NAME } from '@/lib/auth/localSession';
@@ -163,11 +169,6 @@ export async function handleAuthMiddleware(
   if (deps?.getSession) {
     session = await deps.getSession(request, responseHolder.response);
   } else if (hasPotentialAuthCookie(request)) {
-    const {
-      AUTH_CALL_TIMEOUT_MS,
-      getMiddlewareAuthSession,
-      withAuthTimeout,
-    } = await import('@/lib/supabase/authCore');
     const sessionResult = await withAuthTimeout(
       getMiddlewareAuthSession(request, responseHolder),
       AUTH_CALL_TIMEOUT_MS
@@ -189,14 +190,14 @@ export async function handleAuthMiddleware(
   if (session && isAuthEntryPath(pathname)) {
     if (!session.entitlements.hasModelAccess) {
       const requestedNext = request.nextUrl.searchParams.get('next');
-      const safeTarget = sanitizeNextRedirect(requestedNext, '/fixtures');
+      const safeTarget = isSafeRedirectPath(requestedNext);
       const target = isExpiredAllowedPagePath(safeTarget.split('?')[0])
         ? safeTarget
         : '/pricing?reason=trial_ended';
       return redirectWithRefreshedCookies(new URL(target, origin), responseHolder.response);
     }
     const requestedNext = request.nextUrl.searchParams.get('next');
-    const target = sanitizeNextRedirect(requestedNext, '/fixtures');
+    const target = isSafeRedirectPath(requestedNext);
     return redirectWithRefreshedCookies(new URL(target, origin), responseHolder.response);
   }
 
@@ -232,6 +233,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon\\.ico|favicon-32x32\\.png|apple-touch-icon\\.png|icons/|assets/|crests/|sw\\.js|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|login$|login/|signup$|signup/|how-it-works$|how-it-works/|support$|support/|auth/callback$|auth/callback/|about$|about/|creators$|creators/|terms$|terms/|privacy$|privacy/|forgot-password$|forgot-password/|reset-password$|reset-password/|offline$|offline/|.*\\.(?:png|jpg|jpeg|gif|webp|svg|ico|woff2?|ttf|eot|css|js|map)$).+)',
+    '/((?!_next/static|_next/image|favicon\\.ico|favicon-32x32\\.png|apple-touch-icon\\.png|icons/|assets/|crests/|sw\\.js|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|login$|login/|signup$|signup/|how-it-works$|how-it-works/|support$|support/|auth/callback$|auth/callback/|about$|about/|company$|company/|creators$|creators/|terms$|terms/|privacy$|privacy/|forgot-password$|forgot-password/|reset-password$|reset-password/|offline$|offline/).+)',
   ],
 };

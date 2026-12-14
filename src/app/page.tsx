@@ -194,8 +194,8 @@ export default async function LandingPage() {
           <Link href="/about" className="text-[var(--accent)] hover:underline">
             About
           </Link>
-          <Link href="/creators" className="text-[var(--accent)] hover:underline">
-            Creators
+          <Link href="/company" className="text-[var(--accent)] hover:underline">
+            Company
           </Link>
           <Link href="/terms" className="hover:text-[var(--text)]">
             Terms

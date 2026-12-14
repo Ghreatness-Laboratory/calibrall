@@ -131,6 +131,7 @@ async function runTests() {
     '/terms',
     '/privacy',
     '/about',
+    '/company',
     '/creators',
   ];
 
