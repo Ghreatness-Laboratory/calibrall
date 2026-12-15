@@ -1,83 +1,72 @@
-export type DayFilterType = 'ALL' | 'today' | 'tomorrow' | 'weekend' | 'next7';
+export type DayFilterType = 'today' | 'tomorrow' | 'weekend' | 'next7' | 'yesterday' | 'ALL';
 
-function toUtcYmd(d: Date): string {
-  return d.toISOString().slice(0, 10);
+function startOfUtcDay(d: Date): Date {
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 }
 
-export function computeRequestDateWindow(daysAhead: number = 14): {
+export function matchesDayFilter(
+  kickoffIso: string,
+  dayFilter: DayFilterType,
+  nowMs: number = Date.now()
+): boolean {
+  if (!dayFilter || dayFilter === 'ALL') return true;
+  const kickoffMs = Date.parse(kickoffIso);
+  if (!Number.isFinite(kickoffMs)) return false;
+
+  const nowDate = new Date(nowMs);
+  const todayStart = startOfUtcDay(nowDate).getTime();
+  const dayMs = 86_400_000;
+
+  if (dayFilter === 'today') {
+    return kickoffMs >= todayStart && kickoffMs < todayStart + dayMs;
+  }
+
+  if (dayFilter === 'yesterday') {
+    return kickoffMs >= todayStart - dayMs && kickoffMs < todayStart;
+  }
+
+  if (dayFilter === 'tomorrow') {
+    const tomorrowStart = todayStart + dayMs;
+    return kickoffMs >= tomorrowStart && kickoffMs < tomorrowStart + dayMs;
+  }
+
+  if (dayFilter === 'next7') {
+    return kickoffMs >= todayStart && kickoffMs < todayStart + 7 * dayMs;
+  }
+
+  if (dayFilter === 'weekend') {
+    const utcDay = nowDate.getUTCDay(); // 0=Sun .. 6=Sat
+    let satOffset: number;
+    if (utcDay === 6) satOffset = 0;
+    else if (utcDay === 0) satOffset = -1;
+    else satOffset = 6 - utcDay;
+
+    const friStart = todayStart + (satOffset - 1) * dayMs;
+    const monStart = todayStart + (satOffset + 2) * dayMs;
+    return kickoffMs >= friStart && kickoffMs < monStart;
+  }
+
+  return true;
+}
+
+export function computeRequestDateWindow(
+  daysAhead: number = 14,
+  nowMs: number = Date.now()
+): {
   dateFrom: string;
   dateTo: string;
   datesList: string[];
 } {
-  const safeDays = Math.max(0, Math.min(60, Math.floor(Number(daysAhead) || 14)));
-  const start = new Date();
-  start.setUTCHours(0, 0, 0, 0);
-
+  const totalDays = Math.max(1, Math.floor(daysAhead));
+  const start = startOfUtcDay(new Date(nowMs));
   const datesList: string[] = [];
-  for (let i = 0; i <= safeDays; i++) {
-    const cur = new Date(start.getTime() + i * 86_400_000);
-    datesList.push(toUtcYmd(cur));
+  for (let i = 0; i <= totalDays; i++) {
+    const d = new Date(start.getTime() + i * 86_400_000);
+    datesList.push(d.toISOString().slice(0, 10));
   }
-
   return {
     dateFrom: datesList[0],
     dateTo: datesList[datesList.length - 1],
     datesList,
   };
-}
-
-export function matchesDayFilter(isoOrDate: string | null | undefined, filter: DayFilterType | string): boolean {
-  const norm = String(filter || 'ALL').trim().toLowerCase();
-  if (!norm || norm === 'all') return true;
-  if (!isoOrDate) return false;
-
-  const parsed = new Date(isoOrDate);
-  if (Number.isNaN(parsed.getTime())) return false;
-
-  const targetYmd = toUtcYmd(parsed);
-  const now = new Date();
-  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const todayYmd = toUtcYmd(todayStart);
-
-  if (norm === 'today') {
-    return targetYmd === todayYmd;
-  }
-
-  if (norm === 'tomorrow') {
-    const tomorrow = new Date(todayStart.getTime() + 86_400_000);
-    return targetYmd === toUtcYmd(tomorrow);
-  }
-
-  if (norm === 'next7') {
-    const startMs = todayStart.getTime();
-    const endMs = startMs + 7 * 86_400_000 - 1;
-    const tMs = parsed.getTime();
-    return tMs >= startMs && tMs <= endMs;
-  }
-
-  if (norm === 'weekend') {
-    const dow = todayStart.getUTCDay(); // 0 = Sun, 6 = Sat
-    let satOffset: number;
-    let sunOffset: number;
-    if (dow === 6) {
-      satOffset = 0;
-      sunOffset = 1;
-    } else if (dow === 0) {
-      satOffset = -1;
-      sunOffset = 0;
-    } else {
-      satOffset = 6 - dow;
-      sunOffset = 7 - dow;
-    }
-    const satYmd = toUtcYmd(new Date(todayStart.getTime() + satOffset * 86_400_000));
-    const sunYmd = toUtcYmd(new Date(todayStart.getTime() + sunOffset * 86_400_000));
-    return targetYmd === satYmd || targetYmd === sunYmd;
-  }
-
-  // Exact YYYY-MM-DD fallback
-  if (/^\d{4}-\d{2}-\d{2}$/.test(norm)) {
-    return targetYmd === norm;
-  }
-
-  return true;
 }

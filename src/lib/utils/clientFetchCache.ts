@@ -1,44 +1,61 @@
-'use client';
+export interface CachedFetchOptions extends RequestInit {
+  ttlMs?: number;
+  bypassCache?: boolean;
+}
 
-interface CacheEntry<T = any> {
+export interface CachedFetchResult<T> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  fromCache?: boolean;
+}
+
+interface CacheEntry {
   expiresAt: number;
-  value: { ok: boolean; status: number; data: T | null };
+  result: CachedFetchResult<any>;
 }
 
 const memoryCache = new Map<string, CacheEntry>();
-const inFlightRequests = new Map<string, Promise<{ ok: boolean; status: number; data: any }>>();
+const inflightRequests = new Map<string, Promise<CachedFetchResult<any>>>();
+
+export function bustClientFetchCache(prefix?: string): void {
+  if (!prefix) {
+    memoryCache.clear();
+    return;
+  }
+  for (const key of Array.from(memoryCache.keys())) {
+    if (key.startsWith(prefix)) {
+      memoryCache.delete(key);
+    }
+  }
+}
 
 export async function cachedFetchJson<T = any>(
   url: string,
-  options?: {
-    ttlMs?: number;
-    bypassCache?: boolean;
-    fetchInit?: RequestInit;
-  }
-): Promise<{ ok: boolean; status: number; data: T | null }> {
+  options?: CachedFetchOptions
+): Promise<CachedFetchResult<T>> {
   const ttlMs = options?.ttlMs ?? 30_000;
   const bypassCache = Boolean(options?.bypassCache);
-  const now = Date.now();
+  const method = String(options?.method || 'GET').toUpperCase();
+  const cacheKey = `${method}:${url}`;
 
-  if (!bypassCache && ttlMs > 0) {
-    const existing = memoryCache.get(url);
-    if (existing && existing.expiresAt > now) {
-      return existing.value as { ok: boolean; status: number; data: T | null };
+  if (!bypassCache && method === 'GET' && ttlMs > 0) {
+    const existing = memoryCache.get(cacheKey);
+    if (existing && existing.expiresAt > Date.now()) {
+      return { ...existing.result, fromCache: true };
+    }
+    const inflight = inflightRequests.get(cacheKey);
+    if (inflight) {
+      return inflight as Promise<CachedFetchResult<T>>;
     }
   }
 
-  if (!bypassCache) {
-    const pending = inFlightRequests.get(url);
-    if (pending) {
-      return pending as Promise<{ ok: boolean; status: number; data: T | null }>;
-    }
-  }
-
-  const reqPromise = (async () => {
+  const runFetch = async (): Promise<CachedFetchResult<T>> => {
     try {
+      const { ttlMs: _ttl, bypassCache: _bypass, ...fetchInit } = options || {};
       const res = await fetch(url, {
-        cache: 'no-store',
-        ...(options?.fetchInit || {}),
+        ...fetchInit,
+        cache: bypassCache ? 'no-store' : fetchInit.cache,
       });
       let data: T | null = null;
       try {
@@ -46,37 +63,34 @@ export async function cachedFetchJson<T = any>(
       } catch {
         data = null;
       }
-      const result = { ok: res.ok, status: res.status, data };
-      if (res.ok && ttlMs > 0) {
-        memoryCache.set(url, {
+      const result: CachedFetchResult<T> = {
+        ok: res.ok,
+        status: res.status,
+        data,
+        fromCache: false,
+      };
+      if (method === 'GET' && ttlMs > 0 && res.ok) {
+        memoryCache.set(cacheKey, {
           expiresAt: Date.now() + ttlMs,
-          value: result,
+          result,
         });
       }
       return result;
     } catch {
-      return { ok: false, status: 0, data: null };
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        fromCache: false,
+      };
     } finally {
-      inFlightRequests.delete(url);
+      inflightRequests.delete(cacheKey);
     }
-  })();
+  };
 
-  if (!bypassCache) {
-    inFlightRequests.set(url, reqPromise);
+  const promise = runFetch();
+  if (!bypassCache && method === 'GET' && ttlMs > 0) {
+    inflightRequests.set(cacheKey, promise);
   }
-
-  return reqPromise;
-}
-
-export function bustClientFetchCache(prefixOrUrl?: string): void {
-  if (!prefixOrUrl) {
-    memoryCache.clear();
-    return;
-  }
-  const keys = Array.from(memoryCache.keys());
-  for (const k of keys) {
-    if (k === prefixOrUrl || k.startsWith(prefixOrUrl)) {
-      memoryCache.delete(k);
-    }
-  }
+  return promise;
 }
