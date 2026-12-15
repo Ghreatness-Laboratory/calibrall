@@ -1,143 +1,152 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import fs from 'node:fs';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 
-export function isProductionRuntime(): boolean {
-  return process.env.VERCEL === '1' || process.env.VERCEL_ENV === 'production';
+export interface PersistenceBackendInfo {
+  backend: 'supabase_postgres' | 'local_sqlite' | 'misconfigured';
+  isRemoteSupabase: boolean;
+  localSqliteAllowed: boolean;
+  isProduction: boolean;
+  message?: string;
 }
 
-function getRemoteSupabaseEnv() {
+export function isProductionRuntime(): boolean {
+  return (
+    process.env.VERCEL === '1' ||
+    process.env.VERCEL_ENV === 'production' ||
+    process.env.ENVIRONMENT === 'production'
+  );
+}
+
+function getSupabaseEnvConfig(): {
+  url: string;
+  serviceRoleKey: string;
+  anonKey: string;
+  key: string;
+  isRemoteConfigured: boolean;
+} {
   const url = (
     process.env.SUPABASE_URL?.trim() ||
     process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ||
     ''
   );
-  const key = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
+  const anonKey = (
     process.env.SUPABASE_ANON_KEY?.trim() ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
     ''
   );
-  const validUrl = Boolean(url && url.startsWith('https://') && !url.includes('your-project-id'));
+  const key = serviceRoleKey || anonKey;
+  const hasUrl = Boolean(url && url.startsWith('https://') && !url.includes('your-project-id'));
   return {
     url,
+    serviceRoleKey,
+    anonKey,
     key,
-    isConfigured: Boolean(validUrl && key),
+    isRemoteConfigured: Boolean(hasUrl && key),
   };
 }
 
-let cachedLocalDb: DatabaseSync | null | undefined;
+export function persistenceBackendInfo(): PersistenceBackendInfo {
+  const { isRemoteConfigured } = getSupabaseEnvConfig();
+  const isProd = isProductionRuntime();
+  const localSqliteAllowed = !isProd && typeof window === 'undefined';
 
-export function getLocalDatabase(): DatabaseSync | null {
-  if (typeof window !== 'undefined') return null;
-  if (isProductionRuntime()) return null;
-  if (cachedLocalDb !== undefined) return cachedLocalDb;
-
-  try {
-    const dbPath = path.join(process.cwd(), 'data', 'supabase.db');
-    if (!fs.existsSync(dbPath)) {
-      cachedLocalDb = null;
-      return null;
-    }
-    const db = new DatabaseSync(dbPath);
-    try {
-      db.exec('PRAGMA busy_timeout = 5000;');
-    } catch {}
-    cachedLocalDb = db;
-    return db;
-  } catch {
-    cachedLocalDb = null;
-    return null;
-  }
-}
-
-export function persistenceBackendInfo(): {
-  backend: 'supabase_postgres' | 'local_sqlite' | 'misconfigured';
-  isRemoteSupabase: boolean;
-  localSqliteAllowed: boolean;
-  message: string;
-} {
-  const remote = getRemoteSupabaseEnv();
-  if (remote.isConfigured) {
+  if (isRemoteConfigured) {
     return {
       backend: 'supabase_postgres',
       isRemoteSupabase: true,
-      localSqliteAllowed: !isProductionRuntime(),
-      message: 'Connected to remote Supabase PostgreSQL database.',
+      localSqliteAllowed,
+      isProduction: isProd,
     };
   }
 
-  const localDb = getLocalDatabase();
-  if (!isProductionRuntime() && localDb) {
+  if (localSqliteAllowed) {
     return {
       backend: 'local_sqlite',
       isRemoteSupabase: false,
       localSqliteAllowed: true,
-      message: 'Using local SQLite fallback database (data/supabase.db).',
+      isProduction: isProd,
     };
   }
 
   return {
     backend: 'misconfigured',
     isRemoteSupabase: false,
-    localSqliteAllowed: !isProductionRuntime(),
-    message: isProductionRuntime()
-      ? 'Supabase PostgreSQL environment variables are missing in production.'
-      : 'Neither remote Supabase nor local data/supabase.db is available.',
+    localSqliteAllowed: false,
+    isProduction: isProd,
+    message:
+      'Production database is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.',
   };
 }
 
 export function assertPersistenceConfigured(): void {
   const info = persistenceBackendInfo();
   if (info.backend === 'misconfigured') {
-    throw new Error(`Persistence not configured: ${info.message}`);
+    throw new Error(info.message || 'Persistence backend is misconfigured.');
   }
 }
 
-// ---------------------------------------------------------------------------
-// Local SQLite Query Builder (Supabase PostgREST-compatible subset)
-// ---------------------------------------------------------------------------
+const globalForDb = globalThis as typeof globalThis & {
+  __calibrallLocalDb?: any;
+  __calibrallRemoteSupabase?: SupabaseClient;
+};
 
-const tableColumnsCache = new Map<string, Set<string>>();
+export function getLocalDatabase(): any | null {
+  if (typeof window !== 'undefined') return null;
+  if (isProductionRuntime()) return null;
 
-function quoteIdent(name: string): string {
-  const clean = name.replace(/[^A-Za-z0-9_]/g, '');
-  if (!clean) throw new Error(`Invalid SQL identifier: ${name}`);
-  return `"${clean}"`;
-}
+  if (globalForDb.__calibrallLocalDb) {
+    return globalForDb.__calibrallLocalDb;
+  }
 
-function getTableColumns(db: DatabaseSync, table: string): Set<string> {
-  const cached = tableColumnsCache.get(table);
-  if (cached) return cached;
-  const cols = new Set<string>();
   try {
-    const rows = db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all() as Array<{
-      name?: string;
-    }>;
-    for (const r of rows) {
-      if (r.name) cols.add(r.name);
+    const req = eval('require') as NodeRequire;
+    const sqlite = req('node:sqlite');
+    const fs = req('node:fs');
+    const path = req('node:path');
+    const dbPath = path.join(process.cwd(), 'data', 'supabase.db');
+    if (!fs.existsSync(path.dirname(dbPath))) {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     }
-    if (cols.size > 0) {
-      tableColumnsCache.set(table, cols);
+    const db = new sqlite.DatabaseSync(dbPath);
+    try {
+      db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+    } catch {
+      // Ignore pragma errors in read-only environments
     }
-  } catch {}
-  return cols;
+    globalForDb.__calibrallLocalDb = db;
+    return db;
+  } catch (err) {
+    console.warn('[LocalDatabase] Failed to open SQLite database:', err);
+    return null;
+  }
 }
 
-function toSqlValue(val: unknown): string | number | bigint | Uint8Array | null {
+// ============================================================================
+// SQLite QueryBuilder implementing Supabase PostgREST client API for local mode
+// ============================================================================
+
+interface QueryResult<T = any> {
+  data: T;
+  error: { message: string; code?: string } | null;
+  count?: number | null;
+}
+
+function safeIdent(ident: string): string {
+  const cleaned = ident.trim().replace(/^"+|"+$/g, '');
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned)) {
+    throw new Error(`Invalid SQL identifier: ${ident}`);
+  }
+  return `"${cleaned}"`;
+}
+
+function toSqlParam(val: unknown): string | number | null {
   if (val === undefined || val === null) return null;
   if (typeof val === 'boolean') return val ? 1 : 0;
   if (typeof val === 'number') return Number.isFinite(val) ? val : null;
-  if (typeof val === 'bigint' || typeof val === 'string') return val;
-  if (val instanceof Uint8Array) return val;
   if (val instanceof Date) return val.toISOString();
-  try {
-    return JSON.stringify(val);
-  } catch {
-    return String(val);
-  }
+  if (typeof val === 'object') return JSON.stringify(val);
+  return String(val);
 }
 
 function splitTopLevelCommas(expr: string): string[] {
@@ -147,7 +156,7 @@ function splitTopLevelCommas(expr: string): string[] {
   for (let i = 0; i < expr.length; i++) {
     const ch = expr[i];
     if (ch === '(') depth++;
-    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
     if (ch === ',' && depth === 0) {
       if (current.trim()) parts.push(current.trim());
       current = '';
@@ -159,7 +168,7 @@ function splitTopLevelCommas(expr: string): string[] {
   return parts;
 }
 
-function parseFilterValue(raw: string): unknown {
+function parsePostgrestScalar(raw: string): string | number | null {
   const trimmed = raw.trim();
   if (trimmed === 'null' || trimmed === 'NULL') return null;
   if (trimmed === 'true') return 1;
@@ -173,289 +182,349 @@ function parseFilterValue(raw: string): unknown {
   return trimmed;
 }
 
-function buildFilterExprSql(
-  expr: string,
-  params: Array<string | number | bigint | Uint8Array | null>,
-  combinator: 'OR' | 'AND' = 'OR'
+function compilePostgrestToken(
+  token: string,
+  params: Array<string | number | null>
 ): string {
-  const tokens = splitTopLevelCommas(expr);
-  if (tokens.length === 0) return '1=1';
-
-  const clauses: string[] = [];
-  for (const token of tokens) {
-    if (/^and\s*\(/i.test(token) && token.endsWith(')')) {
-      const inner = token.slice(token.indexOf('(') + 1, -1);
-      clauses.push(`(${buildFilterExprSql(inner, params, 'AND')})`);
-      continue;
-    }
-    if (/^or\s*\(/i.test(token) && token.endsWith(')')) {
-      const inner = token.slice(token.indexOf('(') + 1, -1);
-      clauses.push(`(${buildFilterExprSql(inner, params, 'OR')})`);
-      continue;
-    }
-
-    const dot1 = token.indexOf('.');
-    if (dot1 <= 0) continue;
-    const col = quoteIdent(token.slice(0, dot1));
-    const rest = token.slice(dot1 + 1);
-    const dot2 = rest.indexOf('.');
-    if (dot2 <= 0) continue;
-    const op = rest.slice(0, dot2).toLowerCase();
-    const rawVal = rest.slice(dot2 + 1);
-
-    if (op === 'eq') {
-      const v = parseFilterValue(rawVal);
-      if (v === null) clauses.push(`${col} IS NULL`);
-      else {
-        params.push(toSqlValue(v));
-        clauses.push(`${col} = ?`);
-      }
-    } else if (op === 'neq') {
-      const v = parseFilterValue(rawVal);
-      if (v === null) clauses.push(`${col} IS NOT NULL`);
-      else {
-        params.push(toSqlValue(v));
-        clauses.push(`(${col} IS NULL OR ${col} != ?)`);
-      }
-    } else if (op === 'gt') {
-      params.push(toSqlValue(parseFilterValue(rawVal)));
-      clauses.push(`${col} > ?`);
-    } else if (op === 'gte') {
-      params.push(toSqlValue(parseFilterValue(rawVal)));
-      clauses.push(`${col} >= ?`);
-    } else if (op === 'lt') {
-      params.push(toSqlValue(parseFilterValue(rawVal)));
-      clauses.push(`${col} < ?`);
-    } else if (op === 'lte') {
-      params.push(toSqlValue(parseFilterValue(rawVal)));
-      clauses.push(`${col} <= ?`);
-    } else if (op === 'is') {
-      const v = parseFilterValue(rawVal);
-      if (v === null) clauses.push(`${col} IS NULL`);
-      else {
-        params.push(toSqlValue(v));
-        clauses.push(`${col} IS ?`);
-      }
-    } else if (op === 'ilike' || op === 'like') {
-      const pat = String(parseFilterValue(rawVal) ?? '').replace(/\*/g, '%');
-      params.push(pat);
-      clauses.push(`LOWER(COALESCE(${col}, '')) LIKE LOWER(?)`);
-    } else if (op === 'in') {
-      const inner = rawVal.replace(/^\(/, '').replace(/\)$/, '');
-      const items = splitTopLevelCommas(inner).map((x) => toSqlValue(parseFilterValue(x)));
-      if (items.length === 0) {
-        clauses.push('0=1');
-      } else {
-        params.push(...items);
-        clauses.push(`${col} IN (${items.map(() => '?').join(', ')})`);
-      }
-    }
+  const t = token.trim();
+  if (t.startsWith('and(') && t.endsWith(')')) {
+    const inner = splitTopLevelCommas(t.slice(4, -1));
+    const compiled = inner.map((sub) => compilePostgrestToken(sub, params)).filter(Boolean);
+    return compiled.length > 0 ? `(${compiled.join(' AND ')})` : '1=1';
+  }
+  if (t.startsWith('or(') && t.endsWith(')')) {
+    const inner = splitTopLevelCommas(t.slice(3, -1));
+    const compiled = inner.map((sub) => compilePostgrestToken(sub, params)).filter(Boolean);
+    return compiled.length > 0 ? `(${compiled.join(' OR ')})` : '1=1';
   }
 
-  return clauses.length > 0 ? clauses.join(` ${combinator} `) : '1=1';
+  const firstDot = t.indexOf('.');
+  if (firstDot <= 0) return '1=1';
+  const col = safeIdent(t.slice(0, firstDot));
+  const rest = t.slice(firstDot + 1);
+  const secondDot = rest.indexOf('.');
+  if (secondDot <= 0) return '1=1';
+  const op = rest.slice(0, secondDot).toLowerCase();
+  const rawVal = rest.slice(secondDot + 1);
+
+  if (op === 'eq') {
+    const v = parsePostgrestScalar(rawVal);
+    if (v === null) return `${col} IS NULL`;
+    params.push(v);
+    return `${col} = ?`;
+  }
+  if (op === 'neq') {
+    const v = parsePostgrestScalar(rawVal);
+    if (v === null) return `${col} IS NOT NULL`;
+    params.push(v);
+    return `${col} != ?`;
+  }
+  if (op === 'gt') {
+    params.push(parsePostgrestScalar(rawVal));
+    return `${col} > ?`;
+  }
+  if (op === 'gte') {
+    params.push(parsePostgrestScalar(rawVal));
+    return `${col} >= ?`;
+  }
+  if (op === 'lt') {
+    params.push(parsePostgrestScalar(rawVal));
+    return `${col} < ?`;
+  }
+  if (op === 'lte') {
+    params.push(parsePostgrestScalar(rawVal));
+    return `${col} <= ?`;
+  }
+  if (op === 'is') {
+    const lower = rawVal.trim().toLowerCase();
+    if (lower === 'null') return `${col} IS NULL`;
+    if (lower === 'true') return `${col} = 1`;
+    if (lower === 'false') return `${col} = 0`;
+    params.push(parsePostgrestScalar(rawVal));
+    return `${col} IS ?`;
+  }
+  if (op === 'ilike' || op === 'like') {
+    const pat = String(parsePostgrestScalar(rawVal) ?? '').replace(/\*/g, '%');
+    params.push(pat);
+    return `LOWER(COALESCE(${col}, '')) LIKE LOWER(?)`;
+  }
+  if (op === 'in') {
+    const inner = rawVal.trim().replace(/^\(|\)$/g, '');
+    const items = splitTopLevelCommas(inner).map((x) => parsePostgrestScalar(x));
+    if (items.length === 0) return '1=0';
+    for (const item of items) params.push(item);
+    return `${col} IN (${items.map(() => '?').join(', ')})`;
+  }
+  if (op === 'not') {
+    const subDot = rawVal.indexOf('.');
+    if (subDot > 0) {
+      const subOp = rawVal.slice(0, subDot).toLowerCase();
+      const subVal = rawVal.slice(subDot + 1);
+      if (subOp === 'is' && subVal.trim().toLowerCase() === 'null') {
+        return `${col} IS NOT NULL`;
+      }
+      const subExpr = compilePostgrestToken(`${t.slice(0, firstDot)}.${rawVal}`, params);
+      return `NOT (${subExpr})`;
+    }
+  }
+  return '1=1';
 }
 
-interface QueryResult<T = any> {
-  data: T;
-  error: { message: string; code?: string; details?: string } | null;
-  count?: number | null;
-  status?: number;
-  statusText?: string;
+interface TableMeta {
+  columns: Set<string>;
+  uniqueSets: string[][];
 }
 
-class SqliteQueryBuilder {
-  private db: DatabaseSync;
-  private table: string;
-  private operation: 'select' | 'insert' | 'upsert' | 'update' | 'delete' = 'select';
+const tableMetaCache = new Map<string, TableMeta>();
+
+function getTableMeta(db: any, tableName: string): TableMeta {
+  const cached = tableMetaCache.get(tableName);
+  if (cached) return cached;
+
+  const cols = new Set<string>();
+  const pkCols: string[] = [];
+  const uniqueSets: string[][] = [];
+
+  try {
+    const colRows = db.prepare(`PRAGMA table_info(${safeIdent(tableName)})`).all() as Array<{
+      name: string;
+      pk: number;
+    }>;
+    for (const r of colRows) {
+      cols.add(r.name);
+      if (r.pk > 0) pkCols.push(r.name);
+    }
+    if (pkCols.length > 0) {
+      uniqueSets.push(pkCols);
+    }
+    const idxList = db.prepare(`PRAGMA index_list(${safeIdent(tableName)})`).all() as Array<{
+      name: string;
+      unique: number;
+    }>;
+    for (const idx of idxList) {
+      if (idx.unique) {
+        const idxInfo = db.prepare(`PRAGMA index_info(${safeIdent(idx.name)})`).all() as Array<{
+          name: string;
+        }>;
+        const names = idxInfo.map((i) => i.name).filter(Boolean);
+        if (names.length > 0) uniqueSets.push(names);
+      }
+    }
+  } catch {
+    // Table may not exist yet
+  }
+
+  const meta = { columns: cols, uniqueSets };
+  if (cols.size > 0) {
+    tableMetaCache.set(tableName, meta);
+  }
+  return meta;
+}
+
+function sameColSet(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  return b.every((c) => setA.has(c));
+}
+
+class LocalSqliteQueryBuilder implements PromiseLike<QueryResult<any>> {
+  private op: 'select' | 'insert' | 'upsert' | 'update' | 'delete' = 'select';
   private selectCols = '*';
-  private countMode: 'exact' | 'planned' | 'estimated' | null = null;
+  private countMode: 'exact' | null = null;
   private headOnly = false;
-  private returnAfterWrite = false;
-  private payload: any = null;
-  private upsertOptions: { onConflict?: string; ignoreDuplicates?: boolean } = {};
-  private whereParts: Array<{ sql: string; params: Array<string | number | bigint | Uint8Array | null> }> = [];
-  private orders: Array<{ column: string; ascending: boolean; nullsFirst?: boolean }> = [];
+  private payloadRows: Record<string, any>[] = [];
+  private updateValues: Record<string, any> | null = null;
+  private onConflictCols: string[] = [];
+  private returnSelectAfterMutate = false;
+  private whereClauses: string[] = [];
+  private whereParams: Array<string | number | null> = [];
+  private orderClauses: string[] = [];
   private limitVal: number | null = null;
   private offsetVal: number | null = null;
   private singleMode: 'none' | 'single' | 'maybeSingle' = 'none';
 
-  constructor(db: DatabaseSync, table: string) {
-    this.db = db;
-    this.table = table.replace(/[^A-Za-z0-9_]/g, '');
-  }
+  constructor(
+    private db: any,
+    private table: string
+  ) {}
 
-  select(columns: string = '*', options?: { count?: 'exact' | 'planned' | 'estimated'; head?: boolean }) {
-    if (this.operation !== 'select') {
-      this.returnAfterWrite = true;
+  select(columns: string = '*', options?: { count?: 'exact' | 'planned' | 'estimated'; head?: boolean }): this {
+    if (this.op === 'insert' || this.op === 'upsert' || this.op === 'update' || this.op === 'delete') {
+      this.returnSelectAfterMutate = true;
     } else {
-      this.operation = 'select';
+      this.op = 'select';
     }
     this.selectCols = columns || '*';
-    if (options?.count) this.countMode = options.count;
+    if (options?.count === 'exact') this.countMode = 'exact';
     if (options?.head) this.headOnly = true;
     return this;
   }
 
-  insert(values: Record<string, any> | Array<Record<string, any>>) {
-    this.operation = 'insert';
-    this.payload = values;
+  insert(values: Record<string, any> | Record<string, any>[]): this {
+    this.op = 'insert';
+    this.payloadRows = Array.isArray(values) ? values : [values];
     return this;
   }
 
   upsert(
-    values: Record<string, any> | Array<Record<string, any>>,
+    values: Record<string, any> | Record<string, any>[],
     options?: { onConflict?: string; ignoreDuplicates?: boolean }
-  ) {
-    this.operation = 'upsert';
-    this.payload = values;
-    this.upsertOptions = options || {};
+  ): this {
+    this.op = 'upsert';
+    this.payloadRows = Array.isArray(values) ? values : [values];
+    if (options?.onConflict) {
+      this.onConflictCols = options.onConflict
+        .split(',')
+        .map((c) => c.trim())
+        .filter(Boolean);
+    }
     return this;
   }
 
-  update(values: Record<string, any>) {
-    this.operation = 'update';
-    this.payload = values;
+  update(values: Record<string, any>): this {
+    this.op = 'update';
+    this.updateValues = values;
     return this;
   }
 
-  delete() {
-    this.operation = 'delete';
+  delete(): this {
+    this.op = 'delete';
     return this;
   }
 
-  eq(col: string, val: unknown) {
-    if (val === null) {
-      this.whereParts.push({ sql: `${quoteIdent(col)} IS NULL`, params: [] });
+  eq(col: string, val: unknown): this {
+    const c = safeIdent(col);
+    const p = toSqlParam(val);
+    if (p === null) {
+      this.whereClauses.push(`${c} IS NULL`);
     } else {
-      this.whereParts.push({ sql: `${quoteIdent(col)} = ?`, params: [toSqlValue(val)] });
+      this.whereClauses.push(`${c} = ?`);
+      this.whereParams.push(p);
     }
     return this;
   }
 
-  neq(col: string, val: unknown) {
-    if (val === null) {
-      this.whereParts.push({ sql: `${quoteIdent(col)} IS NOT NULL`, params: [] });
+  neq(col: string, val: unknown): this {
+    const c = safeIdent(col);
+    const p = toSqlParam(val);
+    if (p === null) {
+      this.whereClauses.push(`${c} IS NOT NULL`);
     } else {
-      this.whereParts.push({
-        sql: `(${quoteIdent(col)} IS NULL OR ${quoteIdent(col)} != ?)`,
-        params: [toSqlValue(val)],
-      });
+      this.whereClauses.push(`${c} != ?`);
+      this.whereParams.push(p);
     }
     return this;
   }
 
-  gt(col: string, val: unknown) {
-    this.whereParts.push({ sql: `${quoteIdent(col)} > ?`, params: [toSqlValue(val)] });
+  gt(col: string, val: unknown): this {
+    this.whereClauses.push(`${safeIdent(col)} > ?`);
+    this.whereParams.push(toSqlParam(val));
     return this;
   }
 
-  gte(col: string, val: unknown) {
-    this.whereParts.push({ sql: `${quoteIdent(col)} >= ?`, params: [toSqlValue(val)] });
+  gte(col: string, val: unknown): this {
+    this.whereClauses.push(`${safeIdent(col)} >= ?`);
+    this.whereParams.push(toSqlParam(val));
     return this;
   }
 
-  lt(col: string, val: unknown) {
-    this.whereParts.push({ sql: `${quoteIdent(col)} < ?`, params: [toSqlValue(val)] });
+  lt(col: string, val: unknown): this {
+    this.whereClauses.push(`${safeIdent(col)} < ?`);
+    this.whereParams.push(toSqlParam(val));
     return this;
   }
 
-  lte(col: string, val: unknown) {
-    this.whereParts.push({ sql: `${quoteIdent(col)} <= ?`, params: [toSqlValue(val)] });
+  lte(col: string, val: unknown): this {
+    this.whereClauses.push(`${safeIdent(col)} <= ?`);
+    this.whereParams.push(toSqlParam(val));
     return this;
   }
 
-  is(col: string, val: unknown) {
-    if (val === null) {
-      this.whereParts.push({ sql: `${quoteIdent(col)} IS NULL`, params: [] });
-    } else {
-      this.whereParts.push({ sql: `${quoteIdent(col)} IS ?`, params: [toSqlValue(val)] });
-    }
-    return this;
-  }
-
-  not(col: string, operator: string, val: unknown) {
-    const op = operator.toLowerCase();
-    const qCol = quoteIdent(col);
-    if (op === 'is' && val === null) {
-      this.whereParts.push({ sql: `${qCol} IS NOT NULL`, params: [] });
-    } else if (op === 'eq') {
-      this.whereParts.push({ sql: `(${qCol} IS NULL OR ${qCol} != ?)`, params: [toSqlValue(val)] });
-    } else if (op === 'in') {
-      const arr = Array.isArray(val) ? val : [];
-      if (arr.length > 0) {
-        this.whereParts.push({
-          sql: `(${qCol} IS NULL OR ${qCol} NOT IN (${arr.map(() => '?').join(', ')}))`,
-          params: arr.map((x) => toSqlValue(x)),
-        });
-      }
-    } else if (op === 'ilike' || op === 'like') {
-      this.whereParts.push({
-        sql: `LOWER(COALESCE(${qCol}, '')) NOT LIKE LOWER(?)`,
-        params: [String(val ?? '')],
-      });
-    }
-    return this;
-  }
-
-  in(col: string, values: unknown[]) {
+  in(col: string, values: unknown[]): this {
     if (!Array.isArray(values) || values.length === 0) {
-      this.whereParts.push({ sql: '0=1', params: [] });
+      this.whereClauses.push('1=0');
       return this;
     }
-    this.whereParts.push({
-      sql: `${quoteIdent(col)} IN (${values.map(() => '?').join(', ')})`,
-      params: values.map((v) => toSqlValue(v)),
-    });
+    const c = safeIdent(col);
+    const placeholders = values.map(() => '?').join(', ');
+    this.whereClauses.push(`${c} IN (${placeholders})`);
+    for (const v of values) this.whereParams.push(toSqlParam(v));
     return this;
   }
 
-  ilike(col: string, pattern: string) {
-    this.whereParts.push({
-      sql: `LOWER(COALESCE(${quoteIdent(col)}, '')) LIKE LOWER(?)`,
-      params: [pattern.replace(/\*/g, '%')],
-    });
+  is(col: string, val: unknown): this {
+    const c = safeIdent(col);
+    if (val === null || val === undefined) {
+      this.whereClauses.push(`${c} IS NULL`);
+    } else if (val === true) {
+      this.whereClauses.push(`${c} = 1`);
+    } else if (val === false) {
+      this.whereClauses.push(`${c} = 0`);
+    } else {
+      this.whereClauses.push(`${c} IS ?`);
+      this.whereParams.push(toSqlParam(val));
+    }
     return this;
   }
 
-  like(col: string, pattern: string) {
-    this.whereParts.push({
-      sql: `COALESCE(${quoteIdent(col)}, '') LIKE ?`,
-      params: [pattern.replace(/\*/g, '%')],
-    });
+  not(col: string, operator: string, val: unknown): this {
+    const c = safeIdent(col);
+    const op = operator.toLowerCase();
+    if (op === 'is' && (val === null || val === undefined)) {
+      this.whereClauses.push(`${c} IS NOT NULL`);
+      return this;
+    }
+    if (op === 'in' && Array.isArray(val)) {
+      if (val.length === 0) return this;
+      this.whereClauses.push(`${c} NOT IN (${val.map(() => '?').join(', ')})`);
+      for (const v of val) this.whereParams.push(toSqlParam(v));
+      return this;
+    }
+    if (op === 'eq') return this.neq(col, val);
     return this;
   }
 
-  contains(col: string, value: unknown) {
-    const str = typeof value === 'string' ? value : JSON.stringify(value);
-    this.whereParts.push({
-      sql: `COALESCE(${quoteIdent(col)}, '') LIKE ?`,
-      params: [`%${str}%`],
-    });
+  ilike(col: string, pattern: string): this {
+    this.whereClauses.push(`LOWER(COALESCE(${safeIdent(col)}, '')) LIKE LOWER(?)`);
+    this.whereParams.push(pattern);
     return this;
   }
 
-  or(expr: string) {
-    const params: Array<string | number | bigint | Uint8Array | null> = [];
-    const sql = buildFilterExprSql(expr, params, 'OR');
-    this.whereParts.push({ sql: `(${sql})`, params });
+  like(col: string, pattern: string): this {
+    this.whereClauses.push(`${safeIdent(col)} LIKE ?`);
+    this.whereParams.push(pattern);
     return this;
   }
 
-  order(column: string, options?: { ascending?: boolean; nullsFirst?: boolean }) {
-    this.orders.push({
-      column,
-      ascending: options?.ascending !== false,
-      nullsFirst: options?.nullsFirst,
-    });
+  contains(col: string, val: unknown): this {
+    const str = typeof val === 'string' ? val : JSON.stringify(val);
+    this.whereClauses.push(`${safeIdent(col)} LIKE ?`);
+    this.whereParams.push(`%${str}%`);
     return this;
   }
 
-  limit(n: number) {
+  or(filters: string): this {
+    const tokens = splitTopLevelCommas(filters);
+    const compiled = tokens.map((tok) => compilePostgrestToken(tok, this.whereParams)).filter(Boolean);
+    if (compiled.length > 0) {
+      this.whereClauses.push(`(${compiled.join(' OR ')})`);
+    }
+    return this;
+  }
+
+  order(col: string, options?: { ascending?: boolean; nullsFirst?: boolean }): this {
+    const c = safeIdent(col);
+    const dir = options?.ascending === false ? 'DESC' : 'ASC';
+    this.orderClauses.push(`${c} ${dir}`);
+    return this;
+  }
+
+  limit(n: number): this {
     this.limitVal = Math.max(0, Math.floor(n));
     return this;
   }
 
-  range(from: number, to: number) {
+  range(from: number, to: number): this {
     const start = Math.max(0, Math.floor(from));
     const end = Math.max(start, Math.floor(to));
     this.offsetVal = start;
@@ -463,277 +532,496 @@ class SqliteQueryBuilder {
     return this;
   }
 
-  single() {
+  single(): this {
     this.singleMode = 'single';
+    if (this.limitVal === null) this.limitVal = 2;
     return this;
   }
 
-  maybeSingle() {
+  maybeSingle(): this {
     this.singleMode = 'maybeSingle';
+    if (this.limitVal === null) this.limitVal = 1;
     return this;
   }
 
-  then<TResult1 = QueryResult, TResult2 = never>(
-    onfulfilled?: ((value: QueryResult) => TResult1 | PromiseLike<TResult1>) | null,
-    onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
-  ): Promise<TResult1 | TResult2> {
-    return this.execute().then(onfulfilled, onrejected);
+  private buildWhereSql(): string {
+    if (this.whereClauses.length === 0) return '';
+    return ` WHERE ${this.whereClauses.join(' AND ')}`;
   }
 
-  private buildWhere(): { clause: string; params: Array<string | number | bigint | Uint8Array | null> } {
-    if (this.whereParts.length === 0) return { clause: '', params: [] };
-    const sqls: string[] = [];
-    const params: Array<string | number | bigint | Uint8Array | null> = [];
-    for (const part of this.whereParts) {
-      sqls.push(part.sql);
-      params.push(...part.params);
-    }
-    return { clause: ` WHERE ${sqls.join(' AND ')}`, params };
-  }
-
-  private buildSelectList(knownCols: Set<string>): string {
-    const raw = this.selectCols.trim();
-    if (!raw || raw === '*') return '*';
-    // Strip embedded resource specs like fixtures(...) or aliases if present
-    const cleaned = raw
-      .replace(/[A-Za-z0-9_]+\s*\([^)]*\)/g, '')
+  private formatSelectColumns(): string {
+    const trimmed = this.selectCols.trim();
+    if (!trimmed || trimmed === '*' || trimmed === 'count') return '*';
+    const parts = trimmed
       .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (cleaned.length === 0) return '*';
-    const valid: string[] = [];
-    for (const item of cleaned) {
-      const colName = item.split(':').pop()?.split(' ')[0]?.replace(/[^A-Za-z0-9_]/g, '') || '';
-      if (!colName) continue;
-      if (knownCols.size === 0 || knownCols.has(colName)) {
-        valid.push(quoteIdent(colName));
-      }
-    }
-    return valid.length > 0 ? valid.join(', ') : '*';
+      .map((p) => p.trim())
+      .filter((p) => p && !p.includes('('));
+    if (parts.length === 0) return '*';
+    return parts.map((p) => safeIdent(p)).join(', ');
   }
 
-  private finalizeSingle(rows: any[], count: number | null): QueryResult {
-    if (this.singleMode === 'single') {
-      if (rows.length === 0) {
-        return {
-          data: null,
-          error: { message: 'JSON object requested, multiple (or no) rows returned', code: 'PGRST116' },
-          count,
-        };
-      }
-      return { data: rows[0], error: null, count };
+  private executeSync(): QueryResult<any> {
+    if (!this.db) {
+      return { data: null, error: { message: 'Local SQLite database unavailable' } };
     }
-    if (this.singleMode === 'maybeSingle') {
-      return { data: rows[0] ?? null, error: null, count };
-    }
-    return { data: this.headOnly ? null : rows, error: null, count };
-  }
 
-  private async execute(): Promise<QueryResult> {
     try {
-      const tableSql = quoteIdent(this.table);
-      const knownCols = getTableColumns(this.db, this.table);
+      const tableSql = safeIdent(this.table);
+      const meta = getTableMeta(this.db, this.table);
 
-      if (this.operation === 'select') {
-        const { clause, params } = this.buildWhere();
-        let totalCount: number | null = null;
+      if (this.op === 'select') {
+        const whereSql = this.buildWhereSql();
+        let exactCount: number | null = null;
         if (this.countMode === 'exact') {
           const countRow = this.db
-            .prepare(`SELECT COUNT(*) AS cnt FROM ${tableSql}${clause}`)
-            .get(...params) as { cnt?: number } | undefined;
-          totalCount = Number(countRow?.cnt ?? 0);
+            .prepare(`SELECT COUNT(*) AS cnt FROM ${tableSql}${whereSql}`)
+            .get(...this.whereParams) as { cnt: number } | undefined;
+          exactCount = Number(countRow?.cnt ?? 0);
         }
 
         if (this.headOnly) {
-          return { data: null, error: null, count: totalCount };
+          return { data: null, error: null, count: exactCount };
         }
 
-        const selectList = this.buildSelectList(knownCols);
-        let sql = `SELECT ${selectList} FROM ${tableSql}${clause}`;
+        const colsSql = this.formatSelectColumns();
+        const orderSql = this.orderClauses.length > 0 ? ` ORDER BY ${this.orderClauses.join(', ')}` : '';
+        const limitSql = this.limitVal !== null ? ` LIMIT ${this.limitVal}` : '';
+        const offsetSql =
+          this.offsetVal !== null
+            ? `${this.limitVal === null ? ' LIMIT -1' : ''} OFFSET ${this.offsetVal}`
+            : '';
 
-        if (this.orders.length > 0) {
-          const orderSql = this.orders.map((o) => {
-            const col = quoteIdent(o.column);
-            const dir = o.ascending ? 'ASC' : 'DESC';
-            if (o.nullsFirst === true) return `${col} IS NOT NULL, ${col} ${dir}`;
-            if (o.nullsFirst === false) return `${col} IS NULL, ${col} ${dir}`;
-            return `${col} ${dir}`;
-          });
-          sql += ` ORDER BY ${orderSql.join(', ')}`;
-        }
+        const rows = this.db
+          .prepare(`SELECT ${colsSql} FROM ${tableSql}${whereSql}${orderSql}${limitSql}${offsetSql}`)
+          .all(...this.whereParams);
 
-        const effectiveLimit =
-          this.singleMode !== 'none' && (this.limitVal === null || this.limitVal > 1)
-            ? 2
-            : this.limitVal;
-        if (effectiveLimit !== null) {
-          sql += ` LIMIT ${effectiveLimit}`;
-        } else if (this.offsetVal !== null) {
-          sql += ' LIMIT -1';
+        if (this.singleMode === 'single') {
+          if (!rows || rows.length === 0) {
+            return { data: null, error: { message: 'Row not found', code: 'PGRST116' }, count: exactCount };
+          }
+          return { data: rows[0], error: null, count: exactCount };
         }
-        if (this.offsetVal !== null) {
-          sql += ` OFFSET ${this.offsetVal}`;
+        if (this.singleMode === 'maybeSingle') {
+          return { data: rows?.[0] ?? null, error: null, count: exactCount };
         }
-
-        const rows = this.db.prepare(sql).all(...params) as any[];
-        return this.finalizeSingle(rows, totalCount);
+        return { data: rows, error: null, count: exactCount };
       }
 
-      if (this.operation === 'insert' || this.operation === 'upsert') {
-        const rowsInput: Array<Record<string, any>> = Array.isArray(this.payload)
-          ? this.payload
-          : this.payload
-          ? [this.payload]
-          : [];
-        if (rowsInput.length === 0) {
-          return { data: this.returnAfterWrite ? [] : null, error: null };
+      if (this.op === 'insert') {
+        if (this.payloadRows.length === 0) {
+          return { data: this.returnSelectAfterMutate ? [] : null, error: null };
         }
+        const inserted: any[] = [];
+        for (const rawRow of this.payloadRows) {
+          const keys = Object.keys(rawRow).filter(
+            (k) => meta.columns.size === 0 || meta.columns.has(k)
+          );
+          if (keys.length === 0) continue;
+          const colsSql = keys.map((k) => safeIdent(k)).join(', ');
+          const qs = keys.map(() => '?').join(', ');
+          const vals = keys.map((k) => toSqlParam(rawRow[k]));
+          this.db.prepare(`INSERT INTO ${tableSql} (${colsSql}) VALUES (${qs})`).run(...vals);
+          inserted.push(rawRow);
+        }
+        return {
+          data: this.returnSelectAfterMutate
+            ? this.singleMode === 'single' || this.singleMode === 'maybeSingle'
+              ? inserted[0] ?? null
+              : inserted
+            : null,
+          error: null,
+        };
+      }
 
-        const insertedRows: any[] = [];
-        const conflictCols = (this.upsertOptions.onConflict || 'id')
-          .split(',')
-          .map((c) => c.trim().replace(/[^A-Za-z0-9_]/g, ''))
-          .filter((c) => c && (knownCols.size === 0 || knownCols.has(c)));
+      if (this.op === 'upsert') {
+        if (this.payloadRows.length === 0) {
+          return { data: this.returnSelectAfterMutate ? [] : null, error: null };
+        }
+        const conflictCols = this.onConflictCols.length > 0 ? this.onConflictCols : ['id'];
+        const hasNativeConflictConstraint = meta.uniqueSets.some((u) => sameColSet(u, conflictCols));
 
-        for (const rawRow of rowsInput) {
-          const entries = Object.entries(rawRow).filter(([k, v]) => {
-            if (v === undefined) return false;
-            return knownCols.size === 0 || knownCols.has(k);
-          });
-          if (entries.length === 0) continue;
+        const upserted: any[] = [];
+        for (const rawRow of this.payloadRows) {
+          const keys = Object.keys(rawRow).filter(
+            (k) => meta.columns.size === 0 || meta.columns.has(k)
+          );
+          if (keys.length === 0) continue;
 
-          const colsSql = entries.map(([k]) => quoteIdent(k)).join(', ');
-          const placeholders = entries.map(() => '?').join(', ');
-          const values = entries.map(([, v]) => toSqlValue(v));
-
-          let sql = `INSERT INTO ${tableSql} (${colsSql}) VALUES (${placeholders})`;
-          if (this.operation === 'upsert' && conflictCols.length > 0) {
-            const target = conflictCols.map((c) => quoteIdent(c)).join(', ');
-            if (this.upsertOptions.ignoreDuplicates) {
-              sql += ` ON CONFLICT (${target}) DO NOTHING`;
-            } else {
-              const updateCols = entries
-                .map(([k]) => k)
-                .filter((k) => !conflictCols.includes(k));
-              if (updateCols.length > 0) {
-                const setSql = updateCols
-                  .map((c) => `${quoteIdent(c)} = excluded.${quoteIdent(c)}`)
-                  .join(', ');
-                sql += ` ON CONFLICT (${target}) DO UPDATE SET ${setSql}`;
-              } else {
-                sql += ` ON CONFLICT (${target}) DO NOTHING`;
+          if (hasNativeConflictConstraint) {
+            const colsSql = keys.map((k) => safeIdent(k)).join(', ');
+            const qs = keys.map(() => '?').join(', ');
+            const conflictSql = conflictCols.map((k) => safeIdent(k)).join(', ');
+            const updateKeys = keys.filter((k) => !conflictCols.includes(k));
+            const conflictAction =
+              updateKeys.length > 0
+                ? `DO UPDATE SET ${updateKeys
+                    .map((k) => `${safeIdent(k)} = excluded.${safeIdent(k)}`)
+                    .join(', ')}`
+                : 'DO NOTHING';
+            const vals = keys.map((k) => toSqlParam(rawRow[k]));
+            this.db
+              .prepare(
+                `INSERT INTO ${tableSql} (${colsSql}) VALUES (${qs}) ON CONFLICT(${conflictSql}) ${conflictAction}`
+              )
+              .run(...vals);
+            upserted.push(rawRow);
+          } else {
+            // Table has no UNIQUE index on conflictCols (e.g. fixtures.provider_id): manual check + update or insert
+            const validConflictCols = conflictCols.filter((c) => rawRow[c] !== undefined && rawRow[c] !== null);
+            let updated = false;
+            if (validConflictCols.length > 0) {
+              const matchWhere = validConflictCols.map((c) => `${safeIdent(c)} = ?`).join(' AND ');
+              const matchVals = validConflictCols.map((c) => toSqlParam(rawRow[c]));
+              const existing = this.db
+                .prepare(`SELECT rowid FROM ${tableSql} WHERE ${matchWhere} LIMIT 1`)
+                .get(...matchVals) as { rowid: number } | undefined;
+              if (existing) {
+                const updateKeys = keys.filter((k) => k !== 'id');
+                if (updateKeys.length > 0) {
+                  const setSql = updateKeys.map((k) => `${safeIdent(k)} = ?`).join(', ');
+                  const setVals = updateKeys.map((k) => toSqlParam(rawRow[k]));
+                  this.db
+                    .prepare(`UPDATE ${tableSql} SET ${setSql} WHERE rowid = ?`)
+                    .run(...setVals, existing.rowid);
+                }
+                updated = true;
               }
             }
-          }
-
-          if (this.returnAfterWrite) {
-            sql += ' RETURNING *';
-            const row = this.db.prepare(sql).get(...values);
-            if (row) insertedRows.push(row);
-          } else {
-            this.db.prepare(sql).run(...values);
+            if (!updated) {
+              const colsSql = keys.map((k) => safeIdent(k)).join(', ');
+              const qs = keys.map(() => '?').join(', ');
+              const vals = keys.map((k) => toSqlParam(rawRow[k]));
+              this.db
+                .prepare(`INSERT OR REPLACE INTO ${tableSql} (${colsSql}) VALUES (${qs})`)
+                .run(...vals);
+            }
+            upserted.push(rawRow);
           }
         }
-
-        if (!this.returnAfterWrite) {
-          return { data: null, error: null };
-        }
-        return this.finalizeSingle(insertedRows, insertedRows.length);
+        return {
+          data: this.returnSelectAfterMutate
+            ? this.singleMode === 'single' || this.singleMode === 'maybeSingle'
+              ? upserted[0] ?? null
+              : upserted
+            : null,
+          error: null,
+        };
       }
 
-      if (this.operation === 'update') {
-        const patch = (this.payload || {}) as Record<string, any>;
-        const entries = Object.entries(patch).filter(([k, v]) => {
-          if (v === undefined) return false;
-          return knownCols.size === 0 || knownCols.has(k);
-        });
-        if (entries.length === 0) {
-          return { data: this.returnAfterWrite ? null : null, error: null };
+      if (this.op === 'update') {
+        const valsObj = this.updateValues || {};
+        const keys = Object.keys(valsObj).filter(
+          (k) => meta.columns.size === 0 || meta.columns.has(k)
+        );
+        if (keys.length === 0) {
+          return { data: this.returnSelectAfterMutate ? [] : null, error: null };
         }
-        const setSql = entries.map(([k]) => `${quoteIdent(k)} = ?`).join(', ');
-        const setParams = entries.map(([, v]) => toSqlValue(v));
-        const { clause, params } = this.buildWhere();
-
-        let sql = `UPDATE ${tableSql} SET ${setSql}${clause}`;
-        if (this.returnAfterWrite) {
-          sql += ' RETURNING *';
-          const rows = this.db.prepare(sql).all(...setParams, ...params) as any[];
-          return this.finalizeSingle(rows, rows.length);
+        const setSql = keys.map((k) => `${safeIdent(k)} = ?`).join(', ');
+        const setParams = keys.map((k) => toSqlParam(valsObj[k]));
+        const whereSql = this.buildWhereSql();
+        this.db
+          .prepare(`UPDATE ${tableSql} SET ${setSql}${whereSql}`)
+          .run(...setParams, ...this.whereParams);
+        if (this.returnSelectAfterMutate) {
+          const rows = this.db
+            .prepare(`SELECT * FROM ${tableSql}${whereSql}`)
+            .all(...this.whereParams);
+          return {
+            data:
+              this.singleMode === 'single' || this.singleMode === 'maybeSingle'
+                ? rows[0] ?? null
+                : rows,
+            error: null,
+          };
         }
-        this.db.prepare(sql).run(...setParams, ...params);
         return { data: null, error: null };
       }
 
-      if (this.operation === 'delete') {
-        const { clause, params } = this.buildWhere();
-        let sql = `DELETE FROM ${tableSql}${clause}`;
-        if (this.returnAfterWrite) {
-          sql += ' RETURNING *';
-          const rows = this.db.prepare(sql).all(...params) as any[];
-          return this.finalizeSingle(rows, rows.length);
+      if (this.op === 'delete') {
+        const whereSql = this.buildWhereSql();
+        let rows: any[] = [];
+        if (this.returnSelectAfterMutate) {
+          rows = this.db
+            .prepare(`SELECT * FROM ${tableSql}${whereSql}`)
+            .all(...this.whereParams);
         }
-        this.db.prepare(sql).run(...params);
-        return { data: null, error: null };
+        this.db.prepare(`DELETE FROM ${tableSql}${whereSql}`).run(...this.whereParams);
+        return {
+          data: this.returnSelectAfterMutate ? rows : null,
+          error: null,
+        };
       }
 
       return { data: null, error: null };
     } catch (err: any) {
       return {
         data: null,
-        error: {
-          message: err?.message || 'SQLite query error',
-        },
+        error: { message: err?.message || 'SQLite query failed' },
       };
     }
   }
+
+  then<TResult1 = QueryResult<any>, TResult2 = never>(
+    onfulfilled?: ((value: QueryResult<any>) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
+  ): Promise<TResult1 | TResult2> {
+    return Promise.resolve(this.executeSync()).then(onfulfilled, onrejected);
+  }
 }
 
-function createSqliteCompatClient(db: DatabaseSync): SupabaseClient {
-  const clientLike = {
-    from(table: string) {
-      return new SqliteQueryBuilder(db, table);
-    },
-    async rpc(_fn: string, _params?: Record<string, any>) {
+function executeLocalRpc(db: any, fnName: string, args: Record<string, any> = {}): QueryResult<any> {
+  if (!db) {
+    return { data: null, error: { message: 'Local SQLite database unavailable' } };
+  }
+
+  try {
+    if (fnName === 'get_fixture_teams_recent_matches') {
+      const teamIds: string[] = Array.isArray(args.team_ids) ? args.team_ids.filter(Boolean) : [];
+      const perTeamLimit = Math.max(10, Number(args.per_team_limit) || 120);
+      const fixtureIds: string[] = Array.isArray(args.fixture_ids) ? args.fixture_ids.filter(Boolean) : [];
+      const refereeNames: string[] = Array.isArray(args.referee_names) ? args.referee_names.filter(Boolean) : [];
+
+      const matchMap = new Map<string, any>();
+      if (teamIds.length > 0) {
+        const stmt = db.prepare(
+          `SELECT * FROM matches
+           WHERE (home_team_id = ? OR away_team_id = ?)
+             AND home_score IS NOT NULL AND away_score IS NOT NULL
+           ORDER BY kickoff_time DESC
+           LIMIT ?`
+        );
+        for (const tid of teamIds) {
+          const rows = stmt.all(tid, tid, perTeamLimit) as any[];
+          for (const r of rows) {
+            matchMap.set(r.id || r.provider_id, r);
+          }
+        }
+      }
+
+      if (refereeNames.length > 0) {
+        const placeholders = refereeNames.map(() => '?').join(', ');
+        const refRows = db
+          .prepare(
+            `SELECT * FROM matches
+             WHERE referee IN (${placeholders})
+               AND home_score IS NOT NULL AND away_score IS NOT NULL
+             ORDER BY kickoff_time DESC
+             LIMIT 400`
+          )
+          .all(...refereeNames) as any[];
+        for (const r of refRows) {
+          matchMap.set(r.id || r.provider_id, r);
+        }
+      }
+
+      let odds: any[] = [];
+      if (fixtureIds.length > 0) {
+        const placeholders = fixtureIds.map(() => '?').join(', ');
+        odds = db
+          .prepare(`SELECT * FROM odds_snapshots WHERE match_id IN (${placeholders})`)
+          .all(...fixtureIds) as any[];
+      }
+
+      const promotedRows = db
+        .prepare(`SELECT id FROM teams WHERE is_promoted = 1`)
+        .all() as Array<{ id: string }>;
+
       return {
-        data: null,
-        error: { message: 'RPC not supported on local sqlite fallback' },
+        data: {
+          matches: Array.from(matchMap.values()),
+          odds,
+          promoted_team_ids: promotedRows.map((r) => r.id),
+        },
+        error: null,
       };
+    }
+
+    if (fnName === 'get_calibrall_data_status_aggregates') {
+      const totals = db
+        .prepare(
+          `SELECT COUNT(*) AS totalMatches, MIN(kickoff_date) AS earliestDate, MAX(kickoff_date) AS latestDate FROM matches`
+        )
+        .get() as { totalMatches: number; earliestDate: string | null; latestDate: string | null };
+
+      const matchesPerLeagueAndSeason = db
+        .prepare(
+          `SELECT competition_code AS league, season, COUNT(*) AS count, MIN(kickoff_date) AS earliestDate, MAX(kickoff_date) AS latestDate
+           FROM matches
+           GROUP BY competition_code, season`
+        )
+        .all();
+
+      const leagueAggsRows = db
+        .prepare(
+          `SELECT competition_code AS league, COUNT(*) AS count, MIN(kickoff_date) AS earliestDate, MAX(kickoff_date) AS latestDate,
+                  SUM(CASE WHEN home_yellow_cards IS NOT NULL OR away_yellow_cards IS NOT NULL THEN 1 ELSE 0 END) AS cardsCount,
+                  SUM(CASE WHEN home_corners IS NOT NULL OR away_corners IS NOT NULL THEN 1 ELSE 0 END) AS cornersCount,
+                  SUM(CASE WHEN home_half_time_score IS NOT NULL AND away_half_time_score IS NOT NULL THEN 1 ELSE 0 END) AS halfTimeGoalsCount,
+                  SUM(CASE WHEN referee IS NOT NULL AND TRIM(referee) != '' THEN 1 ELSE 0 END) AS refereeCount
+           FROM matches
+           GROUP BY competition_code`
+        )
+        .all();
+
+      const teamAggs = db
+        .prepare(
+          `SELECT teamId, COUNT(*) AS totalCount, SUM(finished) AS finishedCount, MIN(dt) AS earliestDate, MAX(dt) AS latestDate
+           FROM (
+             SELECT home_team_id AS teamId, CASE WHEN status = 'FINISHED' THEN 1 ELSE 0 END AS finished, kickoff_date AS dt FROM matches
+             UNION ALL
+             SELECT away_team_id AS teamId, CASE WHEN status = 'FINISHED' THEN 1 ELSE 0 END AS finished, kickoff_date AS dt FROM matches
+           )
+           GROUP BY teamId`
+        )
+        .all();
+
+      return {
+        data: {
+          totalMatches: Number(totals?.totalMatches ?? 0),
+          earliestDate: totals?.earliestDate ?? null,
+          latestDate: totals?.latestDate ?? null,
+          matchesPerLeagueAndSeason,
+          leagueAggs: leagueAggsRows,
+          leagueAhAggs: [],
+          teamAggs,
+        },
+        error: null,
+      };
+    }
+
+    if (fnName === 'get_bb_data_status_aggregates') {
+      const totals = db
+        .prepare(
+          `SELECT COUNT(*) AS totalGames, MIN(game_date) AS earliestDate, MAX(game_date) AS latestDate FROM bb_games`
+        )
+        .get() as { totalGames: number; earliestDate: string | null; latestDate: string | null };
+      const teamCntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM bb_teams`).get() as { cnt: number };
+
+      const perSeasonRaw = db
+        .prepare(
+          `SELECT league, season, COUNT(*) AS count,
+                  SUM(CASE WHEN status = 'FINISHED' THEN 1 ELSE 0 END) AS finishedCount,
+                  SUM(CASE WHEN h1_home IS NOT NULL AND h1_away IS NOT NULL THEN 1 ELSE 0 END) AS withHalfScoresCount,
+                  MIN(game_date) AS earliestDate,
+                  MAX(CASE WHEN status = 'FINISHED' THEN game_date ELSE NULL END) AS latestDate
+           FROM bb_games
+           GROUP BY league, season`
+        )
+        .all() as any[];
+
+      const gamesPerLeagueAndSeason = perSeasonRaw.map((r) => ({
+        ...r,
+        halfScoresPct: r.count > 0 ? Math.round((Number(r.withHalfScoresCount) * 1000) / Number(r.count)) / 10 : 0,
+      }));
+
+      const leagueRaw = db
+        .prepare(
+          `SELECT league, COUNT(*) AS count,
+                  SUM(CASE WHEN status = 'FINISHED' THEN 1 ELSE 0 END) AS finishedCount,
+                  SUM(CASE WHEN h1_home IS NOT NULL AND h1_away IS NOT NULL THEN 1 ELSE 0 END) AS withHalfScoresCount,
+                  MIN(game_date) AS earliestDate,
+                  MAX(CASE WHEN status = 'FINISHED' THEN game_date ELSE NULL END) AS latestDate
+           FROM bb_games
+           GROUP BY league`
+        )
+        .all() as any[];
+
+      const leagueSummary = leagueRaw.map((r) => ({
+        ...r,
+        halfScoresPct: r.count > 0 ? Math.round((Number(r.withHalfScoresCount) * 1000) / Number(r.count)) / 10 : 0,
+      }));
+
+      return {
+        data: {
+          totalGames: Number(totals?.totalGames ?? 0),
+          totalTeams: Number(teamCntRow?.cnt ?? 0),
+          earliestDate: totals?.earliestDate ?? null,
+          latestDate: totals?.latestDate ?? null,
+          gamesPerLeagueAndSeason,
+          leagueSummary,
+        },
+        error: null,
+      };
+    }
+
+    return {
+      data: null,
+      error: { message: `RPC function ${fnName} is not implemented in local SQLite mode` },
+    };
+  } catch (err: any) {
+    return {
+      data: null,
+      error: { message: err?.message || `RPC ${fnName} failed` },
+    };
+  }
+}
+
+function createLocalSupabaseClient(): any {
+  return {
+    from(table: string) {
+      return new LocalSqliteQueryBuilder(getLocalDatabase(), table);
+    },
+    rpc(fnName: string, args?: Record<string, any>) {
+      return Promise.resolve(executeLocalRpc(getLocalDatabase(), fnName, args));
+    },
+    auth: {
+      async getUser() {
+        return { data: { user: null }, error: null };
+      },
+      async getSession() {
+        return { data: { session: null }, error: null };
+      },
+      async signOut() {
+        return { error: null };
+      },
+      onAuthStateChange() {
+        return {
+          data: {
+            subscription: {
+              unsubscribe: () => {},
+            },
+          },
+        };
+      },
     },
   };
-  return clientLike as unknown as SupabaseClient;
 }
 
-const remoteEnv = getRemoteSupabaseEnv();
-const localDb = remoteEnv.isConfigured ? null : getLocalDatabase();
-
-export const isSupabaseConfigured: boolean = Boolean(remoteEnv.isConfigured || localDb);
-
-export const supabase: SupabaseClient = (() => {
-  if (remoteEnv.isConfigured) {
-    return createClient(remoteEnv.url, remoteEnv.key, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    });
+function resolveSupabaseExport(): {
+  client: any;
+  configured: boolean;
+} {
+  const { url, key, isRemoteConfigured } = getSupabaseEnvConfig();
+  if (isRemoteConfigured) {
+    if (!globalForDb.__calibrallRemoteSupabase) {
+      globalForDb.__calibrallRemoteSupabase = createClient(url, key, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+        },
+      });
+    }
+    return {
+      client: globalForDb.__calibrallRemoteSupabase,
+      configured: true,
+    };
   }
-  if (localDb) {
-    return createSqliteCompatClient(localDb);
+
+  const info = persistenceBackendInfo();
+  if (info.backend === 'local_sqlite') {
+    return {
+      client: createLocalSupabaseClient(),
+      configured: true,
+    };
   }
-  return new Proxy({} as SupabaseClient, {
-    get(_target, prop) {
-      if (prop === 'from') {
-        return () => {
-          throw new Error('Supabase client is not configured and local SQLite database is unavailable.');
-        };
-      }
-      if (prop === 'rpc') {
-        return async () => ({
-          data: null,
-          error: { message: 'Persistence not configured' },
-        });
-      }
-      return undefined;
-    },
-  });
-})();
+
+  return {
+    client: null,
+    configured: false,
+  };
+}
+
+const resolved = resolveSupabaseExport();
+
+export const supabase: any = resolved.client;
+export const isSupabaseConfigured: boolean = resolved.configured;

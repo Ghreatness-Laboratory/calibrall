@@ -1,30 +1,32 @@
-export interface CachedFetchOptions extends RequestInit {
+export interface CachedFetchOptions {
   ttlMs?: number;
   bypassCache?: boolean;
+  fetchInit?: RequestInit;
 }
 
-export interface CachedFetchResult<T> {
+export interface CachedFetchResult<T = any> {
   ok: boolean;
   status: number;
   data: T | null;
-  fromCache?: boolean;
+  fromCache: boolean;
 }
 
-interface CacheEntry {
+interface CacheRecord {
+  data: any;
+  status: number;
   expiresAt: number;
-  result: CachedFetchResult<any>;
 }
 
-const memoryCache = new Map<string, CacheEntry>();
+const memoryCache = new Map<string, CacheRecord>();
 const inflightRequests = new Map<string, Promise<CachedFetchResult<any>>>();
 
-export function bustClientFetchCache(prefix?: string): void {
-  if (!prefix) {
+export function bustClientFetchCache(prefixOrUrl?: string): void {
+  if (!prefixOrUrl) {
     memoryCache.clear();
     return;
   }
   for (const key of Array.from(memoryCache.keys())) {
-    if (key.startsWith(prefix)) {
+    if (key === prefixOrUrl || key.startsWith(prefixOrUrl)) {
       memoryCache.delete(key);
     }
   }
@@ -34,48 +36,54 @@ export async function cachedFetchJson<T = any>(
   url: string,
   options?: CachedFetchOptions
 ): Promise<CachedFetchResult<T>> {
-  const ttlMs = options?.ttlMs ?? 30_000;
-  const bypassCache = Boolean(options?.bypassCache);
-  const method = String(options?.method || 'GET').toUpperCase();
-  const cacheKey = `${method}:${url}`;
+  const ttlMs = Math.max(0, options?.ttlMs ?? 60_000);
+  const bypass = Boolean(options?.bypassCache);
+  const now = Date.now();
 
-  if (!bypassCache && method === 'GET' && ttlMs > 0) {
-    const existing = memoryCache.get(cacheKey);
-    if (existing && existing.expiresAt > Date.now()) {
-      return { ...existing.result, fromCache: true };
-    }
-    const inflight = inflightRequests.get(cacheKey);
-    if (inflight) {
-      return inflight as Promise<CachedFetchResult<T>>;
+  if (!bypass && ttlMs > 0) {
+    const hit = memoryCache.get(url);
+    if (hit && hit.expiresAt > now) {
+      return {
+        ok: hit.status >= 200 && hit.status < 300,
+        status: hit.status,
+        data: hit.data as T,
+        fromCache: true,
+      };
     }
   }
 
-  const runFetch = async (): Promise<CachedFetchResult<T>> => {
+  if (!bypass) {
+    const existing = inflightRequests.get(url);
+    if (existing) {
+      return existing as Promise<CachedFetchResult<T>>;
+    }
+  }
+
+  const run = (async (): Promise<CachedFetchResult<T>> => {
     try {
-      const { ttlMs: _ttl, bypassCache: _bypass, ...fetchInit } = options || {};
       const res = await fetch(url, {
-        ...fetchInit,
-        cache: bypassCache ? 'no-store' : fetchInit.cache,
+        cache: 'no-store',
+        ...options?.fetchInit,
       });
-      let data: T | null = null;
+      let parsed: T | null = null;
       try {
-        data = (await res.json()) as T;
+        parsed = (await res.json()) as T;
       } catch {
-        data = null;
+        parsed = null;
       }
-      const result: CachedFetchResult<T> = {
-        ok: res.ok,
-        status: res.status,
-        data,
-        fromCache: false,
-      };
-      if (method === 'GET' && ttlMs > 0 && res.ok) {
-        memoryCache.set(cacheKey, {
+      if (res.ok && ttlMs > 0 && parsed !== null) {
+        memoryCache.set(url, {
+          data: parsed,
+          status: res.status,
           expiresAt: Date.now() + ttlMs,
-          result,
         });
       }
-      return result;
+      return {
+        ok: res.ok,
+        status: res.status,
+        data: parsed,
+        fromCache: false,
+      };
     } catch {
       return {
         ok: false,
@@ -84,13 +92,12 @@ export async function cachedFetchJson<T = any>(
         fromCache: false,
       };
     } finally {
-      inflightRequests.delete(cacheKey);
+      inflightRequests.delete(url);
     }
-  };
+  })();
 
-  const promise = runFetch();
-  if (!bypassCache && method === 'GET' && ttlMs > 0) {
-    inflightRequests.set(cacheKey, promise);
+  if (!bypass) {
+    inflightRequests.set(url, run);
   }
-  return promise;
+  return run;
 }

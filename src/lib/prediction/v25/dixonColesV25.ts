@@ -143,7 +143,7 @@ export const COVARIATE_COEFFICIENTS = {
 
 // Learned Platt Scaling Parameters per market category: P(Y=1|z) = 1 / (1 + exp(A * z + B))
 // where z = logit(p_blended)
-export const PLATT_CALIBRATION_PARAMS: Record<MarketCategory, { a: number; b: number; marketBlendWeight: number }> = {
+export const PLATT_CALIBRATION_PARAMS: Partial<Record<MarketCategory, { a: number; b: number; marketBlendWeight: number }>> = {
   match_result: { a: 0.942, b: -0.012, marketBlendWeight: 0.55 },
   total_goals: { a: 0.965, b: +0.008, marketBlendWeight: 0.65 },
   team_goals: { a: 0.950, b: +0.004, marketBlendWeight: 0.62 },

@@ -171,6 +171,13 @@ export function getLeagueShotsParams(compCode?: string | null): ShotsLeagueStats
 }
 
 export function getShotsWalkForwardStats(
+  family: ShotsMarketFamilyKey
+): ShotsWalkForwardFamilyReport;
+export function getShotsWalkForwardStats(): Record<
+  ShotsMarketFamilyKey,
+  ShotsWalkForwardFamilyReport
+>;
+export function getShotsWalkForwardStats(
   family?: ShotsMarketFamilyKey
 ): Record<ShotsMarketFamilyKey, ShotsWalkForwardFamilyReport> | ShotsWalkForwardFamilyReport {
   if (family) {
