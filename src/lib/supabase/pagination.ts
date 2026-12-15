@@ -1,54 +1,34 @@
-// CALIBRALL: Paginated Supabase PostgREST Query Helpers
-// Eliminates PostgREST's default 1,000-row read cap across all table reads.
-
-export const SUPABASE_PAGE_SIZE = 1000;
-
-export interface PaginatedQueryResult<T> {
-  data: T[] | null;
-  error: { message: string; code?: string } | null;
-}
-
-/**
- * Fetches all rows matching a PostgREST query by paging in 1,000-row chunks via `.range(from, to)`.
- * Continues while a page returns `pageSize` rows; returns on first partial/empty page or error.
- */
 export async function fetchAllRows<T = any>(
-  buildPageQuery: (from: number, to: number) => PromiseLike<PaginatedQueryResult<T>>,
-  options?: { pageSize?: number; maxPages?: number }
-): Promise<{ data: T[]; error: { message: string; code?: string } | null }> {
-  const pageSize = Math.max(1, options?.pageSize ?? SUPABASE_PAGE_SIZE);
-  const maxPages = Math.max(1, options?.maxPages ?? 500);
-  const allRows: T[] = [];
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>,
+  pageSize: number = 1000
+): Promise<{ data: T[]; error: any }> {
+  const safePageSize = Math.max(1, Math.min(5000, Math.floor(pageSize)));
+  const all: T[] = [];
+  let from = 0;
 
-  for (let page = 0; page < maxPages; page++) {
-    const from = page * pageSize;
-    const to = from + pageSize - 1;
-    const { data, error } = await buildPageQuery(from, to);
-
-    if (error) {
-      return { data: allRows, error };
+  while (true) {
+    const to = from + safePageSize - 1;
+    const res = await fetchPage(from, to);
+    if (res.error) {
+      return { data: all, error: res.error };
     }
-
-    if (!Array.isArray(data) || data.length === 0) {
+    const rows = Array.isArray(res.data) ? res.data : [];
+    all.push(...rows);
+    if (rows.length < safePageSize) {
       break;
     }
-
-    allRows.push(...data);
-
-    if (data.length < pageSize) {
-      break;
-    }
+    from += safePageSize;
   }
 
-  return { data: allRows, error: null };
+  return { data: all, error: null };
 }
 
-export function chunkArray<T>(items: T[], size: number): T[][] {
-  if (!items || items.length === 0) return [];
-  const chunkSize = Math.max(1, size);
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += chunkSize) {
-    out.push(items.slice(i, i + chunkSize));
+export function chunkArray<T>(items: T[], size: number = 200): T[][] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const safeSize = Math.max(1, Math.floor(size));
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += safeSize) {
+    chunks.push(items.slice(i, i + safeSize));
   }
-  return out;
+  return chunks;
 }
