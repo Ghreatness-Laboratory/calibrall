@@ -1,87 +1,89 @@
-export type DayFilterType =
-  | 'ALL'
-  | 'today'
-  | 'tomorrow'
-  | 'weekend'
-  | 'next3'
-  | 'next7'
-  | 'yesterday'
-  | string;
+export type DayFilterType = 'ALL' | 'today' | 'tomorrow' | 'weekend';
 
-function utcDateKey(d: Date): string {
-  return d.toISOString().slice(0, 10);
+function getLocalDayKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 export function matchesDayFilter(
-  isoDate: string | null | undefined,
-  day: DayFilterType | undefined | null
+  kickoffIso: string | Date | null | undefined,
+  dayFilter: DayFilterType | string | null | undefined,
+  now: Date = new Date()
 ): boolean {
-  if (!day) return true;
-  const norm = String(day).trim().toLowerCase();
-  if (!norm || norm === 'all') return true;
-  if (!isoDate) return false;
+  if (!dayFilter) return true;
+  const normalized = String(dayFilter).trim();
+  if (!normalized || normalized.toUpperCase() === 'ALL') return true;
 
-  const ts = Date.parse(isoDate);
-  if (!Number.isFinite(ts)) return false;
+  if (!kickoffIso) return false;
+  const kickoff = kickoffIso instanceof Date ? kickoffIso : new Date(kickoffIso);
+  if (Number.isNaN(kickoff.getTime())) return false;
 
-  const target = new Date(ts);
-  const targetKey = utcDateKey(target);
-  const now = new Date();
-  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const todayKey = utcDateKey(todayUtc);
+  const filterLower = normalized.toLowerCase();
+  const kickoffKey = getLocalDayKey(kickoff);
 
-  if (norm === 'today') {
-    return targetKey === todayKey;
+  if (filterLower === 'today') {
+    return kickoffKey === getLocalDayKey(now);
   }
 
-  if (norm === 'tomorrow') {
-    const tom = new Date(todayUtc.getTime() + 86_400_000);
-    return targetKey === utcDateKey(tom);
+  if (filterLower === 'tomorrow') {
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    return kickoffKey === getLocalDayKey(tomorrow);
   }
 
-  if (norm === 'yesterday') {
-    const yest = new Date(todayUtc.getTime() - 86_400_000);
-    return targetKey === utcDateKey(yest);
+  if (filterLower === 'yesterday') {
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    return kickoffKey === getLocalDayKey(yesterday);
   }
 
-  if (norm === 'weekend') {
-    const dow = todayUtc.getUTCDay(); // 0=Sun..6=Sat
-    const diffToFri = dow === 0 ? -2 : dow <= 5 ? 5 - dow : -1;
-    const fri = new Date(todayUtc.getTime() + diffToFri * 86_400_000);
-    const sun = new Date(fri.getTime() + 2 * 86_400_000);
-    const friKey = utcDateKey(fri);
-    const sunKey = utcDateKey(sun);
-    return targetKey >= friKey && targetKey <= sunKey;
+  if (filterLower === 'next7') {
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const endOfWindow = startOfToday + 8 * 86_400_000;
+    const t = kickoff.getTime();
+    return t >= startOfToday && t < endOfWindow;
   }
 
-  if (norm === 'next3') {
-    const endKey = utcDateKey(new Date(todayUtc.getTime() + 3 * 86_400_000));
-    return targetKey >= todayKey && targetKey <= endKey;
-  }
-
-  if (norm === 'next7') {
-    const endKey = utcDateKey(new Date(todayUtc.getTime() + 7 * 86_400_000));
-    return targetKey >= todayKey && targetKey <= endKey;
-  }
-
-  if (/^\d{4}-\d{2}-\d{2}$/.test(norm)) {
-    return targetKey === norm;
+  if (filterLower === 'weekend') {
+    const dayOfWeek = now.getDay(); // 0=Sun, 5=Fri, 6=Sat
+    let friOffset: number;
+    if (dayOfWeek === 0) {
+      // Sunday: current Fri-Sun weekend started -2 days ago
+      friOffset = -2;
+    } else if (dayOfWeek === 6) {
+      // Saturday: current Fri-Sun weekend started -1 day ago
+      friOffset = -1;
+    } else {
+      // Mon..Fri: upcoming Fri..Sun
+      friOffset = 5 - dayOfWeek;
+    }
+    const fri = new Date(now.getFullYear(), now.getMonth(), now.getDate() + friOffset);
+    const sat = new Date(now.getFullYear(), now.getMonth(), now.getDate() + friOffset + 1);
+    const sun = new Date(now.getFullYear(), now.getMonth(), now.getDate() + friOffset + 2);
+    const weekendKeys = new Set([
+      getLocalDayKey(fri),
+      getLocalDayKey(sat),
+      getLocalDayKey(sun),
+    ]);
+    return weekendKeys.has(kickoffKey);
   }
 
   return true;
 }
 
-export function computeRequestDateWindow(daysAhead: number = 14): {
+export function computeRequestDateWindow(
+  daysAhead: number = 14,
+  now: Date = new Date()
+): {
   dateFrom: string;
   dateTo: string;
   datesList: string[];
 } {
-  const safeDays = Math.max(1, Math.min(60, Math.floor(daysAhead)));
-  const now = new Date();
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const safeDays = Math.max(0, Math.floor(Number(daysAhead) || 0));
+  const startUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const datesList: string[] = [];
   for (let i = 0; i <= safeDays; i++) {
-    datesList.push(utcDateKey(new Date(start.getTime() + i * 86_400_000)));
+    datesList.push(new Date(startUtc + i * 86_400_000).toISOString().slice(0, 10));
   }
   return {
     dateFrom: datesList[0],

@@ -1,108 +1,134 @@
-export function cleanDisplayText(input: unknown): string {
-  if (input === null || input === undefined) return '';
-  let str = String(input)
-    .replace(/\uFFFD/g, '')
-    .replace(/[\u2010\u2011\u2012\u2013\u2014]/g, ' ')
-    .replace(/([A-Za-z])\-([A-Za-z])/g, '$1 $2')
-    .replace(/\s+/g, ' ')
+// CALIBRALL: Global display text formatting & team/time helpers.
+// Enforces the Global Text Rule: clean readable text with zero raw hyphens or underscores in copy.
+
+export function cleanDisplayText(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  let str = String(raw);
+  if (!str) return '';
+
+  // Normalize underscores and ASCII hyphens/dashes into clean spaces or typographic minus
+  str = str
+    .replace(/_/g, ' ')
+    // Negative numbers like -1.5 -> unicode minus \u2212 1.5
+    .replace(/(^|[\s(])-(\d)/g, '$1\u2212$2')
+    // Remaining ASCII hyphens/dashes -> space
+    .replace(/[-–—]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
     .trim();
+
   return str;
 }
 
-export function displayName(teamOrName: unknown): string {
-  if (!teamOrName) return 'Unknown';
-  if (typeof teamOrName === 'string') {
-    return cleanDisplayText(teamOrName) || 'Unknown';
+export function displayName(
+  team:
+    | { shortName?: string | null; name?: string | null; tla?: string | null }
+    | string
+    | null
+    | undefined
+): string {
+  if (!team) return '';
+  if (typeof team === 'string') {
+    return cleanDisplayText(team);
   }
-  if (typeof teamOrName === 'object') {
-    const obj = teamOrName as Record<string, any>;
-    const raw = obj.shortName || obj.name || obj.tla || obj.id || 'Unknown';
-    return cleanDisplayText(raw) || 'Unknown';
-  }
-  return cleanDisplayText(String(teamOrName)) || 'Unknown';
+  const candidate = team.shortName || team.name || team.tla || '';
+  return cleanDisplayText(candidate);
 }
 
-export function getTeamAbbreviation(teamOrName: unknown): string {
-  if (teamOrName && typeof teamOrName === 'object') {
-    const obj = teamOrName as Record<string, any>;
-    if (typeof obj.tla === 'string' && obj.tla.trim()) {
-      return obj.tla.trim().toUpperCase().slice(0, 4);
+export function getTeamAbbreviation(
+  team:
+    | { tla?: string | null; shortName?: string | null; name?: string | null }
+    | string
+    | null
+    | undefined
+): string {
+  if (!team) return 'TBD';
+  if (typeof team === 'object') {
+    if (team.tla && team.tla.trim().length >= 2) {
+      return team.tla.trim().slice(0, 3).toUpperCase();
     }
-    const nm = String(obj.shortName || obj.name || '').trim();
-    if (nm) return getTeamAbbreviation(nm);
+    const base = (team.shortName || team.name || '').trim();
+    if (!base) return 'TBD';
+    const words = base.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      return (words[0][0] + words[1].slice(0, 2)).toUpperCase();
+    }
+    return base.slice(0, 3).toUpperCase();
   }
-  const raw = cleanDisplayText(teamOrName).replace(/[^A-Za-z0-9\s]/g, '').trim();
-  if (!raw) return 'TEA';
-  const words = raw.split(/\s+/).filter(Boolean);
+  const clean = team.trim();
+  if (!clean) return 'TBD';
+  const words = clean.split(/\s+/).filter(Boolean);
   if (words.length >= 2) {
-    const initials = words.map((w) => w[0]).join('').toUpperCase();
-    if (initials.length >= 2 && initials.length <= 4) return initials;
+    return (words[0][0] + words[1].slice(0, 2)).toUpperCase();
   }
-  return raw.replace(/\s+/g, '').toUpperCase().slice(0, 3);
+  return clean.slice(0, 3).toUpperCase();
 }
 
-export function formatMatchTime(iso: string | null | undefined): string {
-  if (!iso) return 'Scheduled';
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return 'Scheduled';
-  const d = new Date(ts);
-  const now = new Date();
-
-  const sameUtcDay = (a: Date, b: Date) =>
-    a.getUTCFullYear() === b.getUTCFullYear() &&
-    a.getUTCMonth() === b.getUTCMonth() &&
-    a.getUTCDate() === b.getUTCDate();
-
-  const tomorrow = new Date(now.getTime() + 86_400_000);
-  const timeStr = d.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-
-  if (sameUtcDay(d, now)) return `Today ${timeStr}`;
-  if (sameUtcDay(d, tomorrow)) return `Tomorrow ${timeStr}`;
-  const dayStr = d.toLocaleDateString([], {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  });
-  return `${dayStr}, ${timeStr}`;
+export function formatMatchTime(
+  isoOrDate: string | Date | null | undefined,
+  timeZone?: string
+): string {
+  if (!isoOrDate) return 'TBD';
+  const dt = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+  if (Number.isNaN(dt.getTime())) return 'TBD';
+  try {
+    return dt.toLocaleTimeString(undefined, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      ...(timeZone ? { timeZone } : {}),
+    });
+  } catch {
+    return dt.toISOString().slice(11, 16);
+  }
 }
 
 export function formatLastCheckedLabel(iso: string | null | undefined): string {
   if (!iso) return '';
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return '';
-  const mins = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
-  if (mins < 1) return 'Checked just now';
-  if (mins < 60) return `Checked ${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `Checked ${hrs}h ago`;
-  return `Checked ${Math.floor(hrs / 24)}d ago`;
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
+  if (diffMin < 1) return 'Checked just now';
+  if (diffMin < 60) return `Checked ${diffMin}m ago`;
+  const diffHrs = Math.floor(diffMin / 60);
+  if (diffHrs < 24) return `Checked ${diffHrs}h ago`;
+  const diffDays = Math.floor(diffHrs / 24);
+  return `Checked ${diffDays}d ago`;
 }
 
 export function formatFullTimeScoreLabel(
-  home: number | null | undefined,
-  away: number | null | undefined
+  homeScore: number | null | undefined,
+  awayScore: number | null | undefined
 ): string {
-  if (typeof home === 'number' && typeof away === 'number' && Number.isFinite(home) && Number.isFinite(away)) {
-    return `FT ${home} to ${away}`;
+  if (homeScore === null || homeScore === undefined || awayScore === null || awayScore === undefined) {
+    return 'Full time';
   }
-  return 'FT pending';
+  return `FT ${homeScore} to ${awayScore}`;
 }
 
 export function formatSettlementBadgeLabel(status: string | null | undefined): string {
-  const s = String(status || 'PENDING').toUpperCase();
-  if (s === 'WON') return 'Won';
-  if (s === 'HALF_WON') return 'Half won';
-  if (s === 'LOST') return 'Lost';
-  if (s === 'HALF_LOST') return 'Half lost';
-  if (s === 'PUSH') return 'Push';
-  if (s === 'VOID') return 'Void';
-  return 'Pending';
+  const s = String(status || '').toUpperCase();
+  switch (s) {
+    case 'WON':
+      return 'Won';
+    case 'HALF_WON':
+      return 'Half won';
+    case 'LOST':
+      return 'Lost';
+    case 'HALF_LOST':
+      return 'Half lost';
+    case 'PUSH':
+      return 'Push';
+    case 'VOID':
+      return 'Void';
+    case 'AWAITING_GOAL_DATA':
+      return 'Awaiting data';
+    default:
+      return 'Pending';
+  }
 }
 
 export function formatBinRange(low: number, high: number): string {
-  return `${Math.round(low * 100)}% to ${Math.round(high * 100)}%`;
+  const loPct = Math.round(low * 100);
+  const hiPct = Math.round(high * 100);
+  return `${loPct}% to ${hiPct}%`;
 }

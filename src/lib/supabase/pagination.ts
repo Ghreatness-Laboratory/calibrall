@@ -1,40 +1,38 @@
-export function chunkArray<T>(items: T[], chunkSize: number): T[][] {
+export function chunkArray<T>(items: T[], size: number = 200): T[][] {
   if (!Array.isArray(items) || items.length === 0) return [];
-  const size = Math.max(1, Math.floor(chunkSize));
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    out.push(items.slice(i, i + size));
+  const safeSize = Math.max(1, Math.floor(size));
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += safeSize) {
+    chunks.push(items.slice(i, i + safeSize));
   }
-  return out;
+  return chunks;
 }
 
 export async function fetchAllRows<T = any>(
   fetchPage: (
     from: number,
     to: number
-  ) => PromiseLike<{ data: T[] | null; error: any }>,
-  pageSize: number = 1000
-): Promise<{ data: T[]; error: any }> {
-  const size = Math.max(1, Math.min(1000, Math.floor(pageSize)));
-  const all: T[] = [];
-  let from = 0;
+  ) => PromiseLike<{ data: T[] | null; error: { message?: string } | null }>,
+  pageSize: number = 1000,
+  maxRows: number = 50_000
+): Promise<{ data: T[]; error: { message?: string } | null }> {
+  const safePageSize = Math.max(1, Math.floor(pageSize));
+  const collected: T[] = [];
+  let offset = 0;
 
-  while (true) {
-    const to = from + size - 1;
-    const { data, error } = await fetchPage(from, to);
-    if (error) {
-      return { data: all, error };
+  while (offset < maxRows) {
+    const to = offset + safePageSize - 1;
+    const res = await fetchPage(offset, to);
+    if (res.error) {
+      return { data: collected, error: res.error };
     }
-    const rows = Array.isArray(data) ? data : [];
-    all.push(...rows);
-    if (rows.length < size) {
+    const batch = Array.isArray(res.data) ? res.data : [];
+    collected.push(...batch);
+    if (batch.length < safePageSize) {
       break;
     }
-    from += size;
-    if (from > 200_000) {
-      break;
-    }
+    offset += safePageSize;
   }
 
-  return { data: all, error: null };
+  return { data: collected, error: null };
 }
