@@ -1,12 +1,12 @@
 export type AccountTierId = 'free' | 'pro' | 'premium';
 export type MarketFinderTierId = AccountTierId | 'basic';
-export type SlipBuildStyle = 'safest' | 'safe' | 'balanced' | 'bold' | 'daily_best';
 export type SlipRiskLevel = 'safe' | 'balanced' | 'bold';
+export type SlipBuildStyle = 'safest' | 'safe' | 'balanced' | 'bold' | 'daily_best';
 
-export const PLAN_PERIOD_DAYS = 30;
-export const MS_PER_DAY = 86_400_000;
 export const TRIAL_DAYS = 7;
 export const TRIAL_TIER: AccountTierId = 'pro';
+export const PLAN_PERIOD_DAYS = 30;
+export const MS_PER_DAY = 86_400_000;
 export const FREE_DAILY_SUMMARY_LIMIT = 3;
 
 export const TIER_ORDER: AccountTierId[] = ['free', 'pro', 'premium'];
@@ -14,12 +14,12 @@ export const TIER_ORDER: AccountTierId[] = ['free', 'pro', 'premium'];
 export interface TierRuleConfig {
   id: AccountTierId;
   name: string;
-  badge?: string;
-  billingLabel: string;
-  summary: string;
+  badge: string;
   monthlyPriceNgn: number;
   amountKobo: number;
   periodDays: number;
+  billingLabel: string;
+  summary: string;
   dailySummaryLimit: number | null;
   alternatePicksVisible: number;
   modelDriversVisible: boolean;
@@ -31,61 +31,60 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
   free: {
     id: 'free',
     name: 'Free',
-    badge: 'Starter',
-    billingLabel: '7-day trial',
-    summary: 'Includes a 7-day Pro trial on signup, then limited daily match summaries.',
+    badge: 'Free tier',
     monthlyPriceNgn: 0,
     amountKobo: 0,
     periodDays: PLAN_PERIOD_DAYS,
+    billingLabel: '₦0 / month',
+    summary: 'Limited preview after trial expiry with capped daily summaries.',
     dailySummaryLimit: FREE_DAILY_SUMMARY_LIMIT,
     alternatePicksVisible: 0,
     modelDriversVisible: false,
     apiWorkflowAccess: false,
     features: [
-      '7-day Pro trial after signup',
-      '3 daily match summaries after trial',
-      'Pre-kickoff timestamped public record',
-      'Scoreboard and league schedules',
+      'Up to 3 short daily match summaries',
+      'Public pre-kickoff track record access',
+      'Saved watchlist on this device',
     ],
   },
   pro: {
     id: 'pro',
     name: 'Pro',
     badge: 'Most popular',
-    billingLabel: 'NGN 1,500 / 30 days',
-    summary: 'Full match probabilities, model drivers, alternate picks, and daily Slip Builder access.',
-    monthlyPriceNgn: 1500,
-    amountKobo: 150_000,
+    monthlyPriceNgn: 4500,
+    amountKobo: 450000,
     periodDays: PLAN_PERIOD_DAYS,
+    billingLabel: '₦4,500 / 30 days',
+    summary: 'Full football & basketball predictions, driver breakdowns, and daily slip builder.',
     dailySummaryLimit: null,
-    alternatePicksVisible: 3,
+    alternatePicksVisible: 2,
     modelDriversVisible: true,
     apiWorkflowAccess: false,
     features: [
-      'Unlimited match probabilities and driver breakdowns',
-      'Up to 3 alternate market picks per fixture',
-      'Slip Builder up to 50x target odds (15 builds/day)',
-      'Market Finder qualifying picks without cap',
+      'Unlimited match probabilities & driver breakdowns',
+      '2 alternate market angles per fixture',
+      'Slip Builder up to 8.00x target odds (5 builds/day)',
+      'Bet Slip Scanner (3 scans/day)',
     ],
   },
   premium: {
     id: 'premium',
     name: 'Premium',
-    badge: 'Full suite',
-    billingLabel: 'NGN 3,000 / 30 days',
-    summary: 'Full Slip Scanner AI audit, best bookmaker price comparison, and unrestricted Slip Builder.',
-    monthlyPriceNgn: 3000,
-    amountKobo: 300_000,
+    badge: 'Full access',
+    monthlyPriceNgn: 9500,
+    amountKobo: 950000,
     periodDays: PLAN_PERIOD_DAYS,
+    billingLabel: '₦9,500 / 30 days',
+    summary: 'Live bookmaker odds benchmarks, unlimited Slip Builder & Scanner, and Market Finder prices.',
     dailySummaryLimit: null,
     alternatePicksVisible: 5,
     modelDriversVisible: true,
     apiWorkflowAccess: true,
     features: [
-      'Everything in Pro',
-      'Bet Slip Scanner (image upload + text audit + weak-leg swaps)',
-      'Unlimited Slip Builder target odds up to 10,000x',
-      'Live multi-bookmaker best price comparison',
+      'Everything in Pro plus live stored odds & best-price view',
+      'Unlimited Slip Builder up to 25.00x target odds',
+      'Unlimited Bet Slip Scanner with Stage 2 swap analysis',
+      'Full Market Finder scorecards & alternates',
     ],
   },
 };
@@ -93,95 +92,279 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
 export const ADMIN_OVERRIDE_RULE = {
   effectiveTier: 'premium' as AccountTierId,
   neverExpires: true,
-  description: 'Admin accounts automatically receive full Premium capabilities across all modules.',
+  description: 'Admin accounts automatically receive permanent Premium privileges with zero payment gates.',
 };
 
+export function formatNaira(amountNgn: number): string {
+  const rounded = Math.round(Number(amountNgn) || 0);
+  return `₦${rounded.toLocaleString('en-NG')}`;
+}
+
+export function formatMonthlyPrice(tierId: AccountTierId): string {
+  const rule = TIER_RULES[tierId] || TIER_RULES.pro;
+  if (rule.monthlyPriceNgn <= 0) return 'Free';
+  return `${formatNaira(rule.monthlyPriceNgn)}/mo`;
+}
+
+export function calculateProToPremiumUpgradeQuote(params: {
+  tierExpiresAt: string | null;
+  nowMs?: number;
+}): {
+  basePriceNgn: number;
+  creditNgn: number;
+  chargeNgn: number;
+  chargeKobo: number;
+  remainingDays: number;
+  remainingWholeDays: number;
+  newExpiryIso: string;
+} {
+  const nowMs = params.nowMs ?? Date.now();
+  const basePriceNgn = TIER_RULES.premium.monthlyPriceNgn;
+  const proDailyRate = TIER_RULES.pro.monthlyPriceNgn / PLAN_PERIOD_DAYS;
+  const expMs = params.tierExpiresAt ? Date.parse(params.tierExpiresAt) : NaN;
+  const remainingMs = Number.isFinite(expMs) && expMs > nowMs ? expMs - nowMs : 0;
+  const remainingDays = Math.max(0, Math.min(PLAN_PERIOD_DAYS, remainingMs / MS_PER_DAY));
+  const remainingWholeDays = Math.floor(remainingDays);
+  const creditNgn = Math.min(basePriceNgn - 500, Math.round(remainingWholeDays * proDailyRate));
+  const chargeNgn = Math.max(500, basePriceNgn - creditNgn);
+  const chargeKobo = Math.round(chargeNgn * 100);
+  const newExpiryIso = new Date(nowMs + PLAN_PERIOD_DAYS * MS_PER_DAY).toISOString();
+
+  return {
+    basePriceNgn,
+    creditNgn,
+    chargeNgn,
+    chargeKobo,
+    remainingDays,
+    remainingWholeDays,
+    newExpiryIso,
+  };
+}
+
+export function getTrialBannerState(input: {
+  entitlementStatus?: string | null;
+  trialDaysRemaining?: number | null;
+  isAdmin?: boolean;
+}): {
+  visible: boolean;
+  label: string;
+  tone: 'normal' | 'amber' | 'red';
+  isReminderDay: boolean;
+  reminderStage: 'day5' | 'day6' | 'day7' | 'expired' | null;
+} {
+  if (input.isAdmin) {
+    return { visible: false, label: '', tone: 'normal', isReminderDay: false, reminderStage: null };
+  }
+  const status = String(input.entitlementStatus || '').toLowerCase();
+  if (status === 'expired') {
+    return {
+      visible: true,
+      label: 'Free trial ended',
+      tone: 'red',
+      isReminderDay: true,
+      reminderStage: 'expired',
+    };
+  }
+  if (status !== 'trial') {
+    return { visible: false, label: '', tone: 'normal', isReminderDay: false, reminderStage: null };
+  }
+  const daysLeft = Math.max(1, Number(input.trialDaysRemaining) || 1);
+  if (daysLeft <= 1) {
+    return {
+      visible: true,
+      label: '1 day left in free trial',
+      tone: 'red',
+      isReminderDay: true,
+      reminderStage: 'day7',
+    };
+  }
+  if (daysLeft === 2) {
+    return {
+      visible: true,
+      label: '2 days left in free trial',
+      tone: 'amber',
+      isReminderDay: true,
+      reminderStage: 'day6',
+    };
+  }
+  if (daysLeft === 3) {
+    return {
+      visible: true,
+      label: '3 days left in free trial',
+      tone: 'amber',
+      isReminderDay: true,
+      reminderStage: 'day5',
+    };
+  }
+  return {
+    visible: true,
+    label: `${daysLeft} days left in free trial`,
+    tone: 'normal',
+    isReminderDay: false,
+    reminderStage: null,
+  };
+}
+
+export function getPaidRenewalBannerState(input: {
+  entitlementStatus?: string | null;
+  tier?: string | null;
+  tierExpiresAt?: string | null;
+  cancelAtPeriodEnd?: boolean;
+  isAdmin?: boolean;
+  nowMs?: number;
+}): {
+  showRenewalBanner: boolean;
+  showRenewButton: boolean;
+  label: string;
+  tone: 'amber' | 'red';
+  daysRemaining: number | null;
+} {
+  if (input.isAdmin || input.entitlementStatus !== 'paid' || !input.tierExpiresAt) {
+    return { showRenewalBanner: false, showRenewButton: false, label: '', tone: 'amber', daysRemaining: null };
+  }
+  const expMs = Date.parse(input.tierExpiresAt);
+  if (!Number.isFinite(expMs)) {
+    return { showRenewalBanner: false, showRenewButton: false, label: '', tone: 'amber', daysRemaining: null };
+  }
+  const nowMs = input.nowMs ?? Date.now();
+  const daysRemaining = Math.max(0, Math.ceil((expMs - nowMs) / MS_PER_DAY));
+  if (daysRemaining > 5) {
+    return { showRenewalBanner: false, showRenewButton: false, label: '', tone: 'amber', daysRemaining };
+  }
+  const planName = String(input.tier || '').toLowerCase() === 'premium' ? 'Premium' : 'Pro';
+  const suffix = input.cancelAtPeriodEnd ? ' (cancellation scheduled)' : '';
+  const tone = daysRemaining <= 1 ? 'red' : 'amber';
+  const label =
+    daysRemaining <= 1
+      ? `${planName} plan ends within 24 hours${suffix}`
+      : `${planName} plan ends in ${daysRemaining} days${suffix}`;
+  return { showRenewalBanner: true, showRenewButton: true, label, tone, daysRemaining };
+}
+
+export interface MarketFinderTierPolicy {
+  tier: MarketFinderTierId;
+  isAdmin: boolean;
+  showPrices: boolean;
+  showBestOdds: boolean;
+  showScorecard: boolean;
+  showAlternatives: boolean;
+  showOneLineWhy: boolean;
+  maxResults: number | null;
+  maxPerLeague: number | null;
+}
+
+export function getMarketFinderTierPolicy(
+  tier: MarketFinderTierId | string | undefined,
+  isAdmin: boolean = false
+): MarketFinderTierPolicy {
+  if (isAdmin || tier === 'premium') {
+    return {
+      tier: 'premium',
+      isAdmin,
+      showPrices: true,
+      showBestOdds: true,
+      showScorecard: true,
+      showAlternatives: true,
+      showOneLineWhy: true,
+      maxResults: null,
+      maxPerLeague: null,
+    };
+  }
+  if (tier === 'pro') {
+    return {
+      tier: 'pro',
+      isAdmin: false,
+      showPrices: false,
+      showBestOdds: false,
+      showScorecard: true,
+      showAlternatives: true,
+      showOneLineWhy: true,
+      maxResults: null,
+      maxPerLeague: null,
+    };
+  }
+  if (tier === 'basic') {
+    return {
+      tier: 'basic',
+      isAdmin: false,
+      showPrices: false,
+      showBestOdds: false,
+      showScorecard: false,
+      showAlternatives: false,
+      showOneLineWhy: true,
+      maxResults: 20,
+      maxPerLeague: 3,
+    };
+  }
+  return {
+    tier: 'free',
+    isAdmin: false,
+    showPrices: false,
+    showBestOdds: false,
+    showScorecard: false,
+    showAlternatives: false,
+    showOneLineWhy: false,
+    maxResults: 10,
+    maxPerLeague: 2,
+  };
+}
+
 export const SLIP_BUILDER_GLOBAL_BOUNDS = {
-  minTargetOdds: 1.5,
-  maxTargetOdds: 10000,
-  targetToleranceRatio: 0.2,
   minLegs: 1,
-  maxLegs: 20,
-  maxSameLeagueLegs: 2,
-  minLegOdds: 1.1,
-  ultraShortOddsThreshold: 1.1,
-  minCalibratedProbability: 0.5,
-  maxPriceAgeMinutes: 120,
-} as const;
+  maxLegs: 8,
+  minLegOdds: 1.08,
+  minTargetOdds: 1.2,
+  maxTargetOdds: 25.0,
+  minCalibratedProbability: 0.45,
+  maxPriceAgeMinutes: 180,
+  maxSameLeagueLegs: 3,
+  targetToleranceRatio: 0.25,
+  ultraShortOddsThreshold: 1.15,
+};
 
 export interface SlipRiskRuleConfig {
   id: SlipRiskLevel;
   label: string;
   description: string;
   minCalibratedProbability: number;
-  maxLegs: number;
   maxUnder60Legs: number;
-  style: SlipBuildStyle;
+  maxLegs: number;
 }
 
 export const SLIP_RISK_RULES: Record<SlipRiskLevel, SlipRiskRuleConfig> = {
   safe: {
     id: 'safe',
     label: 'Lower risk',
-    description: 'High-probability legs (62%+ floor) prioritizing hit rate over extreme odds',
+    description: 'High probability legs only with strict drawdown controls',
     minCalibratedProbability: 0.62,
-    maxLegs: 8,
     maxUnder60Legs: 0,
-    style: 'safest',
+    maxLegs: 5,
   },
   balanced: {
     id: 'balanced',
     label: 'Balanced',
-    description: 'Mix of core picks and medium-tier value options (55%+ floor)',
-    minCalibratedProbability: 0.55,
-    maxLegs: 12,
-    maxUnder60Legs: 3,
-    style: 'balanced',
+    description: 'Mixes steady anchor legs with selective moderate odds value',
+    minCalibratedProbability: 0.54,
+    maxUnder60Legs: 1,
+    maxLegs: 6,
   },
   bold: {
     id: 'bold',
     label: 'Risky',
-    description: 'Includes higher-odds legs down to 50% calibrated probability and goal-run options',
-    minCalibratedProbability: 0.5,
-    maxLegs: 20,
-    maxUnder60Legs: 12,
-    style: 'bold',
+    description: 'Allows higher odds longshot legs to reach bigger multipliers',
+    minCalibratedProbability: 0.46,
+    maxUnder60Legs: 3,
+    maxLegs: 8,
   },
 };
 
 export const BOLD_LEG_CONFIG = {
+  minCalibratedProbability: 0.42,
+  maxCalibratedProbability: 0.65,
   maxAddedBoldLegs: 2,
-  minCalibratedProbability: 0.5,
-  maxCalibratedProbability: 0.62,
-} as const;
+};
 
-export const SLIP_SCANNER_CONFIG = {
-  maxImageBytesClient: 2_000_000,
-  maxImageBytesServer: 4_000_000,
-} as const;
-
-export const SLIP_SCANNER_STAGE2_CONFIG = {
-  minProbability: 0.5,
-  keepMinProbability: 0.6,
-  keepMinLift: 0.02,
-  changeMinAltLift: 0.02,
-  minHistoryMatches: 5,
-  staleMaxDays: 14,
-  highAbstentionRatio: 0.5,
-} as const;
-
-export function formatNaira(amountNgn: number): string {
-  const n = Math.round(Number(amountNgn) || 0);
-  return `\u20a6${n.toLocaleString('en-NG')}`;
-}
-
-export function formatMonthlyPrice(tierId: AccountTierId): string {
-  const rule = TIER_RULES[tierId];
-  if (!rule || rule.monthlyPriceNgn <= 0) return 'Free';
-  return `${formatNaira(rule.monthlyPriceNgn)}/mo`;
-}
-
-export function normalizeSlipRiskLevel(raw: string | null | undefined): SlipRiskLevel {
+export function normalizeSlipRiskLevel(raw: unknown): SlipRiskLevel {
   const v = String(raw || '').toLowerCase();
   if (v === 'bold' || v === 'risky') return 'bold';
   if (v === 'balanced') return 'balanced';
@@ -193,183 +376,24 @@ export function getMaxLegsForTargetOdds(
   explicitMaxLegs?: number,
   riskLevel: SlipRiskLevel = 'safe'
 ): number {
-  const riskCfg = SLIP_RISK_RULES[normalizeSlipRiskLevel(riskLevel)];
-  if (typeof explicitMaxLegs === 'number' && Number.isFinite(explicitMaxLegs) && explicitMaxLegs >= 1) {
+  if (typeof explicitMaxLegs === 'number' && Number.isFinite(explicitMaxLegs) && explicitMaxLegs > 0) {
     return Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs, Math.max(1, Math.round(explicitMaxLegs)));
   }
-  const t = Math.max(1.5, Number(targetOdds) || 2);
-  let base: number;
-  if (t <= 2.5) base = 3;
-  else if (t <= 5) base = 5;
-  else if (t <= 15) base = 8;
-  else if (t <= 60) base = 12;
-  else if (t <= 500) base = 16;
-  else base = 20;
-  return Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs, Math.max(base, Math.min(riskCfg.maxLegs, base)));
+  const rule = SLIP_RISK_RULES[normalizeSlipRiskLevel(riskLevel)];
+  if (!Number.isFinite(targetOdds) || targetOdds <= 2.2) return Math.min(rule.maxLegs, 3);
+  if (targetOdds <= 5) return Math.min(rule.maxLegs, 4);
+  if (targetOdds <= 10) return Math.min(rule.maxLegs, 6);
+  return rule.maxLegs;
 }
 
-export function formatTargetOddsCeilingText(targetOdds: number): string {
-  const t = Math.max(1.01, Number(targetOdds) || 2);
-  const fairCeilingPct = (1 / t) * 100;
-  const formattedPct = fairCeilingPct < 1 ? fairCeilingPct.toFixed(2) : fairCeilingPct.toFixed(1);
-  return `No real-money slip at ${t >= 100 ? Math.round(t).toLocaleString('en-US') : t.toFixed(2)} odds can reliably exceed ~${formattedPct}% fair win probability`;
-}
-
-export function calculateProToPremiumUpgradeQuote(params: {
-  tierExpiresAt: string | null;
-  nowMs?: number;
-}): {
-  basePriceNgn: number;
-  chargeNgn: number;
-  chargeKobo: number;
-  creditNgn: number;
-  remainingDays: number;
-  remainingWholeDays: number;
-  newExpiryIso: string;
-} {
-  const nowMs = params.nowMs ?? Date.now();
-  const basePriceNgn = TIER_RULES.premium.monthlyPriceNgn;
-  const proPriceNgn = TIER_RULES.pro.monthlyPriceNgn;
-  const expMs = params.tierExpiresAt ? Date.parse(params.tierExpiresAt) : NaN;
-  const remainingDays =
-    Number.isFinite(expMs) && expMs > nowMs
-      ? Math.min(PLAN_PERIOD_DAYS, Math.max(0, (expMs - nowMs) / MS_PER_DAY))
-      : 0;
-  const remainingWholeDays = Math.ceil(remainingDays);
-  const creditNgn = Math.min(
-    basePriceNgn - 100,
-    Math.max(0, Math.round((proPriceNgn / PLAN_PERIOD_DAYS) * remainingDays))
-  );
-  const chargeNgn = Math.max(100, basePriceNgn - creditNgn);
-  return {
-    basePriceNgn,
-    chargeNgn,
-    chargeKobo: chargeNgn * 100,
-    creditNgn,
-    remainingDays,
-    remainingWholeDays,
-    newExpiryIso: new Date(nowMs + PLAN_PERIOD_DAYS * MS_PER_DAY).toISOString(),
-  };
-}
-
-export interface TrialBannerState {
-  visible: boolean;
-  tone: 'normal' | 'amber' | 'red';
-  label: string;
-  isReminderDay: boolean;
-  reminderStage: 'day5' | 'day7' | 'expired' | null;
-}
-
-export function getTrialBannerState(params: {
-  entitlementStatus?: 'admin' | 'paid' | 'trial' | 'expired';
-  trialDaysRemaining?: number;
-  isAdmin?: boolean;
-}): TrialBannerState {
-  if (params.isAdmin || params.entitlementStatus === 'admin' || params.entitlementStatus === 'paid') {
-    return { visible: false, tone: 'normal', label: '', isReminderDay: false, reminderStage: null };
-  }
-  if (params.entitlementStatus === 'expired') {
-    return {
-      visible: true,
-      tone: 'red',
-      label: 'Trial ended',
-      isReminderDay: true,
-      reminderStage: 'expired',
-    };
-  }
-  if (params.entitlementStatus === 'trial') {
-    const days = Math.max(1, Number(params.trialDaysRemaining) || 1);
-    const dayWord = days === 1 ? 'day' : 'days';
-    if (days <= 1) {
-      return {
-        visible: true,
-        tone: 'amber',
-        label: `Trial: ${days} ${dayWord} left`,
-        isReminderDay: true,
-        reminderStage: 'day7',
-      };
-    }
-    if (days <= 2) {
-      return {
-        visible: true,
-        tone: 'amber',
-        label: `Trial: ${days} ${dayWord} left`,
-        isReminderDay: true,
-        reminderStage: 'day5',
-      };
-    }
-    return {
-      visible: true,
-      tone: 'normal',
-      label: `Pro trial: ${days} ${dayWord} left`,
-      isReminderDay: false,
-      reminderStage: null,
-    };
-  }
-  return { visible: false, tone: 'normal', label: '', isReminderDay: false, reminderStage: null };
-}
-
-export interface PaidRenewalBannerState {
-  showRenewalBanner: boolean;
-  showRenewButton: boolean;
-  tone: 'amber' | 'red';
-  label: string;
-  daysRemaining: number | null;
-}
-
-export function getPaidRenewalBannerState(params: {
-  entitlementStatus?: 'admin' | 'paid' | 'trial' | 'expired';
-  tier?: AccountTierId;
-  tierExpiresAt?: string | null;
-  cancelAtPeriodEnd?: boolean;
-  isAdmin?: boolean;
-  nowMs?: number;
-}): PaidRenewalBannerState {
-  if (params.isAdmin || params.entitlementStatus !== 'paid' || !params.tierExpiresAt) {
-    return {
-      showRenewalBanner: false,
-      showRenewButton: false,
-      tone: 'amber',
-      label: '',
-      daysRemaining: null,
-    };
-  }
-
-  const nowMs = params.nowMs ?? Date.now();
-  const expMs = Date.parse(params.tierExpiresAt);
-  if (!Number.isFinite(expMs)) {
-    return {
-      showRenewalBanner: false,
-      showRenewButton: false,
-      tone: 'amber',
-      label: '',
-      daysRemaining: null,
-    };
-  }
-
-  const daysRemaining = Math.max(0, Math.ceil((expMs - nowMs) / MS_PER_DAY));
-  const planName = params.tier === 'premium' ? 'Premium' : 'Pro';
-  const showRenewButton = daysRemaining <= 7;
-  const showRenewalBanner = daysRemaining <= 5;
-  const tone: 'amber' | 'red' = daysRemaining <= 2 ? 'red' : 'amber';
-  const dayWord = daysRemaining === 1 ? 'day' : 'days';
-  const label = params.cancelAtPeriodEnd
-    ? `${planName} ends in ${daysRemaining} ${dayWord} (not renewing)`
-    : `${planName} expires in ${daysRemaining} ${dayWord}`;
-
-  return {
-    showRenewalBanner,
-    showRenewButton,
-    tone,
-    label,
-    daysRemaining,
-  };
+export function formatTargetOddsCeilingText(maxTargetOdds: number | null): string {
+  if (maxTargetOdds === null) return `${SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds.toFixed(2)}x`;
+  return `${maxTargetOdds.toFixed(2)}x`;
 }
 
 export interface SlipBuilderTierPolicy {
   tier: AccountTierId;
   isAdmin: boolean;
-  enabled: boolean;
   dailyBuildLimit: number | null;
   maxTargetOdds: number;
   allowedStyles: SlipRiskLevel[];
@@ -377,25 +401,13 @@ export interface SlipBuilderTierPolicy {
 }
 
 export function getSlipBuilderTierPolicy(
-  tier?: AccountTierId | null,
+  tier: AccountTierId | string | undefined,
   isAdmin: boolean = false
 ): SlipBuilderTierPolicy {
-  if (isAdmin) {
+  if (isAdmin || tier === 'premium') {
     return {
       tier: 'premium',
-      isAdmin: true,
-      enabled: true,
-      dailyBuildLimit: null,
-      maxTargetOdds: SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds,
-      allowedStyles: ['safe', 'balanced', 'bold'],
-      bestPriceComparison: true,
-    };
-  }
-  if (tier === 'premium') {
-    return {
-      tier: 'premium',
-      isAdmin: false,
-      enabled: true,
+      isAdmin,
       dailyBuildLimit: null,
       maxTargetOdds: SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds,
       allowedStyles: ['safe', 'balanced', 'bold'],
@@ -406,23 +418,36 @@ export function getSlipBuilderTierPolicy(
     return {
       tier: 'pro',
       isAdmin: false,
-      enabled: true,
-      dailyBuildLimit: 15,
-      maxTargetOdds: 50,
-      allowedStyles: ['safe', 'balanced', 'bold'],
+      dailyBuildLimit: 5,
+      maxTargetOdds: 8.0,
+      allowedStyles: ['safe', 'balanced'],
       bestPriceComparison: false,
     };
   }
   return {
     tier: 'free',
     isAdmin: false,
-    enabled: false,
     dailyBuildLimit: 0,
-    maxTargetOdds: 5,
+    maxTargetOdds: 3.0,
     allowedStyles: ['safe'],
     bestPriceComparison: false,
   };
 }
+
+export const SLIP_SCANNER_CONFIG = {
+  maxImageBytesClient: 2_500_000,
+  maxImageBytesServer: 4_500_000,
+};
+
+export const SLIP_SCANNER_STAGE2_CONFIG = {
+  minProbability: 0.5,
+  keepMinProbability: 0.56,
+  keepMinLift: 0.01,
+  changeMinAltLift: 0.03,
+  minHistoryMatches: 8,
+  staleMaxDays: 21,
+  highAbstentionRatio: 0.4,
+};
 
 export interface SlipScannerTierPolicy {
   tier: AccountTierId;
@@ -432,31 +457,23 @@ export interface SlipScannerTierPolicy {
 }
 
 export function getSlipScannerTierPolicy(
-  tier?: AccountTierId | null,
+  tier: AccountTierId | string | undefined,
   isAdmin: boolean = false
 ): SlipScannerTierPolicy {
-  if (isAdmin) {
+  if (isAdmin || tier === 'premium') {
     return {
       tier: 'premium',
-      isAdmin: true,
+      isAdmin,
       enabled: true,
       dailyScanLimit: null,
-    };
-  }
-  if (tier === 'premium') {
-    return {
-      tier: 'premium',
-      isAdmin: false,
-      enabled: true,
-      dailyScanLimit: 25,
     };
   }
   if (tier === 'pro') {
     return {
       tier: 'pro',
       isAdmin: false,
-      enabled: false,
-      dailyScanLimit: 0,
+      enabled: true,
+      dailyScanLimit: 3,
     };
   }
   return {
@@ -464,56 +481,5 @@ export function getSlipScannerTierPolicy(
     isAdmin: false,
     enabled: false,
     dailyScanLimit: 0,
-  };
-}
-
-export interface MarketFinderTierPolicy {
-  tier: MarketFinderTierId;
-  isAdmin: boolean;
-  maxPerLeague: number | null;
-  showPrices: boolean;
-  showBestOdds: boolean;
-  showOneLineWhy: boolean;
-  showScorecard: boolean;
-  showAlternatives: boolean;
-}
-
-export function getMarketFinderTierPolicy(
-  tier?: MarketFinderTierId | null,
-  isAdmin: boolean = false
-): MarketFinderTierPolicy {
-  if (isAdmin || tier === 'premium') {
-    return {
-      tier: 'premium',
-      isAdmin,
-      maxPerLeague: null,
-      showPrices: true,
-      showBestOdds: true,
-      showOneLineWhy: true,
-      showScorecard: true,
-      showAlternatives: true,
-    };
-  }
-  if (tier === 'pro' || tier === 'basic') {
-    return {
-      tier,
-      isAdmin: false,
-      maxPerLeague: null,
-      showPrices: true,
-      showBestOdds: false,
-      showOneLineWhy: true,
-      showScorecard: true,
-      showAlternatives: true,
-    };
-  }
-  return {
-    tier: 'free',
-    isAdmin: false,
-    maxPerLeague: 3,
-    showPrices: false,
-    showBestOdds: false,
-    showOneLineWhy: false,
-    showScorecard: false,
-    showAlternatives: false,
   };
 }

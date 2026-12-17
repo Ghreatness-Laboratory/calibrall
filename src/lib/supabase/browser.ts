@@ -1,110 +1,59 @@
-'use client';
-
 import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-export const BROWSER_AUTH_TIMEOUT_MS = 3000;
-
 let cachedBrowserClient: SupabaseClient | null = null;
 
-export function getPublicSupabaseConfig(): {
-  url: string;
-  anonKey: string;
-  isConfigured: boolean;
-} {
+function getBrowserSupabaseConfig(): { url: string; anonKey: string; configured: boolean } {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
   const anonKey = (
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     ''
   ).trim();
-
-  const isConfigured = Boolean(
-    url &&
-      url.startsWith('https://') &&
-      !url.includes('your-project-id') &&
-      anonKey
-  );
-
-  return { url, anonKey, isConfigured };
+  const validUrl = Boolean(url && url.startsWith('https://') && !url.includes('your-project-id'));
+  return {
+    url,
+    anonKey,
+    configured: Boolean(validUrl && anonKey),
+  };
 }
 
 export function isBrowserSupabaseConfigured(): boolean {
-  return getPublicSupabaseConfig().isConfigured;
+  return getBrowserSupabaseConfig().configured;
 }
 
-function browserFetchWithTimeout(
-  input: RequestInfo | URL,
-  init?: RequestInit
-): Promise<Response> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), BROWSER_AUTH_TIMEOUT_MS);
-
-  if (init?.signal) {
-    if (init.signal.aborted) {
-      controller.abort();
-    } else {
-      init.signal.addEventListener('abort', () => controller.abort(), { once: true });
-    }
+export function getSupabaseBrowserClient(): SupabaseClient | null {
+  if (typeof window === 'undefined') return null;
+  const { url, anonKey, configured } = getBrowserSupabaseConfig();
+  if (!configured) return null;
+  if (!cachedBrowserClient) {
+    cachedBrowserClient = createBrowserClient(url, anonKey);
   }
-
-  return fetch(input, { ...init, signal: controller.signal }).finally(() => {
-    clearTimeout(timeoutId);
-  });
+  return cachedBrowserClient;
 }
 
 export function clearClientAuthCookiesAndStorage(): void {
-  if (typeof document !== 'undefined') {
-    const rawCookies = document.cookie ? document.cookie.split(';') : [];
-    const secureFlag =
-      typeof window !== 'undefined' && window.location?.protocol === 'https:'
-        ? '; Secure'
-        : '';
-    for (const part of rawCookies) {
-      const eqIdx = part.indexOf('=');
-      if (eqIdx === -1) continue;
-      const name = part.slice(0, eqIdx).trim();
-      if (
-        name.startsWith('sb-') ||
-        name === 'calibrall_local_session' ||
-        name === 'calibrall_auth_next'
-      ) {
-        document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax${secureFlag}`;
+  if (typeof window === 'undefined') return;
+  try {
+    const cookies = document.cookie ? document.cookie.split(';') : [];
+    for (const raw of cookies) {
+      const name = raw.split('=')[0]?.trim();
+      if (!name) continue;
+      if (name.startsWith('sb-') || name.includes('supabase') || name === 'calibrall_local_session') {
+        document.cookie = `${name}=; Max-Age=0; path=/; SameSite=Lax`;
       }
     }
+  } catch {
+    // ignore
   }
-  if (typeof window !== 'undefined') {
-    try {
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < window.localStorage.length; i++) {
-        const k = window.localStorage.key(i);
-        if (k && (k.startsWith('sb-') || k.includes('supabase.auth'))) {
-          keysToRemove.push(k);
-        }
+  try {
+    for (let i = window.localStorage.length - 1; i >= 0; i--) {
+      const key = window.localStorage.key(i);
+      if (key && (key.startsWith('sb-') || key.includes('supabase'))) {
+        window.localStorage.removeItem(key);
       }
-      for (const k of keysToRemove) {
-        window.localStorage.removeItem(k);
-      }
-    } catch {
-      // ignore storage errors
     }
+  } catch {
+    // ignore
   }
-}
-
-/**
- * Browser-side Supabase client used STRICTLY for Supabase Authentication flows
- * (sign up, sign in, Google OAuth, password reset, sign out).
- * All picks, fixtures, history, and model outputs are read exclusively via authenticated /api/* routes.
- */
-export function getSupabaseBrowserClient(): SupabaseClient | null {
-  const { url, anonKey, isConfigured } = getPublicSupabaseConfig();
-  if (!isConfigured) return null;
-  if (!cachedBrowserClient) {
-    cachedBrowserClient = createBrowserClient(url, anonKey, {
-      global: {
-        fetch: browserFetchWithTimeout,
-      },
-    });
-  }
-  return cachedBrowserClient;
 }

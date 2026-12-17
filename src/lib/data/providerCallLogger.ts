@@ -75,7 +75,9 @@ export function parseFootballDataWaitSeconds(
   bodyText: string,
   quotaHeaders: Record<string, string> = {}
 ): number | null {
-  const match = String(bodyText || '').match(/wait\s+(\d+)\s*seconds?/i);
+  const match =
+    String(bodyText || '').match(/wait\s+(\d+)\s*seconds?/i) ||
+    String(bodyText || '').match(/retry\s+(?:after|in)\s+(\d+)\s*seconds?/i);
   if (match) {
     const parsed = parseInt(match[1], 10);
     if (Number.isFinite(parsed) && parsed >= 0) {
@@ -105,14 +107,16 @@ async function acquireFootballDataThrottleSlot(signal?: AbortSignal | null): Pro
 
   await prev;
   try {
-    if (signal?.aborted) return;
-    const lastMs = globalThis.__calibrallFdOrgLastCallMs || 0;
-    const elapsed = Date.now() - lastMs;
-    const waitMs = Math.max(0, FD_ORG_MIN_INTERVAL_MS - elapsed);
-    if (waitMs > 0) {
+    while (!signal?.aborted) {
+      const lastMs = globalThis.__calibrallFdOrgLastCallMs || 0;
+      const elapsed = Date.now() - lastMs;
+      const waitMs = Math.max(0, FD_ORG_MIN_INTERVAL_MS - elapsed);
+      if (waitMs <= 0) break;
       await sleepMs(waitMs);
     }
-    globalThis.__calibrallFdOrgLastCallMs = Date.now();
+    if (!signal?.aborted) {
+      globalThis.__calibrallFdOrgLastCallMs = Date.now();
+    }
   } finally {
     release();
   }
@@ -342,7 +346,7 @@ export async function loggedProviderFetch(
           Date.now() + cooldownMs - FD_ORG_MIN_INTERVAL_MS
         );
         console.warn(
-          `[football-data] HTTP 429 on ${sanitizedEndpoint}; sleeping ${sleepSeconds}s before retry ${attempt + 1}/${max429Retries}`
+          `[football-data] HTTP 429 on ${sanitizedEndpoint}; sleeping ${Math.ceil(cooldownMs / 1000)}s before retry ${attempt + 1}/${max429Retries}`
         );
         await sleepMs(cooldownMs);
         continue;

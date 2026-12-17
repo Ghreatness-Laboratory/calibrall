@@ -1,20 +1,24 @@
 export type DayFilterType = 'ALL' | 'today' | 'tomorrow' | 'weekend';
 
-function utcDateStr(d: Date): string {
-  return d.toISOString().slice(0, 10);
+function toUtcDateString(d: Date): string {
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
-export function computeRequestDateWindow(daysAhead: number = 14): {
+export function computeRequestDateWindow(daysForward: number = 14): {
   dateFrom: string;
   dateTo: string;
   datesList: string[];
 } {
   const now = new Date();
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const count = Math.max(1, Math.floor(daysAhead) || 14);
+  const startUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const clampedDays = Math.max(1, Math.min(60, Math.round(daysForward || 14)));
   const datesList: string[] = [];
-  for (let i = 0; i <= count; i++) {
-    datesList.push(utcDateStr(new Date(start.getTime() + i * 86_400_000)));
+  for (let i = 0; i <= clampedDays; i++) {
+    const d = new Date(startUtc.getTime() + i * 86_400_000);
+    datesList.push(toUtcDateString(d));
   }
   return {
     dateFrom: datesList[0],
@@ -24,45 +28,37 @@ export function computeRequestDateWindow(daysAhead: number = 14): {
 }
 
 export function matchesDayFilter(
-  kickoffIso: string | null | undefined,
-  dayFilter: DayFilterType | string | undefined | null
+  kickoffTime: string | null | undefined,
+  dayFilter: DayFilterType | string | undefined | null,
+  nowMs: number = Date.now()
 ): boolean {
-  if (!dayFilter || String(dayFilter).toUpperCase() === 'ALL') return true;
-  if (!kickoffIso) return false;
-  const ts = Date.parse(kickoffIso);
-  if (!Number.isFinite(ts)) return false;
+  if (!dayFilter || dayFilter === 'ALL' || dayFilter === 'all') return true;
+  if (!kickoffTime) return false;
+  const koMs = Date.parse(kickoffTime);
+  if (!Number.isFinite(koMs)) return false;
 
-  const kickoffDate = new Date(ts);
-  const kDay = utcDateStr(kickoffDate);
+  const koDate = new Date(koMs);
+  const now = new Date(nowMs);
 
-  const now = new Date();
-  const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const todayStr = utcDateStr(new Date(todayStart));
-  const tomorrowStr = utcDateStr(new Date(todayStart + 86_400_000));
-  const yesterdayStr = utcDateStr(new Date(todayStart - 86_400_000));
+  const todayKey = toUtcDateString(now);
+  const koKey = toUtcDateString(koDate);
 
-  const normalized = String(dayFilter).toLowerCase();
-  if (normalized === 'today') {
-    return kDay === todayStr;
+  if (dayFilter === 'today') {
+    return koKey === todayKey;
   }
-  if (normalized === 'tomorrow') {
-    return kDay === tomorrowStr;
+
+  if (dayFilter === 'tomorrow') {
+    const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+    return koKey === toUtcDateString(tomorrow);
   }
-  if (normalized === 'yesterday') {
-    return kDay === yesterdayStr;
-  }
-  if (normalized === 'next3') {
-    const endStr = utcDateStr(new Date(todayStart + 2 * 86_400_000));
-    return kDay >= todayStr && kDay <= endStr;
-  }
-  if (normalized === 'next7') {
-    const endStr = utcDateStr(new Date(todayStart + 6 * 86_400_000));
-    return kDay >= todayStr && kDay <= endStr;
-  }
-  if (normalized === 'weekend') {
-    const dow = kickoffDate.getUTCDay();
-    const endStr = utcDateStr(new Date(todayStart + 6 * 86_400_000));
-    return kDay >= todayStr && kDay <= endStr && (dow === 0 || dow === 5 || dow === 6);
+
+  if (dayFilter === 'weekend') {
+    // Upcoming/current Friday, Saturday, or Sunday within next 7 days
+    const startOfTodayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const diffDays = (koMs - startOfTodayMs) / 86_400_000;
+    if (diffDays < -0.5 || diffDays > 7.5) return false;
+    const dow = koDate.getUTCDay(); // 0=Sun, 5=Fri, 6=Sat
+    return dow === 5 || dow === 6 || dow === 0;
   }
 
   return true;

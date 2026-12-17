@@ -1,31 +1,27 @@
-interface CacheEntry<T> {
-  data: T;
-  status: number;
-  expiresAt: number;
-}
-
-const memoryCache = new Map<string, CacheEntry<any>>();
-const inflightRequests = new Map<string, Promise<CachedFetchResult<any>>>();
-
-export interface CachedFetchResult<T> {
+export interface CachedFetchResult<T = any> {
   ok: boolean;
   status: number;
   data: T | null;
   fromCache: boolean;
+  error?: string;
 }
 
-export interface CachedFetchOptions extends RequestInit {
-  ttlMs?: number;
-  bypassCache?: boolean;
+interface CacheEntry {
+  data: any;
+  status: number;
+  expiresAt: number;
 }
 
-export function bustClientFetchCache(urlPrefix?: string): void {
-  if (!urlPrefix) {
+const memoryCache = new Map<string, CacheEntry>();
+const inFlight = new Map<string, Promise<CachedFetchResult<any>>>();
+
+export function bustClientFetchCache(prefixOrUrl?: string): void {
+  if (!prefixOrUrl) {
     memoryCache.clear();
     return;
   }
   for (const key of Array.from(memoryCache.keys())) {
-    if (key.startsWith(urlPrefix)) {
+    if (key.includes(prefixOrUrl)) {
       memoryCache.delete(key);
     }
   }
@@ -33,68 +29,76 @@ export function bustClientFetchCache(urlPrefix?: string): void {
 
 export async function cachedFetchJson<T = any>(
   url: string,
-  options: CachedFetchOptions = {}
+  options?: {
+    ttlMs?: number;
+    bypassCache?: boolean;
+    fetchInit?: RequestInit;
+  }
 ): Promise<CachedFetchResult<T>> {
-  const { ttlMs = 60_000, bypassCache = false, ...fetchInit } = options;
-  const method = String(fetchInit.method || 'GET').toUpperCase();
-  const cacheKey = `${method}:${url}`;
+  const ttlMs = options?.ttlMs ?? 60_000;
+  const bypassCache = Boolean(options?.bypassCache);
   const now = Date.now();
 
-  if (method === 'GET' && !bypassCache) {
-    const existing = memoryCache.get(cacheKey);
-    if (existing && existing.expiresAt > now) {
+  if (!bypassCache) {
+    const cached = memoryCache.get(url);
+    if (cached && cached.expiresAt > now) {
       return {
-        ok: existing.status >= 200 && existing.status < 300,
-        status: existing.status,
-        data: existing.data as T,
+        ok: true,
+        status: cached.status,
+        data: cached.data as T,
         fromCache: true,
       };
     }
-
-    const pending = inflightRequests.get(cacheKey);
-    if (pending) {
-      return pending as Promise<CachedFetchResult<T>>;
+    const existing = inFlight.get(url);
+    if (existing) {
+      return existing as Promise<CachedFetchResult<T>>;
     }
   }
 
-  const exec = (async (): Promise<CachedFetchResult<T>> => {
+  const run = (async (): Promise<CachedFetchResult<T>> => {
     try {
-      const response = await fetch(url, {
-        ...fetchInit,
-        headers: {
-          Accept: 'application/json',
-          ...(fetchInit.headers || {}),
-        },
+      const res = await fetch(url, {
+        ...options?.fetchInit,
+        cache: bypassCache ? 'no-store' : options?.fetchInit?.cache ?? 'default',
       });
-      const data = (await response.json().catch(() => null)) as T | null;
-      if (method === 'GET' && response.ok && ttlMs > 0) {
-        memoryCache.set(cacheKey, {
-          data,
-          status: response.status,
+      const text = await res.text();
+      let parsed: T | null = null;
+      if (text) {
+        try {
+          parsed = JSON.parse(text) as T;
+        } catch {
+          parsed = null;
+        }
+      }
+      if (res.ok && parsed !== null && ttlMs > 0) {
+        memoryCache.set(url, {
+          data: parsed,
+          status: res.status,
           expiresAt: Date.now() + ttlMs,
         });
       }
       return {
-        ok: response.ok,
-        status: response.status,
-        data,
+        ok: res.ok,
+        status: res.status,
+        data: parsed,
         fromCache: false,
+        error: res.ok ? undefined : `HTTP ${res.status}`,
       };
-    } catch {
+    } catch (err: any) {
       return {
         ok: false,
         status: 0,
         data: null,
         fromCache: false,
+        error: err?.message || 'Network error',
       };
     } finally {
-      inflightRequests.delete(cacheKey);
+      inFlight.delete(url);
     }
   })();
 
-  if (method === 'GET' && !bypassCache) {
-    inflightRequests.set(cacheKey, exec);
+  if (!bypassCache) {
+    inFlight.set(url, run);
   }
-
-  return exec;
+  return run;
 }
