@@ -33,6 +33,7 @@ import { getBudgetSummary, PROVIDER_BUDGETS, type SyncMode } from '@/lib/data/pr
 import {
   computeSyncFreshnessSummary,
   getNextUtcMidnightIso,
+  type LatestFailedWorkflowRun,
 } from '@/lib/admin/syncFreshnessHelpers';
 import { serverCache } from '@/lib/cache/serverCache';
 import { bustBasketballSlateCache } from '@/lib/basketball/readService';
@@ -52,8 +53,11 @@ import {
 import { getStaleFixturesAudit, runSeasonCatchupBatch } from '@/lib/data/resultsIngestion';
 import { getRecentApiResponseLogs } from '@/lib/data/apiResponseLogger';
 import {
+  readCatchupStepState,
   readSyncStepStates,
+  resetCatchupStepState,
   runSyncStep,
+  saveCatchupStepState,
   type SyncStepName,
 } from '@/lib/data/syncStepService';
 import { getAdminScannedSlipsSummary } from '@/lib/slips/scannedSlipStore';
@@ -789,27 +793,37 @@ export async function getAdminOverview() {
     goalRunsCalibration.realGoalOrderSettled >= goalRunsCalibration.targetSampleSize;
   goalRunsCalibration.promotionEligible = false;
 
+  const repoSlug =
+    process.env.GITHUB_REPOSITORY?.trim() || 'Ghreatness-Laboratory/calibrall';
+  const githubActionsUrl = `https://github.com/${repoSlug}/actions`;
+
   const [
     footballStatus,
     basketballStatus,
     syncStates,
     stepStates,
+    catchupProgress,
     oddsCreditsToday,
     footballFreshness,
     basketballFreshness,
+    githubWorkflowRun,
   ] = await Promise.all([
     matchesStore.getDataStatus(),
     getBasketballDataStatus(),
     getAllProviderSyncStates(),
     readSyncStepStates(),
+    readCatchupStepState(),
     getTheOddsApiCreditsUsedToday(),
     getStoredSportFreshness('football'),
     getStoredSportFreshness('basketball'),
+    fetchLatestFailedGithubWorkflowRun(repoSlug),
   ]);
 
   const syncFreshness = computeSyncFreshnessSummary({
     syncStates,
     stepStates,
+    githubWorkflowRun,
+    githubActionsUrl,
     nowMs: now.getTime(),
   });
 
@@ -887,6 +901,8 @@ export async function getAdminOverview() {
       isSyncStaleOver6h: syncFreshness.isSyncStaleOver6h,
       nextScheduledRunAt: syncFreshness.nextScheduledRunAt,
       scheduledCronUtc: syncFreshness.scheduledCronUtc,
+      latestFailedWorkflowRun: syncFreshness.latestFailedWorkflowRun,
+      githubActionsUrl,
       footballFreshness: {
         fixtureCount: footballFreshness.fixtureCount,
         newestUpdatedAt: footballFreshness.newestUpdatedAt,
@@ -932,8 +948,74 @@ export async function getAdminOverview() {
     goalRunsCalibration,
     slipCalibration: getSlipCalibrationTable(),
     scannedSlips: await getAdminScannedSlipsSummary(),
+    catchupProgress,
     recomputeProgress: await readRecomputeProgress(),
   };
+}
+
+async function fetchLatestFailedGithubWorkflowRun(
+  repoSlug: string
+): Promise<LatestFailedWorkflowRun | null> {
+  const cacheKey = `admin:github_failed_run:${repoSlug}`;
+  const cached = serverCache.get<LatestFailedWorkflowRun | null>(cacheKey);
+  if (cached !== undefined && cached !== null) {
+    return cached;
+  }
+
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'calibrall-admin-overview',
+    };
+    const token = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const res = await fetch(
+      `https://api.github.com/repos/${repoSlug}/actions/runs?per_page=10`,
+      {
+        headers,
+        signal: AbortSignal.timeout(2500),
+      }
+    );
+    if (!res.ok) return null;
+    const json = await res.json().catch(() => null);
+    const runs = Array.isArray(json?.workflow_runs) ? json.workflow_runs : [];
+    const failedRun = runs.find((run: any) => {
+      if (run?.status !== 'completed') return false;
+      const c = String(run?.conclusion || '').toLowerCase();
+      return (
+        c === 'failure' ||
+        c === 'timed_out' ||
+        c === 'cancelled' ||
+        c === 'startup_failure' ||
+        c === 'action_required'
+      );
+    });
+    if (!failedRun) return null;
+
+    const result: LatestFailedWorkflowRun = {
+      workflowName: String(failedRun.name || 'GitHub Actions Workflow'),
+      runId: failedRun.id ? String(failedRun.id) : null,
+      runNumber:
+        typeof failedRun.run_number === 'number' && failedRun.run_number > 0
+          ? failedRun.run_number
+          : null,
+      runUrl: failedRun.html_url ? String(failedRun.html_url) : null,
+      failedAt: String(failedRun.updated_at || failedRun.created_at || new Date().toISOString()),
+      failedStep: null,
+      error: failedRun.conclusion
+        ? `Workflow ${String(failedRun.conclusion).replace(/_/g, ' ')}`
+        : null,
+      conclusion: failedRun.conclusion ? String(failedRun.conclusion) : null,
+      source: 'github_api',
+    };
+    serverCache.set(cacheKey, result, 60);
+    return result;
+  } catch {
+    return null;
+  }
 }
 
 export async function listAdminUsers(options: {
@@ -2661,11 +2743,42 @@ export async function getDatabaseSizeBytes(): Promise<number | null> {
 
 export async function triggerCatchupResultsBatch(
   adminSession: ServerAuthSession | null,
-  options?: { cursor?: number; timeBudgetMs?: number }
+  options?: { cursor?: number; timeBudgetMs?: number; reset?: boolean }
 ) {
   const databaseSizeBytesBefore = await getDatabaseSizeBytes();
+  let prevState = options?.reset
+    ? await resetCatchupStepState()
+    : await readCatchupStepState();
+
+  const startCursor =
+    typeof options?.cursor === 'number'
+      ? Math.max(0, Math.floor(options.cursor))
+      : prevState.done
+      ? 0
+      : Math.max(0, prevState.cursor || 0);
+
+  const isFreshStart = Boolean(options?.reset) || (startCursor === 0 && (prevState.done || prevState.cursor === 0));
+  const initialInserted = isFreshStart ? 0 : prevState.totalInserted;
+  const initialByLeague: Record<string, number> = isFreshStart ? {} : { ...prevState.ingestedByLeague };
+  const initialErrors: string[] = isFreshStart ? [] : [...prevState.errors];
+  const initialBeforeBytes =
+    isFreshStart || prevState.databaseSizeBytesBefore === null
+      ? databaseSizeBytesBefore
+      : prevState.databaseSizeBytesBefore;
+
+  await saveCatchupStepState({
+    status: 'RUNNING',
+    cursor: startCursor,
+    totalInserted: initialInserted,
+    ingestedByLeague: initialByLeague,
+    done: false,
+    rateLimitedPause: false,
+    databaseSizeBytesBefore: initialBeforeBytes,
+    startedAt: isFreshStart ? new Date().toISOString() : prevState.startedAt || new Date().toISOString(),
+  });
+
   const batchResult = await runSeasonCatchupBatch({
-    cursor: options?.cursor ?? 0,
+    cursor: startCursor,
     timeBudgetMs: options?.timeBudgetMs ?? 14_000,
   });
 
@@ -2676,6 +2789,37 @@ export async function triggerCatchupResultsBatch(
   }
 
   const databaseSizeBytesAfter = await getDatabaseSizeBytes();
+
+  const mergedByLeague: Record<string, number> = { ...initialByLeague };
+  for (const [lg, cnt] of Object.entries(batchResult.ingestedByLeague || {})) {
+    mergedByLeague[lg] = (mergedByLeague[lg] || 0) + Number(cnt || 0);
+  }
+  const mergedErrors = [...initialErrors];
+  for (const e of batchResult.errors || []) {
+    if (mergedErrors.length < 20 && !mergedErrors.includes(e)) {
+      mergedErrors.push(e);
+    }
+  }
+  const totalInserted = initialInserted + Number(batchResult.batchInserted || 0);
+  const lastStep =
+    Array.isArray(batchResult.stepsExecuted) && batchResult.stepsExecuted.length > 0
+      ? batchResult.stepsExecuted[batchResult.stepsExecuted.length - 1]
+      : null;
+
+  const savedCatchup = await saveCatchupStepState({
+    status: batchResult.done ? 'COMPLETED' : 'PARTIAL',
+    cursor: batchResult.done ? 0 : batchResult.nextCursor,
+    completedSteps: batchResult.completedSteps,
+    totalSteps: batchResult.totalSteps,
+    totalInserted,
+    ingestedByLeague: mergedByLeague,
+    lastLabel: lastStep?.label || prevState.lastLabel,
+    done: batchResult.done,
+    rateLimitedPause: batchResult.rateLimitedPause,
+    errors: mergedErrors,
+    databaseSizeBytesBefore: initialBeforeBytes,
+    databaseSizeBytesAfter,
+  });
 
   if (adminSession && (batchResult.cursor === 0 || batchResult.done)) {
     await writeAdminAuditLog({
@@ -2688,6 +2832,7 @@ export async function triggerCatchupResultsBatch(
       afterState: {
         done: batchResult.done,
         batchInserted: batchResult.batchInserted,
+        totalInserted,
         ingestedByLeague: batchResult.ingestedByLeague,
         databaseSizeBytesAfter,
       },
@@ -2698,7 +2843,9 @@ export async function triggerCatchupResultsBatch(
   return {
     success: true,
     ...batchResult,
-    databaseSizeBytesBefore,
+    totalInserted,
+    persistedCatchup: savedCatchup,
+    databaseSizeBytesBefore: initialBeforeBytes,
     databaseSizeBytesAfter,
   };
 }

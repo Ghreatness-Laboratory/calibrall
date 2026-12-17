@@ -13,6 +13,25 @@ const EXTRA_LEAGUES = [
   'MEX', 'NOR', 'POL', 'ROU', 'RUS', 'SWE', 'SWZ', 'USA',
 ];
 
+function resolveRenderFallbackUrl(): string | null {
+  const renderUrl = (process.env.RENDER_URL || process.env.RENDER_APP_URL || '').trim();
+  const appUrl = (process.env.CALIBRALL_APP_URL || '').trim();
+  const candidate = renderUrl || appUrl;
+  if (!candidate) return null;
+  let hostname = '';
+  try {
+    hostname = new URL(candidate).hostname.toLowerCase();
+  } catch {
+    throw new Error(`Invalid fallback URL: ${candidate}`);
+  }
+  if (hostname === 'vercel.app' || hostname.endsWith('.vercel.app')) {
+    throw new Error(
+      `Refusing to invoke Vercel deployment (${candidate}) from GitHub Actions. Configure SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY or RENDER_URL.`
+    );
+  }
+  return candidate.replace(/\/+$/, '');
+}
+
 async function runDirectInRunner(): Promise<void> {
   const secret =
     process.env.ADMIN_SECRET?.trim() ||
@@ -21,13 +40,12 @@ async function runDirectInRunner(): Promise<void> {
     process.env.ADMIN_SECRET = secret;
   }
 
-  console.log('[weekly-backfill] Running CSV backfills directly inside GitHub Actions runner.');
+  console.log('[weekly-backfill] Running CSV backfills directly against Supabase inside GitHub Actions runner.');
   const jobs = [
     ...EUROPEAN_LEAGUES.map((league) => ({ league, season: '2627' })),
     ...EXTRA_LEAGUES.map((league) => ({ league, season: '2026' })),
   ];
 
-  // Quick parser reference sanity check
   if (typeof parse !== 'function') {
     throw new Error('csv-parse unavailable');
   }
@@ -49,13 +67,12 @@ async function runDirectInRunner(): Promise<void> {
 }
 
 async function runHttpFallback(): Promise<void> {
-  const appUrl = process.env.CALIBRALL_APP_URL?.trim();
+  const base = resolveRenderFallbackUrl();
   const adminSecret = process.env.ADMIN_SECRET?.trim();
-  if (!appUrl || !adminSecret) {
-    throw new Error('Configure SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY or CALIBRALL_APP_URL + ADMIN_SECRET.');
+  if (!base || !adminSecret) {
+    throw new Error('Configure SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (preferred) or RENDER_URL + ADMIN_SECRET.');
   }
 
-  const base = appUrl.replace(/\/+$/, '');
   const jobs = [
     ...EUROPEAN_LEAGUES.map((league) => ({ league, season: '2627' })),
     ...EXTRA_LEAGUES.map((league) => ({ league, season: '2026' })),

@@ -60,6 +60,62 @@ export interface ProviderSyncStateRecord {
 declare global {
   var __calibrallProviderCallLogs: ProviderCallLogEntry[] | undefined;
   var __calibrallProviderSyncState: Map<string, ProviderSyncStateRecord> | undefined;
+  var __calibrallFdOrgThrottleQueue: Promise<void> | undefined;
+  var __calibrallFdOrgLastCallMs: number | undefined;
+}
+
+export const FD_ORG_MIN_INTERVAL_MS = 7000;
+
+function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function parseFootballDataWaitSeconds(
+  bodyText: string,
+  quotaHeaders: Record<string, string> = {}
+): number | null {
+  const match = String(bodyText || '').match(/wait\s+(\d+)\s*seconds?/i);
+  if (match) {
+    const parsed = parseInt(match[1], 10);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  const retryAfter = quotaHeaders['retry-after'];
+  if (retryAfter) {
+    const parsedHeader = parseInt(String(retryAfter).trim(), 10);
+    if (Number.isFinite(parsedHeader) && parsedHeader >= 0) {
+      return parsedHeader;
+    }
+  }
+  return null;
+}
+
+async function acquireFootballDataThrottleSlot(signal?: AbortSignal | null): Promise<void> {
+  const prev = globalThis.__calibrallFdOrgThrottleQueue || Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  globalThis.__calibrallFdOrgThrottleQueue = prev.then(
+    () => next,
+    () => next
+  );
+
+  await prev;
+  try {
+    if (signal?.aborted) return;
+    const lastMs = globalThis.__calibrallFdOrgLastCallMs || 0;
+    const elapsed = Date.now() - lastMs;
+    const waitMs = Math.max(0, FD_ORG_MIN_INTERVAL_MS - elapsed);
+    if (waitMs > 0) {
+      await sleepMs(waitMs);
+    }
+    globalThis.__calibrallFdOrgLastCallMs = Date.now();
+  } finally {
+    release();
+  }
 }
 
 function getMemoryLogs(): ProviderCallLogEntry[] {
@@ -176,6 +232,7 @@ export async function loggedProviderFetch(
     leagueCode?: string;
     syncMode?: string;
     timeoutMs?: number;
+    max429Retries?: number;
   } = {}
 ): Promise<{
   ok: boolean;
@@ -185,103 +242,163 @@ export async function loggedProviderFetch(
   quotaHeaders: Record<string, string>;
   quotaRemaining: string | null;
   latencyMs: number;
+  rateLimited?: boolean;
   error?: string;
 }> {
-  const { leagueCode, syncMode, timeoutMs = 10000, ...fetchInit } = init;
+  const {
+    leagueCode,
+    syncMode,
+    timeoutMs = 10000,
+    max429Retries = provider === 'football-data' ? 3 : 0,
+    ...fetchInit
+  } = init;
   const sanitizedEndpoint = sanitizeProviderUrl(url);
   const method = (fetchInit.method || 'GET').toUpperCase();
-  const timestamp = new Date().toISOString();
-  const t0 = Date.now();
+  const isFootballData = provider === 'football-data';
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  let lastResult: {
+    ok: boolean;
+    status: number | null;
+    bodyText: string;
+    json: any;
+    quotaHeaders: Record<string, string>;
+    quotaRemaining: string | null;
+    latencyMs: number;
+    rateLimited?: boolean;
+    error?: string;
+  } | null = null;
 
-  try {
-    const res = await fetch(url, {
-      ...fetchInit,
-      signal: fetchInit.signal || controller.signal,
-      cache: 'no-store',
-    });
-    clearTimeout(timeoutId);
-
-    const latencyMs = Date.now() - t0;
-    const { quotaHeaders, quotaRemaining } = extractQuotaHeaders(res.headers);
-    const bodyText = await res.text().catch(() => '');
-    let json: any = null;
-    try {
-      json = bodyText ? JSON.parse(bodyText) : null;
-    } catch {
-      json = null;
+  for (let attempt = 0; attempt <= max429Retries; attempt++) {
+    if (isFootballData) {
+      await acquireFootballDataThrottleSlot(fetchInit.signal);
     }
 
-    const snippet = res.ok
-      ? `OK (${bodyText.length} bytes)`
-      : bodyText.slice(0, 500) || res.statusText || `HTTP ${res.status}`;
+    const timestamp = new Date().toISOString();
+    const t0 = Date.now();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    const errorMsg = res.ok
-      ? null
-      : `HTTP ${res.status}${bodyText ? `: ${bodyText.slice(0, 240)}` : ''}`;
+    try {
+      const res = await fetch(url, {
+        ...fetchInit,
+        signal: fetchInit.signal || controller.signal,
+        cache: 'no-store',
+      });
+      clearTimeout(timeoutId);
 
-    await recordProviderCall({
-      timestamp,
-      provider,
-      endpoint: sanitizedEndpoint,
-      method,
-      statusCode: res.status,
-      ok: res.ok,
-      latencyMs,
-      leagueCode: leagueCode || null,
-      syncMode: syncMode || null,
-      quotaHeaders,
-      quotaRemaining,
-      responseBody: snippet,
-      error: errorMsg,
-    });
+      const latencyMs = Date.now() - t0;
+      const { quotaHeaders, quotaRemaining } = extractQuotaHeaders(res.headers);
+      const bodyText = await res.text().catch(() => '');
+      let json: any = null;
+      try {
+        json = bodyText ? JSON.parse(bodyText) : null;
+      } catch {
+        json = null;
+      }
 
-    return {
-      ok: res.ok,
-      status: res.status,
-      bodyText,
-      json,
-      quotaHeaders,
-      quotaRemaining,
-      latencyMs,
-      error: errorMsg || undefined,
-    };
-  } catch (err: any) {
-    clearTimeout(timeoutId);
-    const latencyMs = Date.now() - t0;
-    const errorMsg = err?.name === 'AbortError'
-      ? `Request timeout after ${timeoutMs}ms`
-      : err?.message || 'Network failure';
+      const snippet = res.ok
+        ? `OK (${bodyText.length} bytes)`
+        : bodyText.slice(0, 500) || res.statusText || `HTTP ${res.status}`;
 
-    await recordProviderCall({
-      timestamp,
-      provider,
-      endpoint: sanitizedEndpoint,
-      method,
-      statusCode: null,
+      const errorMsg = res.ok
+        ? null
+        : `HTTP ${res.status}${bodyText ? `: ${bodyText.slice(0, 240)}` : ''}`;
+
+      await recordProviderCall({
+        timestamp,
+        provider,
+        endpoint: sanitizedEndpoint,
+        method,
+        statusCode: res.status,
+        ok: res.ok,
+        latencyMs,
+        leagueCode: leagueCode || null,
+        syncMode: syncMode || null,
+        quotaHeaders,
+        quotaRemaining,
+        responseBody: snippet,
+        error: errorMsg,
+      });
+
+      lastResult = {
+        ok: res.ok,
+        status: res.status,
+        bodyText,
+        json,
+        quotaHeaders,
+        quotaRemaining,
+        latencyMs,
+        rateLimited: res.status === 429,
+        error: errorMsg || undefined,
+      };
+
+      if (res.status === 429 && isFootballData && attempt < max429Retries && !fetchInit.signal?.aborted) {
+        const waitSec = parseFootballDataWaitSeconds(bodyText, quotaHeaders);
+        const sleepSeconds = waitSec !== null ? waitSec + 1 : 7;
+        const cooldownMs = Math.max(FD_ORG_MIN_INTERVAL_MS, sleepSeconds * 1000);
+        // Advance global lastCallMs so any parallel caller also waits for the cooldown
+        globalThis.__calibrallFdOrgLastCallMs = Math.max(
+          globalThis.__calibrallFdOrgLastCallMs || 0,
+          Date.now() + cooldownMs - FD_ORG_MIN_INTERVAL_MS
+        );
+        console.warn(
+          `[football-data] HTTP 429 on ${sanitizedEndpoint}; sleeping ${sleepSeconds}s before retry ${attempt + 1}/${max429Retries}`
+        );
+        await sleepMs(cooldownMs);
+        continue;
+      }
+
+      return lastResult;
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      const latencyMs = Date.now() - t0;
+      const errorMsg = err?.name === 'AbortError'
+        ? `Request timeout after ${timeoutMs}ms`
+        : err?.message || 'Network failure';
+
+      await recordProviderCall({
+        timestamp,
+        provider,
+        endpoint: sanitizedEndpoint,
+        method,
+        statusCode: null,
+        ok: false,
+        latencyMs,
+        leagueCode: leagueCode || null,
+        syncMode: syncMode || null,
+        quotaHeaders: {},
+        quotaRemaining: null,
+        responseBody: errorMsg,
+        error: errorMsg,
+      });
+
+      return {
+        ok: false,
+        status: null,
+        bodyText: errorMsg,
+        json: null,
+        quotaHeaders: {},
+        quotaRemaining: null,
+        latencyMs,
+        rateLimited: false,
+        error: errorMsg,
+      };
+    }
+  }
+
+  return (
+    lastResult || {
       ok: false,
-      latencyMs,
-      leagueCode: leagueCode || null,
-      syncMode: syncMode || null,
-      quotaHeaders: {},
-      quotaRemaining: null,
-      responseBody: errorMsg,
-      error: errorMsg,
-    });
-
-    return {
-      ok: false,
-      status: null,
-      bodyText: errorMsg,
+      status: 429,
+      bodyText: 'Rate limited',
       json: null,
       quotaHeaders: {},
       quotaRemaining: null,
-      latencyMs,
-      error: errorMsg,
-    };
-  }
+      latencyMs: 0,
+      rateLimited: true,
+      error: 'HTTP 429: Rate limited',
+    }
+  );
 }
 
 export async function getRecentProviderCalls(limit = 20): Promise<ProviderCallLogEntry[]> {

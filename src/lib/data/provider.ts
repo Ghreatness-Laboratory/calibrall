@@ -1228,6 +1228,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
     forceOrOptions: boolean | { force?: boolean; mode?: SyncMode; maxCalls?: number; skipRecentResults?: boolean } = false
   ): Promise<{
     ok: boolean;
+    rateLimited?: boolean;
     count: number;
     rowsWrittenToFixtures: number;
     rejectedFixtures: number;
@@ -1295,9 +1296,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
       const apiDateFrom = mode === 'schedule' ? plus2Ymd : dateFrom;
       const apiDateTo = mode === 'live' ? tomorrowYmd : dateTo;
       let fdFailed = false;
+      let fdRateLimitedCount = 0;
+      let fdNon429Failures = 0;
       const resultsSyncBudgetDeadline = Date.now() + 44_000;
 
-      // 1. Primary Free-Tier Provider: Football-Data.org v4 (chunked into <=10-day spans to avoid HTTP 400!)
+      // 1. Primary Free-Tier Provider: Football-Data.org v4 (chunked into <=10-day spans; global 7s throttle + 429 retry inside loggedProviderFetch)
       const footballDataKey = process.env.FOOTBALL_DATA_API_KEY?.trim();
       let fdParsedAll: Fixture[] = [];
       if (footballDataKey && mode !== 'results') {
@@ -1331,6 +1334,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
             fdParsedAll.push(...parsed);
           } else {
             fdFailed = true;
+            if (res.status === 429) {
+              fdRateLimitedCount++;
+            } else {
+              fdNon429Failures++;
+            }
             this.lastFailedProvider = 'Football-Data.org';
             this.lastQuotaHeaders = res.quotaHeaders;
             lastFailureMsg = res.error || `HTTP ${res.status}`;
@@ -1344,10 +1352,15 @@ export class LiveFootballDataProvider implements FootballDataProvider {
           }
         }
 
+        const fdRateLimitedOnly = fdFailed && fdParsedAll.length === 0 && fdRateLimitedCount > 0 && fdNon429Failures === 0;
         await upsertProviderSyncState('provider:football-data', {
           sport: 'football',
           providerName: 'Football-Data.org v4',
-          status: fdFailed && fdParsedAll.length === 0 ? 'ERROR' : 'ONLINE',
+          status: fdRateLimitedOnly
+            ? 'RATE_LIMITED'
+            : fdFailed && fdParsedAll.length === 0
+            ? 'ERROR'
+            : 'ONLINE',
           lastAttemptAt: attemptIso,
           ...(fdParsedAll.length > 0 || !fdFailed
             ? { lastSuccessAt: attemptIso, lastError: null, lastHttpStatus: fdLastHttpStatus ?? 200, lastResponseBody: null }
@@ -1653,11 +1666,13 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         };
       }
 
-      // Refresh failed or returned 0 fixtures: preserve last good fixtures in DB and record error in sync state
+      const rateLimitedOnly = fdRateLimitedCount > 0 && fdNon429Failures === 0 && lastFailureStatus === 429;
+
+      // Refresh failed or returned 0 fixtures: preserve last good fixtures in DB and record state
       await upsertProviderSyncState('football', {
         sport: 'football',
         providerName: this.lastFailedProvider || providerNameUsed || 'Football Providers',
-        status: 'ERROR',
+        status: rateLimitedOnly ? 'RATE_LIMITED' : 'ERROR',
         lastAttemptAt: attemptIso,
         lastError: lastFailureMsg || 'Refresh returned 0 valid fixtures; keeping last stored fixtures',
         lastHttpStatus: lastFailureStatus,
@@ -1668,7 +1683,8 @@ export class LiveFootballDataProvider implements FootballDataProvider {
       });
 
       return {
-        ok: false,
+        ok: rateLimitedOnly,
+        rateLimited: rateLimitedOnly,
         count: 0,
         rowsWrittenToFixtures: 0,
         rejectedFixtures: 0,

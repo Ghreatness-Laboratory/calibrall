@@ -2,13 +2,14 @@ name: Weekly Current-Season Backfill
 
 on:
   schedule:
-    # Runs every Monday at 04:00 UTC inside GitHub Actions to keep CSV stats off Vercel compute
+    # Runs every Monday at 04:00 UTC directly against Supabase inside GitHub Actions
     - cron: '0 4 * * 1'
   workflow_dispatch:
 
 jobs:
   weekly-backfill:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,7 +25,7 @@ jobs:
 
       - name: Run weekly backfill in runner
         env:
-          CALIBRALL_APP_URL: ${{ secrets.CALIBRALL_APP_URL }}
+          RENDER_URL: ${{ secrets.RENDER_URL }}
           ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}

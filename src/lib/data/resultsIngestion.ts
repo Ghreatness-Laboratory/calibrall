@@ -36,7 +36,7 @@ import {
 } from './providerBudget';
 import { loggedProviderFetch } from './providerCallLogger';
 
-const FD_ORG_MIN_INTERVAL_MS = 6200;
+const FD_ORG_MIN_INTERVAL_MS = 7000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -863,9 +863,11 @@ export async function syncRecentResultsAndCompleteness(options?: {
           const parsed = parseFootballDataMatch(raw, fetchTime);
           addCollected(fixtureToStoredMatch(parsed as Fixture), 'footballDataOrg');
         }
+      } else if (res.status === 429) {
+        // Rate limit is non-fatal: loggedProviderFetch already slept N+1s & retried
+        break;
       } else {
         errors.push(`FD.org ${chunk.dateFrom}..${chunk.dateTo}: ${res.error || `HTTP ${res.status}`}`);
-        if (res.status === 429) break;
       }
 
       const rem = res.quotaRemaining ? parseInt(res.quotaRemaining, 10) : NaN;
@@ -1081,6 +1083,7 @@ export interface CatchupBatchResult {
 export async function runSeasonCatchupBatch(options?: {
   cursor?: number;
   timeBudgetMs?: number;
+  allowExtendedBudget?: boolean;
 }): Promise<CatchupBatchResult> {
   const t0 = Date.now();
   const fetchTime = new Date(t0).toISOString();
@@ -1090,7 +1093,8 @@ export async function runSeasonCatchupBatch(options?: {
 
   let cursor = Math.max(0, Math.min(totalSteps, Math.floor(Number(options?.cursor) || 0)));
   const startCursor = cursor;
-  const budgetMs = Math.max(5_000, Math.min(22_000, Number(options?.timeBudgetMs) || 14_000));
+  const maxAllowedBudget = options?.allowExtendedBudget ? 180_000 : 22_000;
+  const budgetMs = Math.max(5_000, Math.min(maxAllowedBudget, Number(options?.timeBudgetMs) || 14_000));
   const deadlineMs = t0 + budgetMs;
 
   const footballDataKey = process.env.FOOTBALL_DATA_API_KEY?.trim();
@@ -1158,14 +1162,19 @@ export async function runSeasonCatchupBatch(options?: {
               const stored = parsed ? fixtureToStoredMatch(parsed) : null;
               if (stored) stepMatches.push(stored);
             }
+          } else if (res.status === 429) {
+            rateLimitedPause = true;
+            stepsExecuted.push({
+              index: cursor,
+              kind: step.kind,
+              label: step.label,
+              fetched: 0,
+              inserted: 0,
+              error: 'Rate-limited (429); pausing to resume from this cursor',
+            });
+            break;
           } else {
             stepError = res.error || `HTTP ${res.status}`;
-            if (res.status === 429) {
-              rateLimitedPause = true;
-              stepsExecuted.push({ index: cursor, kind: step.kind, label: step.label, fetched: 0, inserted: 0, error: stepError });
-              errors.push(`${step.label}: ${stepError}`);
-              break;
-            }
           }
         }
       } else if (step.kind === 'sportmonks') {
@@ -2039,12 +2048,11 @@ export async function reconcileAndSyncStaleFixtures(options?: {
             .map((m: any) => parseFootballDataMatch(m, nowIso))
             .filter((f: Fixture | null): f is Fixture => f !== null);
           await matchAndApplyFetchedFixtures(activeRows, task.compCode, parsed);
+        } else if (res.status === 429) {
+          rateLimitedPause = true;
+          break;
         } else {
           errors.push(`FD.org stale ${task.compCode} (${task.dateFrom}..${task.dateTo}): ${res.error || `HTTP ${res.status}`}`);
-          if (res.status === 429) {
-            rateLimitedPause = true;
-            break;
-          }
         }
 
         const rem = res.quotaRemaining ? parseInt(res.quotaRemaining, 10) : NaN;

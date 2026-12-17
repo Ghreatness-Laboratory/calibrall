@@ -6,11 +6,12 @@
 
 import { canonicalMatchStore, CanonicalMatch } from '../canonicalMatches';
 import { lookupCanonicalTeam } from '../canonicalTeams';
+import { loggedProviderFetch } from '../providerCallLogger';
 import { MatchStatus } from '@/types';
 
 export class FootballDataOrgService {
   private lastRequestTime = 0;
-  private minIntervalMs = 6100; // 10 calls per 60s -> ~6.1s between calls
+  private minIntervalMs = 7000; // <= 1 call every 7s across Football-Data.org
   private lastSyncTime: string | null = null;
   private coverage = ['PL', 'ELC', 'BL1', 'PD', 'SA', 'FL1', 'DED', 'PPL', 'CL', 'EC'];
 
@@ -31,7 +32,7 @@ export class FootballDataOrgService {
     this.lastRequestTime = Date.now();
   }
 
-  public async fetchLiveMatches(competitionCode = 'PL'): Promise<{ count: number; error?: string }> {
+  public async fetchLiveMatches(competitionCode = 'PL'): Promise<{ count: number; error?: string; rateLimited?: boolean }> {
     const apiKey = process.env.FOOTBALL_DATA_API_KEY?.trim();
     if (!apiKey) {
       return { count: 0, error: 'FOOTBALL_DATA_API_KEY not configured' };
@@ -46,18 +47,23 @@ export class FootballDataOrgService {
 
     try {
       const url = `https://api.football-data.org/v4/competitions/${reqCode}/matches`;
-      const res = await fetch(url, {
+      const res = await loggedProviderFetch('football-data', url, {
+        leagueCode: competitionCode,
         headers: {
           'X-Auth-Token': apiKey,
           'User-Agent': 'Calibrall/2.0 (open non-commercial statistical modeling; contact: teamalphaugh21@gmail.com)',
         },
+        timeoutMs: 10000,
       });
 
-      if (!res.ok) {
-        return { count: 0, error: `football-data.org HTTP ${res.status}` };
+      if (!res.ok || !res.json) {
+        if (res.status === 429) {
+          return { count: 0, rateLimited: true };
+        }
+        return { count: 0, error: `football-data.org HTTP ${res.status ?? 'error'}` };
       }
 
-      const json = await res.json();
+      const json = res.json;
       const matches = json.matches || [];
       let count = 0;
 

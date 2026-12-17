@@ -1,0 +1,43 @@
+name: Resumable Season Catch-Up Results
+
+on:
+  workflow_dispatch:
+    inputs:
+      reset_cursor:
+        description: 'Start fresh from cursor 0 (leave false to resume persisted DB cursor)'
+        required: false
+        default: 'false'
+        type: boolean
+
+concurrency:
+  group: calibrall-catchup-results
+  cancel-in-progress: false
+
+jobs:
+  catchup-results:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Run resumable catch-up results against Supabase (or Render fallback)
+        env:
+          RENDER_URL: ${{ secrets.RENDER_URL }}
+          ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FOOTBALL_DATA_API_KEY: ${{ secrets.FOOTBALL_DATA_API_KEY }}
+          SPORTMONKS_API_TOKEN: ${{ secrets.SPORTMONKS_API_TOKEN }}
+          RESET_CURSOR: ${{ github.event.inputs.reset_cursor || 'false' }}
+        run: npx tsx scripts/run-catchup-results.ts

@@ -2,10 +2,21 @@ name: Scheduled Sync Pipeline (Every 2 Hours)
 
 on:
   schedule:
-    # Runs every 2 hours directly inside GitHub Actions when Supabase secrets are set (0 Vercel CPU),
-    # or falls back to a single batched /api/v1/sync?step=all request (12/day vs 192/day).
+    # Runs every 2 hours directly against Supabase inside GitHub Actions (never calls Vercel);
+    # falls back to RENDER_URL only when Supabase service credentials are omitted.
     - cron: '0 */2 * * *'
   workflow_dispatch:
+    inputs:
+      run_catchup:
+        description: 'Also advance resumable season catch-up during this run'
+        required: false
+        default: 'false'
+        type: boolean
+      reset_cursor:
+        description: 'Reset catch-up cursor back to 0 before running'
+        required: false
+        default: 'false'
+        type: boolean
 
 concurrency:
   group: calibrall-scheduled-sync
@@ -14,6 +25,7 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -27,9 +39,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit
 
-      - name: Run batched scheduled sync
+      - name: Run scheduled sync against Supabase (or Render fallback)
         env:
-          CALIBRALL_APP_URL: ${{ secrets.CALIBRALL_APP_URL }}
+          RENDER_URL: ${{ secrets.RENDER_URL }}
           SYNC_SECRET: ${{ secrets.SYNC_SECRET || secrets.CRON_SECRET }}
           REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
@@ -38,4 +50,6 @@ jobs:
           FOOTBALL_DATA_API_KEY: ${{ secrets.FOOTBALL_DATA_API_KEY }}
           SPORTMONKS_API_TOKEN: ${{ secrets.SPORTMONKS_API_TOKEN }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          RUN_CATCHUP: ${{ github.event.inputs.run_catchup || 'false' }}
+          RESET_CURSOR: ${{ github.event.inputs.reset_cursor || 'false' }}
         run: npx tsx scripts/run-scheduled-sync.ts

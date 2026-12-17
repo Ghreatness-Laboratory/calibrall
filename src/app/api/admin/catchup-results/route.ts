@@ -29,21 +29,35 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const rawCursor = typeof body?.cursor === 'number' ? body.cursor : Number(new URL(req.url).searchParams.get('cursor') || 0);
-    const cursor = Number.isFinite(rawCursor) ? Math.max(0, Math.floor(rawCursor)) : 0;
+    const queryCursorRaw = new URL(req.url).searchParams.get('cursor');
+    const hasExplicitCursor =
+      typeof body?.cursor === 'number' ||
+      (queryCursorRaw !== null && queryCursorRaw.trim() !== '');
+    const rawCursor =
+      typeof body?.cursor === 'number'
+        ? body.cursor
+        : Number(queryCursorRaw ?? NaN);
+    const cursor =
+      hasExplicitCursor && Number.isFinite(rawCursor)
+        ? Math.max(0, Math.floor(rawCursor))
+        : undefined;
+    const reset =
+      Boolean(body?.reset) ||
+      new URL(req.url).searchParams.get('reset') === 'true';
     const rawBudget = typeof body?.maxBatchMs === 'number' ? body.maxBatchMs : 14_000;
     const maxBatchMs = Number.isFinite(rawBudget) ? Math.max(5_000, Math.min(22_000, rawBudget)) : 14_000;
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        reject(new AdminServiceError('Catch-up batch timed out before Vercel gateway limit; resume from current cursor.', 504));
+        reject(new AdminServiceError('Catch-up batch timed out before gateway limit; cursor saved in database for resume.', 504));
       }, 24_000);
     });
 
     const result = await Promise.race([
       triggerCatchupResultsBatch(adminSession, {
         cursor,
+        reset,
         timeBudgetMs: maxBatchMs,
       }),
       timeoutPromise,
@@ -70,4 +84,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-
