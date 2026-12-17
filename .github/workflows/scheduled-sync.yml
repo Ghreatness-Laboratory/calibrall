@@ -43,7 +43,6 @@ jobs:
         env:
           RENDER_URL: ${{ secrets.RENDER_URL }}
           SYNC_SECRET: ${{ secrets.SYNC_SECRET || secrets.CRON_SECRET }}
-          ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
           REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}

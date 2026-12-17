@@ -1354,8 +1354,8 @@ async function getTeamByIdFromDatabase(
   const client = getSupabaseServiceClient() || supabase;
   if (!isSupabaseConfigured || !client) return null;
   const selectCols = targetTable === 'bb_teams' ? 'id, name, logo_url' : 'id, name, logo_url, crest_url';
-  const { data, error } = await (client
-    .from(targetTable) as any)
+  const { data, error } = await client
+    .from(targetTable)
     .select(selectCols)
     .eq('id', teamId)
     .limit(1);
@@ -2083,7 +2083,7 @@ export async function fetchMissingTeamLogos(options?: {
   const fdApiKey = process.env.FOOTBALL_DATA_API_KEY?.trim();
   if (fdApiKey && missingMap.size > 0 && !isBudgetExceeded()) {
     let lastFdCall = 0;
-    const fdMinIntervalMs = 7000;
+    const fdMinIntervalMs = 6100;
 
     for (const fdCode of FOOTBALL_DATA_ORG_COMPETITIONS) {
       if (isBudgetExceeded() || updatedFootballData + updatedSportsDb >= limit) break;
@@ -2113,10 +2113,6 @@ export async function fetchMissingTeamLogos(options?: {
       });
 
       if (!res.ok || !Array.isArray(res.json?.teams)) {
-        if (res.status === 429) {
-          skippedReasons.push(`football-data.org ${fdCode}: rate-limited (429); pausing crest batch`);
-          break;
-        }
         skippedReasons.push(`football-data.org ${fdCode}: ${res.error || 'No teams array returned'}`);
         continue;
       }

@@ -124,7 +124,7 @@ async function runDirectInRunner(reset: boolean): Promise<void> {
         await serverCache.bust('live_fixtures:');
       }
 
-      if (batch.done || batch.rateLimitedPause || batch.nextCursor <= cursor) break;
+      if (batch.done || batch.nextCursor <= cursor) break;
       cursor = batch.nextCursor;
     }
 
@@ -183,7 +183,7 @@ async function runRenderHttpFallback(reset: boolean): Promise<void> {
       throw new Error(`Render catch-up HTTP ${res.status}`);
     }
     const json = JSON.parse(text);
-    if (json.done || json.rateLimitedPause) break;
+    if (json.done) break;
     const nextCursor = Number(json.nextCursor ?? (cursor ?? 0) + 1);
     if (typeof cursor === 'number' && nextCursor <= cursor) break;
     cursor = nextCursor;

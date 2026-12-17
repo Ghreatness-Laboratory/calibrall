@@ -612,7 +612,7 @@ export default function AdminOverviewSection() {
               <div className="font-semibold text-[var(--danger)]">
                 {data.sync.isSyncStaleOver6h
                   ? `Sync freshness alert: last successful sync was ${cleanDisplayText(syncAgeLabel)} (over 6 hours old)`
-                  : `Sync freshness alert: ${cleanDisplayText(failedRun?.workflowName || 'Scheduled workflow')}${failedRun?.runNumber ? ` #${failedRun.runNumber}` : ''} failed`}
+                  : 'Sync freshness alert: latest scheduled workflow run failed'}
               </div>
               {failedRun ? (
                 <div className="text-[var(--text)]">

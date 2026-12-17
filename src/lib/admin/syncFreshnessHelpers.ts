@@ -99,19 +99,12 @@ export function computeSyncFreshnessSummary(params: {
     }
 
     const stStatus = String(st.status || '').toUpperCase();
-    const isExplicitFailure =
-      stStatus === 'ERROR' || stStatus === 'FAILED' || stStatus === 'TIMED_OUT';
-    const attemptMs = st.lastAttemptAt ? Date.parse(st.lastAttemptAt) : NaN;
-    const isTimedOutRunning =
-      stStatus === 'RUNNING' &&
-      Number.isFinite(attemptMs) &&
-      nowMs - attemptMs > 45 * 60_000;
-
     if (
       st.id?.startsWith('job:github-') &&
-      (isExplicitFailure || isTimedOutRunning) &&
+      (stStatus === 'ERROR' || stStatus === 'FAILED') &&
       st.lastAttemptAt
     ) {
+      const attemptMs = Date.parse(st.lastAttemptAt);
       const successMs = st.lastSuccessAt ? Date.parse(st.lastSuccessAt) : -1;
       if (Number.isFinite(attemptMs) && attemptMs >= successMs) {
         const meta = st.quotaHeaders && typeof st.quotaHeaders === 'object' ? st.quotaHeaders : {};
@@ -123,12 +116,8 @@ export function computeSyncFreshnessSummary(params: {
           runUrl: meta.runUrl ? String(meta.runUrl) : fallbackActionsUrl,
           failedAt: st.lastAttemptAt,
           failedStep: meta.failedStep ? String(meta.failedStep) : null,
-          error: st.lastError
-            ? String(st.lastError)
-            : isTimedOutRunning
-            ? 'Workflow run timed out or aborted before completion'
-            : null,
-          conclusion: isTimedOutRunning ? 'timed_out' : 'failure',
+          error: st.lastError ? String(st.lastError) : null,
+          conclusion: 'failure',
           source: 'db',
         });
       }

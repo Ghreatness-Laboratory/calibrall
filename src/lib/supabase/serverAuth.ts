@@ -1,35 +1,27 @@
+import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { createServerClient, type CookieOptions } from '@supabase/ssr';
+import {
+  buildLocalFallbackSession,
+  buildServerAuthSessionFromUserAndProfile,
+  createFetchWithTimeout,
+  fetchOrProvisionProfile,
+  getServerSupabaseConfig,
+  isSupabaseUserConfirmed,
+  withAuthTimeout,
+  AUTH_CALL_TIMEOUT_MS,
+  type AccountRole,
+  type AccountTier,
+  type EntitlementStatus,
+  type ServerAuthSession,
+  type ServerProfileRecord,
+} from '@/lib/supabase/authCore';
 import {
   LOCAL_SESSION_COOKIE_NAME,
   isLocalAuthAllowed,
   verifyLocalSessionToken,
 } from '@/lib/auth/localSession';
 import { getLocalProfileRow } from '@/lib/auth/localAuthDb';
-import {
-  AUTH_CALL_TIMEOUT_MS,
-  buildLocalFallbackSession,
-  buildServerAuthSessionFromUserAndProfile,
-  createFetchWithTimeout,
-  evaluateDuePendingTierTransition,
-  fetchOrProvisionProfile,
-  getEntitlements,
-  getServerSupabaseConfig,
-  getSupabaseServiceClient,
-  isSafeRedirectPath,
-  isSupabaseUserConfirmed,
-  normalizePendingTier,
-  normalizeRole,
-  normalizeTier,
-  withAuthTimeout,
-  type AccountRole,
-  type AccountTier,
-  type EffectiveEntitlements,
-  type EntitlementStatus,
-  type ServerAuthSession,
-  type ServerProfileRecord,
-} from './authCore';
 
 export {
   evaluateDuePendingTierTransition,
@@ -44,43 +36,49 @@ export {
   normalizeTier,
   type AccountRole,
   type AccountTier,
-  type EffectiveEntitlements,
   type EntitlementStatus,
   type ServerAuthSession,
   type ServerProfileRecord,
-};
+} from '@/lib/supabase/authCore';
 
-function parseCookieHeader(header: string | null): Map<string, string> {
+function parseCookieHeader(cookieHeader: string | null): Map<string, string> {
   const map = new Map<string, string>();
-  if (!header) return map;
-  for (const part of header.split(';')) {
+  if (!cookieHeader) return map;
+  for (const part of cookieHeader.split(';')) {
     const idx = part.indexOf('=');
     if (idx <= 0) continue;
     const name = part.slice(0, idx).trim();
-    const rawVal = part.slice(idx + 1).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!name) continue;
     try {
-      map.set(name, decodeURIComponent(rawVal));
+      map.set(name, decodeURIComponent(val));
     } catch {
-      map.set(name, rawVal);
+      map.set(name, val);
     }
   }
   return map;
 }
 
-export async function getServerAuthSession(request?: Request): Promise<ServerAuthSession | null> {
+export async function getServerAuthSession(
+  request?: Request
+): Promise<ServerAuthSession | null> {
   const { url, anonKey, isAuthConfigured } = getServerSupabaseConfig();
 
   if (!isAuthConfigured) {
-    if (!isLocalAuthAllowed()) return null;
+    if (!isLocalAuthAllowed()) {
+      return null;
+    }
     try {
-      let token: string | undefined;
+      let localToken: string | undefined;
       if (request) {
-        token = parseCookieHeader(request.headers.get('cookie')).get(LOCAL_SESSION_COOKIE_NAME);
+        localToken = parseCookieHeader(request.headers.get('cookie')).get(
+          LOCAL_SESSION_COOKIE_NAME
+        );
       } else {
         const cookieStore = cookies();
-        token = cookieStore.get(LOCAL_SESSION_COOKIE_NAME)?.value;
+        localToken = cookieStore.get(LOCAL_SESSION_COOKIE_NAME)?.value;
       }
-      const payload = await verifyLocalSessionToken(token);
+      const payload = await verifyLocalSessionToken(localToken);
       if (!payload) return null;
       const dbRow = getLocalProfileRow(payload.userId);
       return buildLocalFallbackSession(payload, dbRow);
@@ -90,8 +88,20 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
   }
 
   try {
-    const reqCookies = request ? parseCookieHeader(request.headers.get('cookie')) : null;
-    const cookieStore = request ? null : cookies();
+    let requestCookies: { name: string; value: string }[] = [];
+    if (request) {
+      const parsed = parseCookieHeader(request.headers.get('cookie'));
+      requestCookies = Array.from(parsed.entries()).map(([name, value]) => ({
+        name,
+        value,
+      }));
+    } else {
+      const cookieStore = cookies();
+      requestCookies = cookieStore.getAll().map((c) => ({
+        name: c.name,
+        value: c.value,
+      }));
+    }
 
     const supabase = createServerClient(url, anonKey, {
       global: {
@@ -99,19 +109,17 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
       },
       cookies: {
         getAll() {
-          if (reqCookies) {
-            return Array.from(reqCookies.entries()).map(([name, value]) => ({ name, value }));
-          }
-          return cookieStore ? cookieStore.getAll() : [];
+          return requestCookies;
         },
         setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
-          if (!cookieStore) return;
-          for (const { name, value, options } of cookiesToSet) {
-            try {
+          if (request) return;
+          try {
+            const cookieStore = cookies();
+            for (const { name, value, options } of cookiesToSet) {
               cookieStore.set(name, value, options);
-            } catch {
-              // ignore cookie mutation in Server Component render context
             }
+          } catch {
+            // Read-only in Server Components; middleware handles cookie refresh.
           }
         },
       },
@@ -121,6 +129,7 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
     if (userRes.timedOut || userRes.value.error || !userRes.value.data?.user) {
       return null;
     }
+
     const user = userRes.value.data.user;
     const fallbackName =
       (user.user_metadata?.display_name as string | undefined) ||
@@ -129,7 +138,12 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
       null;
 
     const profileRes = await withAuthTimeout(
-      fetchOrProvisionProfile(user.id, user.email || '', fallbackName, isSupabaseUserConfirmed(user)),
+      fetchOrProvisionProfile(
+        user.id,
+        user.email || '',
+        fallbackName,
+        isSupabaseUserConfirmed(user)
+      ),
       AUTH_CALL_TIMEOUT_MS
     );
     if (profileRes.timedOut || !profileRes.value || profileRes.value.suspended) {
@@ -144,10 +158,10 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
 export interface ApiAuthResult {
   authorized: boolean;
   session: ServerAuthSession;
-  errorResponse?: NextResponse;
+  errorResponse: NextResponse;
 }
 
-export async function requireApiUser(request?: Request): Promise<ApiAuthResult> {
+export async function requireApiUser(request: Request): Promise<ApiAuthResult> {
   const session = await getServerAuthSession(request);
   if (!session) {
     return {
@@ -159,10 +173,27 @@ export async function requireApiUser(request?: Request): Promise<ApiAuthResult> 
       ),
     };
   }
-  return { authorized: true, session };
+  if (!session.entitlements.hasModelAccess && !session.isAdmin) {
+    return {
+      authorized: false,
+      session: undefined as unknown as ServerAuthSession,
+      errorResponse: NextResponse.json(
+        {
+          error: 'Trial ended. Choose a Pro or Premium plan to restore model access.',
+          code: 'TRIAL_EXPIRED',
+        },
+        { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      ),
+    };
+  }
+  return {
+    authorized: true,
+    session,
+    errorResponse: undefined as unknown as NextResponse,
+  };
 }
 
-export async function requireAdminApiUser(request?: Request): Promise<ApiAuthResult> {
+export async function requireAdminApiUser(request: Request): Promise<ApiAuthResult> {
   const session = await getServerAuthSession(request);
   if (!session) {
     return {
@@ -174,15 +205,19 @@ export async function requireAdminApiUser(request?: Request): Promise<ApiAuthRes
       ),
     };
   }
-  if (!session.isAdmin || session.profile.role !== 'admin' || session.profile.suspended) {
+  if (!session.isAdmin || session.profile.role !== 'admin') {
     return {
       authorized: false,
-      session,
+      session: undefined as unknown as ServerAuthSession,
       errorResponse: NextResponse.json(
         { error: 'Forbidden: Admin access required.', code: 'ADMIN_REQUIRED' },
         { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } }
       ),
     };
   }
-  return { authorized: true, session };
+  return {
+    authorized: true,
+    session,
+    errorResponse: undefined as unknown as NextResponse,
+  };
 }

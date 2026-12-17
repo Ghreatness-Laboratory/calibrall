@@ -1344,9 +1344,6 @@ export class LiveFootballDataProvider implements FootballDataProvider {
             lastFailureMsg = res.error || `HTTP ${res.status}`;
             lastFailureStatus = res.status;
             lastFailureBody = res.bodyText.slice(0, 400);
-            if (res.status === 429) {
-              break;
-            }
           }
 
           const remNum = fdQuotaRemaining ? parseInt(fdQuotaRemaining, 10) : NaN;

@@ -120,7 +120,7 @@ async function runResumableCatchupInRunner(): Promise<void> {
       getFootballDataProvider().bustCanonicalSlateCache();
       await serverCache.bust('live_fixtures:');
     }
-    if (res.done || res.rateLimitedPause || res.nextCursor <= cursor) break;
+    if (res.done || res.nextCursor <= cursor) break;
     cursor = res.nextCursor;
   }
 }
@@ -137,7 +137,6 @@ async function runDirectInRunner(): Promise<void> {
       console.log(`\n=== Running step: ${step} ===`);
 
       if (step === 'results') {
-        let prevCursor: string | null = null;
         for (let batchIdx = 0; batchIdx < 40; batchIdx++) {
           const res = await runSyncStep('results', {
             sport: 'all',
@@ -152,19 +151,7 @@ async function runDirectInRunner(): Promise<void> {
           if (!res.ok) {
             throw new Error(`Sync step 'results' failed: ${res.state.lastError || res.status}`);
           }
-          const hitRateLimitPause = Boolean(
-            res.results?.staleResults?.rateLimitedPause ||
-              res.results?.recentResults?.rateLimitedPause ||
-              res.results?.catchup?.rateLimitedPause
-          );
-          if (
-            res.status !== 'PARTIAL' ||
-            hitRateLimitPause ||
-            (batchIdx > 0 && res.state.cursor === prevCursor)
-          ) {
-            break;
-          }
-          prevCursor = res.state.cursor;
+          if (res.status !== 'PARTIAL') break;
         }
         continue;
       }
@@ -204,12 +191,7 @@ async function runDirectInRunner(): Promise<void> {
       }
     }
 
-    const pendingCatchup = await readCatchupStepState().catch(() => null);
-    if (
-      process.env.RUN_CATCHUP === 'true' ||
-      process.env.RESET_CURSOR === 'true' ||
-      Boolean(pendingCatchup?.hasPendingJob && !pendingCatchup?.done)
-    ) {
+    if (process.env.RUN_CATCHUP === 'true') {
       currentStep = 'catchup';
       await runResumableCatchupInRunner();
     }
@@ -321,33 +303,6 @@ async function runBatchedRenderHttpFallback(): Promise<void> {
       recomputeStatus = recJson?.stepState?.status || recJson?.results?.stepRun?.status;
     } catch {
       break;
-    }
-  }
-
-  const adminSecret = process.env.ADMIN_SECRET?.trim();
-  if (adminSecret && (process.env.RUN_CATCHUP === 'true' || process.env.RESET_CURSOR === 'true')) {
-    let cursor: number | undefined = process.env.RESET_CURSOR === 'true' ? 0 : undefined;
-    for (let loop = 0; loop < 60; loop++) {
-      const catchupRes = await fetch(`${base}/api/admin/catchup-results`, {
-        method: 'POST',
-        headers: {
-          'x-admin-secret': adminSecret,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          ...(typeof cursor === 'number' ? { cursor } : {}),
-          ...(loop === 0 && process.env.RESET_CURSOR === 'true' ? { reset: true } : {}),
-          maxBatchMs: 20_000,
-        }),
-      });
-      const catchupText = await catchupRes.text();
-      console.log(`[scheduled-sync:catchup batch ${loop + 1}] HTTP ${catchupRes.status}: ${catchupText.slice(0, 400)}`);
-      if (!catchupRes.ok) break;
-      const catchupJson = JSON.parse(catchupText);
-      if (catchupJson.done || catchupJson.rateLimitedPause) break;
-      const nextCursor = Number(catchupJson.nextCursor ?? (cursor ?? 0) + 1);
-      if (typeof cursor === 'number' && nextCursor <= cursor) break;
-      cursor = nextCursor;
     }
   }
 }

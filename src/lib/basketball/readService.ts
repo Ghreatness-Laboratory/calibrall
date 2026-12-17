@@ -1224,7 +1224,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
 
   if (hasLimit && dateRange.mode !== 'weekend') {
     const offset = (safePage - 1) * safeLimit;
-    let q: any = supabase
+    let q = supabase
       .from('bb_games')
       .select('*', { count: 'exact' })
       .order('game_date', { ascending: sortAsc })
@@ -1266,7 +1266,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
   if (rawGames.length === 0 && totalCount === 0 && normDay === 'ALL' && normView !== 'main') {
     const fallbackCap = hasLimit ? safeLimit : 60;
     const offset = hasLimit ? (safePage - 1) * safeLimit : 0;
-    let fq: any = supabase
+    let fq = supabase
       .from('bb_games')
       .select('*', { count: 'exact' })
       .eq('status', 'FINISHED')

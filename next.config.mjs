@@ -105,17 +105,6 @@ const nextConfig = {
   },
   experimental: {
     serverComponentsExternalPackages: ['node:sqlite'],
-    outputFileTracingExcludes: {
-      '*': [
-        './public/crests/**',
-        './_verify_shots/**',
-        './data/**',
-        './scripts/**',
-        './home/**',
-        './docs/**',
-        './reports/**',
-      ],
-    },
   },
   webpack: (config, { isServer }) => {
     if (!isServer) {

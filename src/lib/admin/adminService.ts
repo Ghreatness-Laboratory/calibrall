@@ -956,10 +956,10 @@ export async function getAdminOverview() {
 async function fetchLatestFailedGithubWorkflowRun(
   repoSlug: string
 ): Promise<LatestFailedWorkflowRun | null> {
-  const cacheKey = `admin:github_failed_run:v2:${repoSlug}`;
-  const cached = await serverCache.get<{ failedRun: LatestFailedWorkflowRun | null }>(cacheKey);
-  if (cached && cached.failedRun) {
-    return cached.failedRun;
+  const cacheKey = `admin:github_failed_run:${repoSlug}`;
+  const cached = serverCache.get<LatestFailedWorkflowRun | null>(cacheKey);
+  if (cached !== undefined && cached !== null) {
+    return cached;
   }
 
   try {
@@ -973,16 +973,16 @@ async function fetchLatestFailedGithubWorkflowRun(
     }
 
     const res = await fetch(
-      `https://api.github.com/repos/${repoSlug}/actions/runs?per_page=20`,
+      `https://api.github.com/repos/${repoSlug}/actions/runs?per_page=10`,
       {
         headers,
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(2500),
       }
     );
     if (!res.ok) return null;
     const json = await res.json().catch(() => null);
     const runs = Array.isArray(json?.workflow_runs) ? json.workflow_runs : [];
-    const isFailedConclusion = (run: any) => {
+    const failedRun = runs.find((run: any) => {
       if (run?.status !== 'completed') return false;
       const c = String(run?.conclusion || '').toLowerCase();
       return (
@@ -992,22 +992,7 @@ async function fetchLatestFailedGithubWorkflowRun(
         c === 'startup_failure' ||
         c === 'action_required'
       );
-    };
-    const isSyncWorkflow = (run: any) => {
-      const name = String(run?.name || '').toLowerCase();
-      const path = String(run?.path || '').toLowerCase();
-      return (
-        path.includes('scheduled-sync') ||
-        path.includes('catchup-results') ||
-        path.includes('weekly-backfill') ||
-        name.includes('sync') ||
-        name.includes('catch-up') ||
-        name.includes('backfill')
-      );
-    };
-    const failedRun =
-      runs.find((run: any) => isSyncWorkflow(run) && isFailedConclusion(run)) ||
-      runs.find(isFailedConclusion);
+    });
     if (!failedRun) return null;
 
     const result: LatestFailedWorkflowRun = {
@@ -1026,7 +1011,7 @@ async function fetchLatestFailedGithubWorkflowRun(
       conclusion: failedRun.conclusion ? String(failedRun.conclusion) : null,
       source: 'github_api',
     };
-    await serverCache.set(cacheKey, { failedRun: result }, 60);
+    serverCache.set(cacheKey, result, 60);
     return result;
   } catch {
     return null;

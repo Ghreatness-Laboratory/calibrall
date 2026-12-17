@@ -547,12 +547,10 @@ async function collectMissingFinishedFixturesForMatches(params: {
   missingFromMatches: number;
   repairedCount: number;
   repairedMatches: StoredMatch[];
-  rateLimitedPause?: boolean;
   errors: string[];
 }> {
   const repairedMatches: StoredMatch[] = [];
   const errors: string[] = [];
-  let rateLimitedPause = false;
 
   if (!isSupabaseConfigured || !supabase) {
     return {
@@ -723,9 +721,6 @@ async function collectMissingFinishedFixturesForMatches(params: {
               .update({ home_score: stored.home_score, away_score: stored.away_score, updated_at: fetchTime })
               .eq('id', row.id);
           }
-        } else if (res.status === 429) {
-          rateLimitedPause = true;
-          break;
         }
       } else if (src.includes('sportmonks') && sportmonksToken && /^\d+$/.test(rawPid)) {
         const res = await loggedProviderFetch(
@@ -773,7 +768,6 @@ async function collectMissingFinishedFixturesForMatches(params: {
     missingFromMatches: missingRows.length,
     repairedCount: repairedMatches.length,
     repairedMatches,
-    ...(rateLimitedPause ? { rateLimitedPause: true } : {}),
     errors,
   };
 }
@@ -835,7 +829,6 @@ export async function syncRecentResultsAndCompleteness(options?: {
   }
 
   let fdSucceeded = Boolean(options?.skipFdYesterdayToday);
-  let rateLimitedPause = false;
   let lastFdCallMs = 0;
 
   // 1. Football-Data.org v4 first (<=10d spans, status=FINISHED, respecting 10 req/min)
@@ -874,17 +867,13 @@ export async function syncRecentResultsAndCompleteness(options?: {
         }
       } else if (res.status === 429) {
         // Rate limit is non-fatal: loggedProviderFetch already slept N+1s & retried
-        rateLimitedPause = true;
         break;
       } else {
         errors.push(`FD.org ${chunk.dateFrom}..${chunk.dateTo}: ${res.error || `HTTP ${res.status}`}`);
       }
 
       const rem = res.quotaRemaining ? parseInt(res.quotaRemaining, 10) : NaN;
-      if (Number.isFinite(rem) && rem <= 1) {
-        rateLimitedPause = true;
-        break;
-      }
+      if (Number.isFinite(rem) && rem <= 1) break;
     }
   }
 
@@ -968,9 +957,6 @@ export async function syncRecentResultsAndCompleteness(options?: {
     lastFdCallMs,
     fdCallsUsed: callsMade.footballDataOrg,
   });
-  if (completeness.rateLimitedPause) {
-    rateLimitedPause = true;
-  }
   for (const m of completeness.repairedMatches) {
     addCollected(m, 'fixturesCompleteness');
   }
@@ -993,7 +979,7 @@ export async function syncRecentResultsAndCompleteness(options?: {
   }
 
   return {
-    ok: rateLimitedPause || errors.length === 0 || upsertedCount > 0,
+    ok: errors.length === 0 || upsertedCount > 0,
     upsertedCount,
     fetchedBySource,
     callsMade,
@@ -1003,7 +989,6 @@ export async function syncRecentResultsAndCompleteness(options?: {
       missingFromMatches: completeness.missingFromMatches,
       repairedCount: completeness.repairedCount,
     },
-    ...(rateLimitedPause ? { rateLimitedPause: true } : {}),
     errors,
   };
 }
