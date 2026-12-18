@@ -1,32 +1,38 @@
-export function chunkArray<T>(items: T[], chunkSize: number = 250): T[][] {
+export function chunkArray<T>(items: T[], size: number): T[][] {
   if (!Array.isArray(items) || items.length === 0) return [];
-  const size = Math.max(1, Math.floor(chunkSize));
+  const safeSize = Math.max(1, Math.floor(size) || 1);
   const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    chunks.push(items.slice(i, i + size));
+  for (let i = 0; i < items.length; i += safeSize) {
+    chunks.push(items.slice(i, i + safeSize));
   }
   return chunks;
 }
 
 export async function fetchAllRows<T = any>(
-  fetchPage: (from: number, to: number) => Promise<{ data: T[] | null; error: any }> | any,
-  pageSize: number = 1000,
-  maxRows: number = 25000
+  queryFn: (
+    from: number,
+    to: number
+  ) =>
+    | PromiseLike<{ data: any; error: any }>
+    | { data: any; error: any },
+  pageSize: number = 1000
 ): Promise<{ data: T[]; error: any }> {
+  const safePageSize = Math.max(1, Math.floor(pageSize) || 1000);
   const all: T[] = [];
-  let offset = 0;
+  let from = 0;
 
-  while (offset < maxRows) {
-    const res = await fetchPage(offset, offset + pageSize - 1);
-    if (res?.error) {
-      return { data: all, error: res.error };
+  for (let page = 0; page < 500; page++) {
+    const to = from + safePageSize - 1;
+    const { data, error } = await queryFn(from, to);
+    if (error) {
+      return { data: all, error };
     }
-    const rows: T[] = Array.isArray(res?.data) ? res.data : [];
-    all.push(...rows);
-    if (rows.length < pageSize) {
+    const batch = Array.isArray(data) ? data : [];
+    all.push(...batch);
+    if (batch.length < safePageSize) {
       break;
     }
-    offset += pageSize;
+    from += safePageSize;
   }
 
   return { data: all, error: null };

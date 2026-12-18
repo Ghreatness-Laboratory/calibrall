@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "es2020",
+    "target": "ES2022",
     "downlevelIteration": true,
     "lib": [
       "dom",
@@ -39,6 +39,10 @@
   ],
   "exclude": [
     "node_modules",
-    "scripts"
+    "scripts",
+    "tmp",
+    "_tmp_*",
+    "home",
+    "reports"
   ]
 }
