@@ -989,7 +989,7 @@ function MatchesPageInner() {
       {(storedHistoryMode || hasFreeFixturesSource === false) && !isBasketball && (
         <div className="p-3 rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] text-[12px] flex items-center gap-2">
           <Info className="w-4 h-4 shrink-0" />
-          <span>Archive view active for this competition. Showing stored match history and picks.</span>
+          <span>Fixtures not available for this league. Showing stored match history and picks only.</span>
         </div>
       )}
 

@@ -45,6 +45,7 @@ import {
   getFixturesPageFromDatabase,
   getFixtureFromDatabaseById,
   syncFootballFixturesToDatabase,
+  loadExistingTeamsLookupMap,
   matchesDayFilter,
   parseCompetitionFilterIds,
 } from './fixturesDatabase';
@@ -59,6 +60,7 @@ import {
   SyncMode,
   SkippedLeagueRecord,
   FIXTURE_STALE_LIMIT_MINUTES,
+  FIXTURES_NOT_AVAILABLE_LABEL,
   SPORTMONKS_FREE_ADDITIONAL_CODES,
   hasFreeFixturesCoverage,
   getLeaguePriorityTier,
@@ -71,7 +73,7 @@ import {
 } from './providerCallLogger';
 import {
   syncRecentResultsAndCompleteness,
-  fetchFootballDataCoUkUpcomingReferees,
+  fetchFootballDataCoUkUpcomingFixturesAndReferees,
   applyUpcomingRefereesToFixtures,
   type RecentResultsSyncResult,
 } from './resultsIngestion';
@@ -1440,14 +1442,107 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         }
       }
 
-      // Record uncovered canonical football leagues in skippedLeagues (no ESPN polling)
+      // 2b. Upcoming fixtures & pre-kickoff referee assignments from football-data.co.uk/fixtures.csv
+      // Parses EVERY row (even without Referee) for secondary leagues (E2,E3,EC,SC1,SC2,SC3,SP2,I2,D2,F2,B1,T1/TSL,G1)
+      // and keeps existing referee patching for all leagues.
+      const existingTeamsByKey = mode !== 'results' ? await loadExistingTeamsLookupMap() : new Map();
+      const csvCoveredCodes = new Set<string>();
+      const primaryCoveredCodes = new Set<string>(
+        ingestedFixtures.map((f) => String(f.competition?.code || '').toUpperCase()).filter(Boolean)
+      );
+
+      const isDuplicateUpcomingFixture = (candidate: Fixture, existingList: Fixture[]): boolean => {
+        const candComp = String(candidate.competitionId || '').toLowerCase();
+        const candHome = String(candidate.homeTeam?.id || '').toLowerCase();
+        const candAway = String(candidate.awayTeam?.id || '').toLowerCase();
+        const candDate = String(candidate.kickoffTime || '').slice(0, 10);
+        const candMs = Date.parse(candidate.kickoffTime || '');
+        return existingList.some((ex) => {
+          if (String(ex.competitionId || '').toLowerCase() !== candComp) return false;
+          if (String(ex.homeTeam?.id || '').toLowerCase() !== candHome) return false;
+          if (String(ex.awayTeam?.id || '').toLowerCase() !== candAway) return false;
+          if (candDate && String(ex.kickoffTime || '').slice(0, 10) === candDate) return true;
+          const exMs = Date.parse(ex.kickoffTime || '');
+          return Number.isFinite(candMs) && Number.isFinite(exMs) && Math.abs(candMs - exMs) <= 36 * 3600_000;
+        });
+      };
+
+      if (mode !== 'results') {
+        try {
+          const csvFeed = await fetchFootballDataCoUkUpcomingFixturesAndReferees({
+            fetchTime,
+            existingTeamsByKey,
+          });
+
+          if (csvFeed.assignments.length > 0 && ingestedFixtures.some((f) => !f.referee && f.status !== 'FINISHED')) {
+            applyUpcomingRefereesToFixtures(ingestedFixtures, csvFeed.assignments);
+          }
+
+          for (const c of csvFeed.coveredCompCodes) {
+            csvCoveredCodes.add(c.toUpperCase());
+          }
+
+          let csvAdded = 0;
+          for (const fix of csvFeed.fixtures) {
+            if (!isDuplicateUpcomingFixture(fix, ingestedFixtures)) {
+              ingestedFixtures.push(fix);
+              csvAdded++;
+            }
+          }
+          if (csvAdded > 0) {
+            providerNameUsed = providerNameUsed
+              ? `${providerNameUsed} + football-data.co.uk fixtures.csv`
+              : 'football-data.co.uk fixtures.csv';
+          }
+        } catch {
+          // Non-fatal: primary fixtures proceed if fixtures.csv is temporarily unavailable
+        }
+      }
+
+      // 2c. OpenFootball football.json (CC0) fallback ONLY for leagues missed by primary APIs & fixtures.csv
+      let openFootballAvailableCodes = new Set<string>();
+      if (mode !== 'results') {
+        try {
+          const excludeCompCodes = new Set<string>([
+            ...Array.from(primaryCoveredCodes),
+            ...Array.from(csvCoveredCodes),
+          ]);
+          const ofResult = await openFootballService.fetchUpcomingFixturesFallback({
+            dateFrom,
+            dateTo,
+            fetchTime,
+            excludeCompCodes,
+            existingTeamsByKey,
+          });
+          openFootballAvailableCodes = new Set(ofResult.checkedAvailableCompCodes);
+
+          let ofAdded = 0;
+          for (const fix of ofResult.fixtures) {
+            if (!isDuplicateUpcomingFixture(fix, ingestedFixtures)) {
+              ingestedFixtures.push(fix);
+              ofAdded++;
+            }
+          }
+          if (ofAdded > 0) {
+            providerNameUsed = providerNameUsed
+              ? `${providerNameUsed} + OpenFootball CC0`
+              : 'OpenFootball CC0';
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      // Record leagues still without an active upcoming source in skippedLeagues (no ESPN/API-Football/TheSportsDB polling)
       for (const uncovered of getUncoveredFootballCompetitions()) {
+        const upperCode = uncovered.code.toUpperCase();
+        if (csvCoveredCodes.has(upperCode) || openFootballAvailableCodes.has(upperCode)) continue;
         skippedLeagues.push({
           leagueCode: uncovered.code,
           leagueName: uncovered.name,
           tier: (uncovered.tier === 1 ? 1 : uncovered.tier === 2 ? 2 : 3) as 1 | 2 | 3,
           provider: 'none',
-          reason: 'No free fixtures API source (showing stored history and picks only)',
+          reason: FIXTURES_NOT_AVAILABLE_LABEL,
         });
       }
 
@@ -1458,36 +1553,11 @@ export class LiveFootballDataProvider implements FootballDataProvider {
         lastAttemptAt: attemptIso,
         lastError: null,
         lastHttpStatus: null,
-        lastResponseBody: 'Retired from scheduled football fixture sync in favor of Football-Data.org + Sportmonks free tiers.',
+        lastResponseBody: 'Retired from scheduled football fixture sync in favor of Football-Data.org, Sportmonks, football-data.co.uk fixtures.csv, and OpenFootball CC0.',
         quotaRemaining: '0/0 retired',
         callsUsedLastRun: 0,
         callsToday: 0,
       });
-
-      // 2b. Free public-domain fallback (OpenFootball CC0 2026-27) when primary feeds yield 0 fixtures
-      if (ingestedFixtures.length === 0 && mode !== 'results') {
-        const ofFixtures = await openFootballService.fetchUpcomingFixturesFallback({
-          dateFrom,
-          dateTo,
-          fetchTime,
-        });
-        if (ofFixtures.length > 0) {
-          ingestedFixtures.push(...ofFixtures);
-          providerNameUsed = 'OpenFootball CC0';
-        }
-      }
-
-      // 2c. Enrich upcoming fixtures with pre-kickoff referee assignments from football-data.co.uk/fixtures.csv
-      if (ingestedFixtures.some((f) => !f.referee && f.status !== 'FINISHED')) {
-        try {
-          const refFeed = await fetchFootballDataCoUkUpcomingReferees();
-          if (refFeed.assignments.length > 0) {
-            applyUpcomingRefereesToFixtures(ingestedFixtures, refFeed.assignments);
-          }
-        } catch {
-          // Non-fatal: fixtures proceed without referee if upstream fixtures.csv is temporarily unavailable
-        }
-      }
 
       // 3. Validate Integrity, Persist Fixtures to `fixtures`, and Persist Finished Results to `matches`
       if (ingestedFixtures.length > 0) {
@@ -1845,7 +1915,7 @@ export class LiveFootballDataProvider implements FootballDataProvider {
           staleLimitMinutes: FIXTURE_STALE_LIMIT_MINUTES,
           hasFreeFixturesSource: false,
           storedHistoryMode: true,
-          providerUsed: 'Stored Match History (Fixtures Not Available on Free Tier)',
+          providerUsed: 'Stored Match History (Fixtures not available for this league)',
           skippedLeagues: syncState?.skippedLeagues || [],
           dateRange: { dateFrom, dateTo },
           total,

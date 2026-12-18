@@ -49,6 +49,8 @@ interface LeagueLatestDate {
   daysAgo: number | null;
   isStale: boolean;
   isStale7d?: boolean;
+  fixturesSource?: string;
+  hasFixturesSource?: boolean;
   features?: LeagueFeatureCoverage;
 }
 
@@ -532,12 +534,13 @@ export default function DataStatusDiagnostics() {
                 </span>
               </div>
               <div className="border border-[var(--line)] bg-[var(--surface-2)] rounded-[12px] overflow-x-auto text-[11px]">
-                <div className="min-w-[600px]">
-                  <div className="grid grid-cols-8 px-3 py-1.5 bg-[var(--surface)] text-[var(--text-3)] border-b border-[var(--line)] font-semibold">
+                <div className="min-w-[740px]">
+                  <div className="grid grid-cols-10 px-3 py-1.5 bg-[var(--surface)] text-[var(--text-3)] border-b border-[var(--line)] font-semibold">
                     <span className="col-span-2">League</span>
                     <span className="text-right">Matches</span>
                     <span className="text-right">Last 14d</span>
                     <span className="text-right">Latest</span>
+                    <span className="col-span-2">Fixtures source</span>
                     <span className="col-span-2 text-center">Features</span>
                     <span className="text-right">Status</span>
                   </div>
@@ -545,7 +548,7 @@ export default function DataStatusDiagnostics() {
                     {data.leagueLatestDates.map((l) => (
                       <div
                         key={l.league}
-                        className={`grid grid-cols-8 px-3 py-2 items-center gap-1 ${
+                        className={`grid grid-cols-10 px-3 py-2 items-center gap-1 ${
                           l.isStale
                             ? 'bg-[var(--danger-soft)]/20 text-[var(--danger)]'
                             : 'text-[var(--text-2)]'
@@ -567,6 +570,9 @@ export default function DataStatusDiagnostics() {
                         </span>
                         <span className={`text-right truncate tabular-nums ${l.isStale ? 'text-[var(--danger)] font-semibold' : 'text-[var(--text)]'}`}>
                           {l.latestDate ? l.latestDate.substring(0, 10) : 'None'}
+                        </span>
+                        <span className="col-span-2 truncate text-[10.5px] text-[var(--text-2)]">
+                          {l.fixturesSource || 'Fixtures not available for this league'}
                         </span>
                         <div className="col-span-2 flex flex-wrap justify-center gap-1 text-[10.5px]">
                           {[

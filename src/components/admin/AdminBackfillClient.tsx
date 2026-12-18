@@ -56,6 +56,8 @@ interface LeagueLatestDate {
   daysAgo: number | null;
   isStale: boolean;
   isStale7d?: boolean;
+  fixturesSource?: string;
+  hasFixturesSource?: boolean;
 }
 
 interface TeamLatestDate {
@@ -1281,6 +1283,9 @@ export default function AdminBackfillClient() {
                           {formatLeagueLabel(lg.league)} · Latest{' '}
                           {lg.latestDate ? lg.latestDate.slice(0, 10) : 'None'}
                         </div>
+                        <div className="text-[10.5px] text-[#8B9892] truncate">
+                          {lg.fixturesSource || 'Fixtures not available for this league'}
+                        </div>
                       </div>
                       <div className="text-right shrink-0 font-mono tabular-nums">
                         <div className="text-[13px] font-semibold text-[#B8E636]">
@@ -1299,6 +1304,7 @@ export default function AdminBackfillClient() {
                       <tr>
                         <th className="py-2 px-3 font-medium">Code</th>
                         <th className="py-2 px-3 font-medium">League</th>
+                        <th className="py-2 px-3 font-medium">Fixtures source</th>
                         <th className="py-2 px-3 font-medium text-right">Matches stored</th>
                         <th className="py-2 px-3 font-medium">Earliest match</th>
                         <th className="py-2 px-3 font-medium">Latest match date</th>
@@ -1312,6 +1318,16 @@ export default function AdminBackfillClient() {
                             {formatLeagueLabel(lg.league)}
                           </td>
                           <td className="py-2 px-3 font-sans text-[#E9EFEB]">{lg.leagueName}</td>
+                          <td
+                            className={`py-2 px-3 font-sans text-[11.5px] ${
+                              lg.hasFixturesSource === false ||
+                              lg.fixturesSource === 'Fixtures not available for this league'
+                                ? 'text-[#E5A93B]'
+                                : 'text-[#A3B1AA]'
+                            }`}
+                          >
+                            {lg.fixturesSource || 'Fixtures not available for this league'}
+                          </td>
                           <td className="py-2 px-3 text-right text-[#E9EFEB]">
                             {lg.count.toLocaleString()}
                           </td>

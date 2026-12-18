@@ -62,18 +62,154 @@ export const SPORTMONKS_FREE_ADDITIONAL_CODES = new Set<string>([
   'DNK', // Danish Superliga (league_id 271 / 1659)
 ]);
 
+// Leagues covered for upcoming fixtures via https://www.football-data.co.uk/fixtures.csv
+export const FOOTBALL_DATA_CO_UK_FIXTURES_CSV_CODES = new Set<string>([
+  'E2',
+  'E3',
+  'EC',
+  'SC1',
+  'SC2',
+  'SC3',
+  'SP2',
+  'I2',
+  'D2',
+  'F2',
+  'B1',
+  'TSL',
+  'T1',
+  'G1',
+]);
+
+// Candidate leagues for OpenFootball football.json (CC0) current-season fallback
+// (only used when a current-season file exists and fixtures.csv/primary APIs did not cover the league)
+export const OPENFOOTBALL_CANDIDATE_CODES = new Set<string>([
+  'E2',
+  'E3',
+  'EC',
+  'SP2',
+  'I2',
+  'D2',
+  'F2',
+  'AUT',
+  'B1',
+  'SWZ',
+  'ARG',
+  'MEX',
+]);
+
+// Leagues that currently have no upcoming fixtures source (stored match history only)
+export const NO_UPCOMING_FIXTURES_SOURCE_CODES = new Set<string>([
+  'CHN',
+  'FIN',
+  'IRL',
+  'JPN',
+  'NOR',
+  'POL',
+  'ROU',
+  'ROM',
+  'RUS',
+  'SWE',
+  'USA',
+]);
+
+export const FIXTURES_NOT_AVAILABLE_LABEL = 'Fixtures not available for this league';
+
+function normalizeLeagueCoverageCode(code: string): string {
+  const upper = String(code || '').trim().toUpperCase();
+  if (upper === 'E0') return 'PL';
+  if (upper === 'E1') return 'ELC';
+  if (upper === 'SP1') return 'PD';
+  if (upper === 'D1') return 'BL1';
+  if (upper === 'I1') return 'SA';
+  if (upper === 'F1') return 'FL1';
+  if (upper === 'N1') return 'DED';
+  if (upper === 'P1') return 'PPL';
+  if (upper === 'BRA') return 'BSA';
+  if (upper === 'T1') return 'TSL';
+  if (upper === 'SP') return 'SC0';
+  if (upper === 'ROM') return 'ROU';
+  if (upper === 'SUI') return 'SWZ';
+  return upper;
+}
+
+export function getLeagueFixturesSourceInfo(
+  code: string,
+  options?: { openFootballAvailableCodes?: Set<string> }
+): {
+  hasFreeSource: boolean;
+  provider: string | null;
+  fixturesSource: string;
+  licence: string | null;
+} {
+  const norm = normalizeLeagueCoverageCode(code);
+  if (norm === 'NBA' || norm === 'NCAAB') {
+    return {
+      hasFreeSource: true,
+      provider: 'ESPN Scoreboard',
+      fixturesSource: 'ESPN Scoreboard',
+      licence: 'Public scoreboard feed',
+    };
+  }
+  if (norm === 'EUROLEAGUE') {
+    return {
+      hasFreeSource: true,
+      provider: 'EuroLeague Official API v2',
+      fixturesSource: 'EuroLeague Official API v2',
+      licence: 'EuroLeague Official API v2',
+    };
+  }
+  if (FOOTBALL_DATA_ORG_COVERED_CODES.has(norm)) {
+    return {
+      hasFreeSource: true,
+      provider: 'Football-Data.org v4 (Free)',
+      fixturesSource: 'Football-Data.org v4',
+      licence: 'Football-Data.org v4 Free Tier',
+    };
+  }
+  if (SPORTMONKS_FREE_ADDITIONAL_CODES.has(norm)) {
+    return {
+      hasFreeSource: true,
+      provider: 'Sportmonks v3 (Free)',
+      fixturesSource: 'Sportmonks v3',
+      licence: 'Sportmonks v3 Free Tier',
+    };
+  }
+  if (FOOTBALL_DATA_CO_UK_FIXTURES_CSV_CODES.has(norm)) {
+    return {
+      hasFreeSource: true,
+      provider: 'football-data.co.uk (fixtures.csv)',
+      fixturesSource: 'football-data.co.uk (fixtures.csv)',
+      licence: 'Free for non-commercial/research use (football-data.co.uk)',
+    };
+  }
+  if (
+    OPENFOOTBALL_CANDIDATE_CODES.has(norm) &&
+    options?.openFootballAvailableCodes?.has(norm)
+  ) {
+    return {
+      hasFreeSource: true,
+      provider: 'OpenFootball football.json (CC0)',
+      fixturesSource: 'OpenFootball football.json (CC0)',
+      licence: 'CC0-1.0 Public Domain (OpenFootball)',
+    };
+  }
+  return {
+    hasFreeSource: false,
+    provider: null,
+    fixturesSource: FIXTURES_NOT_AVAILABLE_LABEL,
+    licence: null,
+  };
+}
+
 export function hasFreeFixturesCoverage(code: string): {
   hasFreeSource: boolean;
   provider: string | null;
 } {
-  const upper = code.trim().toUpperCase();
-  if (FOOTBALL_DATA_ORG_COVERED_CODES.has(upper)) {
-    return { hasFreeSource: true, provider: 'Football-Data.org v4 (Free)' };
-  }
-  if (SPORTMONKS_FREE_ADDITIONAL_CODES.has(upper)) {
-    return { hasFreeSource: true, provider: 'Sportmonks v3 (Free)' };
-  }
-  return { hasFreeSource: false, provider: null };
+  const info = getLeagueFixturesSourceInfo(code);
+  return {
+    hasFreeSource: info.hasFreeSource,
+    provider: info.provider,
+  };
 }
 
 // Priority Tiers (Tier 1 fetched first; lower tiers skipped first if quota is constrained)

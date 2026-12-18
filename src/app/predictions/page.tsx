@@ -845,7 +845,7 @@ export default function PredictionsPage() {
         <div className="px-3 py-2 rounded-[10px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] text-[11.5px] flex items-center gap-2">
           <Info className="w-3.5 h-3.5 shrink-0" />
           <span>
-            Fixtures not available on free tier for this league. Showing stored match history and picks only.
+            Fixtures not available for this league. Showing stored match history and picks only.
           </span>
         </div>
       )}

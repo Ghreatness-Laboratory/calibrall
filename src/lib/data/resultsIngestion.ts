@@ -18,7 +18,14 @@ import {
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
 import { fetchAllRows, chunkArray } from '@/lib/supabase/pagination';
 import { getCanonicalCompetition, isBasketballCompetitionId } from './canonicalCompetitions';
-import { resolveFixtureTeamCanonical } from './canonicalTeams';
+import {
+  lookupCanonicalTeam,
+  markUnresolvedTeamResolved,
+  recordUnresolvedTeam,
+  resolveFixtureTeamCanonical,
+} from './canonicalTeams';
+import { lookupTeamStrength } from './teamDatabase';
+import { displayName, getTeamAbbreviation } from '../utils/formatText';
 import { mapDbRowToFixture } from './fixturesDatabase';
 import { parseFootballDataMatch, parseSportmonksMatch, parseESPNMatch, ESPN_LEAGUE_MAP, splitDateRangeChunks } from './provider';
 import {
@@ -33,6 +40,7 @@ import {
   SyncMode,
   FOOTBALL_DATA_ORG_COVERED_CODES,
   SPORTMONKS_FREE_ADDITIONAL_CODES,
+  FOOTBALL_DATA_CO_UK_FIXTURES_CSV_CODES,
   hasFreeFixturesCoverage,
   sortLeaguesByPriority,
 } from './providerBudget';
@@ -2444,9 +2452,121 @@ export interface UpcomingRefereeAssignment {
   referee: string;
 }
 
-export function parseFootballDataCoUkUpcomingRefereesCsv(csvText: string): UpcomingRefereeAssignment[] {
+export interface ExistingDbTeamRef {
+  id: string;
+  name: string;
+  shortName: string;
+  tla?: string;
+  crestUrl?: string;
+  competitionCode?: string;
+}
+
+export interface UnresolvedFixtureTeamEntry {
+  rawName: string;
+  league: string;
+  source: string;
+}
+
+export const FOOTBALL_DATA_CO_UK_LICENCE =
+  'Free for non-commercial/research use (football-data.co.uk)';
+
+function normalizeTeamMatchKey(name: string): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function resolveExistingTeamStrictly(
+  compCode: string,
+  rawName: string,
+  existingTeamsByKey?: Map<string, ExistingDbTeamRef>,
+  sourceTag: string = 'football-data.co.uk:fixtures.csv'
+): { id: string; name: string; shortName: string; tla: string; crestUrl: string } | null {
+  const cleanName = String(rawName || '').trim();
+  if (!cleanName) return null;
+
+  const canon = lookupCanonicalTeam(cleanName, compCode);
+  if (canon) {
+    return {
+      id: canon.canonicalId,
+      name: canon.canonicalName,
+      shortName: canon.shortName,
+      tla: canon.tla,
+      crestUrl: canon.crestUrl || '',
+    };
+  }
+
+  const strength = lookupTeamStrength(cleanName);
+  const normLeague = compCode.toUpperCase() === 'T1' ? 'TSL' : compCode.toUpperCase();
+  const normFoundComp =
+    strength.data?.competitionCode?.toUpperCase() === 'T1'
+      ? 'TSL'
+      : strength.data?.competitionCode?.toUpperCase();
+  if (strength.found && strength.data && (normFoundComp === normLeague || (normLeague === 'TSL' && normFoundComp === 'T1'))) {
+    markUnresolvedTeamResolved(cleanName);
+    return {
+      id: strength.data.id,
+      name: strength.data.name,
+      shortName: strength.data.shortName,
+      tla: strength.data.tla || getTeamAbbreviation({ name: strength.data.name }),
+      crestUrl: strength.data.crestUrl || '',
+    };
+  }
+
+  if (existingTeamsByKey && existingTeamsByKey.size > 0) {
+    const lower = cleanName.toLowerCase();
+    const norm = normalizeTeamMatchKey(cleanName);
+    const dbHit =
+      existingTeamsByKey.get(`${normLeague}::${lower}`) ||
+      (norm ? existingTeamsByKey.get(`${normLeague}::${norm}`) : undefined) ||
+      existingTeamsByKey.get(`*::${lower}`) ||
+      (norm ? existingTeamsByKey.get(`*::${norm}`) : undefined);
+    if (dbHit) {
+      markUnresolvedTeamResolved(cleanName);
+      return {
+        id: dbHit.id,
+        name: dbHit.name,
+        shortName: dbHit.shortName || dbHit.name,
+        tla: dbHit.tla || getTeamAbbreviation({ name: dbHit.name }),
+        crestUrl: dbHit.crestUrl || '',
+      };
+    }
+  }
+
+  recordUnresolvedTeam(cleanName, `${sourceTag}:${compCode}`);
+  return null;
+}
+
+export interface FootballDataCoUkUpcomingParseResult {
+  fixtures: Fixture[];
+  assignments: UpcomingRefereeAssignment[];
+  coveredCompCodes: string[];
+  unresolvedTeams: UnresolvedFixtureTeamEntry[];
+  parsedRowsCount: number;
+}
+
+export function parseFootballDataCoUkUpcomingFixturesCsv(
+  csvText: string,
+  options?: {
+    fetchTime?: string;
+    existingTeamsByKey?: Map<string, ExistingDbTeamRef>;
+    targetCompCodes?: Set<string>;
+  }
+): FootballDataCoUkUpcomingParseResult {
   const cleanText = String(csvText || '').replace(/^\uFEFF/, '');
-  if (!cleanText.trim()) return [];
+  if (!cleanText.trim()) {
+    return {
+      fixtures: [],
+      assignments: [],
+      coveredCompCodes: [],
+      unresolvedTeams: [],
+      parsedRowsCount: 0,
+    };
+  }
+
   const records: Record<string, string>[] = parse(cleanText, {
     columns: true,
     skip_empty_lines: true,
@@ -2456,38 +2576,181 @@ export function parseFootballDataCoUkUpcomingRefereesCsv(csvText: string): Upcom
     relax_column_count: true,
   });
 
-  const out: UpcomingRefereeAssignment[] = [];
+  const fetchTime = options?.fetchTime || new Date().toISOString();
+  const targetCodes = options?.targetCompCodes || FOOTBALL_DATA_CO_UK_FIXTURES_CSV_CODES;
+  const fixtures: Fixture[] = [];
+  const assignments: UpcomingRefereeAssignment[] = [];
+  const coveredSet = new Set<string>();
+  const unresolvedTeams: UnresolvedFixtureTeamEntry[] = [];
+  const unresolvedSeen = new Set<string>();
+  const seenFixtureKeys = new Set<string>();
+  let parsedRowsCount = 0;
+
   for (const row of records) {
     const rawDiv = (row['Div'] || '').trim().toUpperCase();
     const rawHome = (row['HomeTeam'] || row['Home'] || '').trim();
     const rawAway = (row['AwayTeam'] || row['Away'] || '').trim();
     const rawDate = (row['Date'] || '').trim();
+    const rawTime = (row['Time'] || '').trim() || null;
     const referee = (row['Referee'] || '').trim();
-    if (!rawDiv || !rawHome || !rawAway || !rawDate || !referee) continue;
+    if (!rawDiv || !rawHome || !rawAway || !rawDate) continue;
+    parsedRowsCount++;
 
     const mappedDiv = DIVISION_MAP[rawDiv] || rawDiv;
-    const compCode = canonicalStoredCompetitionCode(mappedDiv);
-    const isoKickoff = parseLondonCsvDateTime(rawDate, (row['Time'] || '').trim() || null);
-    const kickoffDate = isoKickoff ? isoKickoff.slice(0, 10) : '';
-    if (!kickoffDate) continue;
+    const comp = getCanonicalCompetition(mappedDiv, 'football-data.co.uk');
+    const compCode = comp ? comp.code.toUpperCase() : canonicalStoredCompetitionCode(mappedDiv);
 
-    const homeResolved = getCanonicalTeamForCsv(compCode, rawHome);
-    const awayResolved = getCanonicalTeamForCsv(compCode, rawAway);
+    const isoKickoffOrDate = parseLondonCsvDateTime(rawDate, rawTime);
+    if (!isoKickoffOrDate) continue;
+    const kickoffDate = isoKickoffOrDate.slice(0, 10);
+    const hasKickoffTime = isoKickoffOrDate.includes('T');
+    const kickoffTime = hasKickoffTime ? isoKickoffOrDate : `${kickoffDate}T00:00:00.000Z`;
+    const status = hasKickoffTime ? ('TIMED' as const) : ('SCHEDULED' as const);
+
+    const homeResolved = resolveExistingTeamStrictly(
+      compCode,
+      rawHome,
+      options?.existingTeamsByKey,
+      'football-data.co.uk:fixtures.csv'
+    );
+    const awayResolved = resolveExistingTeamStrictly(
+      compCode,
+      rawAway,
+      options?.existingTeamsByKey,
+      'football-data.co.uk:fixtures.csv'
+    );
+
+    if (!homeResolved) {
+      const uk = `${compCode}:${rawHome.toLowerCase()}`;
+      if (!unresolvedSeen.has(uk)) {
+        unresolvedSeen.add(uk);
+        unresolvedTeams.push({
+          rawName: rawHome,
+          league: compCode,
+          source: 'football-data.co.uk:fixtures.csv',
+        });
+      }
+    }
+    if (!awayResolved) {
+      const uk = `${compCode}:${rawAway.toLowerCase()}`;
+      if (!unresolvedSeen.has(uk)) {
+        unresolvedSeen.add(uk);
+        unresolvedTeams.push({
+          rawName: rawAway,
+          league: compCode,
+          source: 'football-data.co.uk:fixtures.csv',
+        });
+      }
+    }
+
     if (!homeResolved || !awayResolved) continue;
 
-    out.push({
-      competitionCode: compCode,
-      divCode: mappedDiv,
-      kickoffDate,
-      kickoffTime: isoKickoff,
-      homeTeamId: homeResolved.id,
-      awayTeamId: awayResolved.id,
-      homeTeamName: homeResolved.name,
-      awayTeamName: awayResolved.name,
-      referee,
+    if (referee) {
+      assignments.push({
+        competitionCode: compCode,
+        divCode: mappedDiv,
+        kickoffDate,
+        kickoffTime: hasKickoffTime ? isoKickoffOrDate : null,
+        homeTeamId: homeResolved.id,
+        awayTeamId: awayResolved.id,
+        homeTeamName: homeResolved.name,
+        awayTeamName: awayResolved.name,
+        referee,
+      });
+    }
+
+    // Create upcoming fixtures for target leagues (E2, E3, EC, SC1, SC2, SC3, SP2, I2, D2, F2, B1, T1/TSL, G1)
+    // Do NOT skip rows without a Referee.
+    const isTargetLeague = targetCodes.has(compCode) || targetCodes.has(rawDiv) || targetCodes.has(mappedDiv);
+    if (!isTargetLeague || !comp) continue;
+
+    const dedupKey = `${comp.id}:${homeResolved.id}:${awayResolved.id}:${kickoffDate}`;
+    if (seenFixtureKeys.has(dedupKey)) continue;
+    seenFixtureKeys.add(dedupKey);
+
+    coveredSet.add(comp.code.toUpperCase());
+
+    const b365H = parseFloat(row['B365H'] || row['AvgH'] || '');
+    const b365D = parseFloat(row['B365D'] || row['AvgD'] || '');
+    const b365A = parseFloat(row['B365A'] || row['AvgA'] || '');
+    const has1x2 =
+      Number.isFinite(b365H) && b365H >= 1.01 &&
+      Number.isFinite(b365D) && b365D >= 1.01 &&
+      Number.isFinite(b365A) && b365A >= 1.01;
+    const o25 = parseFloat(row['B365>2.5'] || row['Avg>2.5'] || '');
+    const u25 = parseFloat(row['B365<2.5'] || row['Avg<2.5'] || '');
+    const hasOu25 = Number.isFinite(o25) && o25 >= 1.01 && Number.isFinite(u25) && u25 >= 1.01;
+
+    const seasonCode = resolveSeasonCodeForKickoff(comp.code, kickoffTime);
+    const seasonYear =
+      seasonCode.length === 4 && /^\d{4}$/.test(seasonCode)
+        ? `20${seasonCode.slice(0, 2)}/20${seasonCode.slice(2, 4)}`
+        : seasonCode;
+
+    const pid = `fdco_${comp.code.toLowerCase()}_${kickoffDate}_${homeResolved.id}_${awayResolved.id}`;
+    fixtures.push({
+      id: `fix_${pid}`,
+      providerId: pid,
+      providerName: 'football-data.co.uk fixtures.csv',
+      fetchTime,
+      source: 'provider:football-data.co.uk:fixtures.csv',
+      licence: FOOTBALL_DATA_CO_UK_LICENCE,
+      competitionId: comp.id,
+      competitionCode: comp.code,
+      competitionName: comp.name,
+      competition: comp,
+      seasonYear,
+      homeTeam: {
+        id: homeResolved.id,
+        name: homeResolved.name,
+        shortName: displayName({ shortName: homeResolved.shortName, name: homeResolved.name }),
+        tla: homeResolved.tla || getTeamAbbreviation({ name: homeResolved.name }),
+        crestUrl: homeResolved.crestUrl,
+        competitionCode: comp.code,
+        hasRealTeamStrength: true,
+      },
+      awayTeam: {
+        id: awayResolved.id,
+        name: awayResolved.name,
+        shortName: displayName({ shortName: awayResolved.shortName, name: awayResolved.name }),
+        tla: awayResolved.tla || getTeamAbbreviation({ name: awayResolved.name }),
+        crestUrl: awayResolved.crestUrl,
+        competitionCode: comp.code,
+        hasRealTeamStrength: true,
+      },
+      kickoffTime,
+      matchday: parseOptionalInt(row['Round'] || row['Matchday'] || row['MW']) ?? 1,
+      status,
+      homeScore: null,
+      awayScore: null,
+      venue: 'Stadium',
+      referee: referee || undefined,
+      dataFreshness: fetchTime,
+      ...(has1x2 || hasOu25
+        ? {
+            verifiedOdds: {
+              provider: 'football-data.co.uk',
+              bookmaker: row['B365H'] ? 'Bet365 (CSV)' : 'MarketAvg (CSV)',
+              source: 'football-data.co.uk:fixtures.csv',
+              ...(has1x2 ? { homeWin: b365H, draw: b365D, awayWin: b365A } : {}),
+              ...(hasOu25 ? { over25: o25, under25: u25 } : {}),
+            },
+          }
+        : {}),
     });
   }
-  return out;
+
+  return {
+    fixtures,
+    assignments,
+    coveredCompCodes: Array.from(coveredSet).sort(),
+    unresolvedTeams,
+    parsedRowsCount,
+  };
+}
+
+export function parseFootballDataCoUkUpcomingRefereesCsv(csvText: string): UpcomingRefereeAssignment[] {
+  return parseFootballDataCoUkUpcomingFixturesCsv(csvText).assignments;
 }
 
 export function applyUpcomingRefereesToFixtures(
@@ -2532,25 +2795,52 @@ export function applyUpcomingRefereesToFixtures(
   return patched;
 }
 
-export async function fetchFootballDataCoUkUpcomingReferees(): Promise<{
-  assignments: UpcomingRefereeAssignment[];
-  error?: string;
-}> {
+export async function fetchFootballDataCoUkUpcomingFixturesAndReferees(options?: {
+  fetchTime?: string;
+  existingTeamsByKey?: Map<string, ExistingDbTeamRef>;
+}): Promise<FootballDataCoUkUpcomingParseResult & { error?: string }> {
   try {
     const url = 'https://www.football-data.co.uk/fixtures.csv';
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Calibrall/1.0' },
       cache: 'no-store',
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) {
-      return { assignments: [], error: `HTTP ${res.status}` };
+      return {
+        fixtures: [],
+        assignments: [],
+        coveredCompCodes: [],
+        unresolvedTeams: [],
+        parsedRowsCount: 0,
+        error: `HTTP ${res.status}`,
+      };
     }
     const text = await res.text();
-    const assignments = parseFootballDataCoUkUpcomingRefereesCsv(text);
-    return { assignments };
+    return parseFootballDataCoUkUpcomingFixturesCsv(text, {
+      fetchTime: options?.fetchTime,
+      existingTeamsByKey: options?.existingTeamsByKey,
+    });
   } catch (err: any) {
-    return { assignments: [], error: err?.message || 'fixtures.csv fetch failed' };
+    return {
+      fixtures: [],
+      assignments: [],
+      coveredCompCodes: [],
+      unresolvedTeams: [],
+      parsedRowsCount: 0,
+      error: err?.message || 'fixtures.csv fetch failed',
+    };
   }
+}
+
+export async function fetchFootballDataCoUkUpcomingReferees(): Promise<{
+  assignments: UpcomingRefereeAssignment[];
+  error?: string;
+}> {
+  const res = await fetchFootballDataCoUkUpcomingFixturesAndReferees();
+  return {
+    assignments: res.assignments,
+    ...(res.error ? { error: res.error } : {}),
+  };
 }
 

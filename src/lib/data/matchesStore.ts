@@ -30,6 +30,7 @@ import {
 } from './canonicalTeams';
 import { CURATED_RIVALRIES } from './rivalriesSeed';
 import { PROMOTED_BRAZIL_2026_IDS } from './backfillCatalog';
+import { getLeagueFixturesSourceInfo } from './providerBudget';
 import { getCalibratedParams, getLeagueCalibratedConfig, getCanonicalLeagueKey } from '@/lib/prediction/calibratedParams';
 import type { Fixture, VerifiedMatchOdds } from '@/types';
 
@@ -204,6 +205,8 @@ export interface LeagueLatestDateInfo {
   daysAgo: number | null;
   isStale: boolean;
   isStale7d: boolean;
+  fixturesSource?: string;
+  hasFixturesSource?: boolean;
   features: LeagueFeatureCoverage;
 }
 
@@ -5423,6 +5426,7 @@ class MatchesStore {
         : null;
       const isStale = daysAgo === null || daysAgo > STALE_THRESHOLD_DAYS;
       const isStale7d = daysAgo === null || daysAgo > 7;
+      const sourceInfo = getLeagueFixturesSourceInfo(l.code);
 
       return {
         league: l.code,
@@ -5434,6 +5438,8 @@ class MatchesStore {
         daysAgo,
         isStale,
         isStale7d,
+        fixturesSource: sourceInfo.fixturesSource,
+        hasFixturesSource: sourceInfo.hasFreeSource,
         features: {
           cards: cardsCount > 0 && cardsSeasonsSet.size >= 2,
           corners: cornersCount > 0 && cornersSeasonsSet.size >= 2,

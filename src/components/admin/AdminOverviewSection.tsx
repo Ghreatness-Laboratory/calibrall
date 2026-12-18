@@ -61,6 +61,8 @@ interface OverviewResponse {
       latestDate: string | null;
       daysAgo: number | null;
       isStale: boolean;
+      fixturesSource?: string;
+      hasFixturesSource?: boolean;
     }>;
   };
   providerBudget: {
@@ -1275,49 +1277,73 @@ export default function AdminOverviewSection() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-          {data.dataStatus.matchesPerLeague.map((item) => (
-            <div
-              key={`${item.sport}:${item.league}`}
-              className={`p-3 rounded-[10px] border flex items-center justify-between gap-3 ${
-                item.isStale
-                  ? 'border-[var(--danger)]/50 bg-[var(--danger-soft)]/25'
-                  : 'border-[var(--border)] bg-[var(--surface-2)]'
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`text-[13px] font-medium truncate ${
-                      item.isStale ? 'text-[var(--danger)]' : 'text-[var(--text)]'
-                    }`}
+        <div className="overflow-x-auto border border-[var(--border)] rounded-[10px]">
+          <table className="w-full text-[12px] text-left">
+            <thead className="bg-[var(--surface-2)] text-[var(--text-2)] border-b border-[var(--border)] text-[11px]">
+              <tr>
+                <th className="px-3 py-2 font-semibold">League</th>
+                <th className="px-3 py-2 font-semibold">Latest match</th>
+                <th className="px-3 py-2 font-semibold">Fixtures source</th>
+                <th className="px-3 py-2 font-semibold text-right">Matches</th>
+                <th className="px-3 py-2 font-semibold text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)]">
+              {data.dataStatus.matchesPerLeague.map((item) => {
+                const sourceText = item.fixturesSource || 'Fixtures not available for this league';
+                const missingSource =
+                  item.hasFixturesSource === false ||
+                  sourceText === 'Fixtures not available for this league';
+                return (
+                  <tr
+                    key={`${item.sport}:${item.league}`}
+                    className={
+                      item.isStale
+                        ? 'bg-[var(--danger-soft)]/15 hover:bg-[var(--danger-soft)]/25'
+                        : 'hover:bg-[var(--surface-2)]/60'
+                    }
                   >
-                    {cleanDisplayText(item.leagueName)}
-                  </span>
-                  <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--text-2)] uppercase">
-                    {item.sport}
-                  </span>
-                </div>
-                <div className={`text-[11px] mt-0.5 ${item.isStale ? 'text-[var(--danger)]' : 'text-[var(--text-3)]'}`}>
-                  Latest match: {item.latestDate ? cleanDisplayText(item.latestDate.slice(0, 10)) : 'None'}
-                  {typeof item.daysAgo === 'number' ? ` (${item.daysAgo}d ago)` : ''}
-                  {` · Last 14d: ${item.matchesLast14Days ?? 0}`}
-                </div>
-              </div>
-              <div className="text-right shrink-0">
-                <div className="text-[15px] font-semibold text-[var(--text)] tabular-nums">
-                  {item.count.toLocaleString()}
-                </div>
-                <div
-                  className={`text-[10.5px] font-semibold ${
-                    item.isStale ? 'text-[var(--danger)]' : 'text-[var(--accent)]'
-                  }`}
-                >
-                  {item.isStale ? 'Stale' : 'Current'}
-                </div>
-              </div>
-            </div>
-          ))}
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`font-medium ${
+                            item.isStale ? 'text-[var(--danger)]' : 'text-[var(--text)]'
+                          }`}
+                        >
+                          {cleanDisplayText(item.leagueName)}
+                        </span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-2)] uppercase">
+                          {item.sport}
+                        </span>
+                      </div>
+                    </td>
+                    <td className={`px-3 py-2 text-[11px] tabular-nums ${item.isStale ? 'text-[var(--danger)]' : 'text-[var(--text-2)]'}`}>
+                      {item.latestDate ? cleanDisplayText(item.latestDate.slice(0, 10)) : 'None'}
+                      {typeof item.daysAgo === 'number' ? ` (${item.daysAgo}d)` : ''}
+                      {` · 14d: ${item.matchesLast14Days ?? 0}`}
+                    </td>
+                    <td
+                      className={`px-3 py-2 text-[11.5px] ${
+                        missingSource ? 'text-[var(--medium)]' : 'text-[var(--text-2)]'
+                      }`}
+                    >
+                      {sourceText}
+                    </td>
+                    <td className="px-3 py-2 text-right font-semibold text-[var(--text)] tabular-nums">
+                      {item.count.toLocaleString()}
+                    </td>
+                    <td
+                      className={`px-3 py-2 text-right text-[11px] font-semibold ${
+                        item.isStale ? 'text-[var(--danger)]' : 'text-[var(--accent)]'
+                      }`}
+                    >
+                      {item.isStale ? 'Stale' : 'Current'}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

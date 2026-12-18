@@ -72,6 +72,125 @@ function inferExternalProviderFromSource(source?: string | null): ExternalTeamPr
   return 'footballDataOrg';
 }
 
+export function inferLicenceFromSource(source?: string | null): string {
+  const s = String(source || '').toLowerCase();
+  if (s.includes('openfootball')) return 'CC0-1.0 Public Domain Dedication (OpenFootball)';
+  if (s.includes('football-data.co.uk') || s.includes('fdco')) {
+    return 'Free for non-commercial/research use (football-data.co.uk)';
+  }
+  if (s.includes('sportmonks')) return 'Sportmonks v3 Free Tier';
+  if (s.includes('football-data')) return 'Football-Data.org v4 Free Tier';
+  if (s.includes('espn')) return 'Public scoreboard feed';
+  return 'Verified provider feed';
+}
+
+function getFixtureSourcePriority(source?: string | null): number {
+  const s = String(source || '').toLowerCase();
+  if (s.includes('football-data.co.uk') || s.includes('fdco')) return 2;
+  if (s.includes('openfootball')) return 1;
+  if (s.includes('sportmonks')) return 3;
+  if (s.includes('football-data')) return 4;
+  return 0;
+}
+
+function areFixtureKickoffsMatchingWindow(koA?: string | null, koB?: string | null): boolean {
+  if (!koA || !koB) return false;
+  if (String(koA).slice(0, 10) === String(koB).slice(0, 10)) return true;
+  const msA = Date.parse(String(koA));
+  const msB = Date.parse(String(koB));
+  if (Number.isFinite(msA) && Number.isFinite(msB)) {
+    return Math.abs(msA - msB) <= 36 * 3600_000;
+  }
+  return false;
+}
+
+function normalizeDbTeamKey(name: string): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+export interface ExistingDbTeamLookupEntry {
+  id: string;
+  name: string;
+  shortName: string;
+  tla?: string;
+  crestUrl?: string;
+  competitionCode?: string;
+}
+
+export async function loadExistingTeamsLookupMap(): Promise<Map<string, ExistingDbTeamLookupEntry>> {
+  const map = new Map<string, ExistingDbTeamLookupEntry>();
+  if (!isSupabaseConfigured || !supabase) return map;
+
+  try {
+    const { data: rows } = await fetchAllRows((from, to) =>
+      supabase
+        .from('teams')
+        .select('id, name, short_name, tla, crest_url, logo_url, competition_code')
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
+    if (!Array.isArray(rows)) return map;
+
+    const globalNameBuckets = new Map<string, ExistingDbTeamLookupEntry[]>();
+    const globalNormBuckets = new Map<string, ExistingDbTeamLookupEntry[]>();
+
+    for (const r of rows) {
+      const id = String(r?.id || '').trim();
+      const name = String(r?.name || '').trim();
+      if (!id || !name) continue;
+      const shortName = String(r?.short_name || name).trim();
+      const rawComp = String(r?.competition_code || '').trim().toUpperCase();
+      const compCode = rawComp === 'T1' ? 'TSL' : rawComp === 'SP' ? 'SC0' : rawComp;
+      const entry: ExistingDbTeamLookupEntry = {
+        id,
+        name,
+        shortName,
+        tla: r?.tla ? String(r.tla).trim() : undefined,
+        crestUrl: String(r?.logo_url || r?.crest_url || '').trim() || undefined,
+        competitionCode: compCode || undefined,
+      };
+
+      const nameLower = name.toLowerCase();
+      const shortLower = shortName.toLowerCase();
+      const normName = normalizeDbTeamKey(name);
+      const normShort = normalizeDbTeamKey(shortName);
+
+      if (compCode) {
+        map.set(`${compCode}::${nameLower}`, entry);
+        map.set(`${compCode}::${shortLower}`, entry);
+        if (normName) map.set(`${compCode}::${normName}`, entry);
+        if (normShort) map.set(`${compCode}::${normShort}`, entry);
+      }
+
+      const nameBucket = globalNameBuckets.get(nameLower) || [];
+      nameBucket.push(entry);
+      globalNameBuckets.set(nameLower, nameBucket);
+
+      if (normName) {
+        const normBucket = globalNormBuckets.get(normName) || [];
+        normBucket.push(entry);
+        globalNormBuckets.set(normName, normBucket);
+      }
+    }
+
+    for (const [k, list] of globalNameBuckets.entries()) {
+      if (list.length === 1) map.set(`*::${k}`, list[0]);
+    }
+    for (const [k, list] of globalNormBuckets.entries()) {
+      if (list.length === 1) map.set(`*::${k}`, list[0]);
+    }
+  } catch {
+    // Non-fatal: canonical team catalog remains primary resolver
+  }
+
+  return map;
+}
+
 /**
  * Maps raw database fixture row into verified Fixture entity.
  * Rule 1: A fixture with no canonical competition_id is logged as an error and never shown under a fallback.
@@ -310,11 +429,14 @@ export function mapDbRowToFixture(
         ? 'Football-Data.org'
         : row.source === 'provider:sportmonks'
         ? 'Sportmonks'
+        : String(row.source || '').includes('football-data.co.uk')
+        ? 'football-data.co.uk fixtures.csv'
         : row.source === 'provider:openfootball'
         ? 'OpenFootball CC0'
         : 'ESPN Live Scoreboard'),
     fetchTime: row.updated_at || new Date().toISOString(),
     source: row.source || 'db:fixtures',
+    licence: payload?.licence || inferLicenceFromSource(row.source),
     competitionId: compId,
     competition: comp,
     seasonYear: payload?.seasonYear || '2026/2027',
@@ -430,6 +552,7 @@ export async function syncFootballFixturesToDatabase(
 
       const payload = {
         providerName: f.providerName,
+        licence: f.licence || inferLicenceFromSource(f.source),
         seasonYear: f.seasonYear,
         matchday: f.matchday,
         minute: f.minute,
@@ -475,34 +598,85 @@ export async function syncFootballFixturesToDatabase(
       });
     }
 
-    if (rowsToUpsert.length > 0) {
-      const res = await upsertFixtureRowsSafely(rowsToUpsert);
+    // Deduplicate rowsToUpsert against both each other and existing non-NBA DB fixtures
+    const { data: existingRowsBeforeUpsert } = await fetchAllRows((from, to) =>
+      supabase
+        .from('fixtures')
+        .select('id, provider_id, competition_id, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, is_demo, source')
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
+
+    const existingNonNba = (existingRowsBeforeUpsert || []).filter(
+      (r: any) => r.competition_id !== 'comp_nba'
+    );
+    const supersededDbIds: string[] = [];
+    const dedupedRowsToUpsert: Record<string, any>[] = [];
+
+    for (const candidate of rowsToUpsert) {
+      const candPriority = getFixtureSourcePriority(candidate.source);
+      const inBatchIdx = dedupedRowsToUpsert.findIndex(
+        (prev) =>
+          prev.competition_id === candidate.competition_id &&
+          prev.home_team_id === candidate.home_team_id &&
+          prev.away_team_id === candidate.away_team_id &&
+          areFixtureKickoffsMatchingWindow(prev.kickoff_time, candidate.kickoff_time)
+      );
+      if (inBatchIdx !== -1) {
+        const prev = dedupedRowsToUpsert[inBatchIdx];
+        if (candPriority > getFixtureSourcePriority(prev.source)) {
+          dedupedRowsToUpsert[inBatchIdx] = candidate;
+        }
+        continue;
+      }
+
+      let blockedByHigherOrEqualExisting = false;
+      for (const existing of existingNonNba) {
+        if (
+          existing.provider_id === candidate.provider_id ||
+          existing.id === candidate.id
+        ) {
+          continue;
+        }
+        if (
+          existing.competition_id === candidate.competition_id &&
+          existing.home_team_id === candidate.home_team_id &&
+          existing.away_team_id === candidate.away_team_id &&
+          areFixtureKickoffsMatchingWindow(existing.kickoff_time, candidate.kickoff_time)
+        ) {
+          const existingPriority = getFixtureSourcePriority(existing.source);
+          if (candPriority > existingPriority) {
+            if (existing.id) supersededDbIds.push(String(existing.id));
+          } else {
+            blockedByHigherOrEqualExisting = true;
+            break;
+          }
+        }
+      }
+
+      if (!blockedByHigherOrEqualExisting) {
+        dedupedRowsToUpsert.push(candidate);
+      }
+    }
+
+    if (dedupedRowsToUpsert.length > 0) {
+      const res = await upsertFixtureRowsSafely(dedupedRowsToUpsert);
       if (!res.ok) {
         console.error('[syncFootballFixturesToDatabase Upsert Error]:', res.error);
         throw new Error(`Failed to write fixtures to database: ${res.error}`);
       }
-      upserted = rowsToUpsert.length;
+      upserted = dedupedRowsToUpsert.length;
     }
 
-    // 2. Only prune demo/legacy/expired fixtures AFTER verifying new real fixtures were persisted
+    // 2. Only prune demo/legacy/expired/superseded fixtures AFTER verifying new real fixtures were persisted
     if (upserted > 0) {
-      const { data: existingRows } = await fetchAllRows((from, to) =>
-        supabase
-          .from('fixtures')
-          .select('id, provider_id, competition_id, home_team_name, away_team_name, kickoff_time, is_demo, source')
-          .order('id', { ascending: true })
-          .range(from, to)
-      );
-
-      if (existingRows && existingRows.length > 0) {
-        const idsToDelete: string[] = [];
+      const idsToDeleteSet = new Set<string>(supersededDbIds);
+      if (existingNonNba.length > 0) {
         const pruneFloorIso = new Date(Date.now() - 28 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00Z';
         const requestedMinIso = dateFrom ? `${dateFrom}T00:00:00Z` : null;
         const minIso = requestedMinIso && requestedMinIso < pruneFloorIso ? requestedMinIso : pruneFloorIso;
 
-        for (const r of existingRows) {
-          if (r.competition_id === 'comp_nba') continue;
-
+        for (const r of existingNonNba) {
           const pid = String(r.provider_id || '');
           const isLegacySeed = LEGACY_SEED_PROVIDER_PREFIXES.some(prefix => pid.startsWith(prefix));
           const isDemoRow = r.is_demo === 1 || r.is_demo === true || r.source === 'seed';
@@ -512,13 +686,13 @@ export async function syncFootballFixturesToDatabase(
           const isPlaceholder = isPlaceholderTeamName(r.home_team_name) || isPlaceholderTeamName(r.away_team_name);
 
           if (isLegacySeed || isDemoRow || isRetiredEspnFootball || isNonCanonical || isExpired || isPlaceholder) {
-            if (r.id) idsToDelete.push(String(r.id));
+            if (r.id) idsToDeleteSet.add(String(r.id));
           }
         }
+      }
 
-        for (const idBatch of chunkArray(idsToDelete, 200)) {
-          await supabase.from('fixtures').delete().in('id', idBatch);
-        }
+      for (const idBatch of chunkArray(Array.from(idsToDeleteSet), 200)) {
+        await supabase.from('fixtures').delete().in('id', idBatch);
       }
     }
   } catch (err: any) {

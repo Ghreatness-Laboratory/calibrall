@@ -853,33 +853,44 @@ export async function getAdminOverview() {
     unitLabel: spec.id === 'the-odds-api' ? 'credits' : 'calls',
   }));
 
+  const { getLeagueFixturesSourceInfo } = await import('@/lib/data/providerBudget');
   const matchesPerLeague = [
     ...footballStatus.leagueLatestDates
       .filter((l) => l.count > 0)
-      .map((l) => ({
-        sport: 'football' as const,
-        league: l.league,
-        leagueName: l.leagueName,
-        count: l.count,
-        matchesLast14Days: l.matchesLast14Days ?? 0,
-        earliestDate: l.earliestDate,
-        latestDate: l.latestDate,
-        daysAgo: l.daysAgo,
-        isStale: l.isStale,
-      })),
+      .map((l) => {
+        const srcInfo = getLeagueFixturesSourceInfo(l.league);
+        return {
+          sport: 'football' as const,
+          league: l.league,
+          leagueName: l.leagueName,
+          count: l.count,
+          matchesLast14Days: l.matchesLast14Days ?? 0,
+          earliestDate: l.earliestDate,
+          latestDate: l.latestDate,
+          daysAgo: l.daysAgo,
+          isStale: l.isStale,
+          fixturesSource: l.fixturesSource || srcInfo.fixturesSource,
+          hasFixturesSource: l.hasFixturesSource ?? srcInfo.hasFreeSource,
+        };
+      }),
     ...basketballStatus.leagueSummary
       .filter((l) => l.count > 0)
-      .map((l) => ({
-        sport: 'basketball' as const,
-        league: l.league,
-        leagueName: l.league,
-        count: l.count,
-        matchesLast14Days: 0,
-        earliestDate: l.earliestDate,
-        latestDate: l.latestDate,
-        daysAgo: l.daysAgo,
-        isStale: typeof l.daysAgo === 'number' ? l.daysAgo > 7 : true,
-      })),
+      .map((l) => {
+        const srcInfo = getLeagueFixturesSourceInfo(l.league);
+        return {
+          sport: 'basketball' as const,
+          league: l.league,
+          leagueName: l.league,
+          count: l.count,
+          matchesLast14Days: 0,
+          earliestDate: l.earliestDate,
+          latestDate: l.latestDate,
+          daysAgo: l.daysAgo,
+          isStale: typeof l.daysAgo === 'number' ? l.daysAgo > 7 : true,
+          fixturesSource: srcInfo.fixturesSource,
+          hasFixturesSource: srcInfo.hasFreeSource,
+        };
+      }),
   ].sort((a, b) => b.count - a.count || a.league.localeCompare(b.league));
 
   return {

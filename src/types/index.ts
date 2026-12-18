@@ -589,6 +589,7 @@ export interface Fixture {
   venue?: string | null;
   referee?: string | null;
   source?: string;
+  licence?: string;
   dataFreshness?: string;
   lastCheckedAt?: string;
   verifiedOdds?: VerifiedMatchOdds | null;
