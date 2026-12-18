@@ -41,9 +41,13 @@ import {
   isUsableHttpOrStoredUrl,
   type TeamLogoResolution,
 } from './teamLogosService';
+import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
 
 export { matchesDayFilter };
 export type { DayFilterType };
+
+export const FIXTURE_READ_COLUMNS =
+  'id, provider_id, competition_id, competition_code, home_team_id, away_team_id, home_team_name, away_team_name, kickoff_time, status, home_score, away_score, venue, referee, source, updated_at, payload_json';
 
 const LEGACY_SEED_PROVIDER_PREFIXES = [
   'espn_pl_',
@@ -918,6 +922,101 @@ export function getDayUtcBounds(day?: string): { startIso: string; endIso: strin
   return null;
 }
 
+const getPaginatedFixturesPageCached = cachedQuery(
+  async (params: {
+    competitionId?: string;
+    status?: string;
+    day?: string;
+    view?: 'main' | 'results';
+    sport?: 'football' | 'basketball' | 'all';
+    page: number;
+    limit: number;
+  }): Promise<{
+    fixtures: Fixture[];
+    total: number;
+    page: number;
+    limit: number;
+  }> => {
+    if (!isSupabaseConfigured || !supabase) {
+      return { fixtures: [], total: 0, page: params.page, limit: params.limit };
+    }
+
+    const filterCompIds = parseCompetitionFilterIds(params.competitionId);
+    if (filterCompIds !== null && filterCompIds.length === 0) {
+      return { fixtures: [], total: 0, page: params.page, limit: params.limit };
+    }
+
+    const dayBounds = getDayUtcBounds(params.day);
+    const viewMode = params.view;
+    const cutoff24hIso = viewMode ? new Date(Date.now() - 24 * 3600_000).toISOString() : null;
+    const sortAscending = viewMode !== 'results';
+    const offset = (params.page - 1) * params.limit;
+
+    let query: any = supabase
+      .from('fixtures')
+      .select(FIXTURE_READ_COLUMNS, { count: 'exact' })
+      .order('kickoff_time', { ascending: sortAscending })
+      .order('id', { ascending: true })
+      .range(offset, offset + params.limit - 1);
+
+    if (filterCompIds && filterCompIds.length > 0) {
+      const dbFilterTokens = new Set<string>(filterCompIds);
+      if (dbFilterTokens.has('comp_eng_national_league')) {
+        dbFilterTokens.add('comp_ec');
+      }
+      const tokenList = Array.from(dbFilterTokens);
+      if (tokenList.length === 1) {
+        query = query.eq('competition_id', tokenList[0]);
+      } else {
+        query = query.in('competition_id', tokenList);
+      }
+    } else if (params.sport === 'football') {
+      query = query.neq('competition_id', 'comp_nba');
+    } else if (params.sport === 'basketball') {
+      query = query.eq('competition_id', 'comp_nba');
+    }
+
+    if (params.status && params.status !== 'ALL') {
+      query = query.eq('status', params.status);
+    }
+    if (dayBounds) {
+      query = query.gte('kickoff_time', dayBounds.startIso).lt('kickoff_time', dayBounds.endIso);
+    }
+    if (viewMode === 'main' && cutoff24hIso) {
+      query = query.gte('kickoff_time', cutoff24hIso);
+    } else if (viewMode === 'results' && cutoff24hIso) {
+      query = query.lt('kickoff_time', cutoff24hIso);
+    }
+
+    const { data: rows, count, error } = await query;
+    if (error || !rows) {
+      console.error('[Database Fixtures Page Query Error]:', error?.message);
+      return { fixtures: [], total: 0, page: params.page, limit: params.limit };
+    }
+
+    const logoResolutionMap = await getTeamLogoResolutionMap();
+    const mapped: Fixture[] = [];
+    for (const row of rows) {
+      const fixture = mapDbRowToFixture(row, undefined, logoResolutionMap);
+      if (!fixture) continue;
+      const isBb = isBasketballCompetitionId(fixture.competitionId) || fixture.sport === 'basketball';
+      if (params.sport === 'football' && isBb) continue;
+      if (params.sport === 'basketball' && !isBb) continue;
+      mapped.push(fixture);
+    }
+
+    const exactTotal = typeof count === 'number' ? count : mapped.length;
+    return {
+      fixtures: mapped,
+      total: exactTotal,
+      page: params.page,
+      limit: params.limit,
+    };
+  },
+  ['fixtures-page-db-v1'],
+  { revalidate: 120, tags: [CACHE_TAGS.fixtures, CACHE_TAGS.picks] }
+);
+
 export async function getFixturesPageFromDatabase(options?: {
   competitionId?: string;
   status?: string;
@@ -934,20 +1033,34 @@ export async function getFixturesPageFromDatabase(options?: {
 }> {
   const safePage = Math.max(1, Math.floor(Number(options?.page) || 1));
   const hasLimit = typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0;
-  const safeLimit = hasLimit ? Math.min(200, Math.max(1, Math.floor(options!.limit!))) : 50;
+  const safeLimit = hasLimit ? Math.min(200, Math.max(1, Math.floor(options!.limit!))) : 25;
 
   if (!isSupabaseConfigured || !supabase) {
     return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
   }
 
   try {
+    const isWeekendFilter = Boolean(options?.day && String(options.day).trim().toLowerCase() === 'weekend');
+
+    // Fast indexed paginated single-query path for ALL / today / tomorrow / YYYY-MM-DD (cached 120s)
+    if (hasLimit && !isWeekendFilter) {
+      return await getPaginatedFixturesPageCached({
+        competitionId: options?.competitionId,
+        status: options?.status,
+        day: options?.day ? String(options.day) : undefined,
+        view: options?.view,
+        sport: options?.sport,
+        page: safePage,
+        limit: safeLimit,
+      });
+    }
+
     const filterCompIds = parseCompetitionFilterIds(options?.competitionId);
     if (filterCompIds !== null && filterCompIds.length === 0) {
       return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
     }
 
     const dayBounds = getDayUtcBounds(options?.day ? String(options.day) : undefined);
-    const isWeekendFilter = Boolean(options?.day && String(options.day).trim().toLowerCase() === 'weekend');
     const viewMode = options?.view;
     const cutoff24hIso = viewMode ? new Date(Date.now() - 24 * 3600_000).toISOString() : null;
     const sortAscending = viewMode !== 'results';
@@ -987,49 +1100,11 @@ export async function getFixturesPageFromDatabase(options?: {
       return q;
     };
 
-    // Fast indexed paginated single-query path for ALL / today / tomorrow / YYYY-MM-DD
-    if (hasLimit && !isWeekendFilter) {
-      const offset = (safePage - 1) * safeLimit;
-      let query = supabase
-        .from('fixtures')
-        .select('*', { count: 'exact' })
-        .order('kickoff_time', { ascending: sortAscending })
-        .order('id', { ascending: true })
-        .range(offset, offset + safeLimit - 1);
-
-      query = applyCommonFilters(query);
-
-      const { data: rows, count, error } = await query;
-      if (error || !rows) {
-        console.error('[Database Fixtures Page Query Error]:', error?.message);
-        return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
-      }
-
-      const logoResolutionMap = await getTeamLogoResolutionMap();
-      const mapped: Fixture[] = [];
-      for (const row of rows) {
-        const fixture = mapDbRowToFixture(row, undefined, logoResolutionMap);
-        if (!fixture) continue;
-        const isBb = isBasketballCompetitionId(fixture.competitionId) || fixture.sport === 'basketball';
-        if (options?.sport === 'football' && isBb) continue;
-        if (options?.sport === 'basketball' && !isBb) continue;
-        mapped.push(fixture);
-      }
-
-      const exactTotal = typeof count === 'number' ? count : mapped.length;
-      return {
-        fixtures: mapped,
-        total: exactTotal,
-        page: safePage,
-        limit: safeLimit,
-      };
-    }
-
     // Full-window read (for sync/recompute internal jobs or 'weekend' day filter)
     const { data: rows, error } = await fetchAllRows((from, to) => {
       let query = supabase
         .from('fixtures')
-        .select('*')
+        .select(FIXTURE_READ_COLUMNS)
         .order('kickoff_time', { ascending: sortAscending })
         .order('id', { ascending: true })
         .range(from, to);
@@ -1101,7 +1176,7 @@ export async function getFixtureFromDatabaseById(id: string): Promise<Fixture | 
   try {
     const { data, error } = await supabase
       .from('fixtures')
-      .select('*')
+      .select(FIXTURE_READ_COLUMNS)
       .or(`id.eq.${cleanId},provider_id.eq.${cleanId}`)
       .limit(1);
 

@@ -222,11 +222,11 @@ export function useLiveFixtures(
   status?: string,
   sport: Sport | 'all' = 'football',
   day?: string,
-  limit = 50,
+  limit = 25,
   view?: 'main' | 'results'
 ): LiveFixturesHookResult {
   const normalizedCompId = normalizeCompParam(competitionId);
-  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 50)));
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 25)));
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [total, setTotal] = useState<number>(0);
   const [page, setPage] = useState<number>(1);

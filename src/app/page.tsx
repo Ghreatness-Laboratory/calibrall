@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import Link from 'next/link';
 import { ArrowRight, ShieldCheck, Activity, Layers, Check } from 'lucide-react';
 import { getServerAuthSession } from '@/lib/supabase/serverAuth';
@@ -34,11 +34,52 @@ async function getHomePublicRecordSummary(): Promise<HomePublicRecordSummary> {
   }
 }
 
+function PublicRecordCardSkeleton() {
+  return (
+    <section
+      aria-label="Loading public record"
+      className="bg-[var(--surface)] border border-[var(--line)] rounded-[20px] p-4 sm:p-6 space-y-4 animate-pulse"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="h-5 w-32 rounded bg-[var(--surface-2)]" />
+        <div className="h-6 w-14 rounded-full bg-[var(--surface-2)]" />
+      </div>
+      <div className="grid grid-cols-3 divide-x divide-[var(--line)] rounded-[14px] bg-[var(--surface-2)]/55 border border-[var(--line)] py-3.5">
+        <div className="px-3 space-y-2">
+          <div className="w-8 h-8 rounded-[9px] bg-[var(--surface-2)]" />
+          <div className="h-6 w-16 rounded bg-[var(--surface-2)]" />
+          <div className="h-3 w-20 rounded bg-[var(--surface-2)]" />
+        </div>
+        <div className="px-3 space-y-2">
+          <div className="w-8 h-8 rounded-[9px] bg-[var(--surface-2)]" />
+          <div className="h-6 w-16 rounded bg-[var(--surface-2)]" />
+          <div className="h-3 w-16 rounded bg-[var(--surface-2)]" />
+        </div>
+        <div className="px-3 space-y-2">
+          <div className="w-8 h-8 rounded-[9px] bg-[var(--surface-2)]" />
+          <div className="h-6 w-16 rounded bg-[var(--surface-2)]" />
+          <div className="h-3 w-20 rounded bg-[var(--surface-2)]" />
+        </div>
+      </div>
+      <div className="h-2.5 w-full rounded-full bg-[var(--surface-2)]" />
+      <div className="h-11 w-full rounded-[12px] bg-[var(--surface-2)]" />
+    </section>
+  );
+}
+
+async function PublicRecordSection() {
+  const publicRecord = await getHomePublicRecordSummary();
+  return (
+    <PublicRecordCard
+      settledCount={publicRecord.settledCount}
+      hitRate={publicRecord.hitRate}
+      brierScore={publicRecord.brierScore}
+    />
+  );
+}
+
 export default async function LandingPage() {
-  const [session, publicRecord] = await Promise.all([
-    getServerAuthSession(),
-    getHomePublicRecordSummary(),
-  ]);
+  const session = await getServerAuthSession();
 
   const blocks = [
     {
@@ -114,12 +155,10 @@ export default async function LandingPage() {
       {/* Mobile Add to Home Screen Hint */}
       <LandingInstallHint />
 
-      {/* Public record */}
-      <PublicRecordCard
-        settledCount={publicRecord.settledCount}
-        hitRate={publicRecord.hitRate}
-        brierScore={publicRecord.brierScore}
-      />
+      {/* Public record streamed in Suspense */}
+      <Suspense fallback={<PublicRecordCardSkeleton />}>
+        <PublicRecordSection />
+      </Suspense>
 
       {/* 3 Core Blocks */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-3">

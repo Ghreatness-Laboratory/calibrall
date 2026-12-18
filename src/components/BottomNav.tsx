@@ -120,6 +120,7 @@ export default function BottomNav() {
               <Link
                 key={tab.id}
                 href={tab.href}
+                prefetch={true}
                 aria-current={tab.isActive ? 'page' : undefined}
                 className="min-w-[64px] flex-1 min-h-[44px] flex flex-col items-center justify-center gap-1 transition-all duration-150 touch-press select-none rounded-[12px] shrink-0"
               >

@@ -6,6 +6,7 @@ import {
 } from '@/lib/supabase/client';
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
 import { serverCache } from '@/lib/cache/serverCache';
+import { CACHE_TAGS, invalidateCacheTags } from '@/lib/cache/nextDataCache';
 import { getFootballDataProvider } from '@/lib/data/provider';
 import { getFixturesPageFromDatabase, matchesDayFilter } from '@/lib/data/fixturesDatabase';
 import { matchesStore } from '@/lib/data/matchesStore';
@@ -992,6 +993,12 @@ export async function runFootballRecomputeBatch(options?: {
         persistedInBatch += written;
         job.persistedPicksCount += written;
         await serverCache.bust('live_fixtures:');
+        invalidateCacheTags([
+          CACHE_TAGS.picks,
+          CACHE_TAGS.fixtures,
+          CACHE_TAGS.markets,
+          CACHE_TAGS.performance,
+        ]);
       }
       if (options?.persistShadow) {
         await shadowLearningLoop.flushPendingWrites();

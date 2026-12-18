@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { serverCache } from '@/lib/cache/serverCache';
+import { ALL_READ_CACHE_TAGS, CACHE_TAGS, invalidateCacheTags } from '@/lib/cache/nextDataCache';
 import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
@@ -70,8 +71,13 @@ export async function POST(req: NextRequest) {
     await serverCache.bust('nba:');
   }
 
-  // 2. Trigger Next.js framework revalidation across all dynamic pages
+  // 2. Trigger Next.js Data Cache tag & route revalidation
   try {
+    invalidateCacheTags(
+      sportToClear === 'basketball'
+        ? [CACHE_TAGS.basketball, CACHE_TAGS.competitions]
+        : ALL_READ_CACHE_TAGS
+    );
     revalidatePath('/', 'layout');
     revalidatePath('/');
     revalidatePath('/dashboard');

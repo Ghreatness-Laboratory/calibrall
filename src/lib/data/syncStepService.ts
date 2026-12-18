@@ -6,6 +6,7 @@ import {
 } from '@/lib/supabase/client';
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
 import { serverCache } from '@/lib/cache/serverCache';
+import { ALL_READ_CACHE_TAGS, invalidateCacheTags } from '@/lib/cache/nextDataCache';
 import { getFootballDataProvider } from './provider';
 import { getFixturesFromDatabase, updateFixtureVerifiedOddsInDatabase } from './fixturesDatabase';
 import { matchesStore } from './matchesStore';
@@ -869,6 +870,7 @@ export async function runSyncStep(
 
       totalItems = processedItems;
       await Promise.all([serverCache.bust('live_fixtures:'), bustBasketballSlateCache()]);
+      invalidateCacheTags(ALL_READ_CACHE_TAGS);
       nextStatus = errors.length > 0 && processedItems === 0 ? 'ERROR' : 'COMPLETED';
     } else if (step === 'results') {
       const startCursorStr = options?.resetCursor ? 'recent' : (prevState.cursor || 'recent');
@@ -1129,6 +1131,7 @@ export async function runSyncStep(
       }
 
       await Promise.all([serverCache.bust('live_fixtures:'), bustBasketballSlateCache()]);
+      invalidateCacheTags(ALL_READ_CACHE_TAGS);
       nextStatus = errors.length > 0 && processedItems === 0 ? 'ERROR' : 'COMPLETED';
     }
   } catch (err: any) {
@@ -1171,6 +1174,10 @@ export async function runSyncStep(
         : {}),
     },
   });
+
+  if (processedItems > 0) {
+    invalidateCacheTags(ALL_READ_CACHE_TAGS);
+  }
 
   return {
     step,

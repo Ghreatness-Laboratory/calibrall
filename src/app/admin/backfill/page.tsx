@@ -1,7 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { ArrowLeft } from 'lucide-react';
-import AdminBackfillClient from '@/components/admin/AdminBackfillClient';
+import { RecordSkeleton } from '@/components/RouteSkeletons';
+
+const AdminBackfillClient = dynamic(() => import('@/components/admin/AdminBackfillClient'), {
+  ssr: false,
+  loading: () => <RecordSkeleton rows={3} />,
+});
 
 export const metadata: Metadata = {
   title: 'Admin Backfill',

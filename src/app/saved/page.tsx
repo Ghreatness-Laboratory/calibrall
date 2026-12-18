@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
@@ -10,6 +10,7 @@ import { syncSlateExplanations } from '@/lib/prediction/explanationGenerator';
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard from '@/components/nba/NBAGameCard';
 import { useSport } from '@/lib/context/SportContext';
+import { FixtureListSkeleton } from '@/components/RouteSkeletons';
 import {
   getStoredSavedFixtures,
   clearStoredSavedFixtures,
@@ -33,7 +34,7 @@ export default function SavedMatchesPage() {
   const [savedSlips, setSavedSlips] = useState<StoredSavedSlip[]>([]);
   const [copiedSlipId, setCopiedSlipId] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
-  const { fixtures, evaluations, liveDataAvailable, lastUpdated, error, isOffline, isSavedCopy } =
+  const { fixtures, evaluations, isLoading, liveDataAvailable, lastUpdated, error, isOffline, isSavedCopy } =
     useLiveFixtures(undefined, undefined, sport);
 
   useEffect(() => {
@@ -297,7 +298,9 @@ export default function SavedMatchesPage() {
         </section>
       )}
 
-      {isLoaded &&
+      {(!isLoaded || (isLoading && fixtures.length === 0 && savedIds.length > 0)) ? (
+        <FixtureListSkeleton cards={2} />
+      ) : isLoaded &&
       (savedBasketballFixtures.length > 0 || savedFixtures.length > 0) ? (
         <div className="space-y-3">
           {savedBasketballFixtures.map((fixture) => (

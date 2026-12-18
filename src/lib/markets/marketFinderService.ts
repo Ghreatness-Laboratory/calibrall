@@ -1,6 +1,7 @@
 import type { ConfidenceTier, Fixture, MarketBoardEntry, MarketCategory, SupportedOptionType } from '@/types';
 import { matchesStore, type StoredOddsSnapshot } from '@/lib/data/matchesStore';
-import { mapDbRowToFixture } from '@/lib/data/fixturesDatabase';
+import { FIXTURE_READ_COLUMNS, mapDbRowToFixture } from '@/lib/data/fixturesDatabase';
+import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
 import { getTeamLogoResolutionMap } from '@/lib/data/teamLogosService';
 import {
   getFixtureCanonicalCompetitionId,
@@ -1731,9 +1732,9 @@ export function evaluateMarketFinderSlate(params: {
   });
 }
 
-export async function loadUpcomingWindowFootballFixtures(
+async function fetchUpcomingWindowFootballFixturesUncached(
   day: MarketFinderDay,
-  nowMs: number = Date.now()
+  nowMs: number
 ): Promise<Fixture[]> {
   const bounds = getMarketFinderDayBounds(day, nowMs);
   const nowIso = new Date(nowMs).toISOString();
@@ -1742,7 +1743,7 @@ export async function loadUpcomingWindowFootballFixtures(
   if (isSupabaseConfigured && supabase && isRemote) {
     const { data, error } = await supabase
       .from('fixtures')
-      .select('*')
+      .select(FIXTURE_READ_COLUMNS)
       .neq('competition_id', 'comp_nba')
       .gte('kickoff_time', bounds.startIso)
       .lt('kickoff_time', bounds.endIso)
@@ -1776,7 +1777,7 @@ export async function loadUpcomingWindowFootballFixtures(
       try {
         const rows = db
           .prepare(
-            `SELECT * FROM fixtures
+            `SELECT ${FIXTURE_READ_COLUMNS} FROM fixtures
              WHERE competition_id != 'comp_nba'
                AND kickoff_time >= ?
                AND kickoff_time < ?
@@ -1805,14 +1806,31 @@ export async function loadUpcomingWindowFootballFixtures(
   return [];
 }
 
+const loadUpcomingWindowFootballFixturesCached = cachedQuery(
+  (day: MarketFinderDay) => fetchUpcomingWindowFootballFixturesUncached(day, Date.now()),
+  ['market-finder-upcoming-fixtures-v1'],
+  { revalidate: 120, tags: [CACHE_TAGS.fixtures, CACHE_TAGS.markets] }
+);
+
+export async function loadUpcomingWindowFootballFixtures(
+  day: MarketFinderDay,
+  nowMs?: number
+): Promise<Fixture[]> {
+  if (typeof nowMs === 'number' && Number.isFinite(nowMs)) {
+    return fetchUpcomingWindowFootballFixturesUncached(day, nowMs);
+  }
+  return loadUpcomingWindowFootballFixturesCached(day);
+}
+
 const AGREEMENT_STATS_CACHE_KEY = 'market_finder:agreement_stats:v1';
 const AGREEMENT_STATS_TTL_SEC = 300;
 
-export async function loadSettledAgreementStats(): Promise<MarketAgreementStats> {
-  const cached = await serverCache.get<MarketAgreementStats>(AGREEMENT_STATS_CACHE_KEY);
-  if (cached) return cached;
+const computeSettledAgreementStatsCached = cachedQuery(
+  async (): Promise<MarketAgreementStats> => {
+    const cached = await serverCache.get<MarketAgreementStats>(AGREEMENT_STATS_CACHE_KEY);
+    if (cached) return cached;
 
-  const observations: Array<{
+    const observations: Array<{
     calibratedProbability: number;
     demarginedMarketProbability: number | null;
     won: number;
@@ -1887,6 +1905,13 @@ export async function loadSettledAgreementStats(): Promise<MarketAgreementStats>
   const stats = computeAgreementReliabilityStats(observations, AGREEMENT_RELIABILITY_MIN_SAMPLE);
   await serverCache.set(AGREEMENT_STATS_CACHE_KEY, stats, AGREEMENT_STATS_TTL_SEC);
   return stats;
+  },
+  ['market-finder-agreement-stats-v1'],
+  { revalidate: 300, tags: [CACHE_TAGS.markets, CACHE_TAGS.performance] }
+);
+
+export async function loadSettledAgreementStats(): Promise<MarketAgreementStats> {
+  return computeSettledAgreementStatsCached();
 }
 
 interface MarketFinderPoolMetaPayload {

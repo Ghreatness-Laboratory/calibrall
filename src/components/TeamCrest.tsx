@@ -123,7 +123,10 @@ export default function TeamCrest({
       <img
         src={activeUrl}
         alt={`${teamName} crest`}
+        width={size}
+        height={size}
         loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         className="w-full h-full object-contain p-0.5"
         onError={() => setCandidateIdx((prev) => prev + 1)}

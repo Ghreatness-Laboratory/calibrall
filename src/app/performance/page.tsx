@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import type { CalibratedBasketballParamsFile } from '@/lib/basketball/calibration';
 import type { BasketballLeague, BasketballMarketCategory } from '@/lib/basketball/markets';
 import type {
@@ -12,10 +13,21 @@ import type {
   FootballForwardPickItem,
   FootballForwardBreakdownRow,
 } from '@/lib/prediction/footballForwardRecord';
-import PerformanceChart from '@/components/PerformanceChart';
-import SlipRecordSection from '@/components/slips/SlipRecordSection';
-import DataStatusDiagnostics from '@/components/DataStatusDiagnostics';
 import SupportReminderCard from '@/components/SupportReminderCard';
+
+const SectionSkeleton = () => (
+  <div className="h-40 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+);
+
+const PerformanceChart = dynamic(() => import('@/components/PerformanceChart'), {
+  loading: SectionSkeleton,
+});
+const SlipRecordSection = dynamic(() => import('@/components/slips/SlipRecordSection'), {
+  loading: SectionSkeleton,
+});
+const DataStatusDiagnostics = dynamic(() => import('@/components/DataStatusDiagnostics'), {
+  loading: SectionSkeleton,
+});
 import { useSport } from '@/lib/context/SportContext';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';

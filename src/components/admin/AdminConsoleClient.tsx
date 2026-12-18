@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -17,15 +18,18 @@ import {
   Heart,
 } from 'lucide-react';
 import AdminOverviewSection from './AdminOverviewSection';
-import AdminUsersSection from './AdminUsersSection';
-import AdminPaymentsSection from './AdminPaymentsSection';
-import AdminSupportSection from './AdminSupportSection';
-import AdminContentModelSection from './AdminContentModelSection';
-import AdminTierConfigSection from './AdminTierConfigSection';
-import AdminSystemHealthSection from './AdminSystemHealthSection';
-import AdminAuditLogSection from './AdminAuditLogSection';
 import { AdminStatsBackfillCard } from './AdminStatsBackfillCard';
 import { AdminRollbackAlertBanner } from './AdminRollbackAlertBanner';
+import { RecordSkeleton } from '@/components/RouteSkeletons';
+
+const TabSkeleton = () => <RecordSkeleton rows={3} />;
+const AdminUsersSection = dynamic(() => import('./AdminUsersSection'), { loading: TabSkeleton });
+const AdminPaymentsSection = dynamic(() => import('./AdminPaymentsSection'), { loading: TabSkeleton });
+const AdminSupportSection = dynamic(() => import('./AdminSupportSection'), { loading: TabSkeleton });
+const AdminContentModelSection = dynamic(() => import('./AdminContentModelSection'), { loading: TabSkeleton });
+const AdminTierConfigSection = dynamic(() => import('./AdminTierConfigSection'), { loading: TabSkeleton });
+const AdminSystemHealthSection = dynamic(() => import('./AdminSystemHealthSection'), { loading: TabSkeleton });
+const AdminAuditLogSection = dynamic(() => import('./AdminAuditLogSection'), { loading: TabSkeleton });
 
 export type AdminTabKey =
   | 'overview'

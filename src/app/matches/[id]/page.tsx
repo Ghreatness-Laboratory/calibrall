@@ -2,17 +2,16 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useParams } from 'next/navigation';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import {
   generateFootballExplanation,
   generateBasketballExplanationForPick,
 } from '@/lib/prediction/explanationGenerator';
-import MarketComparisonTable from '@/components/MarketComparisonTable';
 import ExplanationCard from '@/components/ExplanationCard';
-import ScorelineMatrix from '@/components/ScorelineMatrix';
 import FactorsAndStatePanel from '@/components/FactorsAndStatePanel';
 import TeamCrest from '@/components/TeamCrest';
 import {
@@ -33,11 +32,27 @@ import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/ba
 import type { BasketballMarketCategory } from '@/lib/basketball/markets';
 import { evaluateLiveMatchState } from '@/lib/prediction/liveMatchState';
 import { extractMatchStats, settleMarketPrediction } from '@/lib/prediction/settlementEngine';
-import QuantitativeFactorsAuditPanel from '@/components/QuantitativeFactorsAuditPanel';
-import LineupComparisonPanel from '@/components/LineupComparisonPanel';
 import LineupChip from '@/components/LineupChip';
 import { getFixtureLineupState } from '@/lib/data/lineupsService';
 import { forwardPickLedger } from '@/lib/prediction/forwardPickLedger';
+
+const PanelSkeleton = () => (
+  <div className="h-44 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+);
+
+const MarketComparisonTable = dynamic(() => import('@/components/MarketComparisonTable'), {
+  loading: PanelSkeleton,
+});
+const ScorelineMatrix = dynamic(() => import('@/components/ScorelineMatrix'), {
+  loading: PanelSkeleton,
+});
+const QuantitativeFactorsAuditPanel = dynamic(
+  () => import('@/components/QuantitativeFactorsAuditPanel'),
+  { loading: PanelSkeleton }
+);
+const LineupComparisonPanel = dynamic(() => import('@/components/LineupComparisonPanel'), {
+  loading: PanelSkeleton,
+});
 import {
   displayName,
   formatMatchTime,

@@ -2,7 +2,7 @@
 // Loads walk-forward fitted H2H weights & promotion decisions from h2hCalibratedConfig.json
 // and manages per-league active model mode ('baseline' | 'h2h') in SQLite without auto-switching.
 
-import h2hCalibratedConfigJson from './h2hCalibratedConfig.json';
+import h2hRuntimeConfigJson from './h2hRuntimeConfig.json';
 import {
   DEFAULT_H2H_MIN_MEETINGS,
   H2HFamilyParams,
@@ -77,9 +77,28 @@ export interface H2HCalibratedConfigFile {
   >;
 }
 
-const CONFIG = h2hCalibratedConfigJson as unknown as H2HCalibratedConfigFile;
+export interface H2HRuntimeConfigFile {
+  generatedAt: string;
+  version: string;
+  defaultMode: H2HLeagueMode;
+  minMeetings: number;
+  maxMeetings: number;
+  lookbackYears: number;
+  maxProbShiftCap: number;
+  familyWeightsByGroup: Record<H2HLeagueGroup, Record<H2HMarketFamily, H2HFamilyParams>>;
+  promotedGroupMarkets?: Record<string, Record<string, boolean>>;
+  promotedLeagueMarkets?: Record<string, Record<string, boolean>>;
+  leagueCodes?: string[];
+  rerank?: {
+    maxProbDrop: number;
+    minLiftGainForLowerProb: number;
+    allowLowerProbFromH2HSupportOnly?: boolean;
+  };
+}
 
-export function getH2HCalibratedConfig(): H2HCalibratedConfigFile {
+const CONFIG = h2hRuntimeConfigJson as unknown as H2HRuntimeConfigFile;
+
+export function getH2HCalibratedConfig(): H2HRuntimeConfigFile {
   return CONFIG;
 }
 
@@ -154,15 +173,15 @@ export function isH2HPromotedForLeagueMarket(
   const evalKey = isCardsCode ? mapCardsCodeToEvalKey(code) : 'cards_o45';
   if (!evalKey) return false;
 
-  const groupPromos = CONFIG.groupMarketPromotions?.[grp];
-  if (groupPromos && groupPromos[evalKey]) {
-    return Boolean(groupPromos[evalKey].promoted);
+  const groupPromos = CONFIG.promotedGroupMarkets?.[grp];
+  if (groupPromos && evalKey in groupPromos) {
+    return Boolean(groupPromos[evalKey]);
   }
 
   // Fallback when groupMarketPromotions hasn't been populated yet: require global + league promotion
-  const leaguePromos = CONFIG.leagueMarketPromotions?.[canon];
-  if (leaguePromos && leaguePromos[evalKey]) {
-    return Boolean(leaguePromos[evalKey].promoted);
+  const leaguePromos = CONFIG.promotedLeagueMarkets?.[canon];
+  if (leaguePromos && evalKey in leaguePromos) {
+    return Boolean(leaguePromos[evalKey]);
   }
   return false;
 }
@@ -192,7 +211,7 @@ export function getLeagueH2HModeSync(compCode?: string | null): H2HLeagueMode {
 
 export function listAllLeagueH2HModesSync(): Record<string, { mode: H2HLeagueMode; updatedAt: string | null; updatedBy: string | null }> {
   const out: Record<string, { mode: H2HLeagueMode; updatedAt: string | null; updatedBy: string | null }> = {};
-  const allLeagues = Object.keys(CONFIG.leagueResults || {});
+  const allLeagues = CONFIG.leagueCodes || [];
   for (const code of allLeagues) {
     out[code] = { mode: 'baseline', updatedAt: null, updatedBy: null };
   }

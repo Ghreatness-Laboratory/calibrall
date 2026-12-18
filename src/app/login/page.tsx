@@ -12,6 +12,7 @@ import {
   saveNextRedirectCookie,
 } from '@/lib/auth/redirectUtils';
 import { isExpiredAllowedPagePath } from '@/lib/auth/routeAccess';
+import LogoLoader from '@/components/LogoLoader';
 
 function LoginForm() {
   const router = useRouter();
@@ -160,10 +161,10 @@ function LoginForm() {
     if (isAuthenticated || !sessionTimedOut) {
       return (
         <div className="max-w-md mx-auto py-12 flex flex-col items-center justify-center gap-3 text-center">
-          <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
-          <p className="text-[13px] font-medium text-[var(--text-2)]">
-            {isAuthenticated ? 'Redirecting to Calibrall...' : 'Checking your session...'}
-          </p>
+          <LogoLoader
+            size={48}
+            label={isAuthenticated ? 'Redirecting to Calibrall...' : undefined}
+          />
         </div>
       );
     }
@@ -307,7 +308,13 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="max-w-md mx-auto py-10 text-center text-[13px] text-[var(--text-2)]">Loading sign in...</div>}>
+    <Suspense
+      fallback={
+        <div className="max-w-md mx-auto py-12 flex justify-center">
+          <LogoLoader size={48} />
+        </div>
+      }
+    >
       <LoginForm />
     </Suspense>
   );

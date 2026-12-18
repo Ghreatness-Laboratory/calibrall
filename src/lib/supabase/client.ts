@@ -47,8 +47,14 @@ export function getLocalDatabase(): any | null {
     try {
       db.exec('PRAGMA journal_mode = WAL;');
       db.exec('PRAGMA busy_timeout = 5000;');
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_fixtures_kickoff_status_comp ON fixtures(kickoff_time ASC, status, competition_id);
+        CREATE INDEX IF NOT EXISTS idx_football_picks_fixture ON football_picks(fixture_id);
+        CREATE INDEX IF NOT EXISTS idx_football_picks_kickoff_recorded ON football_picks(kickoff_time DESC, recorded_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_football_picks_market ON football_picks(market_code);
+      `);
     } catch {
-      // ignore pragma warnings
+      // ignore pragma or pre-migration warnings
     }
     globalThis.__calibrallLocalSqliteDb = db;
     return db;

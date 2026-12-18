@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatistics';
+import dynamic from 'next/dynamic';
+import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useSport } from '@/lib/context/SportContext';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
@@ -9,8 +10,16 @@ import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import { syncSlateExplanations } from '@/lib/prediction/explanationGenerator';
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard from '@/components/nba/NBAGameCard';
-import NBAScoreProjectionTool from '@/components/nba/NBAScoreProjectionTool';
 import CompetitionFilter from '@/components/CompetitionFilter';
+import { FixtureListSkeleton } from '@/components/RouteSkeletons';
+
+const NBAScoreProjectionTool = dynamic(
+  () => import('@/components/nba/NBAScoreProjectionTool'),
+  {
+    ssr: false,
+    loading: () => <div className="h-40 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />,
+  }
+);
 import {
   CountryCompetitionGroup,
   buildCompetitionGroupsFromFixtures,
@@ -69,7 +78,7 @@ export default function DashboardPage() {
       });
   }, [sport, activeTab]);
 
-  const { fixtures, lastUpdated, error, isOffline, isSavedCopy, evaluations } = useLiveFixtures(
+  const { fixtures, isLoading, lastUpdated, error, isOffline, isSavedCopy, evaluations } = useLiveFixtures(
     selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
     'ALL',
     sport,
@@ -183,16 +192,11 @@ export default function DashboardPage() {
     });
   }, [fixtures, selectedCompSet, debouncedSearchQuery, activeTab, isMultiSport]);
 
-  if (isSwitching) {
+  if (isSwitching || (isLoading && fixtures.length === 0)) {
     return (
-      <div className="space-y-4 py-4 animate-pulse">
-        <div className="h-8 w-64 bg-[var(--surface)] rounded-[10px]" />
-        <div className="h-32 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-          <div className="h-44 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-          <div className="h-44 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-          <div className="h-44 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-        </div>
+      <div className="space-y-4 py-4">
+        <div className="h-8 w-64 bg-[var(--surface)] rounded-[10px] animate-pulse" />
+        <FixtureListSkeleton cards={3} />
       </div>
     );
   }

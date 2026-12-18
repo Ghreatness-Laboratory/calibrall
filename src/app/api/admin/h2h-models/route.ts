@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { requireAdminApiUser } from '@/lib/supabase/serverAuth';
 import { checkRateLimit } from '@/lib/auth/rateLimit';
+import h2hCalibratedConfigJson from '@/lib/prediction/h2hCalibratedConfig.json';
 import {
-  getH2HCalibratedConfig,
   listAllLeagueH2HModesSync,
   setLeagueH2HModeSync,
+  type H2HCalibratedConfigFile,
   type H2HLeagueMode,
 } from '@/lib/prediction/h2hConfigStore';
 import { getCanonicalLeagueKey } from '@/lib/prediction/calibratedParams';
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
   if (!rl.allowed) return rl.errorResponse!;
 
   try {
-    const cfg = getH2HCalibratedConfig();
+    const cfg = h2hCalibratedConfigJson as unknown as H2HCalibratedConfigFile;
     const modes = listAllLeagueH2HModesSync();
     const leagues = Object.values(cfg.leagueResults || {}).map(lr => ({
       competitionCode: lr.competitionCode,

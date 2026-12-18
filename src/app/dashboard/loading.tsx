@@ -1,6 +1,13 @@
 import React from 'react';
-import { FixtureListSkeleton } from '@/components/RouteSkeletons';
+import LogoLoader from '@/components/LogoLoader';
 
 export default function DashboardLoading() {
-  return <FixtureListSkeleton cards={6} />;
+  return (
+    <LogoLoader
+      fullScreen
+      size={52}
+      noun="Dashboard"
+      subtitle="Getting today's slate and league summaries."
+    />
+  );
 }

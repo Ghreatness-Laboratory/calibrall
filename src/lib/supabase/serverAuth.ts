@@ -8,6 +8,7 @@ import {
   createFetchWithTimeout,
   fetchOrProvisionProfile,
   getServerSupabaseConfig,
+  hasAuthCookieInList,
   isSupabaseUserConfirmed,
   withAuthTimeout,
   type ServerAuthSession,
@@ -20,12 +21,22 @@ export * from './authCore';
 export async function getServerAuthSession(_request?: Request): Promise<ServerAuthSession | null> {
   const { url, anonKey, isAuthConfigured } = getServerSupabaseConfig();
 
+  let cookieStore: ReturnType<typeof cookies>;
+  try {
+    cookieStore = cookies();
+  } catch {
+    return null;
+  }
+  const allCookies = cookieStore.getAll();
+  if (!hasAuthCookieInList(allCookies)) {
+    return null;
+  }
+
   if (!isAuthConfigured) {
     if (!isLocalAuthAllowed()) {
       return null;
     }
     try {
-      const cookieStore = cookies();
       const localToken = cookieStore.get(LOCAL_SESSION_COOKIE_NAME)?.value;
       const payload = await verifyLocalSessionToken(localToken);
       if (!payload) return null;
@@ -37,7 +48,6 @@ export async function getServerAuthSession(_request?: Request): Promise<ServerAu
   }
 
   try {
-    const cookieStore = cookies();
     const supabase = createServerClient(url, anonKey, {
       global: {
         fetch: createFetchWithTimeout(AUTH_CALL_TIMEOUT_MS),

@@ -768,6 +768,14 @@ export function clearAuthCookiesOnResponse(
   }
 }
 
+export function hasAuthCookieInList(
+  cookieList: ReadonlyArray<{ name: string; value?: string }>
+): boolean {
+  return cookieList.some(
+    (c) => Boolean(c.value) && (c.name.startsWith('sb-') || c.name === LOCAL_SESSION_COOKIE_NAME)
+  );
+}
+
 /**
  * Middleware-specific auth resolver supporting NextRequest + NextResponse cookie refresh
  * (recreating NextResponse.next({ request }) so Server Components see refreshed cookies too)
@@ -777,6 +785,10 @@ export async function getMiddlewareAuthSession(
   request: NextRequest,
   responseOrHolder: NextResponse | { response: NextResponse }
 ): Promise<ServerAuthSession | null> {
+  if (!hasAuthCookieInList(request.cookies.getAll())) {
+    return null;
+  }
+
   const getRes = () =>
     responseOrHolder instanceof NextResponse ? responseOrHolder : responseOrHolder.response;
   const setRes = (nextRes: NextResponse) => {

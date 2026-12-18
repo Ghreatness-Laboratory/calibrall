@@ -29,6 +29,14 @@ const nextConfig = {
         destination: '/matches',
       },
       {
+        source: '/analysis',
+        destination: '/predictions',
+      },
+      {
+        source: '/analysis/:id',
+        destination: '/matches/:id',
+      },
+      {
         source: '/picks',
         destination: '/predictions',
       },
@@ -105,6 +113,7 @@ const nextConfig = {
   },
   experimental: {
     serverComponentsExternalPackages: ['node:sqlite'],
+    cpus: 1,
   },
   webpack: (config, { isServer }) => {
     if (!isServer) {
