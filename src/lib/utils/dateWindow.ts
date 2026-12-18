@@ -1,18 +1,37 @@
-// UTC calendar window helpers for fixture filtering and provider date ranges
-
 export type DayFilterType =
   | 'ALL'
-  | 'all'
   | 'today'
   | 'tomorrow'
-  | 'yesterday'
   | 'weekend'
-  | 'next7'
+  | 'upcoming'
+  | 'yesterday'
   | string;
 
-function startOfUtcDayMs(ms: number): number {
+function startOfUtcDay(ms: number): number {
   const d = new Date(ms);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+function formatUtcDate(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function computeRequestDateWindow(
+  daysAhead: number = 14,
+  nowMs: number = Date.now()
+): { dateFrom: string; dateTo: string; datesList: string[] } {
+  const span = Math.max(1, Math.floor(daysAhead));
+  const todayStart = startOfUtcDay(nowMs);
+  const oneDay = 86_400_000;
+  const datesList: string[] = [];
+  for (let i = 0; i <= span; i++) {
+    datesList.push(formatUtcDate(todayStart + i * oneDay));
+  }
+  return {
+    dateFrom: datesList[0],
+    dateTo: datesList[datesList.length - 1],
+    datesList,
+  };
 }
 
 export function matchesDayFilter(
@@ -20,65 +39,44 @@ export function matchesDayFilter(
   dayFilter: DayFilterType,
   nowMs: number = Date.now()
 ): boolean {
-  const normalized = String(dayFilter || 'ALL').trim().toLowerCase();
-  if (!normalized || normalized === 'all') return true;
+  const norm = String(dayFilter || 'ALL').trim().toLowerCase();
+  if (!norm || norm === 'all') return true;
   if (!kickoffIso) return false;
 
   const kickoffMs = Date.parse(kickoffIso);
   if (!Number.isFinite(kickoffMs)) return false;
 
-  const todayStart = startOfUtcDayMs(nowMs);
-  const dayMs = 86_400_000;
+  const todayStart = startOfUtcDay(nowMs);
+  const oneDay = 86_400_000;
+  const tomorrowStart = todayStart + oneDay;
+  const dayAfterStart = tomorrowStart + oneDay;
+  const yesterdayStart = todayStart - oneDay;
 
-  if (normalized === 'today') {
-    return kickoffMs >= todayStart && kickoffMs < todayStart + dayMs;
+  if (norm === 'today') {
+    return kickoffMs >= todayStart && kickoffMs < tomorrowStart;
   }
-  if (normalized === 'tomorrow') {
-    return kickoffMs >= todayStart + dayMs && kickoffMs < todayStart + 2 * dayMs;
+  if (norm === 'tomorrow') {
+    return kickoffMs >= tomorrowStart && kickoffMs < dayAfterStart;
   }
-  if (normalized === 'yesterday') {
-    return kickoffMs >= todayStart - dayMs && kickoffMs < todayStart;
+  if (norm === 'yesterday') {
+    return kickoffMs >= yesterdayStart && kickoffMs < todayStart;
   }
-  if (normalized === 'next7') {
-    return kickoffMs >= todayStart && kickoffMs < todayStart + 7 * dayMs;
+  if (norm === 'upcoming' || norm === 'next_48h') {
+    return kickoffMs >= nowMs - 2 * 3600_000 && kickoffMs <= nowMs + 7 * oneDay;
   }
-  if (normalized === 'weekend') {
-    const todayDow = new Date(todayStart).getUTCDay(); // 0 Sun .. 6 Sat
-    let satOffset: number;
-    if (todayDow === 6) satOffset = 0; // Saturday
-    else if (todayDow === 0) satOffset = -1; // Sunday -> yesterday's Saturday
-    else satOffset = 6 - todayDow;
-    const weekendStart = todayStart + satOffset * dayMs;
-    const weekendEnd = weekendStart + 2 * dayMs;
-    return kickoffMs >= weekendStart && kickoffMs < weekendEnd;
+  if (norm === 'weekend') {
+    const d = new Date(nowMs);
+    const utcDay = d.getUTCDay(); // 0=Sun, 5=Fri, 6=Sat
+    const daysUntilFri = utcDay === 0 ? -2 : utcDay <= 5 ? 5 - utcDay : -1;
+    const friStart = todayStart + daysUntilFri * oneDay;
+    const monStart = friStart + 3 * oneDay;
+    return kickoffMs >= friStart && kickoffMs < monStart;
   }
 
-  // Fallback: YYYY-MM-DD exact prefix match
-  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
-    return new Date(kickoffMs).toISOString().slice(0, 10) === normalized;
+  // Exact YYYY-MM-DD match fallback
+  if (/^\d{4}-\d{2}-\d{2}$/.test(norm)) {
+    return String(kickoffIso).slice(0, 10) === norm;
   }
 
   return true;
-}
-
-export function computeRequestDateWindow(
-  daysAhead: number = 14,
-  daysBack: number = 0,
-  nowMs: number = Date.now()
-): {
-  dateFrom: string;
-  dateTo: string;
-  datesList: string[];
-} {
-  const startDayMs = startOfUtcDayMs(nowMs) - Math.max(0, daysBack) * 86_400_000;
-  const totalDays = Math.max(1, daysBack + daysAhead + 1);
-  const datesList: string[] = [];
-  for (let i = 0; i < totalDays; i++) {
-    datesList.push(new Date(startDayMs + i * 86_400_000).toISOString().slice(0, 10));
-  }
-  return {
-    dateFrom: datesList[0],
-    dateTo: datesList[datesList.length - 1],
-    datesList,
-  };
 }

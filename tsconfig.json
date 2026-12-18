@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "es2020",
     "downlevelIteration": true,
     "lib": [
       "dom",
@@ -34,15 +34,10 @@
     "next-env.d.ts",
     ".next_dev/types/**/*.ts",
     "**/*.ts",
-    "**/*.tsx",
-    ".next/types/**/*.ts"
+    "**/*.tsx"
   ],
   "exclude": [
     "node_modules",
-    "scripts",
-    "tmp",
-    "_tmp_*",
-    "home",
-    "reports"
+    "scripts"
   ]
 }

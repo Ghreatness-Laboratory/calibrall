@@ -1,12 +1,8 @@
-import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
-import {
-  MS_PER_DAY,
-  TRIAL_TIER,
-  type AccountTierId,
-} from '@/lib/tiers';
+import { MS_PER_DAY, TRIAL_DAYS, TRIAL_TIER } from '@/lib/tiers';
 import {
   LOCAL_SESSION_COOKIE_NAME,
   isLocalAuthAllowed,
@@ -16,11 +12,16 @@ import {
   getLocalProfileRow,
   provisionInitialLocalProfile,
 } from '@/lib/auth/localAuthDb';
-import { getLocalDatabase } from '@/lib/supabase/client';
+import {
+  getLocalDatabase,
+  isProductionRuntime,
+  supabase as sharedClient,
+  type FlexibleSupabaseClient,
+} from '@/lib/supabase/client';
 import { buildInitialTrialAssignment } from '@/lib/supabase/authCore';
 
 export type AccountRole = 'user' | 'admin';
-export type AccountTier = AccountTierId;
+export type AccountTier = 'free' | 'pro' | 'premium';
 export type EntitlementStatus = 'admin' | 'paid' | 'trial' | 'expired';
 
 export interface ServerProfileRecord {
@@ -34,12 +35,15 @@ export interface ServerProfileRecord {
   pendingTier: 'pro' | 'premium' | null;
   pendingTierEffectiveAt: string | null;
   cancelAtPeriodEnd: boolean;
+  renewalReminderSentAt?: string | null;
   trialStartedAt: string | null;
   trialEndsAt: string | null;
   trialReminder5dSentAt?: string | null;
   trialEndedEmailSentAt?: string | null;
-  renewalReminderSentAt?: string | null;
-  suspended?: boolean;
+  suspended: boolean;
+  suspendedAt?: string | null;
+  suspendedReason?: string | null;
+  lastSignInAt?: string | null;
   createdAt: string;
 }
 
@@ -47,8 +51,8 @@ export interface ServerEntitlements {
   status: EntitlementStatus;
   effectiveTier: AccountTier;
   hasModelAccess: boolean;
-  isAdmin: boolean;
   isExpired: boolean;
+  isAdmin: boolean;
   trialStartedAt: string | null;
   trialEndsAt: string | null;
   trialDaysRemaining: number;
@@ -59,12 +63,11 @@ export interface ServerAuthSession {
   user: {
     id: string;
     email: string;
-    emailConfirmed: boolean;
   };
   profile: ServerProfileRecord;
   effectiveTier: AccountTier;
-  isAdmin: boolean;
   isExpired: boolean;
+  isAdmin: boolean;
   entitlements: ServerEntitlements;
 }
 
@@ -73,42 +76,40 @@ export function normalizeRole(raw: unknown): AccountRole {
 }
 
 export function normalizeTier(raw: unknown): AccountTier {
-  const t = String(raw || '').trim().toLowerCase();
-  if (t === 'premium') return 'premium';
-  if (t === 'pro') return 'pro';
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'premium') return 'premium';
+  if (s === 'pro') return 'pro';
   return 'free';
 }
 
 export function normalizePendingTier(raw: unknown): 'pro' | 'premium' | null {
-  const t = String(raw || '').trim().toLowerCase();
-  if (t === 'premium') return 'premium';
-  if (t === 'pro') return 'pro';
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'premium') return 'premium';
+  if (s === 'pro') return 'pro';
   return null;
 }
 
-export function isSafeRedirectPath(rawPath: string | null | undefined, fallback: string = '/matches'): string {
-  if (!rawPath || typeof rawPath !== 'string') return fallback;
-  const trimmed = rawPath.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
-    return fallback;
-  }
+export function isSafeRedirectPath(raw: unknown, fallback: string = '/fixtures'): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//')) return fallback;
   return trimmed;
 }
 
-export function isSupabaseUserConfirmed(user: {
-  email_confirmed_at?: string | null;
-  confirmed_at?: string | null;
-  app_metadata?: Record<string, any>;
-} | null | undefined): boolean {
+export function isSupabaseUserConfirmed(
+  user: {
+    email_confirmed_at?: string | null;
+    confirmed_at?: string | null;
+  } | null | undefined
+): boolean {
   if (!user) return false;
-  if (user.email_confirmed_at || user.confirmed_at) return true;
-  const provider = String(user.app_metadata?.provider || '').toLowerCase();
-  return provider === 'google';
+  return Boolean(user.email_confirmed_at || user.confirmed_at);
 }
 
 export function getServerSupabaseConfig(): {
   url: string;
   anonKey: string;
+  serviceRoleKey: string;
   isAuthConfigured: boolean;
 } {
   const url = (
@@ -122,188 +123,176 @@ export function getServerSupabaseConfig(): {
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
     ''
   );
-  const isAuthConfigured = Boolean(
-    url &&
-      url.startsWith('https://') &&
-      !url.includes('your-project-id') &&
-      anonKey &&
-      !anonKey.includes('your-anon-key')
-  );
-  return { url, anonKey, isAuthConfigured };
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
+  const hasUrl = Boolean(url && url.startsWith('https://') && !url.includes('your-project-id'));
+  const isAuthConfigured = Boolean(hasUrl && anonKey);
+  return { url, anonKey, serviceRoleKey, isAuthConfigured };
 }
 
-let cachedServiceClient: SupabaseClient<any> | null = null;
+let cachedServiceClient: FlexibleSupabaseClient | null = null;
 
-export function getSupabaseServiceClient(): any {
-  const { url, isAuthConfigured } = getServerSupabaseConfig();
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (
-    !isAuthConfigured ||
-    !serviceRoleKey ||
-    serviceRoleKey.includes('your-service-role-key')
-  ) {
-    return null;
+export function getSupabaseServiceClient(): FlexibleSupabaseClient | null {
+  const { url, serviceRoleKey } = getServerSupabaseConfig();
+  if (url && url.startsWith('https://') && !url.includes('your-project-id') && serviceRoleKey) {
+    if (!cachedServiceClient) {
+      cachedServiceClient = createClient(url, serviceRoleKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      }) as unknown as FlexibleSupabaseClient;
+    }
+    return cachedServiceClient;
   }
-  if (!cachedServiceClient) {
-    cachedServiceClient = createClient<any>(url, serviceRoleKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+  if (!isProductionRuntime() && typeof window === 'undefined') {
+    return sharedClient;
   }
-  return cachedServiceClient;
+  return null;
 }
 
 export function evaluateDuePendingTierTransition(
-  profile: {
-    role?: AccountRole | string | null;
-    tier?: AccountTier | string | null;
-    tierExpiresAt?: string | null;
-    pendingTier?: string | null;
-    pendingTierEffectiveAt?: string | null;
-  },
-  nowMs: number = Date.now()
-): { due: boolean; nextTier: AccountTier | null } {
-  if (normalizeRole(profile.role) === 'admin') {
-    return { due: false, nextTier: null };
-  }
-  const pending = normalizePendingTier(profile.pendingTier);
-  if (!pending) return { due: false, nextTier: null };
-  const effIso = profile.pendingTierEffectiveAt || profile.tierExpiresAt;
-  if (!effIso) return { due: false, nextTier: null };
-  const effMs = Date.parse(effIso);
-  if (Number.isFinite(effMs) && effMs <= nowMs) {
-    return { due: true, nextTier: pending };
-  }
-  return { due: false, nextTier: null };
-}
-
-export function getEntitlements(
   input: {
     role?: AccountRole | string | null;
-    tier?: AccountTier | string | null;
-    tierExpiresAt?: string | null;
-    trialStartedAt?: string | null;
-    trialEndsAt?: string | null;
-    emailConfirmed?: boolean;
+    tier: AccountTier | string | null;
+    tierExpiresAt: string | null;
+    pendingTier: 'pro' | 'premium' | string | null;
+    pendingTierEffectiveAt: string | null;
+    nowMs?: number;
   },
-  nowMs: number = Date.now()
-): ServerEntitlements {
+  nowMsArg?: number
+): {
+  due: boolean;
+  shouldApply: boolean;
+  nextTier: AccountTier;
+  nextPendingTier: 'pro' | 'premium' | null;
+  nextPendingTierEffectiveAt: string | null;
+} {
+  const nowMs = nowMsArg ?? input.nowMs ?? Date.now();
+  const baseTier = normalizeTier(input.tier);
+  const normalizedPending = normalizePendingTier(input.pendingTier);
+  if (!normalizedPending || !input.pendingTierEffectiveAt) {
+    return {
+      due: false,
+      shouldApply: false,
+      nextTier: baseTier,
+      nextPendingTier: normalizedPending,
+      nextPendingTierEffectiveAt: input.pendingTierEffectiveAt,
+    };
+  }
+  const effMs = Date.parse(input.pendingTierEffectiveAt);
+  if (Number.isFinite(effMs) && effMs <= nowMs) {
+    return {
+      due: true,
+      shouldApply: true,
+      nextTier: normalizedPending,
+      nextPendingTier: null,
+      nextPendingTierEffectiveAt: null,
+    };
+  }
+  return {
+    due: false,
+    shouldApply: false,
+    nextTier: baseTier,
+    nextPendingTier: normalizedPending,
+    nextPendingTierEffectiveAt: input.pendingTierEffectiveAt,
+  };
+}
+
+export function getEntitlements(input: {
+  role: AccountRole;
+  tier: AccountTier;
+  tierExpiresAt: string | null;
+  trialStartedAt: string | null;
+  trialEndsAt: string | null;
+  emailConfirmed?: boolean;
+  nowMs?: number;
+}): ServerEntitlements {
+  const nowMs = input.nowMs ?? Date.now();
   const role = normalizeRole(input.role);
   const storedTier = normalizeTier(input.tier);
-  const trialStartedAt = input.trialStartedAt ?? null;
-  const trialEndsAt = input.trialEndsAt ?? null;
-  const emailConfirmed = input.emailConfirmed !== false;
+  const emailConfirmed = input.emailConfirmed ?? true;
 
   if (role === 'admin') {
     return {
       status: 'admin',
       effectiveTier: 'premium',
       hasModelAccess: true,
-      isAdmin: true,
       isExpired: false,
-      trialStartedAt,
-      trialEndsAt,
+      isAdmin: true,
+      trialStartedAt: input.trialStartedAt,
+      trialEndsAt: input.trialEndsAt,
       trialDaysRemaining: 0,
-      emailConfirmed,
+      emailConfirmed: true,
     };
   }
 
   const paidExpMs = input.tierExpiresAt ? Date.parse(input.tierExpiresAt) : NaN;
-  const hasPaidTier =
-    (storedTier === 'pro' || storedTier === 'premium') &&
-    Boolean(input.tierExpiresAt) &&
-    Number.isFinite(paidExpMs) &&
-    paidExpMs > nowMs;
-
-  if (hasPaidTier) {
+  if (storedTier !== 'free' && Number.isFinite(paidExpMs) && paidExpMs > nowMs) {
     return {
       status: 'paid',
       effectiveTier: storedTier,
       hasModelAccess: true,
-      isAdmin: false,
       isExpired: false,
-      trialStartedAt,
-      trialEndsAt,
+      isAdmin: false,
+      trialStartedAt: input.trialStartedAt,
+      trialEndsAt: input.trialEndsAt,
       trialDaysRemaining: 0,
       emailConfirmed,
     };
   }
 
-  const trialEndMs = trialEndsAt ? Date.parse(trialEndsAt) : NaN;
+  const trialEndMs = input.trialEndsAt ? Date.parse(input.trialEndsAt) : NaN;
   if (Number.isFinite(trialEndMs) && trialEndMs > nowMs) {
-    const trialDaysRemaining = Math.max(0, Math.ceil((trialEndMs - nowMs) / MS_PER_DAY));
+    const daysRemaining = Math.max(1, Math.min(TRIAL_DAYS, Math.ceil((trialEndMs - nowMs) / MS_PER_DAY)));
     return {
       status: 'trial',
       effectiveTier: TRIAL_TIER,
-      hasModelAccess: true,
-      isAdmin: false,
+      hasModelAccess: emailConfirmed,
       isExpired: false,
-      trialStartedAt,
-      trialEndsAt,
-      trialDaysRemaining,
-      emailConfirmed,
-    };
-  }
-
-  // If paid plan expired or trial ended
-  const hadTrial = Boolean(trialEndsAt);
-  const hadPaidExpiry = Boolean(input.tierExpiresAt && Number.isFinite(paidExpMs) && paidExpMs <= nowMs);
-  if (hadTrial || hadPaidExpiry) {
-    return {
-      status: 'expired',
-      effectiveTier: 'free',
-      hasModelAccess: false,
       isAdmin: false,
-      isExpired: true,
-      trialStartedAt,
-      trialEndsAt,
-      trialDaysRemaining: 0,
+      trialStartedAt: input.trialStartedAt,
+      trialEndsAt: input.trialEndsAt,
+      trialDaysRemaining: daysRemaining,
       emailConfirmed,
     };
   }
 
   return {
     status: 'expired',
-    effectiveTier: storedTier === 'free' ? 'free' : 'free',
+    effectiveTier: 'free',
     hasModelAccess: false,
-    isAdmin: false,
     isExpired: true,
-    trialStartedAt,
-    trialEndsAt,
+    isAdmin: false,
+    trialStartedAt: input.trialStartedAt,
+    trialEndsAt: input.trialEndsAt,
     trialDaysRemaining: 0,
     emailConfirmed,
   };
 }
 
-function mapRawProfileRecord(row: Record<string, any>, fallbackEmail: string = ''): ServerProfileRecord {
+function mapRawProfileRow(row: Record<string, any>): ServerProfileRecord {
   const role = normalizeRole(row.role);
   const storedTier = normalizeTier(row.tier);
-  const pendingTier = normalizePendingTier(row.pending_tier ?? row.pendingTier);
   return {
     id: String(row.id),
-    email: String(row.email || fallbackEmail || ''),
-    displayName: row.display_name ? String(row.display_name) : row.displayName ? String(row.displayName) : null,
+    email: String(row.email || ''),
+    displayName: row.display_name ? String(row.display_name) : null,
     role,
     tier: storedTier,
     storedTier,
-    tierExpiresAt: row.tier_expires_at ? String(row.tier_expires_at) : row.tierExpiresAt ? String(row.tierExpiresAt) : null,
-    pendingTier,
+    tierExpiresAt: row.tier_expires_at ? String(row.tier_expires_at) : null,
+    pendingTier: normalizePendingTier(row.pending_tier),
     pendingTierEffectiveAt: row.pending_tier_effective_at
       ? String(row.pending_tier_effective_at)
-      : row.pendingTierEffectiveAt
-      ? String(row.pendingTierEffectiveAt)
       : null,
-    cancelAtPeriodEnd: Boolean(
-      row.cancel_at_period_end === 1 ||
-        row.cancel_at_period_end === true ||
-        row.cancelAtPeriodEnd === true
-    ),
-    trialStartedAt: row.trial_started_at ? String(row.trial_started_at) : row.trialStartedAt ? String(row.trialStartedAt) : null,
-    trialEndsAt: row.trial_ends_at ? String(row.trial_ends_at) : row.trialEndsAt ? String(row.trialEndsAt) : null,
+    cancelAtPeriodEnd: Boolean(row.cancel_at_period_end === 1 || row.cancel_at_period_end === true),
+    renewalReminderSentAt: row.renewal_reminder_sent_at ? String(row.renewal_reminder_sent_at) : null,
+    trialStartedAt: row.trial_started_at ? String(row.trial_started_at) : null,
+    trialEndsAt: row.trial_ends_at ? String(row.trial_ends_at) : null,
     trialReminder5dSentAt: row.trial_reminder_5d_sent_at ? String(row.trial_reminder_5d_sent_at) : null,
     trialEndedEmailSentAt: row.trial_ended_email_sent_at ? String(row.trial_ended_email_sent_at) : null,
-    renewalReminderSentAt: row.renewal_reminder_sent_at ? String(row.renewal_reminder_sent_at) : null,
     suspended: Boolean(row.suspended === 1 || row.suspended === true),
-    createdAt: String(row.created_at || row.createdAt || new Date().toISOString()),
+    suspendedAt: row.suspended_at ? String(row.suspended_at) : null,
+    suspendedReason: row.suspended_reason ? String(row.suspended_reason) : null,
+    lastSignInAt: row.last_sign_in_at ? String(row.last_sign_in_at) : null,
+    createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
 
@@ -313,10 +302,20 @@ export async function fetchOrProvisionProfile(
   fallbackDisplayName?: string | null,
   _emailConfirmed: boolean = true
 ): Promise<ServerProfileRecord> {
-  const serviceClient = getSupabaseServiceClient();
-  const nowIso = new Date().toISOString();
-  const cleanEmail = email.trim().toLowerCase();
+  const { isAuthConfigured } = getServerSupabaseConfig();
+  if (!isAuthConfigured) {
+    const db = getLocalDatabase();
+    if (db) {
+      const row = provisionInitialLocalProfile(db, {
+        userId,
+        email,
+        displayName: fallbackDisplayName,
+      });
+      return mapRawProfileRow(row);
+    }
+  }
 
+  const serviceClient = getSupabaseServiceClient();
   if (serviceClient) {
     const { data: existing } = await serviceClient
       .from('profiles')
@@ -325,70 +324,39 @@ export async function fetchOrProvisionProfile(
       .maybeSingle();
 
     if (existing) {
-      await serviceClient
-        .from('profiles')
-        .update({ last_sign_in_at: nowIso })
-        .eq('id', userId);
-      return mapRawProfileRecord(existing, cleanEmail);
+      return mapRawProfileRow(existing);
     }
 
     const trial = buildInitialTrialAssignment();
-    const displayName = fallbackDisplayName?.trim() || cleanEmail.split('@')[0] || 'Member';
-    const { data: inserted, error: insErr } = await serviceClient
+    const nowIso = new Date().toISOString();
+    const insertRow = {
+      id: userId,
+      email: email.trim().toLowerCase(),
+      display_name: fallbackDisplayName?.trim() || email.split('@')[0] || 'Member',
+      role: 'user',
+      tier: TRIAL_TIER,
+      trial_started_at: trial.trialStartedAt,
+      trial_ends_at: trial.trialEndsAt,
+      last_sign_in_at: nowIso,
+      created_at: nowIso,
+    };
+
+    const { data: created } = await serviceClient
       .from('profiles')
-      .upsert(
-        {
-          id: userId,
-          email: cleanEmail,
-          display_name: displayName,
-          role: 'user',
-          tier: TRIAL_TIER,
-          tier_expires_at: null,
-          trial_started_at: trial.trialStartedAt,
-          trial_ends_at: trial.trialEndsAt,
-          last_sign_in_at: nowIso,
-          created_at: nowIso,
-        },
-        { onConflict: 'id' }
-      )
+      .upsert(insertRow, { onConflict: 'id' })
       .select('*')
-      .single();
+      .maybeSingle();
 
-    if (insErr || !inserted) {
-      return {
-        id: userId,
-        email: cleanEmail,
-        displayName,
-        role: 'user',
-        tier: TRIAL_TIER,
-        storedTier: TRIAL_TIER,
-        tierExpiresAt: null,
-        pendingTier: null,
-        pendingTierEffectiveAt: null,
-        cancelAtPeriodEnd: false,
-        trialStartedAt: trial.trialStartedAt,
-        trialEndsAt: trial.trialEndsAt,
-        createdAt: nowIso,
-      };
+    if (created) {
+      return mapRawProfileRow(created);
     }
-    return mapRawProfileRecord(inserted, cleanEmail);
-  }
-
-  const db = getLocalDatabase();
-  if (db) {
-    const row = provisionInitialLocalProfile(db, {
-      userId,
-      email: cleanEmail,
-      displayName: fallbackDisplayName,
-    });
-    return mapRawProfileRecord(row, cleanEmail);
   }
 
   const trial = buildInitialTrialAssignment();
   return {
     id: userId,
-    email: cleanEmail,
-    displayName: fallbackDisplayName || cleanEmail.split('@')[0] || 'Member',
+    email,
+    displayName: fallbackDisplayName || null,
     role: 'user',
     tier: TRIAL_TIER,
     storedTier: TRIAL_TIER,
@@ -398,29 +366,28 @@ export async function fetchOrProvisionProfile(
     cancelAtPeriodEnd: false,
     trialStartedAt: trial.trialStartedAt,
     trialEndsAt: trial.trialEndsAt,
-    createdAt: nowIso,
+    suspended: false,
+    createdAt: new Date().toISOString(),
   };
 }
 
-function readCookieFromRequest(request: Request | undefined, name: string): string | undefined {
-  if (!request) return undefined;
-  const header = request.headers.get('cookie');
-  if (!header) return undefined;
-  const parts = header.split(';');
-  for (const part of parts) {
+function parseCookieHeader(header: string | null): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!header) return map;
+  for (const part of header.split(';')) {
     const idx = part.indexOf('=');
     if (idx <= 0) continue;
-    const key = part.slice(0, idx).trim();
-    if (key === name) {
-      const raw = part.slice(idx + 1).trim();
+    const name = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (name) {
       try {
-        return decodeURIComponent(raw);
+        map.set(name, decodeURIComponent(val));
       } catch {
-        return raw;
+        map.set(name, val);
       }
     }
   }
-  return undefined;
+  return map;
 }
 
 export async function getServerAuthSession(request?: Request): Promise<ServerAuthSession | null> {
@@ -428,62 +395,42 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
 
   if (isAuthConfigured) {
     try {
-      const cookieStore = await cookies();
-      const supabaseServer = createServerClient(url, anonKey, {
+      const reqCookies = request ? parseCookieHeader(request.headers.get('cookie')) : null;
+      const cookieStore = request ? null : cookies();
+      const supabase = createServerClient(url, anonKey, {
         cookies: {
           getAll() {
-            return cookieStore.getAll();
+            if (reqCookies) {
+              return Array.from(reqCookies.entries()).map(([name, value]) => ({ name, value }));
+            }
+            return cookieStore ? cookieStore.getAll() : [];
           },
           setAll(_cookiesToSet: Array<{ name: string; value: string; options: CookieOptions }>) {
-            // Read-only in Server Components / GET routes unless response-bound
+            // read-only inside server components / request checks
           },
         },
       });
-      const { data: userData } = await supabaseServer.auth.getUser();
-      const authUser = userData?.user;
+      const { data } = await supabase.auth.getUser();
+      const authUser = data?.user;
       if (!authUser?.id) return null;
 
-      const emailConfirmed = isSupabaseUserConfirmed(authUser);
-      const displayName =
-        (authUser.user_metadata?.display_name as string | undefined) ||
-        (authUser.user_metadata?.full_name as string | undefined) ||
-        (authUser.user_metadata?.name as string | undefined) ||
-        null;
+      const emailConfirmed =
+        isSupabaseUserConfirmed(authUser) ||
+        String(authUser.app_metadata?.provider || '').toLowerCase() === 'google';
 
-      let profile = await fetchOrProvisionProfile(
+      const profile = await fetchOrProvisionProfile(
         authUser.id,
         authUser.email || '',
-        displayName,
+        (authUser.user_metadata?.display_name as string | undefined) ||
+          (authUser.user_metadata?.full_name as string | undefined) ||
+          null,
         emailConfirmed
       );
-
       if (profile.suspended) return null;
-
-      const transition = evaluateDuePendingTierTransition(profile);
-      if (transition.due && transition.nextTier) {
-        const serviceClient = getSupabaseServiceClient();
-        if (serviceClient) {
-          await serviceClient
-            .from('profiles')
-            .update({
-              tier: transition.nextTier,
-              pending_tier: null,
-              pending_tier_effective_at: null,
-            })
-            .eq('id', profile.id);
-        }
-        profile = {
-          ...profile,
-          tier: transition.nextTier,
-          storedTier: transition.nextTier,
-          pendingTier: null,
-          pendingTierEffectiveAt: null,
-        };
-      }
 
       const entitlements = getEntitlements({
         role: profile.role,
-        tier: profile.storedTier,
+        tier: profile.tier,
         tierExpiresAt: profile.tierExpiresAt,
         trialStartedAt: profile.trialStartedAt,
         trialEndsAt: profile.trialEndsAt,
@@ -491,18 +438,11 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
       });
 
       return {
-        user: {
-          id: authUser.id,
-          email: profile.email || authUser.email || '',
-          emailConfirmed,
-        },
-        profile: {
-          ...profile,
-          tier: entitlements.effectiveTier,
-        },
+        user: { id: profile.id, email: profile.email },
+        profile,
         effectiveTier: entitlements.effectiveTier,
-        isAdmin: entitlements.isAdmin,
         isExpired: entitlements.isExpired,
+        isAdmin: entitlements.isAdmin,
         entitlements,
       };
     } catch {
@@ -510,70 +450,49 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
     }
   }
 
-  if (!isLocalAuthAllowed()) {
-    return null;
-  }
+  // Local SQLite session fallback when Supabase Auth is not configured
+  if (!isLocalAuthAllowed()) return null;
 
-  let token = readCookieFromRequest(request, LOCAL_SESSION_COOKIE_NAME);
-  if (!token) {
+  let localCookieValue: string | undefined;
+  if (request) {
+    localCookieValue = parseCookieHeader(request.headers.get('cookie')).get(LOCAL_SESSION_COOKIE_NAME);
+  } else {
     try {
-      const cookieStore = await cookies();
-      token = cookieStore.get(LOCAL_SESSION_COOKIE_NAME)?.value;
+      localCookieValue = cookies().get(LOCAL_SESSION_COOKIE_NAME)?.value;
     } catch {
-      token = undefined;
+      localCookieValue = undefined;
     }
   }
 
-  const payload = await verifyLocalSessionToken(token);
+  if (!localCookieValue) return null;
+  const payload = await verifyLocalSessionToken(localCookieValue);
   if (!payload) return null;
 
-  const db = getLocalDatabase();
-  let row = getLocalProfileRow(payload.userId);
-  if (!row && db) {
-    row = provisionInitialLocalProfile(db, {
-      userId: payload.userId,
-      email: payload.email,
-      displayName: payload.displayName,
-    });
-  }
-
-  let profile: ServerProfileRecord = row
-    ? mapRawProfileRecord(row, payload.email)
+  const row = getLocalProfileRow(payload.userId);
+  const profile: ServerProfileRecord = row
+    ? mapRawProfileRow(row)
     : {
         id: payload.userId,
         email: payload.email,
         displayName: payload.displayName,
-        role: normalizeRole(payload.role),
-        tier: normalizeTier(payload.tier),
-        storedTier: normalizeTier(payload.tier),
+        role: payload.role,
+        tier: payload.tier,
+        storedTier: payload.tier,
         tierExpiresAt: payload.tierExpiresAt,
         pendingTier: null,
         pendingTierEffectiveAt: null,
         cancelAtPeriodEnd: false,
         trialStartedAt: payload.trialStartedAt,
         trialEndsAt: payload.trialEndsAt,
+        suspended: false,
         createdAt: payload.createdAt,
       };
 
   if (profile.suspended) return null;
 
-  const transition = evaluateDuePendingTierTransition(profile);
-  if (transition.due && transition.nextTier && db) {
-    db.prepare(
-      `UPDATE profiles SET tier = ?, pending_tier = NULL, pending_tier_effective_at = NULL WHERE id = ?`
-    ).run(transition.nextTier, profile.id);
-    profile = {
-      ...profile,
-      tier: transition.nextTier,
-      storedTier: transition.nextTier,
-      pendingTier: null,
-      pendingTierEffectiveAt: null,
-    };
-  }
-
   const entitlements = getEntitlements({
     role: profile.role,
-    tier: profile.storedTier,
+    tier: profile.tier,
     tierExpiresAt: profile.tierExpiresAt,
     trialStartedAt: profile.trialStartedAt,
     trialEndsAt: profile.trialEndsAt,
@@ -581,29 +500,22 @@ export async function getServerAuthSession(request?: Request): Promise<ServerAut
   });
 
   return {
-    user: {
-      id: profile.id,
-      email: profile.email,
-      emailConfirmed: true,
-    },
-    profile: {
-      ...profile,
-      tier: entitlements.effectiveTier,
-    },
+    user: { id: profile.id, email: profile.email },
+    profile,
     effectiveTier: entitlements.effectiveTier,
-    isAdmin: entitlements.isAdmin,
     isExpired: entitlements.isExpired,
+    isAdmin: entitlements.isAdmin,
     entitlements,
   };
 }
 
-export interface ServerApiAuthResult {
+export interface ApiAuthCheckResult {
   authorized: boolean;
-  session?: ServerAuthSession;
-  errorResponse?: NextResponse;
+  session: ServerAuthSession;
+  errorResponse: NextResponse;
 }
 
-export async function requireApiUser(request?: Request): Promise<ServerApiAuthResult> {
+export async function requireApiUser(request: Request): Promise<ApiAuthCheckResult> {
   const session = await getServerAuthSession(request);
   if (!session) {
     return {
@@ -612,24 +524,30 @@ export async function requireApiUser(request?: Request): Promise<ServerApiAuthRe
         { error: 'Unauthorized: Authentication required.', code: 'AUTH_REQUIRED' },
         { status: 401, headers: { 'Cache-Control': 'no-store, max-age=0' } }
       ),
-    };
+    } as ApiAuthCheckResult;
   }
-  return { authorized: true, session };
+  return { authorized: true, session } as ApiAuthCheckResult;
 }
 
-export async function requireAdminApiUser(request?: Request): Promise<ServerApiAuthResult> {
-  const auth = await requireApiUser(request);
-  if (!auth.authorized || !auth.session) {
-    return auth;
-  }
-  if (!auth.session.isAdmin) {
+export async function requireAdminApiUser(request: Request): Promise<ApiAuthCheckResult> {
+  const session = await getServerAuthSession(request);
+  if (!session) {
     return {
       authorized: false,
       errorResponse: NextResponse.json(
-        { error: 'Forbidden: Admin privileges required.', code: 'FORBIDDEN' },
+        { error: 'Unauthorized: Authentication required.', code: 'AUTH_REQUIRED' },
+        { status: 401, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      ),
+    } as ApiAuthCheckResult;
+  }
+  if (!session.isAdmin || session.profile.role !== 'admin') {
+    return {
+      authorized: false,
+      errorResponse: NextResponse.json(
+        { error: 'Forbidden: Administrator access required.', code: 'FORBIDDEN' },
         { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } }
       ),
-    };
+    } as ApiAuthCheckResult;
   }
-  return auth;
+  return { authorized: true, session } as ApiAuthCheckResult;
 }

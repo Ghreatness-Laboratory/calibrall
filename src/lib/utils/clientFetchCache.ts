@@ -1,72 +1,45 @@
-// In-memory client fetch cache with TTL and in-flight request deduplication
-
-interface CacheEntry<T = any> {
+interface CacheEntry<T> {
+  data: T;
+  ok: boolean;
+  status: number;
   expiresAt: number;
-  ok: boolean;
-  status: number;
-  data: T | null;
 }
 
-export interface CachedFetchResult<T = any> {
-  ok: boolean;
-  status: number;
-  data: T | null;
-  fromCache: boolean;
-}
+const memoryCache = new Map<string, CacheEntry<any>>();
+const inFlightRequests = new Map<string, Promise<{ ok: boolean; status: number; data: any }>>();
 
-export interface CachedFetchOptions {
+export interface CachedFetchOptions extends RequestInit {
   ttlMs?: number;
   bypassCache?: boolean;
-  fetchInit?: RequestInit;
-}
-
-const responseCache = new Map<string, CacheEntry>();
-const inFlightRequests = new Map<string, Promise<CachedFetchResult<any>>>();
-
-export function bustClientFetchCache(urlPrefix?: string): void {
-  if (!urlPrefix) {
-    responseCache.clear();
-    return;
-  }
-  for (const key of Array.from(responseCache.keys())) {
-    if (key.startsWith(urlPrefix)) {
-      responseCache.delete(key);
-    }
-  }
 }
 
 export async function cachedFetchJson<T = any>(
   url: string,
   options: CachedFetchOptions = {}
-): Promise<CachedFetchResult<T>> {
-  const ttlMs = typeof options.ttlMs === 'number' ? Math.max(0, options.ttlMs) : 60_000;
-  const bypassCache = Boolean(options.bypassCache);
-  const now = Date.now();
+): Promise<{ ok: boolean; status: number; data: T | null }> {
+  const { ttlMs = 60_000, bypassCache = false, ...fetchInit } = options;
+  const method = (fetchInit.method || 'GET').toUpperCase();
+  const cacheKey = `${method}:${url}`;
 
-  if (!bypassCache && ttlMs > 0) {
-    const cached = responseCache.get(url);
-    if (cached && cached.expiresAt > now) {
-      return {
-        ok: cached.ok,
-        status: cached.status,
-        data: cached.data as T | null,
-        fromCache: true,
-      };
+  if (!bypassCache && method === 'GET') {
+    const hit = memoryCache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      return { ok: hit.ok, status: hit.status, data: hit.data };
     }
-  }
-
-  if (!bypassCache) {
-    const existing = inFlightRequests.get(url);
+    const existing = inFlightRequests.get(cacheKey);
     if (existing) {
-      return existing as Promise<CachedFetchResult<T>>;
+      return existing;
     }
   }
 
-  const run = (async (): Promise<CachedFetchResult<T>> => {
+  const exec = async (): Promise<{ ok: boolean; status: number; data: T | null }> => {
     try {
       const res = await fetch(url, {
-        cache: 'no-store',
-        ...options.fetchInit,
+        ...fetchInit,
+        headers: {
+          Accept: 'application/json',
+          ...(fetchInit.headers || {}),
+        },
       });
       let parsed: T | null = null;
       try {
@@ -74,33 +47,37 @@ export async function cachedFetchJson<T = any>(
       } catch {
         parsed = null;
       }
-
-      if (res.ok && ttlMs > 0) {
-        if (responseCache.size > 200) {
-          const oldestKey = responseCache.keys().next().value;
-          if (oldestKey) responseCache.delete(oldestKey);
-        }
-        responseCache.set(url, {
-          expiresAt: Date.now() + ttlMs,
+      if (method === 'GET' && res.ok && ttlMs > 0) {
+        memoryCache.set(cacheKey, {
           ok: res.ok,
           status: res.status,
           data: parsed,
+          expiresAt: Date.now() + ttlMs,
         });
       }
-
-      return {
-        ok: res.ok,
-        status: res.status,
-        data: parsed,
-        fromCache: false,
-      };
+      return { ok: res.ok, status: res.status, data: parsed };
     } finally {
-      inFlightRequests.delete(url);
+      inFlightRequests.delete(cacheKey);
     }
-  })();
+  };
 
-  if (!bypassCache) {
-    inFlightRequests.set(url, run);
+  if (method === 'GET' && !bypassCache) {
+    const promise = exec();
+    inFlightRequests.set(cacheKey, promise);
+    return promise;
   }
-  return run;
+
+  return exec();
+}
+
+export function bustClientFetchCache(prefixOrUrl?: string): void {
+  if (!prefixOrUrl) {
+    memoryCache.clear();
+    return;
+  }
+  for (const key of Array.from(memoryCache.keys())) {
+    if (key.includes(prefixOrUrl)) {
+      memoryCache.delete(key);
+    }
+  }
 }
