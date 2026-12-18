@@ -2083,7 +2083,7 @@ export async function fetchMissingTeamLogos(options?: {
   const fdApiKey = process.env.FOOTBALL_DATA_API_KEY?.trim();
   if (fdApiKey && missingMap.size > 0 && !isBudgetExceeded()) {
     let lastFdCall = 0;
-    const fdMinIntervalMs = 6100;
+    const fdMinIntervalMs = 7000;
 
     for (const fdCode of FOOTBALL_DATA_ORG_COMPETITIONS) {
       if (isBudgetExceeded() || updatedFootballData + updatedSportsDb >= limit) break;

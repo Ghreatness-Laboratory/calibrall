@@ -2,9 +2,6 @@
   "name": "calibrall",
   "version": "1.0.0",
   "private": true,
-  "engines": {
-    "node": ">=22"
-  },
   "scripts": {
     "dev": "next dev -p 3000 -H 0.0.0.0",
     "build": "NODE_ENV=production NODE_OPTIONS=\"--max-old-space-size=1536\" next build",

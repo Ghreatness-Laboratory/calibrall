@@ -57,65 +57,146 @@ export interface ProviderSyncStateRecord {
   updatedAt: string;
 }
 
+export const FOOTBALL_DATA_ORG_MIN_INTERVAL_MS = 7_000;
+const FD_ORG_DEFAULT_429_WAIT_MS = 10_000;
+const FD_ORG_MAX_429_WAIT_MS = 120_000;
+
 declare global {
   var __calibrallProviderCallLogs: ProviderCallLogEntry[] | undefined;
   var __calibrallProviderSyncState: Map<string, ProviderSyncStateRecord> | undefined;
-  var __calibrallFdOrgThrottleQueue: Promise<void> | undefined;
-  var __calibrallFdOrgLastCallMs: number | undefined;
+  var __calibrallFdOrgThrottleState:
+    | {
+        nextAllowedAtMs: number;
+        queue: Promise<void>;
+      }
+    | undefined;
 }
 
-export const FD_ORG_MIN_INTERVAL_MS = 7000;
+function getFdOrgThrottleState() {
+  if (!globalThis.__calibrallFdOrgThrottleState) {
+    globalThis.__calibrallFdOrgThrottleState = {
+      nextAllowedAtMs: 0,
+      queue: Promise.resolve(),
+    };
+  }
+  return globalThis.__calibrallFdOrgThrottleState;
+}
 
 function sleepMs(ms: number): Promise<void> {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
-export function parseFootballDataWaitSeconds(
-  bodyText: string,
-  quotaHeaders: Record<string, string> = {}
-): number | null {
-  const match = String(bodyText || '').match(/wait\s+(\d+)\s*seconds?/i);
-  if (match) {
-    const parsed = parseInt(match[1], 10);
-    if (Number.isFinite(parsed) && parsed >= 0) {
-      return parsed;
+export function parseFootballDataRetryWaitMs(
+  headers: Headers | Record<string, string>,
+  bodyText: string
+): number {
+  const getHeader = (name: string): string | null => {
+    if (headers instanceof Headers) {
+      return headers.get(name);
     }
-  }
-  const retryAfter = quotaHeaders['retry-after'];
+    const lower = name.toLowerCase();
+    for (const [k, v] of Object.entries(headers || {})) {
+      if (k.toLowerCase() === lower) return v;
+    }
+    return null;
+  };
+
+  // 1. Retry-After header (numeric seconds or HTTP date)
+  const retryAfter = getHeader('retry-after')?.trim();
   if (retryAfter) {
-    const parsedHeader = parseInt(String(retryAfter).trim(), 10);
-    if (Number.isFinite(parsedHeader) && parsedHeader >= 0) {
-      return parsedHeader;
+    const secs = Number(retryAfter);
+    if (Number.isFinite(secs) && secs > 0) {
+      return Math.min(FD_ORG_MAX_429_WAIT_MS, Math.max(1_000, Math.ceil(secs * 1000) + 250));
+    }
+    const targetMs = Date.parse(retryAfter);
+    if (Number.isFinite(targetMs)) {
+      const diff = targetMs - Date.now();
+      if (diff > 0) {
+        return Math.min(FD_ORG_MAX_429_WAIT_MS, Math.max(1_000, diff + 250));
+      }
     }
   }
-  return null;
+
+  // 2. X-RequestCounter-Reset / X-RateLimit-Reset header (Football-Data.org uses seconds until reset)
+  const resetHeader =
+    getHeader('x-requestcounter-reset')?.trim() ||
+    getHeader('x-ratelimit-reset')?.trim() ||
+    getHeader('x-rate-limit-reset')?.trim();
+  if (resetHeader) {
+    const num = Number(resetHeader);
+    if (Number.isFinite(num) && num > 0) {
+      if (num > 1_000_000_000) {
+        const diff = num * 1000 - Date.now();
+        if (diff > 0) {
+          return Math.min(FD_ORG_MAX_429_WAIT_MS, Math.max(1_000, diff + 250));
+        }
+      } else {
+        return Math.min(FD_ORG_MAX_429_WAIT_MS, Math.max(1_000, Math.ceil(num * 1000) + 250));
+      }
+    }
+  }
+
+  // 3. Body message e.g. "You reached your request limit. Wait 45 seconds."
+  let searchText = String(bodyText || '');
+  try {
+    const parsed = JSON.parse(searchText);
+    if (parsed && typeof parsed.message === 'string') {
+      searchText = `${parsed.message} ${searchText}`;
+    }
+  } catch {
+    // plain text
+  }
+
+  const minMatch = searchText.match(/wait\s+(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)\b/i);
+  if (minMatch) {
+    const mins = Number(minMatch[1]);
+    if (Number.isFinite(mins) && mins > 0) {
+      return Math.min(FD_ORG_MAX_429_WAIT_MS, Math.max(1_000, Math.ceil(mins * 60_000) + 250));
+    }
+  }
+
+  const secMatch =
+    searchText.match(/(?:wait|retry\s*(?:in|after)?)\s+(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)?\b/i) ||
+    searchText.match(/(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)\b/i);
+  if (secMatch) {
+    const secs = Number(secMatch[1]);
+    if (Number.isFinite(secs) && secs > 0) {
+      return Math.min(FD_ORG_MAX_429_WAIT_MS, Math.max(1_000, Math.ceil(secs * 1000) + 250));
+    }
+  }
+
+  return FD_ORG_DEFAULT_429_WAIT_MS;
 }
 
-async function acquireFootballDataThrottleSlot(signal?: AbortSignal | null): Promise<void> {
-  const prev = globalThis.__calibrallFdOrgThrottleQueue || Promise.resolve();
-  let release!: () => void;
-  const next = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  globalThis.__calibrallFdOrgThrottleQueue = prev.then(
-    () => next,
-    () => next
-  );
+export function bumpFootballDataOrgWait(waitMs: number): void {
+  if (!Number.isFinite(waitMs) || waitMs <= 0) return;
+  const state = getFdOrgThrottleState();
+  state.nextAllowedAtMs = Math.max(state.nextAllowedAtMs, Date.now() + waitMs);
+}
 
-  await prev;
-  try {
-    if (signal?.aborted) return;
-    const lastMs = globalThis.__calibrallFdOrgLastCallMs || 0;
-    const elapsed = Date.now() - lastMs;
-    const waitMs = Math.max(0, FD_ORG_MIN_INTERVAL_MS - elapsed);
+export async function waitForFootballDataOrgSlot(deadlineMs?: number): Promise<{
+  allowed: boolean;
+  waitMs: number;
+}> {
+  const state = getFdOrgThrottleState();
+  let result: { allowed: boolean; waitMs: number } = { allowed: true, waitMs: 0 };
+
+  const run = state.queue.then(async () => {
+    const waitMs = Math.max(0, state.nextAllowedAtMs - Date.now());
+    if (deadlineMs !== undefined && Date.now() + waitMs + 1_500 > deadlineMs) {
+      result = { allowed: false, waitMs };
+      return;
+    }
     if (waitMs > 0) {
       await sleepMs(waitMs);
     }
-    globalThis.__calibrallFdOrgLastCallMs = Date.now();
-  } finally {
-    release();
-  }
+    state.nextAllowedAtMs = Date.now() + FOOTBALL_DATA_ORG_MIN_INTERVAL_MS;
+    result = { allowed: true, waitMs };
+  });
+
+  state.queue = run.catch(() => {});
+  await run;
+  return result;
 }
 
 function getMemoryLogs(): ProviderCallLogEntry[] {
@@ -232,6 +313,7 @@ export async function loggedProviderFetch(
     leagueCode?: string;
     syncMode?: string;
     timeoutMs?: number;
+    deadlineMs?: number;
     max429Retries?: number;
   } = {}
 ): Promise<{
@@ -242,41 +324,50 @@ export async function loggedProviderFetch(
   quotaHeaders: Record<string, string>;
   quotaRemaining: string | null;
   latencyMs: number;
-  rateLimited?: boolean;
+  retryAfterMs?: number;
+  budgetExceeded?: boolean;
   error?: string;
 }> {
   const {
     leagueCode,
     syncMode,
     timeoutMs = 10000,
-    max429Retries = provider === 'football-data' ? 3 : 0,
+    deadlineMs,
+    max429Retries,
     ...fetchInit
   } = init;
   const sanitizedEndpoint = sanitizeProviderUrl(url);
   const method = (fetchInit.method || 'GET').toUpperCase();
   const isFootballData = provider === 'football-data';
+  const retryLimit = isFootballData ? Math.max(0, Math.floor(max429Retries ?? 2)) : 0;
 
-  let lastResult: {
-    ok: boolean;
-    status: number | null;
-    bodyText: string;
-    json: any;
-    quotaHeaders: Record<string, string>;
-    quotaRemaining: string | null;
-    latencyMs: number;
-    rateLimited?: boolean;
-    error?: string;
-  } | null = null;
-
-  for (let attempt = 0; attempt <= max429Retries; attempt++) {
+  for (let attempt = 0; attempt <= retryLimit; attempt++) {
     if (isFootballData) {
-      await acquireFootballDataThrottleSlot(fetchInit.signal);
+      const slot = await waitForFootballDataOrgSlot(deadlineMs);
+      if (!slot.allowed) {
+        return {
+          ok: false,
+          status: 429,
+          bodyText: 'Batch time budget reached while waiting for Football-Data.org throttle slot',
+          json: null,
+          quotaHeaders: {},
+          quotaRemaining: null,
+          latencyMs: 0,
+          retryAfterMs: slot.waitMs,
+          budgetExceeded: true,
+          error: 'Batch time budget reached while waiting for Football-Data.org throttle slot',
+        };
+      }
     }
 
+    const effectiveTimeoutMs =
+      deadlineMs !== undefined
+        ? Math.max(1_500, Math.min(timeoutMs, deadlineMs - Date.now()))
+        : timeoutMs;
     const timestamp = new Date().toISOString();
     const t0 = Date.now();
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const timeoutId = setTimeout(() => controller.abort(), effectiveTimeoutMs);
 
     try {
       const res = await fetch(url, {
@@ -320,7 +411,43 @@ export async function loggedProviderFetch(
         error: errorMsg,
       });
 
-      lastResult = {
+      if (isFootballData && res.status === 429) {
+        const retryWaitMs = parseFootballDataRetryWaitMs(res.headers, bodyText);
+        bumpFootballDataOrgWait(retryWaitMs);
+
+        if (attempt < retryLimit) {
+          if (deadlineMs !== undefined && Date.now() + retryWaitMs + 1_500 > deadlineMs) {
+            return {
+              ok: false,
+              status: 429,
+              bodyText,
+              json,
+              quotaHeaders,
+              quotaRemaining,
+              latencyMs,
+              retryAfterMs: retryWaitMs,
+              budgetExceeded: true,
+              error: errorMsg || `HTTP 429 (wait ${Math.ceil(retryWaitMs / 1000)}s exceeds batch budget)`,
+            };
+          }
+          await sleepMs(retryWaitMs);
+          continue;
+        }
+
+        return {
+          ok: false,
+          status: 429,
+          bodyText,
+          json,
+          quotaHeaders,
+          quotaRemaining,
+          latencyMs,
+          retryAfterMs: retryWaitMs,
+          error: errorMsg || undefined,
+        };
+      }
+
+      return {
         ok: res.ok,
         status: res.status,
         bodyText,
@@ -328,32 +455,13 @@ export async function loggedProviderFetch(
         quotaHeaders,
         quotaRemaining,
         latencyMs,
-        rateLimited: res.status === 429,
         error: errorMsg || undefined,
       };
-
-      if (res.status === 429 && isFootballData && attempt < max429Retries && !fetchInit.signal?.aborted) {
-        const waitSec = parseFootballDataWaitSeconds(bodyText, quotaHeaders);
-        const sleepSeconds = waitSec !== null ? waitSec + 1 : 7;
-        const cooldownMs = Math.max(FD_ORG_MIN_INTERVAL_MS, sleepSeconds * 1000);
-        // Advance global lastCallMs so any parallel caller also waits for the cooldown
-        globalThis.__calibrallFdOrgLastCallMs = Math.max(
-          globalThis.__calibrallFdOrgLastCallMs || 0,
-          Date.now() + cooldownMs - FD_ORG_MIN_INTERVAL_MS
-        );
-        console.warn(
-          `[football-data] HTTP 429 on ${sanitizedEndpoint}; sleeping ${sleepSeconds}s before retry ${attempt + 1}/${max429Retries}`
-        );
-        await sleepMs(cooldownMs);
-        continue;
-      }
-
-      return lastResult;
     } catch (err: any) {
       clearTimeout(timeoutId);
       const latencyMs = Date.now() - t0;
       const errorMsg = err?.name === 'AbortError'
-        ? `Request timeout after ${timeoutMs}ms`
+        ? `Request timeout after ${effectiveTimeoutMs}ms`
         : err?.message || 'Network failure';
 
       await recordProviderCall({
@@ -380,25 +488,21 @@ export async function loggedProviderFetch(
         quotaHeaders: {},
         quotaRemaining: null,
         latencyMs,
-        rateLimited: false,
         error: errorMsg,
       };
     }
   }
 
-  return (
-    lastResult || {
-      ok: false,
-      status: 429,
-      bodyText: 'Rate limited',
-      json: null,
-      quotaHeaders: {},
-      quotaRemaining: null,
-      latencyMs: 0,
-      rateLimited: true,
-      error: 'HTTP 429: Rate limited',
-    }
-  );
+  return {
+    ok: false,
+    status: 429,
+    bodyText: 'Rate limit retries exhausted',
+    json: null,
+    quotaHeaders: {},
+    quotaRemaining: null,
+    latencyMs: 0,
+    error: 'Rate limit retries exhausted',
+  };
 }
 
 export async function getRecentProviderCalls(limit = 20): Promise<ProviderCallLogEntry[]> {

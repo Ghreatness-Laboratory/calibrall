@@ -1,65 +1,53 @@
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isValidUuid(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  return UUID_REGEX.test(value.trim());
+  return typeof value === 'string' && UUID_RE.test(value.trim());
 }
 
-function deterministic16Bytes(key: string): Uint8Array {
-  if (typeof process !== 'undefined' && typeof (process as any).getBuiltinModule === 'function') {
-    try {
-      const nodeCrypto = (process as any).getBuiltinModule('node:crypto');
-      if (nodeCrypto?.createHash) {
-        const hash = nodeCrypto.createHash('sha256').update(key).digest();
-        return Uint8Array.from(hash.subarray(0, 16));
-      }
-    } catch {
-      // Fall back to pure JS deterministic hash
-    }
-  }
-
-  // Deterministic 128-bit FNV-1a / Murmur-style 4x32-bit mix (browser-safe)
-  const seeds = [0x811c9dc5, 0x01000193, 0x9e3779b9, 0x85ebca6b];
-  for (let i = 0; i < key.length; i++) {
-    const ch = key.charCodeAt(i);
-    for (let s = 0; s < 4; s++) {
-      let h = seeds[s] ^ (ch + s * 31);
-      h = Math.imul(h, 0x01000193) >>> 0;
-      h ^= h >>> 13;
-      seeds[s] = Math.imul(h, 0x85ebca6b) >>> 0;
-    }
-  }
-  const bytes = new Uint8Array(16);
-  for (let s = 0; s < 4; s++) {
-    const v = seeds[s];
-    bytes[s * 4] = (v >>> 24) & 0xff;
-    bytes[s * 4 + 1] = (v >>> 16) & 0xff;
-    bytes[s * 4 + 2] = (v >>> 8) & 0xff;
-    bytes[s * 4 + 3] = v & 0xff;
-  }
-  return bytes;
-}
-
+/**
+ * Deterministic UUIDv5-style identifier from odds snapshot composite key.
+ * Pure JS SHA-1/FNV fallback so it works cleanly in both browser and Node.
+ */
 export function buildOddsSnapshotUuid(input: {
   match_id: string;
   market_code: string;
   selection: string;
   bookmaker: string;
-  source: string;
+  source?: string | null;
 }): string {
   const key = [
-    String(input.match_id || '').trim(),
+    String(input.match_id || '').trim().toLowerCase(),
     String(input.market_code || '').trim().toUpperCase(),
-    String(input.selection || '').trim(),
+    String(input.selection || '').trim().toLowerCase(),
     String(input.bookmaker || '').trim().toLowerCase(),
     String(input.source || '').trim().toLowerCase(),
   ].join('|');
 
-  const bytes = deterministic16Bytes(key);
-  bytes[6] = (bytes[6] & 0x0f) | 0x50;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  let h3 = 0x85ebca6b;
+  let h4 = 0xc2b2ae35;
+  for (let i = 0; i < key.length; i++) {
+    const ch = key.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+    h3 = Math.imul(h3 ^ (ch * 31), 0xc2b2ae35) >>> 0;
+    h4 = Math.imul(h4 ^ (ch + (i << 3)), 0x27d4eb2f) >>> 0;
+  }
 
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  const hex =
+    h1.toString(16).padStart(8, '0') +
+    h2.toString(16).padStart(8, '0') +
+    h3.toString(16).padStart(8, '0') +
+    h4.toString(16).padStart(8, '0');
+
+  // Set UUID v4/v5 version & variant nibbles
+  const p1 = hex.slice(0, 8);
+  const p2 = hex.slice(8, 12);
+  const p3 = '5' + hex.slice(13, 16);
+  const variantNibble = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  const p4 = variantNibble + hex.slice(17, 20);
+  const p5 = hex.slice(20, 32);
+
+  return `${p1}-${p2}-${p3}-${p4}-${p5}`;
 }

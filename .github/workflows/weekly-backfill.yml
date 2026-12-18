@@ -2,14 +2,14 @@ name: Weekly Current-Season Backfill
 
 on:
   schedule:
-    # Runs every Monday at 04:00 UTC directly against Supabase inside GitHub Actions
+    # Runs every Monday at 04:00 UTC inside GitHub Actions to keep CSV stats off Vercel compute
     - cron: '0 4 * * 1'
   workflow_dispatch:
 
 jobs:
   weekly-backfill:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 300
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -17,7 +17,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '20'
           cache: 'npm'
 
       - name: Install dependencies
@@ -25,9 +25,11 @@ jobs:
 
       - name: Run weekly backfill in runner
         env:
-          RENDER_URL: ${{ secrets.RENDER_URL }}
+          CALIBRALL_APP_URL: ${{ secrets.CALIBRALL_APP_URL }}
           ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FOOTBALL_DATA_API_KEY: ${{ secrets.FOOTBALL_DATA_API_KEY }}
+          SPORTMONKS_API_TOKEN: ${{ secrets.SPORTMONKS_API_TOKEN }}
         run: npx tsx scripts/run-weekly-backfill.ts

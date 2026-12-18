@@ -1,15 +1,3 @@
-export interface LatestFailedWorkflowRun {
-  workflowName: string;
-  runId: string | null;
-  runNumber: number | null;
-  runUrl: string | null;
-  failedAt: string;
-  failedStep: string | null;
-  error: string | null;
-  conclusion: string | null;
-  source: 'db' | 'github_api';
-}
-
 export interface SyncFreshnessSummary {
   latestSyncTime: string | null;
   lastSuccessfulSyncAt: string | null;
@@ -17,7 +5,6 @@ export interface SyncFreshnessSummary {
   isSyncStaleOver6h: boolean;
   nextScheduledRunAt: string;
   scheduledCronUtc: string;
-  latestFailedWorkflowRun: LatestFailedWorkflowRun | null;
 }
 
 /**
@@ -52,42 +39,19 @@ export function formatSyncAgeLabel(ageMinutes: number | null): string {
 
 export function computeSyncFreshnessSummary(params: {
   syncStates: Array<{
-    id?: string;
-    providerName?: string;
-    status?: string | null;
     lastSuccessAt?: string | null;
     lastAttemptAt?: string | null;
-    lastError?: string | null;
-    quotaHeaders?: Record<string, any> | null;
   }>;
   stepStates?: Array<{
-    stepName?: string;
     status?: string | null;
     lastFinishedAt?: string | null;
     lastStartedAt?: string | null;
-    lastError?: string | null;
-    details?: Record<string, any> | null;
   }>;
-  githubWorkflowRun?: LatestFailedWorkflowRun | null;
-  githubActionsUrl?: string;
   nowMs?: number;
 }): SyncFreshnessSummary {
   const nowMs = params.nowMs ?? Date.now();
-  const fallbackActionsUrl =
-    params.githubActionsUrl || 'https://github.com/Ghreatness-Laboratory/calibrall/actions';
   let latestSyncTime: string | null = null;
   let lastSuccessfulSyncAt: string | null = null;
-  let latestFailedCandidate: LatestFailedWorkflowRun | null = null;
-
-  const considerFailure = (candidate: LatestFailedWorkflowRun | null) => {
-    if (!candidate || !candidate.failedAt) return;
-    const candMs = Date.parse(candidate.failedAt);
-    if (!Number.isFinite(candMs)) return;
-    const curMs = latestFailedCandidate ? Date.parse(latestFailedCandidate.failedAt) : -1;
-    if (candMs >= curMs) {
-      latestFailedCandidate = candidate;
-    }
-  };
 
   for (const st of params.syncStates || []) {
     const attemptOrSuccess = st.lastSuccessAt || st.lastAttemptAt;
@@ -96,31 +60,6 @@ export function computeSyncFreshnessSummary(params: {
     }
     if (st.lastSuccessAt && (!lastSuccessfulSyncAt || st.lastSuccessAt > lastSuccessfulSyncAt)) {
       lastSuccessfulSyncAt = st.lastSuccessAt;
-    }
-
-    const stStatus = String(st.status || '').toUpperCase();
-    if (
-      st.id?.startsWith('job:github-') &&
-      (stStatus === 'ERROR' || stStatus === 'FAILED') &&
-      st.lastAttemptAt
-    ) {
-      const attemptMs = Date.parse(st.lastAttemptAt);
-      const successMs = st.lastSuccessAt ? Date.parse(st.lastSuccessAt) : -1;
-      if (Number.isFinite(attemptMs) && attemptMs >= successMs) {
-        const meta = st.quotaHeaders && typeof st.quotaHeaders === 'object' ? st.quotaHeaders : {};
-        const runNumberRaw = Number(meta.runNumber);
-        considerFailure({
-          workflowName: String(meta.workflowName || st.providerName || 'Scheduled Sync Pipeline'),
-          runId: meta.runId ? String(meta.runId) : null,
-          runNumber: Number.isFinite(runNumberRaw) && runNumberRaw > 0 ? runNumberRaw : null,
-          runUrl: meta.runUrl ? String(meta.runUrl) : fallbackActionsUrl,
-          failedAt: st.lastAttemptAt,
-          failedStep: meta.failedStep ? String(meta.failedStep) : null,
-          error: st.lastError ? String(st.lastError) : null,
-          conclusion: 'failure',
-          source: 'db',
-        });
-      }
     }
   }
 
@@ -133,25 +72,6 @@ export function computeSyncFreshnessSummary(params: {
     if (okStatus && step.lastFinishedAt && (!lastSuccessfulSyncAt || step.lastFinishedAt > lastSuccessfulSyncAt)) {
       lastSuccessfulSyncAt = step.lastFinishedAt;
     }
-    if (step.status === 'ERROR' && finOrStart) {
-      const meta = step.details && typeof step.details === 'object' ? step.details : {};
-      const runNumberRaw = Number(meta.runNumber);
-      considerFailure({
-        workflowName: String(meta.workflowName || 'Scheduled Sync Pipeline (Every 2 Hours)'),
-        runId: meta.runId ? String(meta.runId) : null,
-        runNumber: Number.isFinite(runNumberRaw) && runNumberRaw > 0 ? runNumberRaw : null,
-        runUrl: meta.runUrl ? String(meta.runUrl) : fallbackActionsUrl,
-        failedAt: finOrStart,
-        failedStep: step.stepName || null,
-        error: step.lastError || `Step ${step.stepName || 'sync'} failed`,
-        conclusion: 'failure',
-        source: 'db',
-      });
-    }
-  }
-
-  if (params.githubWorkflowRun) {
-    considerFailure(params.githubWorkflowRun);
   }
 
   const successMs = lastSuccessfulSyncAt ? Date.parse(lastSuccessfulSyncAt) : NaN;
@@ -159,23 +79,12 @@ export function computeSyncFreshnessSummary(params: {
     ? Math.max(0, Math.round((nowMs - successMs) / 60_000))
     : null;
 
-  const isSyncStaleOver6h = syncAgeMinutes === null || syncAgeMinutes > 360;
-
-  // Hide stale historical failures if a newer successful sync completed afterwards (unless sync is still stale >6h)
-  if (latestFailedCandidate && Number.isFinite(successMs) && !isSyncStaleOver6h) {
-    const failMs = Date.parse((latestFailedCandidate as LatestFailedWorkflowRun).failedAt);
-    if (Number.isFinite(failMs) && successMs > failMs) {
-      latestFailedCandidate = null;
-    }
-  }
-
   return {
     latestSyncTime,
     lastSuccessfulSyncAt,
     syncAgeMinutes,
-    isSyncStaleOver6h,
+    isSyncStaleOver6h: syncAgeMinutes === null || syncAgeMinutes > 360,
     nextScheduledRunAt: getNextEvenUtcHourIso(nowMs),
     scheduledCronUtc: '0 */2 * * *',
-    latestFailedWorkflowRun: latestFailedCandidate,
   };
 }

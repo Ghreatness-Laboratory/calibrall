@@ -16,10 +16,7 @@ import {
 import { formatAdminDate, formatBytes } from './adminTypes';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { safeFetchJson } from '@/lib/admin/safeFetchJson';
-import {
-  formatSyncAgeLabel,
-  type LatestFailedWorkflowRun,
-} from '@/lib/admin/syncFreshnessHelpers';
+import { formatSyncAgeLabel } from '@/lib/admin/syncFreshnessHelpers';
 
 interface OverviewResponse {
   timestamp: string;
@@ -44,8 +41,6 @@ interface OverviewResponse {
     isSyncStaleOver6h?: boolean;
     nextScheduledRunAt?: string | null;
     scheduledCronUtc?: string | null;
-    latestFailedWorkflowRun?: LatestFailedWorkflowRun | null;
-    githubActionsUrl?: string | null;
     footballFreshness: { fixtureCount: number; newestUpdatedAt: string | null; ageMinutes: number | null };
     basketballFreshness: { fixtureCount: number; newestUpdatedAt: string | null; ageMinutes: number | null };
   };
@@ -134,23 +129,6 @@ interface OverviewResponse {
       cantAnalyse: number;
     };
   };
-  catchupProgress?: {
-    hasPendingJob: boolean;
-    status: string;
-    cursor: number;
-    completedSteps: number;
-    totalSteps: number;
-    totalInserted: number;
-    ingestedByLeague: Record<string, number>;
-    lastLabel: string | null;
-    done: boolean;
-    rateLimitedPause: boolean;
-    errors: string[];
-    databaseSizeBytesBefore: number | null;
-    databaseSizeBytesAfter: number | null;
-    startedAt: string | null;
-    updatedAt: string | null;
-  };
   recomputeProgress?: {
     hasPendingJob: boolean;
     status: string;
@@ -172,13 +150,28 @@ interface OverviewResponse {
     updatedAt: string | null;
     lastError: string | null;
   };
+  catchupProgress?: {
+    hasPendingJob: boolean;
+    status: string;
+    cursor: number;
+    nextCursor: number;
+    totalSteps: number;
+    completedSteps: number;
+    totalInserted: number;
+    lastLabel: string | null;
+    databaseSizeBytesBefore: number | null;
+    startedAt: string | null;
+    updatedAt: string | null;
+    lastError: string | null;
+  };
 }
 
 interface CatchupProgressState {
   running: boolean;
   done: boolean;
   hasPendingJob: boolean;
-  cursor: number;
+  nextCursor: number;
+  resumedFromStep: number | null;
   completedSteps: number;
   totalSteps: number;
   totalInserted: number;
@@ -220,11 +213,13 @@ export default function AdminOverviewSection() {
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryingDbSize, setRetryingDbSize] = useState(false);
   const [catchup, setCatchup] = useState<CatchupProgressState>({
     running: false,
     done: false,
     hasPendingJob: false,
-    cursor: 0,
+    nextCursor: 0,
+    resumedFromStep: null,
     completedSteps: 0,
     totalSteps: 0,
     totalInserted: 0,
@@ -259,28 +254,6 @@ export default function AdminOverviewSection() {
       if (!res.ok || !res.data) throw new Error(cleanDisplayText(res.error || 'Failed to load overview metrics.'));
       setData(res.data);
 
-      const cp = res.data.catchupProgress;
-      if (cp && (cp.hasPendingJob || cp.done || cp.totalSteps > 0)) {
-        setCatchup((prev) =>
-          prev.running
-            ? prev
-            : {
-                running: false,
-                done: Boolean(cp.done),
-                hasPendingJob: Boolean(cp.hasPendingJob),
-                cursor: Number(cp.cursor || 0),
-                completedSteps: Number(cp.completedSteps || 0),
-                totalSteps: Number(cp.totalSteps || 0),
-                totalInserted: Number(cp.totalInserted || 0),
-                ingestedByLeague: cp.ingestedByLeague || {},
-                lastLabel: cp.lastLabel ? cleanDisplayText(cp.lastLabel) : null,
-                databaseSizeBytesBefore: cp.databaseSizeBytesBefore ?? null,
-                databaseSizeBytesAfter: cp.databaseSizeBytesAfter ?? null,
-                errors: Array.isArray(cp.errors) ? cp.errors.map(cleanDisplayText) : [],
-              }
-        );
-      }
-
       const rp = res.data.recomputeProgress;
       if (rp && rp.hasPendingJob && rp.remaining > 0) {
         setRecompute((prev) =>
@@ -302,6 +275,28 @@ export default function AdminOverviewSection() {
               }
         );
       }
+
+      const cp = res.data.catchupProgress;
+      if (cp && cp.hasPendingJob && cp.nextCursor > 0) {
+        setCatchup((prev) =>
+          prev.running
+            ? prev
+            : {
+                ...prev,
+                running: false,
+                done: false,
+                hasPendingJob: true,
+                nextCursor: Number(cp.nextCursor || 0),
+                resumedFromStep: Number(cp.nextCursor || 0),
+                completedSteps: Number(cp.completedSteps || 0),
+                totalSteps: Number(cp.totalSteps || 0),
+                totalInserted: Number(cp.totalInserted || 0),
+                lastLabel: cp.lastLabel ? cleanDisplayText(cp.lastLabel) : prev.lastLabel,
+                databaseSizeBytesBefore: cp.databaseSizeBytesBefore ?? prev.databaseSizeBytesBefore,
+                errors: cp.lastError ? [cleanDisplayText(cp.lastError)] : prev.errors,
+              }
+        );
+      }
     } catch (err: any) {
       setError(cleanDisplayText(err?.message || 'Unable to load admin overview.'));
     } finally {
@@ -313,136 +308,131 @@ export default function AdminOverviewSection() {
     load();
   }, [load]);
 
-  const handleCatchupResults = useCallback(async (opts?: { reset?: boolean }) => {
-    const startReset = Boolean(opts?.reset);
-    let cursor: number | undefined = startReset
-      ? 0
-      : catchup.hasPendingJob && catchup.cursor > 0
-      ? catchup.cursor
-      : undefined;
-
-    setCatchup((prev) => ({
-      running: true,
-      done: false,
-      hasPendingJob: !startReset && prev.hasPendingJob,
-      cursor: startReset ? 0 : prev.cursor,
-      completedSteps: startReset ? 0 : prev.completedSteps,
-      totalSteps: startReset ? 0 : prev.totalSteps,
-      totalInserted: startReset ? 0 : prev.totalInserted,
-      ingestedByLeague: startReset ? {} : prev.ingestedByLeague,
-      lastLabel: startReset ? 'Starting catch up batches...' : prev.lastLabel || 'Resuming catch up batches...',
-      databaseSizeBytesBefore: startReset
-        ? data?.dataStatus?.databaseSizeBytes ?? null
-        : prev.databaseSizeBytesBefore ?? data?.dataStatus?.databaseSizeBytes ?? null,
-      databaseSizeBytesAfter: null,
-      errors: startReset ? [] : prev.errors,
-    }));
-
-    let firstBeforeSize: number | null =
-      startReset ? data?.dataStatus?.databaseSizeBytes ?? null : catchup.databaseSizeBytesBefore ?? data?.dataStatus?.databaseSizeBytes ?? null;
-    let totalInserted = startReset ? 0 : catchup.totalInserted;
-    const accumulatedByLeague: Record<string, number> = startReset ? {} : { ...catchup.ingestedByLeague };
-    const accumulatedErrors: string[] = startReset ? [] : [...catchup.errors];
-
+  const handleRetryDatabaseSize = useCallback(async () => {
+    setRetryingDbSize(true);
     try {
-      for (let loop = 0; loop < 80; loop++) {
-        const payload: Record<string, any> = { maxBatchMs: 14_000 };
-        if (loop === 0 && startReset) {
-          payload.reset = true;
-          payload.cursor = 0;
-        } else if (typeof cursor === 'number') {
-          payload.cursor = cursor;
-        }
+      await load();
+    } finally {
+      setRetryingDbSize(false);
+    }
+  }, [load]);
 
-        const res = await safeFetchJson<any>('/api/admin/catchup-results', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok || !res.data?.success) {
-          throw new Error(res.error || res.data?.error || 'Catch up batch failed.');
-        }
-        const json = res.data;
+  const handleCatchupResults = useCallback(
+    async (opts?: { reset?: boolean }) => {
+      const startReset = Boolean(opts?.reset);
+      let cursor = startReset ? 0 : Math.max(0, Number(catchup.nextCursor || 0));
+      const initialResumedStep = !startReset && cursor > 0 ? cursor : null;
+      let firstBeforeSize: number | null = data?.dataStatus?.databaseSizeBytes ?? null;
+      let totalInserted = startReset ? 0 : Number(catchup.totalInserted || 0);
+      const accumulatedByLeague: Record<string, number> = {};
+      const accumulatedErrors: string[] = [];
 
-        if (loop === 0 && typeof json.databaseSizeBytesBefore === 'number') {
-          firstBeforeSize = json.databaseSizeBytesBefore;
-        }
-        if (typeof json.totalInserted === 'number') {
-          totalInserted = json.totalInserted;
-        } else {
-          totalInserted += Number(json.batchInserted || 0);
-        }
-        if (json.persistedCatchup?.ingestedByLeague) {
-          for (const [lg, count] of Object.entries(json.persistedCatchup.ingestedByLeague as Record<string, number>)) {
-            accumulatedByLeague[lg] = Number(count || 0);
+      setCatchup({
+        running: true,
+        done: false,
+        hasPendingJob: !startReset && cursor > 0,
+        nextCursor: cursor,
+        resumedFromStep: initialResumedStep,
+        completedSteps: cursor,
+        totalSteps: startReset ? 0 : catchup.totalSteps,
+        totalInserted,
+        ingestedByLeague: {},
+        lastLabel: initialResumedStep
+          ? `Resumed from step ${initialResumedStep}`
+          : 'Starting catch up batches...',
+        databaseSizeBytesBefore: firstBeforeSize,
+        databaseSizeBytesAfter: null,
+        errors: [],
+      });
+
+      try {
+        for (let loop = 0; loop < 100; loop++) {
+          const res = await safeFetchJson<any>('/api/admin/catchup-results', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              cursor,
+              reset: startReset && loop === 0,
+              maxBatchMs: 20_000,
+            }),
+          });
+          if (!res.ok || !res.data?.success) {
+            throw new Error(res.error || res.data?.error || 'Catch up batch failed.');
           }
-        } else {
+          const json = res.data;
+
+          if (loop === 0 && typeof json.databaseSizeBytesBefore === 'number') {
+            firstBeforeSize = json.databaseSizeBytesBefore;
+          }
+          totalInserted += Number(json.batchInserted || 0);
           const leagueMap = (json.ingestedByLeague || {}) as Record<string, number>;
           for (const [lg, count] of Object.entries(leagueMap)) {
             accumulatedByLeague[lg] = (accumulatedByLeague[lg] || 0) + Number(count || 0);
           }
-        }
-        if (Array.isArray(json.errors)) {
-          for (const e of json.errors) {
-            if (typeof e === 'string' && accumulatedErrors.length < 15 && !accumulatedErrors.includes(e)) {
-              accumulatedErrors.push(e);
+          if (Array.isArray(json.errors)) {
+            for (const e of json.errors) {
+              if (typeof e === 'string' && accumulatedErrors.length < 15) {
+                accumulatedErrors.push(e);
+              }
             }
           }
+
+          const stepLabels = Array.isArray(json.stepsExecuted)
+            ? json.stepsExecuted.map((s: any) => s?.label).filter(Boolean)
+            : [];
+          const lastLabel =
+            stepLabels.length > 0
+              ? cleanDisplayText(String(stepLabels[stepLabels.length - 1]))
+              : null;
+
+          const isDone =
+            Boolean(json.done) || json.status === 'done' || json.message === 'done';
+          const nextCursorVal = Number(json.nextCursor ?? cursor);
+          const nextResumedStep = isDone
+            ? initialResumedStep
+            : nextCursorVal > 0
+            ? nextCursorVal
+            : initialResumedStep;
+
+          setCatchup({
+            running: !isDone,
+            done: isDone,
+            hasPendingJob: !isDone && nextCursorVal > 0,
+            nextCursor: isDone ? 0 : nextCursorVal,
+            resumedFromStep: nextResumedStep,
+            completedSteps: Number(json.completedSteps || 0),
+            totalSteps: Number(json.totalSteps || 0),
+            totalInserted,
+            ingestedByLeague: { ...accumulatedByLeague },
+            lastLabel,
+            databaseSizeBytesBefore: firstBeforeSize,
+            databaseSizeBytesAfter:
+              typeof json.databaseSizeBytesAfter === 'number'
+                ? json.databaseSizeBytesAfter
+                : null,
+            errors: [...accumulatedErrors],
+          });
+
+          if (isDone) break;
+          if (nextCursorVal <= cursor && !json.rateLimitedPause) break;
+          cursor = nextCursorVal;
+          if (json.rateLimitedPause) {
+            await new Promise((r) => setTimeout(r, 2_000));
+          }
         }
-
-        const stepLabels = Array.isArray(json.stepsExecuted)
-          ? json.stepsExecuted.map((s: any) => s?.label).filter(Boolean)
-          : [];
-        const lastLabel =
-          stepLabels.length > 0
-            ? cleanDisplayText(String(stepLabels[stepLabels.length - 1]))
-            : json.rateLimitedPause
-            ? 'Paused cleanly on Football-Data.org rate limit — cursor saved in DB'
-            : null;
-
-        const isDone = Boolean(json.done);
-        const nextCursor = Number(json.nextCursor ?? (cursor ?? 0) + 1);
-        setCatchup({
-          running: !isDone,
-          done: isDone,
-          hasPendingJob: !isDone,
-          cursor: isDone ? 0 : nextCursor,
-          completedSteps: Number(json.completedSteps || 0),
-          totalSteps: Number(json.totalSteps || 0),
-          totalInserted,
-          ingestedByLeague: { ...accumulatedByLeague },
-          lastLabel,
-          databaseSizeBytesBefore: firstBeforeSize,
-          databaseSizeBytesAfter:
-            typeof json.databaseSizeBytesAfter === 'number'
-              ? json.databaseSizeBytesAfter
-              : null,
-          errors: [...accumulatedErrors],
-        });
-
-        if (isDone) break;
-        if (typeof cursor === 'number' && nextCursor <= cursor) break;
-        cursor = nextCursor;
+        await load();
+      } catch (err: any) {
+        setCatchup((prev) => ({
+          ...prev,
+          running: false,
+          hasPendingJob: prev.nextCursor > 0,
+          resumedFromStep: prev.nextCursor > 0 ? prev.nextCursor : prev.resumedFromStep,
+          errors: [...prev.errors, cleanDisplayText(err?.message || 'Catch up failed')],
+        }));
       }
-      await load();
-    } catch (err: any) {
-      setCatchup((prev) => ({
-        ...prev,
-        running: false,
-        errors: [...prev.errors, cleanDisplayText(err?.message || 'Catch up failed')],
-      }));
-      await load();
-    }
-  }, [
-    catchup.cursor,
-    catchup.databaseSizeBytesBefore,
-    catchup.errors,
-    catchup.hasPendingJob,
-    catchup.ingestedByLeague,
-    catchup.totalInserted,
-    data?.dataStatus?.databaseSizeBytes,
-    load,
-  ]);
+    },
+    [catchup.nextCursor, catchup.totalInserted, catchup.totalSteps, data?.dataStatus?.databaseSizeBytes, load]
+  );
 
   const handleRecomputePicks = useCallback(
     async (opts?: { reset?: boolean }) => {
@@ -496,7 +486,11 @@ export default function AdminOverviewSection() {
           const remaining = Math.max(0, Number(json.remaining ?? Math.max(0, total - processed)));
           const nextCursor =
             typeof json.nextCursor === 'number' ? Number(json.nextCursor) : null;
-          const isDone = Boolean(json.done) || remaining === 0;
+          const isDone =
+            Boolean(json.done) ||
+            json.status === 'done' ||
+            json.message === 'done' ||
+            remaining === 0;
           const skippedFreshCount = Number(
             json.skippedFreshCount ?? json.recomputeJob?.skippedFreshCount ?? 0
           );
@@ -592,15 +586,10 @@ export default function AdminOverviewSection() {
   const resetsLabel = data.providerBudget.resetsAtUtc
     ? cleanDisplayText(formatAdminDate(data.providerBudget.resetsAtUtc))
     : '00:00 UTC';
-  const failedRun = data.sync.latestFailedWorkflowRun || null;
-  const failedRunHref =
-    failedRun?.runUrl ||
-    data.sync.githubActionsUrl ||
-    'https://github.com/Ghreatness-Laboratory/calibrall/actions';
 
   return (
     <div className="space-y-4">
-      {(data.sync.isSyncStaleOver6h || failedRun) && (
+      {data.sync.isSyncStaleOver6h && (
         <div
           role="alert"
           data-testid="admin-sync-stale-alert"
@@ -608,48 +597,12 @@ export default function AdminOverviewSection() {
         >
           <div className="flex items-start gap-2.5 min-w-0">
             <AlertCircle className="w-4 h-4 text-[var(--danger)] shrink-0 mt-0.5" />
-            <div className="space-y-1 text-[12px]">
+            <div className="space-y-0.5 text-[12px]">
               <div className="font-semibold text-[var(--danger)]">
-                {data.sync.isSyncStaleOver6h
-                  ? `Sync freshness alert: last successful sync was ${cleanDisplayText(syncAgeLabel)} (over 6 hours old)`
-                  : 'Sync freshness alert: latest scheduled workflow run failed'}
+                Sync freshness alert: last successful sync was {cleanDisplayText(syncAgeLabel)} (over 6 hours old)
               </div>
-              {failedRun ? (
-                <div className="text-[var(--text)]">
-                  Failed workflow:{' '}
-                  <span className="font-semibold">
-                    {cleanDisplayText(failedRun.workflowName)}
-                    {failedRun.runNumber ? ` #${failedRun.runNumber}` : ''}
-                  </span>
-                  {failedRun.failedStep ? ` (step: ${cleanDisplayText(failedRun.failedStep)})` : ''}
-                  {failedRun.failedAt ? ` · ${cleanDisplayText(formatAdminDate(failedRun.failedAt))}` : ''}
-                  {failedRun.error ? ` · ${cleanDisplayText(failedRun.error)}` : ''} ·{' '}
-                  <a
-                    href={failedRunHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="admin-failed-workflow-link"
-                    className="font-semibold underline text-[var(--danger)] hover:opacity-80"
-                  >
-                    View failed workflow run
-                  </a>
-                </div>
-              ) : (
-                <div className="text-[var(--text)]">
-                  No failed run metadata recorded in DB ·{' '}
-                  <a
-                    href={failedRunHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="admin-failed-workflow-link"
-                    className="font-semibold underline text-[var(--danger)] hover:opacity-80"
-                  >
-                    View GitHub Actions runs
-                  </a>
-                </div>
-              )}
               <div className="text-[var(--text-2)]">
-                Last successful sync: {cleanDisplayText(formatAdminDate(data.sync.lastSuccessfulSyncAt || data.sync.latestSyncTime))} · Next scheduled workflow run: {cleanDisplayText(formatAdminDate(data.sync.nextScheduledRunAt || null))} (every 2 hours UTC).
+                Last successful sync: {cleanDisplayText(formatAdminDate(data.sync.lastSuccessfulSyncAt || data.sync.latestSyncTime))} · Next scheduled workflow run: {cleanDisplayText(formatAdminDate(data.sync.nextScheduledRunAt || null))} (every 2 hours UTC). Check GitHub Actions secrets if runs are failing.
               </div>
             </div>
           </div>
@@ -677,7 +630,7 @@ export default function AdminOverviewSection() {
               Results catch up and live picks
             </h3>
             <p className="text-[12px] text-[var(--text-2)]">
-              Ingest missing current season results in resumable batches (persisted in DB for both GitHub Actions and browser), then recompute today picks.
+              Ingest missing current season results in resumable batches with football data CSV cards and corners, then recompute today picks.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -685,22 +638,26 @@ export default function AdminOverviewSection() {
               type="button"
               onClick={() => handleCatchupResults()}
               disabled={catchup.running || recompute.running}
+              data-testid="admin-catchup-results-btn"
               className="h-9 px-3.5 rounded-[8px] border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90 disabled:opacity-50 text-[12.5px] font-semibold flex items-center gap-1.5 transition-opacity"
             >
               <DownloadCloud className={`w-3.5 h-3.5 ${catchup.running ? 'animate-pulse' : ''}`} />
               <span>
                 {catchup.running
-                  ? 'Catching up results...'
-                  : catchup.hasPendingJob && catchup.totalSteps > 0
-                  ? `Resume catch up (${catchup.completedSteps} of ${catchup.totalSteps})`
+                  ? catchup.resumedFromStep !== null && catchup.resumedFromStep > 0
+                    ? `Resumed from step ${catchup.resumedFromStep}`
+                    : 'Catching up results...'
+                  : catchup.hasPendingJob && catchup.nextCursor > 0
+                  ? `Catch up results · Resumed from step ${catchup.nextCursor}`
                   : 'Catch up results'}
               </span>
             </button>
-            {catchup.hasPendingJob && !catchup.running && (
+            {catchup.hasPendingJob && catchup.nextCursor > 0 && !catchup.running && (
               <button
                 type="button"
                 onClick={() => handleCatchupResults({ reset: true })}
                 disabled={recompute.running}
+                data-testid="admin-catchup-reset-btn"
                 className="h-9 px-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)] text-[12px] font-medium transition-colors"
               >
                 Start fresh
@@ -750,9 +707,9 @@ export default function AdminOverviewSection() {
                 <span>
                   {catchup.done
                     ? `Catch up complete: ${catchup.totalInserted} matches upserted`
-                    : catchup.running
-                    ? `Running step ${catchup.completedSteps} of ${catchup.totalSteps || '...'}`
-                    : `Paused at step ${catchup.completedSteps} of ${catchup.totalSteps || '...'} (saved in DB)`}
+                    : catchup.resumedFromStep !== null && catchup.resumedFromStep > 0
+                    ? `Resumed from step ${catchup.resumedFromStep} (${catchup.completedSteps} of ${catchup.totalSteps || '...'})`
+                    : `Running step ${catchup.completedSteps} of ${catchup.totalSteps || '...'}`}
                 </span>
               </div>
               {catchup.totalSteps > 0 && (
@@ -789,8 +746,20 @@ export default function AdminOverviewSection() {
               </div>
             )}
             {(catchup.databaseSizeBytesBefore !== null || catchup.databaseSizeBytesAfter !== null) && (
-              <div className="text-[11px] text-[var(--text-2)] tabular-nums">
-                Database size: {formatBytes(catchup.databaseSizeBytesBefore)} before, {formatBytes(catchup.databaseSizeBytesAfter)} after
+              <div className="text-[11px] text-[var(--text-2)] tabular-nums flex flex-wrap items-center gap-2">
+                <span>
+                  Database size: {formatBytes(catchup.databaseSizeBytesBefore)} before, {formatBytes(catchup.databaseSizeBytesAfter)} after
+                </span>
+                {(catchup.databaseSizeBytesBefore === null || catchup.databaseSizeBytesAfter === null) && (
+                  <button
+                    type="button"
+                    onClick={handleRetryDatabaseSize}
+                    disabled={retryingDbSize || loading}
+                    className="px-1.5 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--surface)] text-[10.5px] font-medium text-[var(--text)] hover:opacity-80 disabled:opacity-50"
+                  >
+                    {retryingDbSize ? 'Retrying...' : 'Retry'}
+                  </button>
+                )}
               </div>
             )}
             {catchup.errors.length > 0 && (
@@ -940,12 +909,27 @@ export default function AdminOverviewSection() {
         </div>
 
         <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--surface)]">
-          <div className="text-[11px] uppercase tracking-wide text-[var(--text-3)] flex items-center gap-1.5">
-            <Database className="w-3.5 h-3.5 text-[var(--accent)]" />
-            <span>Database size</span>
+          <div className="text-[11px] uppercase tracking-wide text-[var(--text-3)] flex items-center justify-between gap-1.5">
+            <span className="flex items-center gap-1.5">
+              <Database className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>Database size</span>
+            </span>
           </div>
-          <div className="text-[22px] font-bold text-[var(--text)] mt-1 tabular-nums">
-            {formatBytes(data.dataStatus.databaseSizeBytes)}
+          <div className="text-[22px] font-bold text-[var(--text)] mt-1 tabular-nums flex items-center gap-2">
+            <span>{formatBytes(data.dataStatus.databaseSizeBytes)}</span>
+            {(data.dataStatus.databaseSizeBytes === null ||
+              data.dataStatus.databaseSizeBytes === undefined ||
+              !Number.isFinite(data.dataStatus.databaseSizeBytes)) && (
+              <button
+                type="button"
+                onClick={handleRetryDatabaseSize}
+                disabled={retryingDbSize || loading}
+                data-testid="admin-db-size-retry-btn"
+                className="px-2 py-0.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[11px] font-semibold text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-50"
+              >
+                {retryingDbSize ? 'Retrying...' : 'Retry'}
+              </button>
+            )}
           </div>
           <div className="text-[11.5px] text-[var(--text-2)] mt-0.5 tabular-nums">
             {data.dataStatus.totalMatchesCombined.toLocaleString()} stored matches

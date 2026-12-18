@@ -281,222 +281,6 @@ export async function upsertSyncStepState(
   return merged;
 }
 
-const CATCHUP_STEP_KEY = 'catchup';
-
-export interface PersistedCatchupState {
-  hasPendingJob: boolean;
-  status: 'IDLE' | 'RUNNING' | 'PARTIAL' | 'COMPLETED' | 'ERROR';
-  cursor: number;
-  completedSteps: number;
-  totalSteps: number;
-  totalInserted: number;
-  ingestedByLeague: Record<string, number>;
-  lastLabel: string | null;
-  done: boolean;
-  rateLimitedPause: boolean;
-  errors: string[];
-  databaseSizeBytesBefore: number | null;
-  databaseSizeBytesAfter: number | null;
-  startedAt: string | null;
-  updatedAt: string | null;
-}
-
-function defaultCatchupState(): PersistedCatchupState {
-  return {
-    hasPendingJob: false,
-    status: 'IDLE',
-    cursor: 0,
-    completedSteps: 0,
-    totalSteps: 0,
-    totalInserted: 0,
-    ingestedByLeague: {},
-    lastLabel: null,
-    done: false,
-    rateLimitedPause: false,
-    errors: [],
-    databaseSizeBytesBefore: null,
-    databaseSizeBytesAfter: null,
-    startedAt: null,
-    updatedAt: null,
-  };
-}
-
-function mapCatchupRow(row: any): PersistedCatchupState {
-  const details = safeParseJson<Record<string, any>>(row?.details_json, {});
-  const statusRaw = String(row?.status || 'IDLE').toUpperCase();
-  const status: PersistedCatchupState['status'] =
-    statusRaw === 'RUNNING' ||
-    statusRaw === 'PARTIAL' ||
-    statusRaw === 'COMPLETED' ||
-    statusRaw === 'ERROR'
-      ? statusRaw
-      : 'IDLE';
-  const cursorNum = Math.max(0, Number(row?.cursor ?? details.cursor ?? 0) || 0);
-  const totalSteps = Math.max(0, Number(row?.total_items ?? details.totalSteps ?? 0) || 0);
-  const completedSteps = Math.max(0, Number(row?.processed_items ?? details.completedSteps ?? 0) || 0);
-  const done = Boolean(details.done) || status === 'COMPLETED';
-  const hasPendingJob = !done && (status === 'PARTIAL' || status === 'RUNNING' || (totalSteps > 0 && cursorNum > 0 && cursorNum < totalSteps));
-
-  return {
-    hasPendingJob,
-    status,
-    cursor: cursorNum,
-    completedSteps,
-    totalSteps,
-    totalInserted: Math.max(0, Number(details.totalInserted ?? 0) || 0),
-    ingestedByLeague:
-      details.ingestedByLeague && typeof details.ingestedByLeague === 'object'
-        ? (details.ingestedByLeague as Record<string, number>)
-        : {},
-    lastLabel: typeof details.lastLabel === 'string' ? details.lastLabel : null,
-    done,
-    rateLimitedPause: Boolean(details.rateLimitedPause),
-    errors: Array.isArray(details.errors) ? details.errors.map(String).slice(0, 20) : [],
-    databaseSizeBytesBefore:
-      typeof details.databaseSizeBytesBefore === 'number' ? details.databaseSizeBytesBefore : null,
-    databaseSizeBytesAfter:
-      typeof details.databaseSizeBytesAfter === 'number' ? details.databaseSizeBytesAfter : null,
-    startedAt: row?.last_started_at ? String(row.last_started_at) : null,
-    updatedAt: row?.updated_at ? String(row.updated_at) : null,
-  };
-}
-
-export async function readCatchupStepState(): Promise<PersistedCatchupState> {
-  try {
-    const serviceClient = getSupabaseServiceClient();
-    if (serviceClient) {
-      const { data, error } = await serviceClient
-        .from('sync_step_state')
-        .select('*')
-        .eq('step_name', CATCHUP_STEP_KEY)
-        .maybeSingle();
-      if (!error && data) {
-        return mapCatchupRow(data);
-      }
-      return defaultCatchupState();
-    }
-
-    if (!isProductionRuntime()) {
-      const db = getLocalDatabase();
-      if (db) {
-        const row = db
-          .prepare(`SELECT * FROM sync_step_state WHERE step_name = ? LIMIT 1`)
-          .get(CATCHUP_STEP_KEY) as any;
-        if (row) {
-          return mapCatchupRow(row);
-        }
-      }
-    }
-  } catch {
-    // Non-fatal fallback
-  }
-  return defaultCatchupState();
-}
-
-export async function saveCatchupStepState(
-  patch: Partial<PersistedCatchupState>
-): Promise<PersistedCatchupState> {
-  const prev = await readCatchupStepState();
-  const nowIso = new Date().toISOString();
-  const merged: PersistedCatchupState = {
-    ...prev,
-    ...patch,
-    updatedAt: nowIso,
-  };
-  merged.hasPendingJob =
-    !merged.done &&
-    (merged.status === 'PARTIAL' ||
-      merged.status === 'RUNNING' ||
-      (merged.totalSteps > 0 && merged.cursor > 0 && merged.cursor < merged.totalSteps));
-
-  const detailsPayload = {
-    cursor: merged.cursor,
-    completedSteps: merged.completedSteps,
-    totalSteps: merged.totalSteps,
-    totalInserted: merged.totalInserted,
-    ingestedByLeague: merged.ingestedByLeague,
-    lastLabel: merged.lastLabel,
-    done: merged.done,
-    rateLimitedPause: merged.rateLimitedPause,
-    errors: merged.errors.slice(0, 20),
-    databaseSizeBytesBefore: merged.databaseSizeBytesBefore,
-    databaseSizeBytesAfter: merged.databaseSizeBytesAfter,
-  };
-  const lastErr = merged.errors.length > 0 ? merged.errors.join('; ').slice(0, 800) : null;
-
-  try {
-    const serviceClient = getSupabaseServiceClient();
-    if (serviceClient) {
-      await serviceClient.from('sync_step_state').upsert(
-        {
-          step_name: CATCHUP_STEP_KEY,
-          status: merged.status,
-          sport: 'football',
-          cursor: String(merged.cursor),
-          total_items: merged.totalSteps,
-          processed_items: merged.completedSteps,
-          last_started_at: merged.startedAt || nowIso,
-          last_finished_at: merged.done ? nowIso : null,
-          duration_ms: null,
-          last_error: lastErr,
-          details_json: detailsPayload,
-          updated_at: nowIso,
-        },
-        { onConflict: 'step_name' }
-      );
-      return merged;
-    }
-
-    if (!isProductionRuntime()) {
-      const db = getLocalDatabase();
-      if (db) {
-        db.prepare(
-          `INSERT INTO sync_step_state (
-            step_name, status, sport, cursor, total_items, processed_items,
-            last_started_at, last_finished_at, duration_ms, last_error, details_json, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(step_name) DO UPDATE SET
-            status = excluded.status,
-            sport = excluded.sport,
-            cursor = excluded.cursor,
-            total_items = excluded.total_items,
-            processed_items = excluded.processed_items,
-            last_started_at = excluded.last_started_at,
-            last_finished_at = excluded.last_finished_at,
-            duration_ms = excluded.duration_ms,
-            last_error = excluded.last_error,
-            details_json = excluded.details_json,
-            updated_at = excluded.updated_at`
-        ).run(
-          CATCHUP_STEP_KEY,
-          merged.status,
-          'football',
-          String(merged.cursor),
-          merged.totalSteps,
-          merged.completedSteps,
-          merged.startedAt || nowIso,
-          merged.done ? nowIso : null,
-          null,
-          lastErr,
-          JSON.stringify(detailsPayload),
-          nowIso
-        );
-      }
-    }
-  } catch {
-    // Non-fatal state write error
-  }
-
-  return merged;
-}
-
-export async function resetCatchupStepState(): Promise<PersistedCatchupState> {
-  return saveCatchupStepState({
-    ...defaultCatchupState(),
-    startedAt: new Date().toISOString(),
-  });
-}
-
 function normalizeTeamToken(name: string): string {
   return name
     .toLowerCase()
@@ -1015,7 +799,6 @@ export async function runSyncStep(
     maxCalls?: number;
     resetCursor?: boolean;
     timeBudgetMs?: number;
-    allowExtendedBudget?: boolean;
     persistShadow?: boolean;
   }
 ): Promise<SyncStepRunResult> {
@@ -1023,8 +806,7 @@ export async function runSyncStep(
   const startedIso = new Date(t0).toISOString();
   const sport = options?.sport || 'all';
   const mode: SyncMode = options?.mode || 'full';
-  const maxBudget = options?.allowExtendedBudget ? 180_000 : 48_000;
-  const budgetMs = Math.max(8_000, Math.min(maxBudget, options?.timeBudgetMs ?? 42_000));
+  const budgetMs = Math.max(8_000, Math.min(48_000, options?.timeBudgetMs ?? 42_000));
   const deadlineMs = t0 + budgetMs;
 
   const existingStates = await readSyncStepStates();
@@ -1069,15 +851,14 @@ export async function runSyncStep(
         results.football = {
           provider: fbSync.providerUsed,
           mode: fbSync.mode,
-          status: fbSync.ok ? (fbSync.rateLimited ? 'RATE_LIMITED' : 'ONLINE') : 'ERROR',
-          rateLimited: Boolean(fbSync.rateLimited),
+          status: fbSync.ok ? 'ONLINE' : 'ERROR',
           records: fbSync.count,
           rowsWrittenToFixtures: fbSync.rowsWrittenToFixtures,
           rejectedFixtures: fbSync.rejectedFixtures,
           callsMade: fbSync.callsMade,
         };
         processedItems += fbSync.rowsWrittenToFixtures || fbSync.count || 0;
-        if (!fbSync.ok && !fbSync.rateLimited) {
+        if (!fbSync.ok) {
           errors.push(`Football fixture sync returned 0 valid rows (${fbSync.providerUsed || 'providers'})`);
         }
 
@@ -1091,12 +872,6 @@ export async function runSyncStep(
       nextStatus = errors.length > 0 && processedItems === 0 ? 'ERROR' : 'COMPLETED';
     } else if (step === 'results') {
       const startCursorStr = options?.resetCursor ? 'recent' : (prevState.cursor || 'recent');
-      const allowExt = Boolean(options?.allowExtendedBudget);
-      const staleMaxMs = allowExt ? 90_000 : 20_000;
-      const recentMaxMs = allowExt ? 60_000 : 18_000;
-      const catchupInlineMaxMs = allowExt ? 120_000 : 20_000;
-      const catchupResumeMaxMs = allowExt ? 140_000 : 32_000;
-      let rateLimitedInStep = false;
 
       if (startCursorStr === 'recent' || startCursorStr.startsWith('stale:')) {
         const staleStartIdx = startCursorStr.startsWith('stale:')
@@ -1109,14 +884,12 @@ export async function runSyncStep(
             syncMode: mode,
             cursor: staleStartIdx,
             minAgeHours: 3,
-            timeBudgetMs: Math.min(staleMaxMs, Math.max(8_000, deadlineMs - Date.now() - 2500)),
-            allowExtendedBudget: allowExt,
+            timeBudgetMs: Math.min(20_000, Math.max(8_000, deadlineMs - Date.now() - 2500)),
           });
           results.staleResults = staleRes;
           processedItems += staleRes.updatedCount;
           totalItems = Math.max(totalItems, staleRes.totalStaleFound);
           staleDone = staleRes.done;
-          if (staleRes.rateLimitedPause) rateLimitedInStep = true;
 
           if (staleRes.updatedCount > 0) {
             matchesStore.clearPreloadCache();
@@ -1136,13 +909,11 @@ export async function runSyncStep(
           if (startCursorStr === 'recent' && (sport === 'all' || sport === 'football') && deadlineMs - Date.now() > 6_000) {
             const recentRes = await syncRecentResultsAndCompleteness({
               syncMode: mode,
-              timeBudgetMs: Math.min(recentMaxMs, Math.max(6_000, deadlineMs - Date.now() - 2000)),
+              timeBudgetMs: Math.min(18_000, Math.max(6_000, deadlineMs - Date.now() - 2000)),
               skipFdYesterdayToday: false,
-              allowExtendedBudget: allowExt,
             });
             results.recentResults = recentRes;
             processedItems += recentRes.upsertedCount;
-            if (recentRes.rateLimitedPause) rateLimitedInStep = true;
             if (recentRes.upsertedCount > 0) {
               matchesStore.clearPreloadCache();
               getFootballDataProvider().bustCanonicalSlateCache();
@@ -1153,18 +924,16 @@ export async function runSyncStep(
             }
           }
 
-          // If ample time remains in budget, advance season catchup starting from cursor 0
+          // If ample time remains in the 42s budget, advance season catchup starting from cursor 0
           const remainingMs = deadlineMs - Date.now();
           if ((sport === 'all' || sport === 'football') && remainingMs > 10_000) {
             const catchup = await runSeasonCatchupBatch({
               cursor: 0,
-              timeBudgetMs: Math.min(catchupInlineMaxMs, remainingMs - 2000),
-              allowExtendedBudget: allowExt,
+              timeBudgetMs: Math.min(20_000, remainingMs - 2000),
             });
             results.catchup = catchup;
             processedItems += catchup.batchInserted;
             totalItems = Math.max(totalItems, catchup.totalSteps);
-            if (catchup.rateLimitedPause) rateLimitedInStep = true;
             if (catchup.batchInserted > 0) {
               const recRes = await reconcileStaleFixturesFromMatchesOnly({ minAgeHours: 3 });
               results.staleReconciledAfterCatchup = recRes;
@@ -1182,20 +951,18 @@ export async function runSyncStep(
             }
           } else {
             nextCursor = 'recent';
-            nextStatus = !rateLimitedInStep && errors.length > 0 && processedItems === 0 ? 'ERROR' : 'COMPLETED';
+            nextStatus = errors.length > 0 && processedItems === 0 ? 'ERROR' : 'COMPLETED';
           }
         }
       } else if (startCursorStr.startsWith('catchup:')) {
         const idx = Math.max(0, parseInt(startCursorStr.slice('catchup:'.length), 10) || 0);
         const catchup = await runSeasonCatchupBatch({
           cursor: idx,
-          timeBudgetMs: Math.min(catchupResumeMaxMs, Math.max(8_000, deadlineMs - Date.now() - 2500)),
-          allowExtendedBudget: allowExt,
+          timeBudgetMs: Math.min(32_000, Math.max(8_000, deadlineMs - Date.now() - 2500)),
         });
         results.catchup = catchup;
         processedItems = catchup.completedSteps;
         totalItems = catchup.totalSteps;
-        if (catchup.rateLimitedPause) rateLimitedInStep = true;
 
         const recRes = await reconcileStaleFixturesFromMatchesOnly({ minAgeHours: 3 });
         results.staleReconciled = recRes;
@@ -1213,7 +980,7 @@ export async function runSyncStep(
           nextCursor = `catchup:${catchup.nextCursor}`;
           nextStatus = 'PARTIAL';
         }
-        if (!rateLimitedInStep && catchup.errors.length > 0) {
+        if (catchup.errors.length > 0) {
           errors.push(...catchup.errors.slice(0, 5));
         }
       } else {

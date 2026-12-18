@@ -1,7 +1,8 @@
-import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import {
+  AUTH_CALL_TIMEOUT_MS,
   buildLocalFallbackSession,
   buildServerAuthSessionFromUserAndProfile,
   createFetchWithTimeout,
@@ -9,59 +10,14 @@ import {
   getServerSupabaseConfig,
   isSupabaseUserConfirmed,
   withAuthTimeout,
-  AUTH_CALL_TIMEOUT_MS,
-  type AccountRole,
-  type AccountTier,
-  type EntitlementStatus,
   type ServerAuthSession,
-  type ServerProfileRecord,
-} from '@/lib/supabase/authCore';
-import {
-  LOCAL_SESSION_COOKIE_NAME,
-  isLocalAuthAllowed,
-  verifyLocalSessionToken,
-} from '@/lib/auth/localSession';
+} from './authCore';
+import { LOCAL_SESSION_COOKIE_NAME, isLocalAuthAllowed, verifyLocalSessionToken } from '@/lib/auth/localSession';
 import { getLocalProfileRow } from '@/lib/auth/localAuthDb';
 
-export {
-  evaluateDuePendingTierTransition,
-  fetchOrProvisionProfile,
-  getEntitlements,
-  getServerSupabaseConfig,
-  getSupabaseServiceClient,
-  isSafeRedirectPath,
-  isSupabaseUserConfirmed,
-  normalizePendingTier,
-  normalizeRole,
-  normalizeTier,
-  type AccountRole,
-  type AccountTier,
-  type EntitlementStatus,
-  type ServerAuthSession,
-  type ServerProfileRecord,
-} from '@/lib/supabase/authCore';
+export * from './authCore';
 
-function parseCookieHeader(cookieHeader: string | null): Map<string, string> {
-  const map = new Map<string, string>();
-  if (!cookieHeader) return map;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const name = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    if (!name) continue;
-    try {
-      map.set(name, decodeURIComponent(val));
-    } catch {
-      map.set(name, val);
-    }
-  }
-  return map;
-}
-
-export async function getServerAuthSession(
-  request?: Request
-): Promise<ServerAuthSession | null> {
+export async function getServerAuthSession(_request?: Request): Promise<ServerAuthSession | null> {
   const { url, anonKey, isAuthConfigured } = getServerSupabaseConfig();
 
   if (!isAuthConfigured) {
@@ -69,15 +25,8 @@ export async function getServerAuthSession(
       return null;
     }
     try {
-      let localToken: string | undefined;
-      if (request) {
-        localToken = parseCookieHeader(request.headers.get('cookie')).get(
-          LOCAL_SESSION_COOKIE_NAME
-        );
-      } else {
-        const cookieStore = cookies();
-        localToken = cookieStore.get(LOCAL_SESSION_COOKIE_NAME)?.value;
-      }
+      const cookieStore = cookies();
+      const localToken = cookieStore.get(LOCAL_SESSION_COOKIE_NAME)?.value;
       const payload = await verifyLocalSessionToken(localToken);
       if (!payload) return null;
       const dbRow = getLocalProfileRow(payload.userId);
@@ -88,56 +37,40 @@ export async function getServerAuthSession(
   }
 
   try {
-    let requestCookies: { name: string; value: string }[] = [];
-    if (request) {
-      const parsed = parseCookieHeader(request.headers.get('cookie'));
-      requestCookies = Array.from(parsed.entries()).map(([name, value]) => ({
-        name,
-        value,
-      }));
-    } else {
-      const cookieStore = cookies();
-      requestCookies = cookieStore.getAll().map((c) => ({
-        name: c.name,
-        value: c.value,
-      }));
-    }
-
+    const cookieStore = cookies();
     const supabase = createServerClient(url, anonKey, {
       global: {
         fetch: createFetchWithTimeout(AUTH_CALL_TIMEOUT_MS),
       },
       cookies: {
         getAll() {
-          return requestCookies;
+          return cookieStore.getAll();
         },
         setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
-          if (request) return;
           try {
-            const cookieStore = cookies();
-            for (const { name, value, options } of cookiesToSet) {
+            cookiesToSet.forEach(({ name, value, options }) => {
               cookieStore.set(name, value, options);
-            }
+            });
           } catch {
-            // Read-only in Server Components; middleware handles cookie refresh.
+            // Ignored inside Server Components where cookies are read-only
           }
         },
       },
     });
 
-    const userRes = await withAuthTimeout(supabase.auth.getUser(), AUTH_CALL_TIMEOUT_MS);
-    if (userRes.timedOut || userRes.value.error || !userRes.value.data?.user) {
+    const userResult = await withAuthTimeout(supabase.auth.getUser(), AUTH_CALL_TIMEOUT_MS);
+    if (userResult.timedOut || userResult.value.error || !userResult.value.data?.user) {
       return null;
     }
 
-    const user = userRes.value.data.user;
+    const user = userResult.value.data.user;
     const fallbackName =
       (user.user_metadata?.display_name as string | undefined) ||
       (user.user_metadata?.full_name as string | undefined) ||
       (user.user_metadata?.name as string | undefined) ||
       null;
 
-    const profileRes = await withAuthTimeout(
+    const profileResult = await withAuthTimeout(
       fetchOrProvisionProfile(
         user.id,
         user.email || '',
@@ -146,10 +79,12 @@ export async function getServerAuthSession(
       ),
       AUTH_CALL_TIMEOUT_MS
     );
-    if (profileRes.timedOut || !profileRes.value || profileRes.value.suspended) {
+
+    if (profileResult.timedOut || !profileResult.value || profileResult.value.suspended) {
       return null;
     }
-    return buildServerAuthSessionFromUserAndProfile(user, profileRes.value);
+
+    return buildServerAuthSessionFromUserAndProfile(user, profileResult.value);
   } catch {
     return null;
   }
@@ -157,67 +92,36 @@ export async function getServerAuthSession(
 
 export interface ApiAuthResult {
   authorized: boolean;
-  session: ServerAuthSession;
-  errorResponse: NextResponse;
+  session?: ServerAuthSession;
+  errorResponse?: NextResponse;
 }
 
-export async function requireApiUser(request: Request): Promise<ApiAuthResult> {
+export async function requireApiUser(request?: Request): Promise<ApiAuthResult> {
   const session = await getServerAuthSession(request);
   if (!session) {
     return {
       authorized: false,
-      session: undefined as unknown as ServerAuthSession,
       errorResponse: NextResponse.json(
         { error: 'Unauthorized: Authentication required.', code: 'AUTH_REQUIRED' },
-        { status: 401, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+        { status: 401, headers: { 'Cache-Control': 'private, no-store, max-age=0' } }
       ),
     };
   }
-  if (!session.entitlements.hasModelAccess && !session.isAdmin) {
-    return {
-      authorized: false,
-      session: undefined as unknown as ServerAuthSession,
-      errorResponse: NextResponse.json(
-        {
-          error: 'Trial ended. Choose a Pro or Premium plan to restore model access.',
-          code: 'TRIAL_EXPIRED',
-        },
-        { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } }
-      ),
-    };
-  }
-  return {
-    authorized: true,
-    session,
-    errorResponse: undefined as unknown as NextResponse,
-  };
+  return { authorized: true, session };
 }
 
-export async function requireAdminApiUser(request: Request): Promise<ApiAuthResult> {
-  const session = await getServerAuthSession(request);
-  if (!session) {
+export async function requireAdminApiUser(request?: Request): Promise<ApiAuthResult> {
+  const auth = await requireApiUser(request);
+  if (!auth.authorized || !auth.session) return auth;
+
+  if (!auth.session.isAdmin || auth.session.profile.role !== 'admin' || auth.session.profile.suspended) {
     return {
       authorized: false,
-      session: undefined as unknown as ServerAuthSession,
-      errorResponse: NextResponse.json(
-        { error: 'Unauthorized: Authentication required.', code: 'AUTH_REQUIRED' },
-        { status: 401, headers: { 'Cache-Control': 'no-store, max-age=0' } }
-      ),
-    };
-  }
-  if (!session.isAdmin || session.profile.role !== 'admin') {
-    return {
-      authorized: false,
-      session: undefined as unknown as ServerAuthSession,
       errorResponse: NextResponse.json(
         { error: 'Forbidden: Admin access required.', code: 'ADMIN_REQUIRED' },
-        { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+        { status: 403, headers: { 'Cache-Control': 'private, no-store, max-age=0' } }
       ),
     };
   }
-  return {
-    authorized: true,
-    session,
-    errorResponse: undefined as unknown as NextResponse,
-  };
+  return auth;
 }

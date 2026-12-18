@@ -29,10 +29,8 @@ import { cleanDisplayText } from '@/lib/utils/formatText';
 
 export const RECOMPUTE_BATCH_SIZE = 5;
 export const RECOMPUTE_MAX_DURATION_SECONDS = 60;
-export const RECOMPUTE_EARLY_STOP_RATIO = 0.70;
-export const RECOMPUTE_TIME_BUDGET_MS = Math.floor(
-  RECOMPUTE_MAX_DURATION_SECONDS * 1000 * RECOMPUTE_EARLY_STOP_RATIO
-);
+export const RECOMPUTE_EARLY_STOP_RATIO = 20 / 60;
+export const RECOMPUTE_TIME_BUDGET_MS = 20_000;
 const RESUMABLE_JOB_MAX_AGE_MS = 12 * 3600_000;
 
 export interface RecomputePersistedJob {
@@ -57,6 +55,8 @@ export interface RecomputePersistedJob {
 export interface RecomputeBatchResponse {
   success: true;
   done: boolean;
+  status: 'done' | 'more to do';
+  message: 'done' | 'more to do';
   remaining: number;
   nextCursor: number | null;
   processed: number;
@@ -642,7 +642,10 @@ export async function runFootballRecomputeBatch(options?: {
   );
   const earlyStopBudgetMs = Math.max(
     20,
-    Math.floor(options?.timeBudgetMs ?? RECOMPUTE_TIME_BUDGET_MS)
+    Math.min(
+      RECOMPUTE_TIME_BUDGET_MS,
+      Math.floor(options?.timeBudgetMs ?? RECOMPUTE_TIME_BUDGET_MS)
+    )
   );
   const persistShadow = Boolean(options?.persistShadow);
   const forceRecompute = Boolean(options?.force);
@@ -755,6 +758,8 @@ export async function runFootballRecomputeBatch(options?: {
     return {
       success: true,
       done: true,
+      status: 'done',
+      message: 'done',
       remaining: 0,
       nextCursor: null,
       processed: job.processed,
@@ -794,182 +799,219 @@ export async function runFootballRecomputeBatch(options?: {
     loadInputsWatermarksForFixtures(allJobFixtures.slice(job.cursor)),
   ]);
 
-  let idx = job.cursor;
-  let batchSkippedFresh = 0;
-  let timedOutEarly = false;
-
-  const selectedForBatch: Array<{
-    jobIndex: number;
-    rawFixture: Fixture;
-    inputsHash: string;
-  }> = [];
-
-  while (idx < job.fixtureIds.length && selectedForBatch.length < batchSize) {
-    const fid = job.fixtureIds[idx];
-    const rawFx = fixtureById.get(fid);
-    if (!rawFx) {
-      idx++;
-      continue;
-    }
-
-    const oddsDigest =
-      watermarks.oddsDigestsByMatchId.get(rawFx.id) ||
-      (rawFx.providerId ? watermarks.oddsDigestsByMatchId.get(rawFx.providerId) : '') ||
-      '';
-    const lineupDigest = watermarks.lineupDigestsByFixtureId.get(rawFx.id) || '';
-    const inputsHash = computeFixtureRecomputeInputsHash({
-      fixture: rawFx,
-      oddsSnapshotDigest: oddsDigest,
-      lineupDigest,
-      historyWatermark: watermarks.historyWatermark,
-      liveFamiliesDigest: watermarks.liveFamiliesDigest,
-    });
-
-    if (!forceRecompute && isStoredPickFresh(storedExisting.get(fid), inputsHash)) {
-      batchSkippedFresh++;
-      job.skippedFreshCount++;
-      idx++;
-      continue;
-    }
-
-    selectedForBatch.push({
-      jobIndex: idx,
-      rawFixture: rawFx,
-      inputsHash,
-    });
-    idx++;
-  }
-
-  // Evaluate selected batch fixtures (<= batchSize) with 70% maxDuration guard
+  let batchProcessed = 0;
   let batchEvaluated = 0;
+  let batchSkippedFresh = 0;
   let persistedInBatch = 0;
-  let nextIdx = idx;
+  let timedOutEarly = false;
+  const newlyEvaluatedById = new Map<string, {
+    fixture: Fixture;
+    context: FixtureContext;
+    evaluation: EvaluatedFixtureResult;
+  }>();
 
-  if (selectedForBatch.length > 0) {
-    await matchesStore.preloadForFixtures(selectedForBatch.map((s) => s.rawFixture));
+  // Process sub-chunks of `batchSize` up to the 20s work budget so each batch stops itself cleanly at 20s and saves its cursor.
+  while (job.cursor < job.total) {
+    if (Date.now() - t0 >= earlyStopBudgetMs) {
+      timedOutEarly = true;
+      break;
+    }
 
-    const evaluatedItems: Array<{
+    let idx = job.cursor;
+    const selectedForBatch: Array<{
       jobIndex: number;
-      fixture: Fixture;
-      context: FixtureContext;
-      evaluation: EvaluatedFixtureResult;
+      rawFixture: Fixture;
       inputsHash: string;
     }> = [];
 
-    for (const item of selectedForBatch) {
-      if (evaluatedItems.length > 0 && Date.now() - t0 >= earlyStopBudgetMs) {
+    while (idx < job.fixtureIds.length && selectedForBatch.length < batchSize) {
+      if (Date.now() - t0 >= earlyStopBudgetMs) {
         timedOutEarly = true;
-        nextIdx = item.jobIndex;
         break;
       }
 
-      const enriched = provider.buildBaseEnrichedFixture(item.rawFixture);
-      const stats = enriched.serverStats || getFixtureStatistics(enriched);
-      const context = buildFixtureContextFromStats(enriched, stats);
-      const evaluation = evaluateFixtureMarkets(context, undefined, undefined, {
-        persistShadow,
+      const fid = job.fixtureIds[idx];
+      const rawFx = fixtureById.get(fid);
+      if (!rawFx) {
+        idx++;
+        continue;
+      }
+
+      const oddsDigest =
+        watermarks.oddsDigestsByMatchId.get(rawFx.id) ||
+        (rawFx.providerId ? watermarks.oddsDigestsByMatchId.get(rawFx.providerId) : '') ||
+        '';
+      const lineupDigest = watermarks.lineupDigestsByFixtureId.get(rawFx.id) || '';
+      const inputsHash = computeFixtureRecomputeInputsHash({
+        fixture: rawFx,
+        oddsSnapshotDigest: oddsDigest,
+        lineupDigest,
+        historyWatermark: watermarks.historyWatermark,
+        liveFamiliesDigest: watermarks.liveFamiliesDigest,
       });
 
-      evaluatedItems.push({
-        jobIndex: item.jobIndex,
-        fixture: enriched,
-        context,
-        evaluation,
-        inputsHash: item.inputsHash,
+      if (!forceRecompute && isStoredPickFresh(storedExisting.get(fid), inputsHash)) {
+        batchSkippedFresh++;
+        job.skippedFreshCount++;
+        idx++;
+        continue;
+      }
+
+      selectedForBatch.push({
+        jobIndex: idx,
+        rawFixture: rawFx,
+        inputsHash,
       });
+      idx++;
     }
 
-    batchEvaluated = evaluatedItems.length;
-    job.evaluatedCount += batchEvaluated;
+    let nextIdx = idx;
 
-    // Preserve slate-wide diversity awareness using lightweight locked picks from storedExisting
-    const evaluatedById = new Map(evaluatedItems.map((e) => [e.fixture.id, e]));
-    const slateCandidates: Array<SlatePickCandidate & { locked?: boolean }> = [];
+    if (selectedForBatch.length > 0) {
+      await matchesStore.preloadForFixtures(selectedForBatch.map((s) => s.rawFixture));
 
-    for (const fid of job.fixtureIds) {
-      const evItem = evaluatedById.get(fid);
-      if (evItem) {
-        const reconciled = applyCanonicalTopPick(evItem.evaluation, null, evItem.fixture);
-        slateCandidates.push({
-          fixtureId: evItem.fixture.id,
-          competitionCode: evItem.fixture.competition?.code || evItem.context.competitionCode,
-          kickoffTime: evItem.fixture.kickoffTime,
-          topPick: reconciled.topPick,
-          predictions: reconciled.predictions,
-          noRecommendationReason: reconciled.noRecommendationReason,
-          locked: false,
-        });
-      } else {
-        const fx = fixtureById.get(fid);
-        const existingBundle = storedExisting.get(fid);
-        if (fx && existingBundle?.writtenExplanation) {
-          const lockedEval = applyCanonicalTopPick(
-            {
-              topPick: null,
-              predictions: [],
-              noRecommendationReason: existingBundle.noRecommendationReason ?? undefined,
-            },
-            existingBundle.writtenExplanation,
-            fx
-          );
-          slateCandidates.push({
-            fixtureId: fx.id,
-            competitionCode: fx.competition?.code,
-            kickoffTime: fx.kickoffTime,
-            topPick: lockedEval.topPick,
-            predictions: lockedEval.predictions,
-            noRecommendationReason: lockedEval.noRecommendationReason,
-            locked: true,
-          });
+      const evaluatedItems: Array<{
+        jobIndex: number;
+        fixture: Fixture;
+        context: FixtureContext;
+        evaluation: EvaluatedFixtureResult;
+        inputsHash: string;
+      }> = [];
+
+      for (const item of selectedForBatch) {
+        if (evaluatedItems.length > 0 && Date.now() - t0 >= earlyStopBudgetMs) {
+          timedOutEarly = true;
+          nextIdx = item.jobIndex;
+          break;
         }
+
+        const enriched = provider.buildBaseEnrichedFixture(item.rawFixture);
+        const stats = enriched.serverStats || getFixtureStatistics(enriched);
+        const context = buildFixtureContextFromStats(enriched, stats);
+        const evaluation = evaluateFixtureMarkets(context, undefined, undefined, {
+          persistShadow,
+        });
+
+        evaluatedItems.push({
+          jobIndex: item.jobIndex,
+          fixture: enriched,
+          context,
+          evaluation,
+          inputsHash: item.inputsHash,
+        });
+      }
+
+      const chunkEvaluatedCount = evaluatedItems.length;
+      batchEvaluated += chunkEvaluatedCount;
+      job.evaluatedCount += chunkEvaluatedCount;
+
+      for (const evItem of evaluatedItems) {
+        newlyEvaluatedById.set(evItem.fixture.id, {
+          fixture: evItem.fixture,
+          context: evItem.context,
+          evaluation: evItem.evaluation,
+        });
+      }
+
+      const slateCandidates: Array<SlatePickCandidate & { locked?: boolean }> = [];
+      for (const fid of job.fixtureIds) {
+        const evItem = newlyEvaluatedById.get(fid);
+        if (evItem) {
+          const isCurrentChunk = evaluatedItems.some((e) => e.fixture.id === fid);
+          const reconciled = applyCanonicalTopPick(evItem.evaluation, null, evItem.fixture);
+          slateCandidates.push({
+            fixtureId: evItem.fixture.id,
+            competitionCode: evItem.fixture.competition?.code || evItem.context.competitionCode,
+            kickoffTime: evItem.fixture.kickoffTime,
+            topPick: reconciled.topPick,
+            predictions: reconciled.predictions,
+            noRecommendationReason: reconciled.noRecommendationReason,
+            locked: !isCurrentChunk,
+          });
+        } else {
+          const fx = fixtureById.get(fid);
+          const existingBundle = storedExisting.get(fid);
+          if (fx && existingBundle?.writtenExplanation) {
+            const lockedEval = applyCanonicalTopPick(
+              {
+                topPick: null,
+                predictions: [],
+                noRecommendationReason: existingBundle.noRecommendationReason ?? undefined,
+              },
+              existingBundle.writtenExplanation,
+              fx
+            );
+            slateCandidates.push({
+              fixtureId: fx.id,
+              competitionCode: fx.competition?.code,
+              kickoffTime: fx.kickoffTime,
+              topPick: lockedEval.topPick,
+              predictions: lockedEval.predictions,
+              noRecommendationReason: lockedEval.noRecommendationReason,
+              locked: true,
+            });
+          }
+        }
+      }
+
+      const diversified = selectDiversifiedSlatePicks(slateCandidates, 0.30, {
+        minSlateActiveCount: Math.max(1, Math.round(preKickoffFixtures.length * 0.8)),
+      });
+      const divById = new Map(diversified.map((d) => [d.fixtureId, d]));
+
+      const pickRowsToPersist: Array<Record<string, any>> = [];
+      for (const evItem of evaluatedItems) {
+        const div = divById.get(evItem.fixture.id);
+        const finalEval: EvaluatedFixtureResult = div
+          ? {
+              ...evItem.evaluation,
+              topPick: div.topPick,
+              predictions: div.predictions,
+              noRecommendationReason: div.noRecommendationReason,
+            }
+          : evItem.evaluation;
+        const canonicalEval = applyCanonicalTopPick(finalEval, null, evItem.fixture);
+        newlyEvaluatedById.set(evItem.fixture.id, {
+          fixture: evItem.fixture,
+          context: evItem.context,
+          evaluation: canonicalEval,
+        });
+
+        pickRowsToPersist.push(
+          buildFootballPickDbRow({
+            fixture: evItem.fixture,
+            evaluation: canonicalEval,
+            context: evItem.context,
+            inputsHash: evItem.inputsHash,
+          })
+        );
+      }
+
+      if (pickRowsToPersist.length > 0) {
+        const written = await upsertFootballPicksBatch(pickRowsToPersist);
+        persistedInBatch += written;
+        job.persistedPicksCount += written;
+        await serverCache.bust('live_fixtures:');
+      }
+      if (options?.persistShadow) {
+        await shadowLearningLoop.flushPendingWrites();
       }
     }
 
-    const diversified = selectDiversifiedSlatePicks(slateCandidates, 0.30, {
-      minSlateActiveCount: Math.max(1, Math.round(preKickoffFixtures.length * 0.8)),
-    });
-    const divById = new Map(diversified.map((d) => [d.fixtureId, d]));
+    batchProcessed += Math.max(0, nextIdx - job.cursor);
+    job.cursor = nextIdx;
+    job.processed = nextIdx;
+    job.updatedAt = new Date().toISOString();
 
-    const pickRowsToPersist: Array<Record<string, any>> = [];
-    for (const evItem of evaluatedItems) {
-      const div = divById.get(evItem.fixture.id);
-      const finalEval: EvaluatedFixtureResult = div
-        ? {
-            ...evItem.evaluation,
-            topPick: div.topPick,
-            predictions: div.predictions,
-            noRecommendationReason: div.noRecommendationReason,
-          }
-        : evItem.evaluation;
-      const canonicalEval = applyCanonicalTopPick(finalEval, null, evItem.fixture);
-
-      pickRowsToPersist.push(
-        buildFootballPickDbRow({
-          fixture: evItem.fixture,
-          evaluation: canonicalEval,
-          context: evItem.context,
-          inputsHash: evItem.inputsHash,
-        })
-      );
-    }
-
-    if (pickRowsToPersist.length > 0) {
-      persistedInBatch = await upsertFootballPicksBatch(pickRowsToPersist);
-      job.persistedPicksCount += persistedInBatch;
-      await serverCache.bust('live_fixtures:');
-    }
-    if (options?.persistShadow) {
-      await shadowLearningLoop.flushPendingWrites();
+    if (Date.now() - t0 >= earlyStopBudgetMs && job.cursor < job.total) {
+      timedOutEarly = true;
+      break;
     }
   }
 
-  const batchProcessed = Math.max(0, nextIdx - job.cursor);
-  job.cursor = nextIdx;
-  job.processed = nextIdx;
-  job.updatedAt = new Date().toISOString();
-
   const remaining = Math.max(0, job.total - job.cursor);
   const done = remaining === 0;
+  const statusText: 'done' | 'more to do' = done ? 'done' : 'more to do';
   const nextCursor = done ? null : job.cursor;
 
   // When finished (or on final summary), compute today's aggregate pick stats cleanly from DB bundles
@@ -1020,6 +1062,8 @@ export async function runFootballRecomputeBatch(options?: {
   return {
     success: true,
     done,
+    status: statusText,
+    message: statusText,
     remaining,
     nextCursor,
     processed: job.processed,

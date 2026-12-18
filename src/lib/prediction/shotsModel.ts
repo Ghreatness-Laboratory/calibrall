@@ -1,3 +1,4 @@
+import shotsArtifactJson from './shotsArtifact.json';
 import { getCanonicalLeagueKey, resolveLeagueGoalMeans } from './calibratedParams';
 
 export const TOTAL_SHOTS_LINES = [18.5, 19.5, 20.5, 21.5, 22.5, 23.5, 24.5, 25.5, 26.5, 27.5, 28.5, 29.5, 30.5] as const;
@@ -129,147 +130,7 @@ export interface ShotsArtifactData {
   walkForwardByFamily: Record<ShotsMarketFamilyKey, ShotsWalkForwardFamilyReport>;
 }
 
-const DEFAULT_SHOTS_ARTIFACT: ShotsArtifactData = {
-  generatedAt: '2026-01-01T00:00:00.000Z',
-  coverageThreshold: 0.85,
-  enabledLeagues: [],
-  disabledLeagues: ['PL', 'PD', 'BL1', 'SA', 'FL1', 'ELC', 'CL', 'BSA'],
-  coverageByLeague: {},
-  sotMethodComparison: {
-    winner: 'direct',
-    fitLogLossDirect: 0.65,
-    fitLogLossConversion: 0.66,
-    oosLogLossDirectTotalSot: 0.655,
-    oosLogLossConversionTotalSot: 0.665,
-  },
-  modelParams: {
-    decayLambda: 0.006,
-    kShots: 14,
-    kSot: 14,
-    kConv: 14,
-    xgCovariateGammaShots: 0.15,
-    xgCovariateGammaSot: 0.2,
-    globalAlphaHomeShots: 0.08,
-    globalAlphaAwayShots: 0.09,
-    globalAlphaHomeSot: 0.1,
-    globalAlphaAwaySot: 0.11,
-    globalShotsCorr: 0.04,
-    globalSotCorr: 0.05,
-  },
-  plattParams: {
-    total_shots: { a: 1.0, b: 0.0 },
-    team_shots: { a: 1.0, b: 0.0 },
-    total_sot: { a: 1.0, b: 0.0 },
-    team_sot: { a: 1.0, b: 0.0 },
-  },
-  lines: {
-    total_shots: [18.5, 19.5, 20.5, 21.5, 22.5, 23.5, 24.5, 25.5, 26.5, 27.5, 28.5, 29.5, 30.5],
-    team_shots: [7.5, 8.5, 9.5, 10.5, 11.5, 12.5, 13.5, 14.5, 15.5],
-    total_sot: [6.5, 7.5, 8.5, 9.5, 10.5, 11.5],
-    team_sot: [2.5, 3.5, 4.5, 5.5, 6.5],
-  },
-  leagueStats: {},
-  walkForwardWindow: {
-    totalMatches: 0,
-    fitMatches: 0,
-    oosMatches: 0,
-    oosStartDate: null,
-    oosEndDate: null,
-  },
-  walkForwardByFamily: {
-    total_shots: {
-      family: 'total_shots',
-      nMatches: 0,
-      nSamples: 0,
-      modelBrier: 0.25,
-      baselineBrier: 0.25,
-      brierGain: 0,
-      brierGainCi95: [0, 0],
-      bss: 0,
-      bssCi95: [0, 0],
-      modelLogLoss: 0.693,
-      baselineLogLoss: 0.693,
-      logLossGain: 0,
-      logLossGainCi95: [0, 0],
-      platt: { a: 1.0, b: 0.0 },
-      reliabilityByBand: [],
-    },
-    team_shots: {
-      family: 'team_shots',
-      nMatches: 0,
-      nSamples: 0,
-      modelBrier: 0.25,
-      baselineBrier: 0.25,
-      brierGain: 0,
-      brierGainCi95: [0, 0],
-      bss: 0,
-      bssCi95: [0, 0],
-      modelLogLoss: 0.693,
-      baselineLogLoss: 0.693,
-      logLossGain: 0,
-      logLossGainCi95: [0, 0],
-      platt: { a: 1.0, b: 0.0 },
-      reliabilityByBand: [],
-    },
-    total_sot: {
-      family: 'total_sot',
-      nMatches: 0,
-      nSamples: 0,
-      modelBrier: 0.25,
-      baselineBrier: 0.25,
-      brierGain: 0,
-      brierGainCi95: [0, 0],
-      bss: 0,
-      bssCi95: [0, 0],
-      modelLogLoss: 0.693,
-      baselineLogLoss: 0.693,
-      logLossGain: 0,
-      logLossGainCi95: [0, 0],
-      platt: { a: 1.0, b: 0.0 },
-      reliabilityByBand: [],
-    },
-    team_sot: {
-      family: 'team_sot',
-      nMatches: 0,
-      nSamples: 0,
-      modelBrier: 0.25,
-      baselineBrier: 0.25,
-      brierGain: 0,
-      brierGainCi95: [0, 0],
-      bss: 0,
-      bssCi95: [0, 0],
-      modelLogLoss: 0.693,
-      baselineLogLoss: 0.693,
-      logLossGain: 0,
-      logLossGainCi95: [0, 0],
-      platt: { a: 1.0, b: 0.0 },
-      reliabilityByBand: [],
-    },
-  },
-};
-
-function loadShotsArtifact(): ShotsArtifactData {
-  if (typeof window === 'undefined') {
-    try {
-      const fsMod = (process as any).getBuiltinModule?.('node:fs');
-      const pathMod = (process as any).getBuiltinModule?.('node:path');
-      if (fsMod && pathMod) {
-        const artifactPath = pathMod.join(process.cwd(), 'src', 'lib', 'prediction', 'shotsArtifact.json');
-        if (fsMod.existsSync(artifactPath)) {
-          const parsed = JSON.parse(fsMod.readFileSync(artifactPath, 'utf8'));
-          if (parsed && typeof parsed === 'object') {
-            return parsed as ShotsArtifactData;
-          }
-        }
-      }
-    } catch {
-      // Fall back to embedded default artifact
-    }
-  }
-  return DEFAULT_SHOTS_ARTIFACT;
-}
-
-const ARTIFACT = loadShotsArtifact();
+const ARTIFACT = shotsArtifactJson as unknown as ShotsArtifactData;
 const ENABLED_LEAGUE_SET = new Set(ARTIFACT.enabledLeagues || []);
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -312,10 +173,7 @@ export function getLeagueShotsParams(compCode?: string | null): ShotsLeagueStats
 export function getShotsWalkForwardStats(
   family: ShotsMarketFamilyKey
 ): ShotsWalkForwardFamilyReport;
-export function getShotsWalkForwardStats(): Record<
-  ShotsMarketFamilyKey,
-  ShotsWalkForwardFamilyReport
->;
+export function getShotsWalkForwardStats(): Record<ShotsMarketFamilyKey, ShotsWalkForwardFamilyReport>;
 export function getShotsWalkForwardStats(
   family?: ShotsMarketFamilyKey
 ): Record<ShotsMarketFamilyKey, ShotsWalkForwardFamilyReport> | ShotsWalkForwardFamilyReport {

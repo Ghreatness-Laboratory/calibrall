@@ -1,27 +1,25 @@
-interface CacheEntry<T = any> {
-  expiresAt: number;
-  ok: boolean;
-  status: number;
-  data: T | null;
-}
-
-export interface CachedFetchResult<T = any> {
+export interface CachedFetchResult<T> {
   ok: boolean;
   status: number;
   data: T | null;
   fromCache?: boolean;
 }
 
-const memoryCache = new Map<string, CacheEntry<any>>();
-const inFlightRequests = new Map<string, Promise<CachedFetchResult<any>>>();
+interface CacheEntry<T> {
+  expiresAt: number;
+  result: CachedFetchResult<T>;
+}
 
-export function bustClientFetchCache(prefixOrUrl?: string): void {
-  if (!prefixOrUrl) {
+const memoryCache = new Map<string, CacheEntry<any>>();
+const inflightRequests = new Map<string, Promise<CachedFetchResult<any>>>();
+
+export function bustClientFetchCache(prefixOrExact?: string): void {
+  if (!prefixOrExact) {
     memoryCache.clear();
     return;
   }
-  for (const key of Array.from(memoryCache.keys())) {
-    if (key === prefixOrUrl || key.startsWith(prefixOrUrl)) {
+  for (const key of memoryCache.keys()) {
+    if (key === prefixOrExact || key.startsWith(prefixOrExact)) {
       memoryCache.delete(key);
     }
   }
@@ -42,23 +40,15 @@ export async function cachedFetchJson<T = any>(
   if (!bypassCache && ttlMs > 0) {
     const hit = memoryCache.get(url);
     if (hit && hit.expiresAt > now) {
-      return {
-        ok: hit.ok,
-        status: hit.status,
-        data: hit.data as T | null,
-        fromCache: true,
-      };
+      return { ...hit.result, fromCache: true };
     }
-  } else if (bypassCache) {
-    memoryCache.delete(url);
+    const inflight = inflightRequests.get(url);
+    if (inflight) {
+      return inflight;
+    }
   }
 
-  const existingInFlight = !bypassCache ? inFlightRequests.get(url) : undefined;
-  if (existingInFlight) {
-    return existingInFlight as Promise<CachedFetchResult<T>>;
-  }
-
-  const requestPromise = (async (): Promise<CachedFetchResult<T>> => {
+  const run = (async (): Promise<CachedFetchResult<T>> => {
     try {
       const res = await fetch(url, {
         cache: 'no-store',
@@ -78,25 +68,18 @@ export async function cachedFetchJson<T = any>(
       };
       if (res.ok && ttlMs > 0) {
         memoryCache.set(url, {
-          ok: true,
-          status: res.status,
-          data,
           expiresAt: Date.now() + ttlMs,
+          result,
         });
       }
       return result;
-    } catch {
-      return {
-        ok: false,
-        status: 0,
-        data: null,
-        fromCache: false,
-      };
     } finally {
-      inFlightRequests.delete(url);
+      inflightRequests.delete(url);
     }
   })();
 
-  inFlightRequests.set(url, requestPromise);
-  return requestPromise;
+  if (!bypassCache && ttlMs > 0) {
+    inflightRequests.set(url, run);
+  }
+  return run;
 }

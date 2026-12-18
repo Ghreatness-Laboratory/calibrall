@@ -13,7 +13,9 @@ import {
   supabase,
   isSupabaseConfigured,
   isProductionRuntime,
+  getLocalDatabase,
 } from '@/lib/supabase/client';
+import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
 import { fetchAllRows, chunkArray } from '@/lib/supabase/pagination';
 import { getCanonicalCompetition, isBasketballCompetitionId } from './canonicalCompetitions';
 import { resolveFixtureTeamCanonical } from './canonicalTeams';
@@ -34,9 +36,13 @@ import {
   hasFreeFixturesCoverage,
   sortLeaguesByPriority,
 } from './providerBudget';
-import { loggedProviderFetch } from './providerCallLogger';
+import {
+  FOOTBALL_DATA_ORG_MIN_INTERVAL_MS,
+  loggedProviderFetch,
+} from './providerCallLogger';
 
-const FD_ORG_MIN_INTERVAL_MS = 7000;
+const FD_ORG_MIN_INTERVAL_MS = FOOTBALL_DATA_ORG_MIN_INTERVAL_MS;
+export const CATCHUP_TIME_BUDGET_MS = 20_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -208,6 +214,7 @@ export async function fetchFootballDataCoUkCurrentSeason(options: {
   leagueCodes: string[];
   euroSeason?: string;
   extraSeason?: string;
+  deadlineMs?: number;
 }): Promise<{
   matches: StoredMatch[];
   oddsSnapshots: StoredOddsSnapshot[];
@@ -220,6 +227,10 @@ export async function fetchFootballDataCoUkCurrentSeason(options: {
   const oddsSnapshots: StoredOddsSnapshot[] = [];
   const countsByLeague: Record<string, number> = {};
   const errors: string[] = [];
+  const resolveTimeoutMs = () =>
+    options.deadlineMs !== undefined
+      ? Math.max(2000, Math.min(10000, options.deadlineMs - Date.now()))
+      : 10000;
 
   const fetchedList = await Promise.all(
     options.leagueCodes.map(async (rawCode) => {
@@ -235,7 +246,7 @@ export async function fetchFootballDataCoUkCurrentSeason(options: {
           const res = await fetch(url, {
             headers: { 'User-Agent': 'Calibrall/1.0' },
             cache: 'no-store',
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(resolveTimeoutMs()),
           });
           if (!res.ok) {
             return { compCode, outMatches, outOdds, error: `${compCode}: CSV HTTP ${res.status}` };
@@ -365,7 +376,7 @@ export async function fetchFootballDataCoUkCurrentSeason(options: {
           const res = await fetch(url, {
             headers: { 'User-Agent': 'Calibrall/1.0' },
             cache: 'no-store',
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(resolveTimeoutMs()),
           });
           if (!res.ok) {
             return { compCode, outMatches, outOdds, error: `${compCode}: CSV HTTP ${res.status}` };
@@ -521,7 +532,6 @@ export interface RecentResultsSyncResult {
     missingFromMatches: number;
     repairedCount: number;
   };
-  rateLimitedPause?: boolean;
   errors: string[];
 }
 
@@ -709,6 +719,7 @@ async function collectMissingFinishedFixturesForMatches(params: {
           headers: { 'X-Auth-Token': footballDataKey, 'X-Unfold-Goals': 'true' },
           syncMode: params.syncMode,
           timeoutMs: 8000,
+          deadlineMs: params.deadlineMs,
         });
         if (res.ok && res.json) {
           const parsed = parseFootballDataMatch(res.json, fetchTime);
@@ -782,7 +793,6 @@ export async function syncRecentResultsAndCompleteness(options?: {
   deadlineMs?: number;
   alreadyFetchedFixtures?: Fixture[];
   skipFdYesterdayToday?: boolean;
-  allowExtendedBudget?: boolean;
 }): Promise<RecentResultsSyncResult> {
   const syncMode: SyncMode = options?.syncMode || 'full';
   const deadlineMs = options?.deadlineMs ?? Date.now() + (options?.timeBudgetMs ?? 25_000);
@@ -857,6 +867,7 @@ export async function syncRecentResultsAndCompleteness(options?: {
         },
         syncMode,
         timeoutMs: 9000,
+        deadlineMs,
       });
 
       if (res.ok && res.json) {
@@ -865,11 +876,9 @@ export async function syncRecentResultsAndCompleteness(options?: {
           const parsed = parseFootballDataMatch(raw, fetchTime);
           addCollected(fixtureToStoredMatch(parsed as Fixture), 'footballDataOrg');
         }
-      } else if (res.status === 429) {
-        // Rate limit is non-fatal: loggedProviderFetch already slept N+1s & retried
-        break;
       } else {
         errors.push(`FD.org ${chunk.dateFrom}..${chunk.dateTo}: ${res.error || `HTTP ${res.status}`}`);
+        if (res.status === 429) break;
       }
 
       const rem = res.quotaRemaining ? parseInt(res.quotaRemaining, 10) : NaN;
@@ -1064,28 +1073,226 @@ export function buildSeasonCatchupManifest(todayYmd?: string): CatchupStep[] {
 
 export interface CatchupBatchResult {
   done: boolean;
+  status: 'done' | 'more to do';
+  message: 'done' | 'more to do';
   cursor: number;
   nextCursor: number;
+  resumedFromStep: number | null;
+  resumedFromDb: boolean;
   totalSteps: number;
   completedSteps: number;
   progressPct: number;
   batchSize: number;
   durationMs: number;
   batchInserted: number;
+  totalInserted: number;
   ingestedByLeague: Record<string, number>;
   stepsExecuted: Array<{ index: number; kind: string; label: string; fetched: number; inserted: number; error?: string }>;
   rateLimitedPause?: boolean;
   errors: string[];
 }
 
+export interface CatchupJobProgress {
+  hasPendingJob: boolean;
+  status: 'IDLE' | 'RUNNING' | 'PARTIAL' | 'COMPLETED' | 'ERROR';
+  cursor: number;
+  nextCursor: number;
+  totalSteps: number;
+  completedSteps: number;
+  totalInserted: number;
+  lastLabel: string | null;
+  databaseSizeBytesBefore: number | null;
+  startedAt: string | null;
+  updatedAt: string | null;
+  lastError: string | null;
+}
+
+interface RawCatchupStepRow {
+  step_name: string;
+  status: string;
+  sport: string;
+  cursor: string | null;
+  total_items: number;
+  processed_items: number;
+  last_started_at: string | null;
+  last_finished_at: string | null;
+  duration_ms: number | null;
+  last_error: string | null;
+  details_json: unknown;
+  updated_at: string | null;
+}
+
+function parseStepDetailsJson(raw: unknown): Record<string, any> {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw as Record<string, any>;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+async function readRawCatchupStepRow(): Promise<RawCatchupStepRow | null> {
+  try {
+    const serviceClient = getSupabaseServiceClient();
+    if (serviceClient) {
+      const { data, error } = await serviceClient
+        .from('sync_step_state')
+        .select('*')
+        .eq('step_name', 'catchup')
+        .limit(1);
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data[0] as RawCatchupStepRow;
+      }
+      return null;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        const row = db
+          .prepare(`SELECT * FROM sync_step_state WHERE step_name = 'catchup' LIMIT 1`)
+          .get() as RawCatchupStepRow | undefined;
+        return row || null;
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  return null;
+}
+
+async function writeRawCatchupStepRow(params: {
+  status: 'IDLE' | 'RUNNING' | 'PARTIAL' | 'COMPLETED' | 'ERROR';
+  cursor: string | null;
+  totalItems: number;
+  processedItems: number;
+  lastStartedAt: string | null;
+  lastFinishedAt: string | null;
+  durationMs: number | null;
+  lastError: string | null;
+  details: Record<string, any>;
+}): Promise<void> {
+  const nowIso = new Date().toISOString();
+  try {
+    const serviceClient = getSupabaseServiceClient();
+    if (serviceClient) {
+      await serviceClient.from('sync_step_state').upsert(
+        {
+          step_name: 'catchup',
+          status: params.status,
+          sport: 'football',
+          cursor: params.cursor,
+          total_items: params.totalItems,
+          processed_items: params.processedItems,
+          last_started_at: params.lastStartedAt,
+          last_finished_at: params.lastFinishedAt,
+          duration_ms: params.durationMs,
+          last_error: params.lastError,
+          details_json: params.details,
+          updated_at: nowIso,
+        },
+        { onConflict: 'step_name' }
+      );
+      return;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        db.prepare(
+          `INSERT INTO sync_step_state (
+            step_name, status, sport, cursor, total_items, processed_items,
+            last_started_at, last_finished_at, duration_ms, last_error, details_json, updated_at
+          ) VALUES ('catchup', ?, 'football', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(step_name) DO UPDATE SET
+            status = excluded.status,
+            sport = excluded.sport,
+            cursor = excluded.cursor,
+            total_items = excluded.total_items,
+            processed_items = excluded.processed_items,
+            last_started_at = excluded.last_started_at,
+            last_finished_at = excluded.last_finished_at,
+            duration_ms = excluded.duration_ms,
+            last_error = excluded.last_error,
+            details_json = excluded.details_json,
+            updated_at = excluded.updated_at`
+        ).run(
+          params.status,
+          params.cursor,
+          params.totalItems,
+          params.processedItems,
+          params.lastStartedAt,
+          params.lastFinishedAt,
+          params.durationMs,
+          params.lastError,
+          JSON.stringify(params.details || {}),
+          nowIso
+        );
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function readCatchupProgress(): Promise<CatchupJobProgress> {
+  const row = await readRawCatchupStepRow();
+  if (!row) {
+    return {
+      hasPendingJob: false,
+      status: 'IDLE',
+      cursor: 0,
+      nextCursor: 0,
+      totalSteps: 0,
+      completedSteps: 0,
+      totalInserted: 0,
+      lastLabel: null,
+      databaseSizeBytesBefore: null,
+      startedAt: null,
+      updatedAt: null,
+      lastError: null,
+    };
+  }
+
+  const details = parseStepDetailsJson(row.details_json);
+  const savedCursor = Number(row.cursor ?? row.processed_items ?? 0);
+  const cursor = Number.isFinite(savedCursor) ? Math.max(0, Math.floor(savedCursor)) : 0;
+  const totalSteps = Number(row.total_items || details.totalSteps || 0);
+  const isPartial = row.status === 'PARTIAL' && cursor > 0 && (totalSteps === 0 || cursor < totalSteps);
+
+  return {
+    hasPendingJob: isPartial,
+    status: (row.status as CatchupJobProgress['status']) || 'IDLE',
+    cursor,
+    nextCursor: isPartial ? cursor : 0,
+    totalSteps,
+    completedSteps: Number(row.processed_items || cursor || 0),
+    totalInserted: Number(details.totalInserted || 0),
+    lastLabel: typeof details.lastLabel === 'string' ? details.lastLabel : null,
+    databaseSizeBytesBefore:
+      typeof details.databaseSizeBytesBefore === 'number' ? details.databaseSizeBytesBefore : null,
+    startedAt: row.last_started_at || null,
+    updatedAt: row.updated_at || null,
+    lastError: row.last_error || null,
+  };
+}
+
 /**
- * Resumable current-season catch-up pipeline designed for short Vercel maxDuration batches (~4-14s).
- * Caller loops POST /api/admin/catchup-results with `{ cursor: res.nextCursor }` until `done === true`.
+ * Resumable current-season catch-up pipeline bounded to 20s per batch.
+ * Persists its cursor in `sync_step_state` (`step_name = 'catchup'`), stops itself after 20s of work,
+ * and returns `"more to do"` until all steps complete (`"done"`).
  */
 export async function runSeasonCatchupBatch(options?: {
   cursor?: number;
   timeBudgetMs?: number;
-  allowExtendedBudget?: boolean;
+  reset?: boolean;
+  skipStepStateWrite?: boolean;
+  databaseSizeBytesBefore?: number | null;
 }): Promise<CatchupBatchResult> {
   const t0 = Date.now();
   const fetchTime = new Date(t0).toISOString();
@@ -1093,10 +1300,30 @@ export async function runSeasonCatchupBatch(options?: {
   const manifest = buildSeasonCatchupManifest(todayYmd);
   const totalSteps = manifest.length;
 
-  let cursor = Math.max(0, Math.min(totalSteps, Math.floor(Number(options?.cursor) || 0)));
+  const prevRow = options?.skipStepStateWrite ? null : await readRawCatchupStepRow();
+  const prevDetails = parseStepDetailsJson(prevRow?.details_json);
+  const prevCursorNum = Number(prevRow?.cursor);
+  const hasSavedPartial =
+    !options?.reset &&
+    prevRow?.status === 'PARTIAL' &&
+    Number.isFinite(prevCursorNum) &&
+    prevCursorNum > 0 &&
+    prevCursorNum < totalSteps;
+
+  let cursor =
+    typeof options?.cursor === 'number' && Number.isFinite(options.cursor) && !options?.reset
+      ? Math.max(0, Math.min(totalSteps, Math.floor(options.cursor)))
+      : hasSavedPartial
+      ? Math.max(0, Math.min(totalSteps, Math.floor(prevCursorNum)))
+      : 0;
+
   const startCursor = cursor;
-  const maxAllowedBudget = options?.allowExtendedBudget ? 180_000 : 22_000;
-  const budgetMs = Math.max(5_000, Math.min(maxAllowedBudget, Number(options?.timeBudgetMs) || 14_000));
+  const resumedFromDb = !options?.reset && startCursor > 0 && (hasSavedPartial || Boolean(prevRow));
+  const resumedFromStep = startCursor > 0 ? startCursor : null;
+  const budgetMs = Math.max(
+    2_000,
+    Math.min(CATCHUP_TIME_BUDGET_MS, Number(options?.timeBudgetMs) || CATCHUP_TIME_BUDGET_MS)
+  );
   const deadlineMs = t0 + budgetMs;
 
   const footballDataKey = process.env.FOOTBALL_DATA_API_KEY?.trim();
@@ -1116,7 +1343,7 @@ export async function runSeasonCatchupBatch(options?: {
   while (cursor < totalSteps) {
     const step = manifest[cursor];
     const remainingMs = deadlineMs - Date.now();
-    if (cursor > startCursor && remainingMs < 4000) {
+    if (remainingMs <= 0 || (cursor > startCursor && remainingMs < 1500)) {
       break;
     }
 
@@ -1130,6 +1357,7 @@ export async function runSeasonCatchupBatch(options?: {
           leagueCodes: step.leagues || [],
           euroSeason: '2627',
           extraSeason: '2026',
+          deadlineMs,
         });
         stepMatches = csvOut.matches;
         stepOdds = csvOut.oddsSnapshots;
@@ -1141,7 +1369,7 @@ export async function runSeasonCatchupBatch(options?: {
           if (fdCallsInBatch > 0) {
             const waitMs = Math.max(0, lastFdCallMs + FD_ORG_MIN_INTERVAL_MS - Date.now());
             if (waitMs > 0) {
-              if (Date.now() + waitMs + 2500 > deadlineMs) {
+              if (Date.now() + waitMs + 1500 > deadlineMs) {
                 break;
               }
               await sleep(waitMs);
@@ -1157,6 +1385,7 @@ export async function runSeasonCatchupBatch(options?: {
             },
             syncMode: 'results',
             timeoutMs: 9000,
+            deadlineMs,
           });
           if (res.ok && res.json) {
             for (const raw of res.json.matches || []) {
@@ -1164,29 +1393,24 @@ export async function runSeasonCatchupBatch(options?: {
               const stored = parsed ? fixtureToStoredMatch(parsed) : null;
               if (stored) stepMatches.push(stored);
             }
-          } else if (res.status === 429) {
-            rateLimitedPause = true;
-            stepsExecuted.push({
-              index: cursor,
-              kind: step.kind,
-              label: step.label,
-              fetched: 0,
-              inserted: 0,
-              error: 'Rate-limited (429); pausing to resume from this cursor',
-            });
-            break;
           } else {
             stepError = res.error || `HTTP ${res.status}`;
+            if (res.status === 429 || res.budgetExceeded) {
+              rateLimitedPause = true;
+              stepsExecuted.push({ index: cursor, kind: step.kind, label: step.label, fetched: 0, inserted: 0, error: stepError });
+              errors.push(`${step.label}: ${stepError}`);
+              break;
+            }
           }
         }
       } else if (step.kind === 'sportmonks') {
         if (sportmonksToken && step.dateFrom && step.dateTo) {
           for (let page = 1; page <= 6; page++) {
-            if (Date.now() + 2000 > deadlineMs) break;
+            if (Date.now() + 1500 > deadlineMs) break;
             const smUrl = `https://api.sportmonks.com/v3/football/fixtures/between/${step.dateFrom}/${step.dateTo}?api_token=${sportmonksToken}&include=participants;league;round;scores;state&per_page=50&page=${page}`;
             const res = await loggedProviderFetch('sportmonks', smUrl, {
               syncMode: 'results',
-              timeoutMs: 9000,
+              timeoutMs: Math.max(1500, Math.min(9000, deadlineMs - Date.now())),
             });
             if (res.ok && res.json) {
               for (const raw of res.json.data || []) {
@@ -1213,7 +1437,7 @@ export async function runSeasonCatchupBatch(options?: {
               const res = await loggedProviderFetch('espn_soccer', url, {
                 leagueCode: compCode,
                 syncMode: 'results',
-                timeoutMs: 8000,
+                timeoutMs: Math.max(1500, Math.min(8000, deadlineMs - Date.now())),
               });
               const rows: StoredMatch[] = [];
               if (res.ok && Array.isArray(res.json?.events)) {
@@ -1273,22 +1497,63 @@ export async function runSeasonCatchupBatch(options?: {
 
     cursor++;
 
-    if (isProductionRuntime() && stepsExecuted.length >= 4) {
+    if (Date.now() >= deadlineMs) {
       break;
     }
   }
 
   const done = cursor >= totalSteps && !rateLimitedPause;
+  const statusText: 'done' | 'more to do' = done ? 'done' : 'more to do';
+  const durationMs = Math.max(0, Date.now() - t0);
+  const priorInserted =
+    !options?.reset && startCursor > 0 ? Number(prevDetails?.totalInserted || 0) : 0;
+  const totalInserted = priorInserted + batchInserted;
+  const lastLabel =
+    stepsExecuted.length > 0
+      ? stepsExecuted[stepsExecuted.length - 1].label
+      : typeof prevDetails?.lastLabel === 'string'
+      ? prevDetails.lastLabel
+      : null;
+
+  if (!options?.skipStepStateWrite) {
+    await writeRawCatchupStepRow({
+      status: done ? 'COMPLETED' : 'PARTIAL',
+      cursor: done ? null : String(cursor),
+      totalItems: totalSteps,
+      processedItems: cursor,
+      lastStartedAt:
+        !options?.reset && startCursor > 0 && prevRow?.last_started_at
+          ? prevRow.last_started_at
+          : fetchTime,
+      lastFinishedAt: done ? new Date().toISOString() : null,
+      durationMs,
+      lastError: errors.length > 0 ? errors.slice(0, 3).join('; ').slice(0, 500) : null,
+      details: {
+        totalSteps,
+        totalInserted,
+        lastBatchInserted: batchInserted,
+        lastLabel,
+        databaseSizeBytesBefore:
+          options?.databaseSizeBytesBefore ?? prevDetails?.databaseSizeBytesBefore ?? null,
+      },
+    });
+  }
+
   return {
     done,
+    status: statusText,
+    message: statusText,
     cursor: startCursor,
     nextCursor: cursor,
+    resumedFromStep,
+    resumedFromDb,
     totalSteps,
     completedSteps: cursor,
     progressPct: totalSteps > 0 ? Math.min(100, Math.round((cursor / totalSteps) * 100)) : 100,
     batchSize: stepsExecuted.length,
-    durationMs: Math.max(0, Date.now() - t0),
+    durationMs,
     batchInserted,
+    totalInserted,
     ingestedByLeague,
     stepsExecuted,
     ...(rateLimitedPause ? { rateLimitedPause: true } : {}),
@@ -1695,7 +1960,6 @@ export async function reconcileAndSyncStaleFixtures(options?: {
   timeBudgetMs?: number;
   deadlineMs?: number;
   minAgeHours?: number;
-  allowExtendedBudget?: boolean;
 }): Promise<StaleResultsSyncResult> {
   const minAgeHours = options?.minAgeHours ?? 3;
   const syncMode: SyncMode = options?.syncMode || 'results';
@@ -2037,6 +2301,7 @@ export async function reconcileAndSyncStaleFixtures(options?: {
           },
           syncMode,
           timeoutMs: 9000,
+          deadlineMs,
         });
 
         if (res.ok && res.json) {
@@ -2051,11 +2316,12 @@ export async function reconcileAndSyncStaleFixtures(options?: {
             .map((m: any) => parseFootballDataMatch(m, nowIso))
             .filter((f: Fixture | null): f is Fixture => f !== null);
           await matchAndApplyFetchedFixtures(activeRows, task.compCode, parsed);
-        } else if (res.status === 429) {
-          rateLimitedPause = true;
-          break;
         } else {
           errors.push(`FD.org stale ${task.compCode} (${task.dateFrom}..${task.dateTo}): ${res.error || `HTTP ${res.status}`}`);
+          if (res.status === 429) {
+            rateLimitedPause = true;
+            break;
+          }
         }
 
         const rem = res.quotaRemaining ? parseInt(res.quotaRemaining, 10) : NaN;

@@ -140,7 +140,7 @@ export function getAdminUserStatusDisplay(user: Pick<
 }
 
 export function formatBytes(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return 'Unavailable';
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return 'unknown';
   if (bytes < 1024) return `${bytes} B`;
   const kb = bytes / 1024;
   if (kb < 1024) return `${kb.toFixed(1)} KB`;

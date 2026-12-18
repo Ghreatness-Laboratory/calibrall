@@ -1,35 +1,16 @@
-import { parse } from 'csv-parse/sync';
 import { NextRequest } from 'next/server';
-import { POST as backfillPost } from '../src/app/api/admin/backfill/route';
+import { POST as catchupPost } from '../src/app/api/admin/catchup-results/route';
 
-const EUROPEAN_LEAGUES = [
-  'E0', 'E1', 'E2', 'E3', 'EC', 'SC0', 'SC1', 'SC2', 'SC3',
-  'SP1', 'SP2', 'I1', 'I2', 'D1', 'D2', 'F1', 'F2', 'N1',
-  'B1', 'P1', 'T1', 'G1',
-];
+const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
+const CALL_INTERVAL_WAIT_MS = 2_000;
+const BATCH_BUDGET_MS = 20_000;
 
-const EXTRA_LEAGUES = [
-  'ARG', 'AUT', 'BSA', 'CHN', 'DNK', 'FIN', 'IRL', 'JPN',
-  'MEX', 'NOR', 'POL', 'ROU', 'RUS', 'SWE', 'SWZ', 'USA',
-];
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
-function resolveRenderFallbackUrl(): string | null {
-  const renderUrl = (process.env.RENDER_URL || process.env.RENDER_APP_URL || '').trim();
-  const appUrl = (process.env.CALIBRALL_APP_URL || '').trim();
-  const candidate = renderUrl || appUrl;
-  if (!candidate) return null;
-  let hostname = '';
-  try {
-    hostname = new URL(candidate).hostname.toLowerCase();
-  } catch {
-    throw new Error(`Invalid fallback URL: ${candidate}`);
-  }
-  if (hostname === 'vercel.app' || hostname.endsWith('.vercel.app')) {
-    throw new Error(
-      `Refusing to invoke Vercel deployment (${candidate}) from GitHub Actions. Configure SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY or RENDER_URL.`
-    );
-  }
-  return candidate.replace(/\/+$/, '');
+function isResponseDone(json: any): boolean {
+  return json?.status === 'done' || json?.message === 'done' || json?.done === true;
 }
 
 async function runDirectInRunner(): Promise<void> {
@@ -40,55 +21,118 @@ async function runDirectInRunner(): Promise<void> {
     process.env.ADMIN_SECRET = secret;
   }
 
-  console.log('[weekly-backfill] Running CSV backfills directly against Supabase inside GitHub Actions runner.');
-  const jobs = [
-    ...EUROPEAN_LEAGUES.map((league) => ({ league, season: '2627' })),
-    ...EXTRA_LEAGUES.map((league) => ({ league, season: '2026' })),
-  ];
+  console.log('[weekly-backfill] Running catch-up loop directly inside GitHub Actions runner (5h cap).');
+  const startedAt = Date.now();
+  let cursor = 0;
+  let batch = 0;
 
-  if (typeof parse !== 'function') {
-    throw new Error('csv-parse unavailable');
-  }
+  while (true) {
+    if (Date.now() - startedAt >= FIVE_HOURS_MS) {
+      throw new Error('[weekly-backfill] Reached 5 hour cap before response reported done.');
+    }
 
-  for (const job of jobs) {
-    const req = new NextRequest(
-      `http://localhost:3000/api/admin/backfill?league=${job.league}&season=${job.season}`,
-      {
-        method: 'POST',
-        headers: { 'x-admin-secret': secret },
-      }
-    );
-    const res = await backfillPost(req);
+    batch++;
+    const req = new NextRequest('http://localhost:3000/api/admin/catchup-results', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-admin-secret': secret,
+      },
+      body: JSON.stringify({
+        cursor,
+        reset: batch === 1,
+        maxBatchMs: BATCH_BUDGET_MS,
+      }),
+    });
+
+    const res = await catchupPost(req);
     const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json?.success) {
+      throw new Error(
+        `[weekly-backfill] Batch ${batch} failed (HTTP ${res.status}): ${json?.error || 'Unknown error'}`
+      );
+    }
+
+    const statusLabel = isResponseDone(json) ? 'done' : String(json?.status || 'more to do');
     console.log(
-      `  ${job.league} ${job.season} -> status=${res.status} inserted=${json?.rowsInserted ?? 0} skipped=${json?.rowsSkipped ?? 0}`
+      `[weekly-backfill] batch=${batch} status="${statusLabel}" completed=${json?.completedSteps ?? 0}/${json?.totalSteps ?? 0} inserted=${json?.batchInserted ?? 0} durationMs=${json?.durationMs ?? 0}`
     );
+
+    if (isResponseDone(json)) {
+      console.log('[weekly-backfill] Finished with status "done".');
+      break;
+    }
+
+    cursor = typeof json?.nextCursor === 'number' ? json.nextCursor : cursor;
+    if (Date.now() + CALL_INTERVAL_WAIT_MS - startedAt >= FIVE_HOURS_MS) {
+      throw new Error('[weekly-backfill] Reached 5 hour cap before next batch.');
+    }
+    await sleep(CALL_INTERVAL_WAIT_MS);
   }
 }
 
 async function runHttpFallback(): Promise<void> {
-  const base = resolveRenderFallbackUrl();
+  const appUrl = process.env.CALIBRALL_APP_URL?.trim();
   const adminSecret = process.env.ADMIN_SECRET?.trim();
-  if (!base || !adminSecret) {
-    throw new Error('Configure SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (preferred) or RENDER_URL + ADMIN_SECRET.');
+  if (!appUrl || !adminSecret) {
+    throw new Error('Configure SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY or CALIBRALL_APP_URL + ADMIN_SECRET.');
   }
 
-  const jobs = [
-    ...EUROPEAN_LEAGUES.map((league) => ({ league, season: '2627' })),
-    ...EXTRA_LEAGUES.map((league) => ({ league, season: '2026' })),
-  ];
+  const base = appUrl.replace(/\/+$/, '');
+  const startedAt = Date.now();
+  let cursor = 0;
+  let batch = 0;
 
-  for (const job of jobs) {
-    const res = await fetch(
-      `${base}/api/admin/backfill?league=${job.league}&season=${job.season}`,
-      {
-        method: 'POST',
-        headers: { 'x-admin-secret': adminSecret },
-      }
+  console.log(`[weekly-backfill] Looping ${base}/api/admin/catchup-results (2s wait, 5h cap).`);
+
+  while (true) {
+    if (Date.now() - startedAt >= FIVE_HOURS_MS) {
+      throw new Error('[weekly-backfill] Reached 5 hour cap before response reported done.');
+    }
+
+    batch++;
+    const res = await fetch(`${base}/api/admin/catchup-results`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-secret': adminSecret,
+      },
+      body: JSON.stringify({
+        cursor,
+        reset: batch === 1,
+        maxBatchMs: BATCH_BUDGET_MS,
+      }),
+    });
+
+    const text = await res.text();
+    let json: any = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      json = {};
+    }
+
+    if (!res.ok || !json?.success) {
+      throw new Error(
+        `[weekly-backfill] HTTP batch ${batch} failed (${res.status}): ${json?.error || text.slice(0, 200)}`
+      );
+    }
+
+    const statusLabel = isResponseDone(json) ? 'done' : String(json?.status || 'more to do');
+    console.log(
+      `[weekly-backfill] batch=${batch} HTTP=${res.status} status="${statusLabel}" completed=${json?.completedSteps ?? 0}/${json?.totalSteps ?? 0} inserted=${json?.batchInserted ?? 0}`
     );
-    const snippet = (await res.text()).slice(0, 200);
-    console.log(`  ${job.league} ${job.season} -> HTTP ${res.status}: ${snippet}`);
-    await new Promise((r) => setTimeout(r, 750));
+
+    if (isResponseDone(json)) {
+      console.log('[weekly-backfill] Finished with status "done".');
+      break;
+    }
+
+    cursor = typeof json?.nextCursor === 'number' ? json.nextCursor : cursor;
+    if (Date.now() + CALL_INTERVAL_WAIT_MS - startedAt >= FIVE_HOURS_MS) {
+      throw new Error('[weekly-backfill] Reached 5 hour cap before next batch.');
+    }
+    await sleep(CALL_INTERVAL_WAIT_MS);
   }
 }
 

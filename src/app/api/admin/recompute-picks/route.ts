@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
     const rawBudget =
       typeof body?.timeBudgetMs === 'number' ? body.timeBudgetMs : RECOMPUTE_TIME_BUDGET_MS;
     const timeBudgetMs = Number.isFinite(rawBudget)
-      ? Math.max(1_000, Math.min(RECOMPUTE_TIME_BUDGET_MS, Math.floor(rawBudget)))
+      ? Math.max(20, Math.min(RECOMPUTE_TIME_BUDGET_MS, Math.floor(rawBudget)))
       : RECOMPUTE_TIME_BUDGET_MS;
 
     const result = await recomputeTodaysPicks(auth.adminSession, {

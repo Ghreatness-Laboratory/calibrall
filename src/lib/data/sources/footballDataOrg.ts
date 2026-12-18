@@ -6,12 +6,17 @@
 
 import { canonicalMatchStore, CanonicalMatch } from '../canonicalMatches';
 import { lookupCanonicalTeam } from '../canonicalTeams';
-import { loggedProviderFetch } from '../providerCallLogger';
 import { MatchStatus } from '@/types';
+import {
+  FOOTBALL_DATA_ORG_MIN_INTERVAL_MS,
+  bumpFootballDataOrgWait,
+  parseFootballDataRetryWaitMs,
+  waitForFootballDataOrgSlot,
+} from '../providerCallLogger';
 
 export class FootballDataOrgService {
   private lastRequestTime = 0;
-  private minIntervalMs = 7000; // <= 1 call every 7s across Football-Data.org
+  private minIntervalMs = FOOTBALL_DATA_ORG_MIN_INTERVAL_MS; // 1 request every 7 seconds
   private lastSyncTime: string | null = null;
   private coverage = ['PL', 'ELC', 'BL1', 'PD', 'SA', 'FL1', 'DED', 'PPL', 'CL', 'EC'];
 
@@ -24,15 +29,16 @@ export class FootballDataOrgService {
   }
 
   private async waitForToken(): Promise<void> {
+    await waitForFootballDataOrgSlot();
     const now = Date.now();
     const elapsed = now - this.lastRequestTime;
-    if (elapsed < this.minIntervalMs) {
-      await new Promise(r => setTimeout(r, this.minIntervalMs - elapsed));
+    if (this.lastRequestTime > 0 && elapsed < this.minIntervalMs) {
+      await new Promise((r) => setTimeout(r, this.minIntervalMs - elapsed));
     }
     this.lastRequestTime = Date.now();
   }
 
-  public async fetchLiveMatches(competitionCode = 'PL'): Promise<{ count: number; error?: string; rateLimited?: boolean }> {
+  public async fetchLiveMatches(competitionCode = 'PL'): Promise<{ count: number; error?: string }> {
     const apiKey = process.env.FOOTBALL_DATA_API_KEY?.trim();
     if (!apiKey) {
       return { count: 0, error: 'FOOTBALL_DATA_API_KEY not configured' };
@@ -43,27 +49,34 @@ export class FootballDataOrgService {
       return { count: 0, error: `Competition ${competitionCode} not covered in football-data.org free tier` };
     }
 
-    await this.waitForToken();
-
     try {
       const url = `https://api.football-data.org/v4/competitions/${reqCode}/matches`;
-      const res = await loggedProviderFetch('football-data', url, {
-        leagueCode: competitionCode,
-        headers: {
-          'X-Auth-Token': apiKey,
-          'User-Agent': 'Calibrall/2.0 (open non-commercial statistical modeling; contact: teamalphaugh21@gmail.com)',
-        },
-        timeoutMs: 10000,
-      });
+      let res: Response | null = null;
 
-      if (!res.ok || !res.json) {
-        if (res.status === 429) {
-          return { count: 0, rateLimited: true };
+      for (let attempt = 0; attempt <= 2; attempt++) {
+        await this.waitForToken();
+        res = await fetch(url, {
+          headers: {
+            'X-Auth-Token': apiKey,
+            'User-Agent': 'Calibrall/2.0 (open non-commercial statistical modeling; contact: teamalphaugh21@gmail.com)',
+          },
+        });
+        if (res.status !== 429) break;
+        const bodyText = await res.text().catch(() => '');
+        const waitMs = parseFootballDataRetryWaitMs(res.headers, bodyText);
+        bumpFootballDataOrgWait(waitMs);
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, waitMs));
+        } else {
+          return { count: 0, error: `football-data.org HTTP 429` };
         }
-        return { count: 0, error: `football-data.org HTTP ${res.status ?? 'error'}` };
       }
 
-      const json = res.json;
+      if (!res || !res.ok) {
+        return { count: 0, error: `football-data.org HTTP ${res?.status ?? 'unknown'}` };
+      }
+
+      const json = await res.json();
       const matches = json.matches || [];
       let count = 0;
 
