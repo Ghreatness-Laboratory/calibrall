@@ -2,6 +2,13 @@ import { MarketCategory, SupportedOptionType } from '@/types';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 import { isOptionTypeEnabled } from '@/lib/prediction/marketCatalog';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import {
+  SHOTS_PLAIN_ENGLISH,
+  SOT_PLAIN_ENGLISH,
+  TEAM_SOT_LINES,
+  TOTAL_SHOTS_LINES,
+  TOTAL_SOT_LINES,
+} from '@/lib/prediction/shotsModel';
 
 export interface MarketFinderVariant {
   marketCode: string;
@@ -21,6 +28,7 @@ export interface MarketFinderFamily {
   label: string;
   description: string;
   defaultMarketCode: string;
+  isExperimental?: boolean;
   variants: MarketFinderVariant[];
 }
 
@@ -473,12 +481,79 @@ const RAW_MARKET_FINDER_FAMILIES: MarketFinderFamily[] = [
     label: 'Goal runs (Experimental)',
     description: 'Any team scores 2 or 3 consecutive unanswered goals.',
     defaultMarketCode: 'GOAL_RUN_2_YES',
+    isExperimental: true,
     variants: [
       { marketCode: 'GOAL_RUN_2_YES', label: '2 goals in a row: Yes', shortLabel: '2 in a row Yes', familyId: 'goal_runs', optionType: 'goal_runs', marketCategory: 'goal_runs', period: 'Regular time', isExperimental: true },
       { marketCode: 'GOAL_RUN_2_NO', label: '2 goals in a row: No', shortLabel: '2 in a row No', familyId: 'goal_runs', optionType: 'goal_runs', marketCategory: 'goal_runs', period: 'Regular time', isExperimental: true },
       { marketCode: 'GOAL_RUN_3_YES', label: '3 goals in a row: Yes', shortLabel: '3 in a row Yes', familyId: 'goal_runs', optionType: 'goal_runs', marketCategory: 'goal_runs', period: 'Regular time', isExperimental: true },
       { marketCode: 'GOAL_RUN_3_NO', label: '3 goals in a row: No', shortLabel: '3 in a row No', familyId: 'goal_runs', optionType: 'goal_runs', marketCategory: 'goal_runs', period: 'Regular time', isExperimental: true },
     ],
+  },
+  {
+    id: 'total_shots',
+    label: 'Total shots (Experimental)',
+    description: `Over only full match total shots. ${SHOTS_PLAIN_ENGLISH}. Shown in Market finder only until 40 settled shadow picks clear the 95% interval check.`,
+    defaultMarketCode: 'SHOTS_O235',
+    isExperimental: true,
+    variants: TOTAL_SHOTS_LINES.map((line) => {
+      const codeSuf = String(line).replace('.', '');
+      return {
+        marketCode: `SHOTS_O${codeSuf}`,
+        label: `Total shots Over ${line}`,
+        shortLabel: `Over ${line}`,
+        familyId: 'total_shots',
+        optionType: 'shots' as SupportedOptionType,
+        marketCategory: 'total_shots' as MarketCategory,
+        line,
+        period: 'Regular time',
+        isExperimental: true,
+      };
+    }),
+  },
+  {
+    id: 'total_sot',
+    label: 'Total shots on target (Experimental)',
+    description: `Over only full match shots on target (${SOT_PLAIN_ENGLISH}). Shown in Market finder only until 40 settled shadow picks clear the 95% interval check.`,
+    defaultMarketCode: 'SOT_O85',
+    isExperimental: true,
+    variants: TOTAL_SOT_LINES.map((line) => {
+      const codeSuf = String(line).replace('.', '');
+      return {
+        marketCode: `SOT_O${codeSuf}`,
+        label: `Total shots on target Over ${line}`,
+        shortLabel: `Over ${line}`,
+        familyId: 'total_sot',
+        optionType: 'shots_on_target' as SupportedOptionType,
+        marketCategory: 'total_sot' as MarketCategory,
+        line,
+        period: 'Regular time',
+        isExperimental: true,
+      };
+    }),
+  },
+  {
+    id: 'team_sot',
+    label: 'Team shots on target (Experimental)',
+    description: `Over only home and away shots on target (${SOT_PLAIN_ENGLISH}). Shown in Market finder only until 40 settled shadow picks clear the 95% interval check.`,
+    defaultMarketCode: 'TEAM_SOT_HOME_O45',
+    isExperimental: true,
+    variants: (['HOME', 'AWAY'] as const).flatMap((side) => {
+      const sideLabel = side === 'HOME' ? 'Home' : 'Away';
+      return TEAM_SOT_LINES.map((line) => {
+        const codeSuf = String(line).replace('.', '');
+        return {
+          marketCode: `TEAM_SOT_${side}_O${codeSuf}`,
+          label: `${sideLabel} team shots on target Over ${line}`,
+          shortLabel: `${sideLabel} O${line}`,
+          familyId: 'team_sot',
+          optionType: 'team_shots_on_target' as SupportedOptionType,
+          marketCategory: 'team_sot' as MarketCategory,
+          line,
+          period: 'Regular time',
+          isExperimental: true,
+        };
+      });
+    }),
   },
 ];
 
@@ -554,6 +629,16 @@ export function getMarketEvidenceSummary(marketCode: string): MarketEvidenceSumm
     return {
       badge: 'Evidence: experimental, Speculative only',
       detail: 'No pre match odds benchmark yet and awaiting 100 settled goal order picks.',
+      hasMarketPriceBenchmark: false,
+      isSpeculativeOnly: true,
+      isExperimental: true,
+    };
+  }
+
+  if (c.startsWith('SHOTS_') || c.startsWith('SOT_') || c.startsWith('TEAM_SOT_')) {
+    return {
+      badge: 'Evidence: experimental, Speculative only',
+      detail: 'Over only shadow mode: shown in Market finder only until 40 settled shadow picks clear the 95% interval check.',
       hasMarketPriceBenchmark: false,
       isSpeculativeOnly: true,
       isExperimental: true,

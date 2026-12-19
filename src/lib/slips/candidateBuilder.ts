@@ -14,6 +14,7 @@ import { EvaluatedFixtureResult, getMarketFamily } from '@/lib/prediction/market
 import { getWalkForwardMarketValidation } from '@/lib/prediction/calibratedParams';
 import type { ContextEvaluationResult } from '@/lib/prediction/contextFactors';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
+import { shadowLearningLoop } from '@/lib/prediction/shadowLearningLoop';
 import {
   loadStoredFootballPicksBatch,
   type StoredFootballPickBundle,
@@ -785,6 +786,19 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
 
         const isGoalRuns =
           pick.optionType === 'goal_runs' || pick.marketCategory === 'goal_runs';
+        const isShotsMarket =
+          pick.optionType === 'shots' ||
+          pick.optionType === 'team_shots' ||
+          pick.optionType === 'shots_on_target' ||
+          pick.optionType === 'team_shots_on_target' ||
+          pick.marketCategory === 'total_shots' ||
+          pick.marketCategory === 'team_shots' ||
+          pick.marketCategory === 'total_sot' ||
+          pick.marketCategory === 'team_sot' ||
+          /^(SHOTS|TEAM_SHOTS|SOT|TEAM_SOT)_/i.test(pick.marketCode || '');
+        if (isShotsMarket && !shadowLearningLoop.isFamilyLive(pick.marketCode)) {
+          continue;
+        }
         const wfMarketFam = getMarketFamily(pick.optionType, pick.marketCode, pick.marketCategory);
         const wfVal = getWalkForwardMarketValidation(fixture.competition?.code, wfMarketFam);
         const passedWalkForward = wfVal ? wfVal.allowed !== false : true;
@@ -1510,10 +1524,22 @@ export function reconstructFootballEvalFromStoredBundle(
     const isTop = Boolean(entry.isTopPick || expl.activePickMarketCode === entry.marketCode);
     const tier = inferTierFromStoredBoardEntry(entry, bundle, context);
     const isGoalRuns = optionType === 'goal_runs' || marketCategory === 'goal_runs';
+    const isShotsMarket =
+      optionType === 'shots' ||
+      optionType === 'team_shots' ||
+      optionType === 'shots_on_target' ||
+      optionType === 'team_shots_on_target' ||
+      marketCategory === 'total_shots' ||
+      marketCategory === 'team_shots' ||
+      marketCategory === 'total_sot' ||
+      marketCategory === 'team_sot' ||
+      /^(SHOTS|TEAM_SHOTS|SOT|TEAM_SOT)_/i.test(entry.marketCode || '');
+    const isUnpromotedShots =
+      isShotsMarket && !shadowLearningLoop.isFamilyLive(entry.marketCode);
     const isValidated =
       typeof entry.isValidated === 'boolean'
-        ? entry.isValidated
-        : !isGoalRuns && Boolean(entry.recommended);
+        ? entry.isValidated && !isUnpromotedShots
+        : !isGoalRuns && !isUnpromotedShots && Boolean(entry.recommended);
 
     predictions.push({
       id: `${fixture.id}_${entry.marketCode}`,
@@ -1558,11 +1584,14 @@ export function reconstructFootballEvalFromStoredBundle(
           : `${homeClean} vs ${awayClean}: ${entry.selection}`
       ),
       isTopPick: isTop,
-      isSpeculative: !entry.recommended || isGoalRuns,
-      experimentalLabel: entry.experimentalLabel,
+      isSpeculative: !entry.recommended || isGoalRuns || isUnpromotedShots,
+      experimentalLabel: entry.experimentalLabel || (isUnpromotedShots ? 'Experimental' : undefined),
       headlineSelectionReason: isTop ? expl.headlineSelectionReason : undefined,
       modelConfidence: tier === 'HIGH' ? 'HIGH' : tier === 'MEDIUM' ? 'MODERATE' : 'LOW',
-      qualificationStatus: entry.recommended ? 'QUALIFIED_PROBABILITY' : 'UNQUALIFIED_MARGINAL',
+      qualificationStatus:
+        entry.recommended && !isUnpromotedShots
+          ? 'QUALIFIED_PROBABILITY'
+          : 'UNQUALIFIED_MARGINAL',
       rankingScore: Number((calProb * 100).toFixed(2)),
       settlementStatus: 'PENDING',
       evidenceTier:

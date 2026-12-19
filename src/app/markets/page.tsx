@@ -923,6 +923,11 @@ export default function MarketFinderPage() {
                       <span className="text-[13.5px] font-bold text-[var(--text)]">
                         {cleanDisplayText(row.selectionPlain)}
                       </span>
+                      {row.isExperimental && (
+                        <span className="px-2 py-0.5 rounded-[7px] bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[10.5px] font-semibold text-[var(--medium)]">
+                          {cleanDisplayText(row.experimentalLabel || 'Experimental')}
+                        </span>
+                      )}
                       {viewMode === 'top_picks' && (
                         <span className="px-2 py-0.5 rounded-[7px] bg-[var(--surface)] border border-[var(--line)] text-[10.5px] font-semibold text-[var(--text-2)]">
                           {cleanDisplayText(row.marketName)}
@@ -1077,27 +1082,41 @@ export default function MarketFinderPage() {
                     <span>{isSaved ? 'Saved' : 'Save'}</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={(e) => handleAddToSlip(e, row)}
-                    className={`flex-1 min-h-[44px] px-3.5 rounded-[11px] border text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 touch-press whitespace-nowrap ${
-                      isAdded
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-                        : 'bg-[var(--accent-fill)] border-transparent text-[var(--accent-ink)] hover:opacity-95'
-                    }`}
-                  >
-                    {isAdded ? (
-                      <>
-                        <Check className="w-4 h-4 shrink-0" />
-                        <span>Added to slip</span>
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="w-4 h-4 shrink-0" />
-                        <span>Add to slip</span>
-                      </>
-                    )}
-                  </button>
+                  {row.isExperimental &&
+                  (row.marketCode.startsWith('SHOTS_') ||
+                    row.marketCode.startsWith('SOT_') ||
+                    row.marketCode.startsWith('TEAM_SOT_')) ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="flex-1 min-h-[44px] px-3.5 rounded-[11px] border border-[var(--line)] bg-[var(--surface-2)] text-[12px] font-semibold text-[var(--text-2)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-not-allowed opacity-80"
+                    >
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Market finder only (awaiting 40 picks)</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => handleAddToSlip(e, row)}
+                      className={`flex-1 min-h-[44px] px-3.5 rounded-[11px] border text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 touch-press whitespace-nowrap ${
+                        isAdded
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                          : 'bg-[var(--accent-fill)] border-transparent text-[var(--accent-ink)] hover:opacity-95'
+                      }`}
+                    >
+                      {isAdded ? (
+                        <>
+                          <Check className="w-4 h-4 shrink-0" />
+                          <span>Added to slip</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="w-4 h-4 shrink-0" />
+                          <span>Add to slip</span>
+                        </>
+                      )}
+                    </button>
+                  )}
 
                   {isAdded && (
                     <Link
