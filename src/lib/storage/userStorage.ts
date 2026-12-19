@@ -1,14 +1,9 @@
 import type { UserPreferences } from '@/types';
 
-const SAVED_FIXTURES_KEY = 'calibrall_saved_fixtures_v1';
-const SAVED_SLIPS_KEY = 'calibrall_saved_slips_v1';
-const MANUAL_SLIP_LEGS_KEY = 'calibrall_manual_slip_legs_v1';
-const PREFERENCES_KEY = 'calibrall_user_preferences_v1';
-const MONOCHROME_KEY = 'calibrall_monochrome_mode';
-
 export interface StoredManualSlipLeg {
+  id?: string;
   matchId: string;
-  sport: 'football' | 'basketball';
+  sport: 'football' | 'basketball' | string;
   homeTeamName: string;
   awayTeamName: string;
   matchLabel: string;
@@ -18,67 +13,70 @@ export interface StoredManualSlipLeg {
   marketName: string;
   selection: string;
   calibratedProbability: number;
-  confidenceTier: string;
-  decimalOdds: number | null;
-  bookmakerName: string | null;
-  priceAgeLabel: string | null;
-  oneLineWhy: string;
-  addedAt: string;
+  confidenceTier?: string;
+  decimalOdds?: number | null;
+  bookmakerName?: string | null;
+  priceAgeLabel?: string | null;
+  oneLineWhy?: string | null;
+  addedAt?: string;
+}
+
+export interface StoredSavedSlipLeg {
+  matchId: string;
+  matchLabel: string;
+  marketCode: string;
+  selection: string;
+  decimalOdds: number;
+  bookmakerName: string;
+  calibratedProbability?: number;
+  isTopPick?: boolean;
+  isAlternate?: boolean;
 }
 
 export interface StoredSavedSlip {
   slipId: string;
-  savedAt?: string;
-  targetOdds?: number;
-  style: string;
-  createdAt?: string;
+  style: 'safe' | 'balanced' | 'bold' | string;
+  targetOdds?: number | null;
   combinedOdds: number;
-  combinedProbability?: number;
   estimatedHitChancePct: number;
-  includesModelFairOdds?: boolean;
   honestNotice: string;
-  legs: Array<{
-    matchId: string;
-    sport?: 'football' | 'basketball';
-    matchLabel: string;
-    competitionName: string;
-    kickoffTime: string;
-    marketCode: string;
-    marketName: string;
-    line?: number | null;
-    selection: string;
-    decimalOdds: number;
-    oddsSourceType?: string;
-    bookmakerName: string;
-    priceAgeLabel?: string;
-    calibratedProbability: number;
-    confidenceTier: string;
-    isTopPick?: boolean;
-    isAlternate?: boolean;
-    alternateReason?: string | null;
-    isSpeculative?: boolean;
-    isExperimental?: boolean;
-    passedBacktest?: boolean;
-    oneLineWhy?: string;
-  }>;
+  legs: StoredSavedSlipLeg[];
+  savedAt: string;
+  [key: string]: any;
 }
 
-const DEFAULT_PREFERENCES: UserPreferences = {
+function getDefaultTimezone(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz && typeof tz === 'string' ? tz : 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+export const DEFAULT_PREFERENCES: UserPreferences = {
+  timezone: getDefaultTimezone(),
+  preferredCompetitions: [],
+  favoriteTeams: [],
+  preferredMarkets: [],
+  preferredOptionTypes: [],
+  minProbabilityThreshold: 0.58,
+  minEdgeThreshold: 0.035,
+  emailNotificationsEnabled: false,
   monochromeMode: false,
   defaultSport: 'football',
-  favoriteCompetitions: [],
-  preferredCompetitions: [],
-  minProbabilityThreshold: 0.55,
+  oddsFormat: 'decimal',
   compactCards: false,
   showDecimalOdds: true,
 };
 
-function canUseStorage(): boolean {
-  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
-}
+const KEY_SAVED_FIXTURES = 'calibrall_saved_fixtures_v1';
+const KEY_SAVED_SLIPS = 'calibrall_saved_slips_v1';
+const KEY_MANUAL_LEGS = 'calibrall_manual_slip_legs_v1';
+const KEY_PREFERENCES = 'calibrall_user_preferences_v1';
 
 function readJson<T>(key: string, fallback: T): T {
-  if (!canUseStorage()) return fallback;
+  if (typeof window === 'undefined') return fallback;
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return fallback;
@@ -88,8 +86,8 @@ function readJson<T>(key: string, fallback: T): T {
   }
 }
 
-function writeJson<T>(key: string, value: T): void {
-  if (!canUseStorage()) return;
+function writeJson(key: string, value: unknown): void {
+  if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
@@ -98,121 +96,142 @@ function writeJson<T>(key: string, value: T): void {
 }
 
 export function getStoredSavedFixtures(): string[] {
-  const list = readJson<string[]>(SAVED_FIXTURES_KEY, []);
+  const list = readJson<string[]>(KEY_SAVED_FIXTURES, []);
   return Array.isArray(list) ? list : [];
 }
 
 export function toggleStoredSavedFixture(fixtureId: string): boolean {
-  const current = getStoredSavedFixtures();
-  const exists = current.includes(fixtureId);
-  const next = exists ? current.filter((id) => id !== fixtureId) : [fixtureId, ...current];
-  writeJson(SAVED_FIXTURES_KEY, next);
-  return !exists;
+  const current = new Set(getStoredSavedFixtures());
+  let saved = false;
+  if (current.has(fixtureId)) {
+    current.delete(fixtureId);
+    saved = false;
+  } else {
+    current.add(fixtureId);
+    saved = true;
+  }
+  writeJson(KEY_SAVED_FIXTURES, Array.from(current));
+  return saved;
 }
 
 export function clearStoredSavedFixtures(): void {
-  if (!canUseStorage()) return;
-  try {
-    window.localStorage.removeItem(SAVED_FIXTURES_KEY);
-  } catch {}
+  writeJson(KEY_SAVED_FIXTURES, []);
 }
 
 export function getStoredSavedSlips(): StoredSavedSlip[] {
-  const list = readJson<StoredSavedSlip[]>(SAVED_SLIPS_KEY, []);
+  const list = readJson<StoredSavedSlip[]>(KEY_SAVED_SLIPS, []);
   return Array.isArray(list) ? list : [];
 }
 
 export function saveSlipToStorage(slip: StoredSavedSlip): StoredSavedSlip[] {
   const current = getStoredSavedSlips().filter((s) => s.slipId !== slip.slipId);
-  const next = [slip, ...current].slice(0, 50);
-  writeJson(SAVED_SLIPS_KEY, next);
+  const next = [{ ...slip, savedAt: slip.savedAt || new Date().toISOString() }, ...current].slice(0, 50);
+  writeJson(KEY_SAVED_SLIPS, next);
   return next;
 }
 
 export function removeSavedSlipFromStorage(slipId: string): StoredSavedSlip[] {
   const next = getStoredSavedSlips().filter((s) => s.slipId !== slipId);
-  writeJson(SAVED_SLIPS_KEY, next);
+  writeJson(KEY_SAVED_SLIPS, next);
   return next;
 }
 
 export function clearStoredSavedSlips(): void {
-  if (!canUseStorage()) return;
-  try {
-    window.localStorage.removeItem(SAVED_SLIPS_KEY);
-  } catch {}
+  writeJson(KEY_SAVED_SLIPS, []);
 }
 
 export function getStoredManualSlipLegs(): StoredManualSlipLeg[] {
-  const list = readJson<StoredManualSlipLeg[]>(MANUAL_SLIP_LEGS_KEY, []);
+  const list = readJson<StoredManualSlipLeg[]>(KEY_MANUAL_LEGS, []);
   return Array.isArray(list) ? list : [];
 }
 
 export function addManualSlipLeg(leg: StoredManualSlipLeg): StoredManualSlipLeg[] {
+  const key = `${leg.matchId}::${leg.marketCode}`;
   const current = getStoredManualSlipLegs().filter(
-    (l) => !(l.matchId === leg.matchId && l.marketCode === leg.marketCode)
+    (l) => `${l.matchId}::${l.marketCode}` !== key
   );
-  const next = [leg, ...current].slice(0, 30);
-  writeJson(MANUAL_SLIP_LEGS_KEY, next);
+  const next: StoredManualSlipLeg[] = [
+    ...current,
+    {
+      ...leg,
+      id: leg.id || key,
+      addedAt: leg.addedAt || new Date().toISOString(),
+    },
+  ];
+  writeJson(KEY_MANUAL_LEGS, next);
   return next;
 }
 
-export function removeManualSlipLeg(matchId: string, marketCode?: string): StoredManualSlipLeg[] {
-  const next = getStoredManualSlipLegs().filter((l) =>
-    marketCode ? !(l.matchId === matchId && l.marketCode === marketCode) : l.matchId !== matchId
-  );
-  writeJson(MANUAL_SLIP_LEGS_KEY, next);
+export function removeManualSlipLeg(matchIdOrId: string, marketCode?: string): StoredManualSlipLeg[] {
+  const current = getStoredManualSlipLegs();
+  const next = marketCode
+    ? current.filter((l) => !(l.matchId === matchIdOrId && l.marketCode === marketCode))
+    : current.filter((l) => l.id !== matchIdOrId && l.matchId !== matchIdOrId);
+  writeJson(KEY_MANUAL_LEGS, next);
   return next;
 }
 
 export function clearManualSlipLegs(): void {
-  if (!canUseStorage()) return;
-  try {
-    window.localStorage.removeItem(MANUAL_SLIP_LEGS_KEY);
-  } catch {}
+  writeJson(KEY_MANUAL_LEGS, []);
 }
 
 export function getStoredPreferences(): UserPreferences {
-  const stored = readJson<Partial<UserPreferences>>(PREFERENCES_KEY, {});
-  return {
+  const stored = readJson<Partial<UserPreferences>>(KEY_PREFERENCES, {});
+  const base = {
     ...DEFAULT_PREFERENCES,
-    ...(stored && typeof stored === 'object' ? stored : {}),
+    timezone: getDefaultTimezone(),
+  };
+  if (!stored || typeof stored !== 'object') return base;
+  return {
+    ...base,
+    ...stored,
+    timezone:
+      typeof stored.timezone === 'string' && stored.timezone.trim()
+        ? stored.timezone
+        : base.timezone,
+    preferredCompetitions: Array.isArray(stored.preferredCompetitions)
+      ? stored.preferredCompetitions
+      : base.preferredCompetitions,
+    favoriteTeams: Array.isArray(stored.favoriteTeams) ? stored.favoriteTeams : base.favoriteTeams,
+    preferredMarkets: Array.isArray(stored.preferredMarkets)
+      ? stored.preferredMarkets
+      : base.preferredMarkets,
+    preferredOptionTypes: Array.isArray(stored.preferredOptionTypes)
+      ? stored.preferredOptionTypes
+      : base.preferredOptionTypes,
+    minProbabilityThreshold:
+      typeof stored.minProbabilityThreshold === 'number'
+        ? stored.minProbabilityThreshold
+        : base.minProbabilityThreshold,
+    minEdgeThreshold:
+      typeof stored.minEdgeThreshold === 'number'
+        ? stored.minEdgeThreshold
+        : base.minEdgeThreshold,
+    emailNotificationsEnabled:
+      typeof stored.emailNotificationsEnabled === 'boolean'
+        ? stored.emailNotificationsEnabled
+        : base.emailNotificationsEnabled,
   };
 }
 
 export function setStoredPreferences(prefs: UserPreferences): void {
-  writeJson(PREFERENCES_KEY, prefs);
-  if (canUseStorage()) {
-    try {
-      window.localStorage.setItem(MONOCHROME_KEY, prefs.monochromeMode ? 'true' : 'false');
-      if (typeof document !== 'undefined') {
-        document.documentElement.classList.toggle('monochrome', Boolean(prefs.monochromeMode));
-      }
-    } catch {}
-  }
+  writeJson(KEY_PREFERENCES, prefs);
 }
 
-export function clearAllClientUserCaches(): void {
-  if (!canUseStorage()) return;
+export async function clearAllClientUserCaches(): Promise<void> {
+  if (typeof window === 'undefined') return;
   try {
     const keysToRemove: string[] = [];
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i);
-      if (k && (k.startsWith('calibrall_') || k.startsWith('sb-'))) {
+      if (k && k.startsWith('calibrall_')) {
         keysToRemove.push(k);
       }
     }
     for (const k of keysToRemove) {
       window.localStorage.removeItem(k);
     }
-    if (typeof window.sessionStorage !== 'undefined') {
-      const sessionKeys: string[] = [];
-      for (let i = 0; i < window.sessionStorage.length; i++) {
-        const k = window.sessionStorage.key(i);
-        if (k && k.startsWith('calibrall_')) sessionKeys.push(k);
-      }
-      for (const k of sessionKeys) {
-        window.sessionStorage.removeItem(k);
-      }
-    }
-  } catch {}
+  } catch {
+    // ignore storage errors
+  }
 }

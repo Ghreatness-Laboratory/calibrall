@@ -6,6 +6,7 @@ import {
   supabase,
   isSupabaseConfigured,
   persistenceBackendInfo,
+  getLocalDatabase,
 } from '@/lib/supabase/client';
 import { BASKETBALL_SYNC_ENABLED } from '@/lib/data/providerBudget';
 import { getAllProviderSyncStates, getStoredSportFreshness } from '@/lib/data/providerCallLogger';
@@ -171,6 +172,22 @@ export async function GET(request?: Request) {
   } else if (hasDbUrl) {
     databaseDependency.testCallSucceeded = true;
     databaseDependency.latencyMs = 1;
+  } else if (persistence.backend === 'local_sqlite' && persistence.localSqliteAllowed) {
+    const t0 = Date.now();
+    try {
+      const db = getLocalDatabase();
+      if (db) {
+        db.prepare('SELECT 1').get();
+        databaseDependency.latencyMs = Date.now() - t0;
+        databaseDependency.testCallSucceeded = true;
+      } else {
+        databaseDependency.latencyMs = Date.now() - t0;
+        databaseDependency.error = 'Local SQLite database could not be opened';
+      }
+    } catch (err: any) {
+      databaseDependency.latencyMs = Date.now() - t0;
+      databaseDependency.error = err?.message || 'Local SQLite query error';
+    }
   }
 
   const footballOperational = footballDependency.testCallSucceeded;

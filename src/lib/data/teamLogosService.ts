@@ -1354,17 +1354,18 @@ async function getTeamByIdFromDatabase(
   const client = getSupabaseServiceClient() || supabase;
   if (!isSupabaseConfigured || !client) return null;
   const selectCols = targetTable === 'bb_teams' ? 'id, name, logo_url' : 'id, name, logo_url, crest_url';
-  const { data, error } = await client
+  const { data, error } = await (client as any)
     .from(targetTable)
     .select(selectCols)
     .eq('id', teamId)
     .limit(1);
   if (error || !Array.isArray(data) || data.length === 0) return null;
+  const row = data[0] as Record<string, any>;
   return {
-    id: String(data[0].id),
-    name: String(data[0].name),
-    logoUrl: typeof data[0].logo_url === 'string' && data[0].logo_url.trim() ? data[0].logo_url.trim() : null,
-    crestUrl: typeof data[0].crest_url === 'string' && data[0].crest_url.trim() ? data[0].crest_url.trim() : null,
+    id: String(row.id),
+    name: String(row.name),
+    logoUrl: typeof row.logo_url === 'string' && row.logo_url.trim() ? row.logo_url.trim() : null,
+    crestUrl: typeof row.crest_url === 'string' && row.crest_url.trim() ? row.crest_url.trim() : null,
   };
 }
 

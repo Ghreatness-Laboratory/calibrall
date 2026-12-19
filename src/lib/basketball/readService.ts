@@ -1232,7 +1232,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
       .order('id', { ascending: sortAsc })
       .range(offset, offset + safeLimit - 1);
     q = applyBbFilters(q, true);
-    const { data, count, error } = await q;
+    const { data, count, error } = (await q) as { data: any[] | null; count: number | null; error: any };
     if (!error && Array.isArray(data)) {
       rawGames = data;
       totalCount = typeof count === 'number' ? count : data.length;
@@ -1279,7 +1279,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
     if (leagueFilterList && leagueFilterList.length > 0) {
       fq = leagueFilterList.length === 1 ? fq.eq('league', leagueFilterList[0]) : fq.in('league', leagueFilterList);
     }
-    const { data: fData, count: fCount } = await fq;
+    const { data: fData, count: fCount } = (await fq) as { data: any[] | null; count: number | null };
     if (Array.isArray(fData) && fData.length > 0) {
       rawGames = fData;
       totalCount = typeof fCount === 'number' ? Math.min(fCount, 60) : fData.length;

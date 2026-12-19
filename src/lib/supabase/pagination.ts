@@ -1,37 +1,39 @@
 export function chunkArray<T>(items: T[], size: number = 200): T[][] {
   if (!Array.isArray(items) || items.length === 0) return [];
-  const step = Math.max(1, Math.floor(size));
+  const chunkSize = Math.max(1, Math.floor(size));
   const out: T[][] = [];
-  for (let i = 0; i < items.length; i += step) {
-    out.push(items.slice(i, i + step));
+  for (let i = 0; i < items.length; i += chunkSize) {
+    out.push(items.slice(i, i + chunkSize));
   }
   return out;
 }
 
-export async function fetchAllRows<T = Record<string, any>>(
-  buildPageQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>,
-  pageSize: number = 1000,
-  maxRows: number = 50_000
+export async function fetchAllRows<T = any>(
+  buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }> | any,
+  options?: { pageSize?: number; maxRows?: number } | number
 ): Promise<{ data: T[]; error: any }> {
-  const results: T[] = [];
-  const step = Math.max(1, Math.floor(pageSize));
-  let from = 0;
+  const pageSize = typeof options === 'number' ? Math.max(1, options) : Math.max(1, options?.pageSize ?? 1000);
+  const maxRows = typeof options === 'number' ? 50_000 : options?.maxRows ?? 50_000;
+  const rows: T[] = [];
+  let offset = 0;
+  let lastError: any = null;
 
-  while (results.length < maxRows) {
-    const to = from + step - 1;
-    const { data, error } = await buildPageQuery(from, to);
-    if (error) {
-      return { data: results, error };
-    }
-    if (!Array.isArray(data) || data.length === 0) {
+  while (rows.length < maxRows) {
+    const to = offset + pageSize - 1;
+    const res = await buildQuery(offset, to);
+    const data = Array.isArray(res?.data) ? (res.data as T[]) : [];
+    if (res?.error) {
+      lastError = res.error;
       break;
     }
-    results.push(...data);
-    if (data.length < step) {
-      break;
-    }
-    from += step;
+    if (data.length === 0) break;
+    rows.push(...data);
+    if (data.length < pageSize) break;
+    offset += pageSize;
   }
 
-  return { data: results, error: null };
+  return {
+    data: rows.slice(0, maxRows),
+    error: rows.length > 0 ? null : lastError,
+  };
 }

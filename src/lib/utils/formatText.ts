@@ -1,111 +1,90 @@
-import type { SettlementStatus, Team } from '@/types';
-
-/**
- * Normalizes model/DB display strings so users never see raw underscores or broken spacing.
- */
-export function cleanDisplayText(input: unknown): string {
-  if (input === null || input === undefined) return '';
-  let text = String(input);
-  // Replace underscores with spaces
-  text = text.replace(/_/g, ' ');
-  // Normalize hyphenated number ranges like 1-3 -> 1 to 3 or leave scores intact? Keep clean spacing.
-  text = text.replace(/\s+/g, ' ').trim();
-  return text;
+export function cleanDisplayText(input: string | null | undefined): string {
+  if (!input) return '';
+  return String(input)
+    .replace(/[\u2013\u2014\u2212]/g, '-')
+    .replace(/\s+-\s+/g, ' · ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-export function displayName(input: unknown, fallback = 'Unknown'): string {
-  if (input === null || input === undefined) return fallback;
-  if (typeof input === 'object') {
-    const obj = input as Partial<Team> & { short_name?: string; full_name?: string };
-    const candidate = obj.name || obj.shortName || obj.short_name || obj.full_name || obj.tla;
-    return cleanDisplayText(candidate || fallback) || fallback;
-  }
-  const cleaned = cleanDisplayText(input);
-  return cleaned || fallback;
+export function displayName(
+  input: string | { name?: string | null; shortName?: string | null; displayName?: string | null } | null | undefined
+): string {
+  if (!input) return '';
+  const raw =
+    typeof input === 'string'
+      ? input
+      : input.displayName || input.name || input.shortName || '';
+  return String(raw)
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-export function getTeamAbbreviation(input: unknown): string {
-  if (!input) return 'TBD';
-  if (typeof input === 'object') {
-    const obj = input as Partial<Team> & { abbreviation?: string; short_name?: string };
-    if (obj.tla && obj.tla.trim()) return obj.tla.trim().toUpperCase().slice(0, 4);
-    if (obj.abbreviation && obj.abbreviation.trim()) return obj.abbreviation.trim().toUpperCase().slice(0, 4);
-    const nameStr = displayName(obj.shortName || obj.short_name || obj.name, 'TBD');
-    return getTeamAbbreviation(nameStr);
+export function getTeamAbbreviation(
+  name: string | { name?: string | null; shortName?: string | null; tla?: string | null; displayName?: string | null } | null | undefined,
+  maxLen: number = 3
+): string {
+  if (name && typeof name === 'object' && name.tla) {
+    return String(name.tla).trim().slice(0, maxLen).toUpperCase();
   }
-  const raw = cleanDisplayText(input).toUpperCase();
-  if (!raw) return 'TBD';
-  const words = raw.split(/\s+/).filter((w) => w && !['FC', 'CF', 'SC', 'AC', 'AFC', 'THE', 'OF'].includes(w));
-  if (words.length >= 2) {
-    return words
-      .slice(0, 3)
-      .map((w) => w[0])
-      .join('');
+  const cleaned = displayName(name);
+  if (!cleaned) return 'TBD';
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length === 1) {
+    return words[0].slice(0, maxLen).toUpperCase();
   }
-  const single = words[0] || raw;
-  return single.replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'TBD';
+  const initials = words.map((w) => w[0]).join('').toUpperCase();
+  return initials.slice(0, maxLen);
 }
 
 export function formatMatchTime(iso: string | null | undefined): string {
-  if (!iso) return 'Scheduled';
+  if (!iso) return 'TBD';
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'Scheduled';
-  return d.toLocaleTimeString([], {
+  if (Number.isNaN(d.getTime())) return 'TBD';
+  return d.toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   });
 }
 
-export function formatLastCheckedLabel(raw: string | null | undefined): string {
-  if (!raw) return '';
-  const trimmed = String(raw).trim();
-  if (!trimmed) return '';
-  const parsed = Date.parse(trimmed);
-  if (Number.isFinite(parsed)) {
-    const d = new Date(parsed);
-    const now = Date.now();
-    const diffMins = Math.max(0, Math.round((now - parsed) / 60_000));
-    if (diffMins < 2) return 'Checked just now';
-    if (diffMins < 60) return `Checked ${diffMins}m ago`;
-    const hhmm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-    return `Checked ${hhmm}`;
-  }
-  return cleanDisplayText(trimmed);
+export function formatBinRange(low: number, high: number): string {
+  const loPct = Math.round(low * 100);
+  const hiPct = Math.round(high * 100);
+  return `${loPct}% to ${hiPct}%`;
+}
+
+export function formatLastCheckedLabel(timestamp: string | null | undefined): string {
+  if (!timestamp) return '';
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return String(timestamp);
+  const diffMs = Date.now() - d.getTime();
+  if (diffMs < 60_000) return 'Checked just now';
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 60) return `Checked ${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `Checked ${hrs}h ago`;
+  return `Checked ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
 }
 
 export function formatFullTimeScoreLabel(
   homeScore: number | null | undefined,
   awayScore: number | null | undefined
 ): string {
-  if (typeof homeScore === 'number' && typeof awayScore === 'number') {
-    return `FT ${homeScore} : ${awayScore}`;
+  if (homeScore === null || homeScore === undefined || awayScore === null || awayScore === undefined) {
+    return 'FT';
   }
-  return 'FT';
+  return `FT ${homeScore} : ${awayScore}`;
 }
 
-export function formatSettlementBadgeLabel(status: SettlementStatus | string | null | undefined): string {
-  const s = String(status || 'PENDING').toUpperCase();
-  switch (s) {
-    case 'WON':
-      return 'Won';
-    case 'HALF_WON':
-      return 'Half won';
-    case 'LOST':
-      return 'Lost';
-    case 'HALF_LOST':
-      return 'Half lost';
-    case 'PUSH':
-      return 'Push';
-    case 'VOID':
-      return 'Void';
-    default:
-      return 'Pending';
-  }
-}
-
-export function formatBinRange(low: number, high: number): string {
-  const lo = Math.round(low * 100);
-  const hi = Math.round(high * 100);
-  return `${lo}% to ${hi}%`;
+export function formatSettlementBadgeLabel(status: string | null | undefined): string {
+  const up = String(status || 'PENDING').toUpperCase();
+  if (up === 'WON') return 'Won';
+  if (up === 'HALF_WON') return 'Half won';
+  if (up === 'LOST') return 'Lost';
+  if (up === 'HALF_LOST') return 'Half lost';
+  if (up === 'PUSH') return 'Push';
+  if (up === 'VOID') return 'Void';
+  return 'Pending';
 }

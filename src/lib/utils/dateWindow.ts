@@ -1,32 +1,27 @@
-export type DayFilterType =
-  | 'ALL'
-  | 'today'
-  | 'tomorrow'
-  | 'weekend'
-  | 'upcoming'
-  | 'yesterday'
-  | string;
+export type DayFilterType = 'ALL' | 'today' | 'tomorrow' | 'upcoming' | string;
 
-function startOfUtcDay(ms: number): number {
-  const d = new Date(ms);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+function toUtcDateKey(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
-function formatUtcDate(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
-export function computeRequestDateWindow(
-  daysAhead: number = 14,
-  nowMs: number = Date.now()
-): { dateFrom: string; dateTo: string; datesList: string[] } {
-  const span = Math.max(1, Math.floor(daysAhead));
-  const todayStart = startOfUtcDay(nowMs);
-  const oneDay = 86_400_000;
+export function computeRequestDateWindow(daysAhead: number = 14): {
+  dateFrom: string;
+  dateTo: string;
+  datesList: string[];
+} {
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const totalDays = Math.max(1, Math.min(60, Math.floor(daysAhead)));
   const datesList: string[] = [];
-  for (let i = 0; i <= span; i++) {
-    datesList.push(formatUtcDate(todayStart + i * oneDay));
+
+  for (let i = 0; i < totalDays; i++) {
+    const d = new Date(start.getTime() + i * 86_400_000);
+    datesList.push(toUtcDateKey(d));
   }
+
   return {
     dateFrom: datesList[0],
     dateTo: datesList[datesList.length - 1],
@@ -34,49 +29,25 @@ export function computeRequestDateWindow(
   };
 }
 
-export function matchesDayFilter(
-  kickoffIso: string | null | undefined,
-  dayFilter: DayFilterType,
-  nowMs: number = Date.now()
-): boolean {
-  const norm = String(dayFilter || 'ALL').trim().toLowerCase();
-  if (!norm || norm === 'all') return true;
+export function matchesDayFilter(kickoffIso: string | null | undefined, filter: DayFilterType): boolean {
+  if (!filter || filter === 'ALL' || filter === 'all') return true;
   if (!kickoffIso) return false;
 
-  const kickoffMs = Date.parse(kickoffIso);
-  if (!Number.isFinite(kickoffMs)) return false;
+  const ts = Date.parse(kickoffIso);
+  if (!Number.isFinite(ts)) return false;
 
-  const todayStart = startOfUtcDay(nowMs);
-  const oneDay = 86_400_000;
-  const tomorrowStart = todayStart + oneDay;
-  const dayAfterStart = tomorrowStart + oneDay;
-  const yesterdayStart = todayStart - oneDay;
+  const targetDate = new Date(ts);
+  const now = new Date();
+  const todayUtc = toUtcDateKey(now);
+  const tomorrowUtc = toUtcDateKey(new Date(now.getTime() + 86_400_000));
+  const targetUtc = toUtcDateKey(targetDate);
 
-  if (norm === 'today') {
-    return kickoffMs >= todayStart && kickoffMs < tomorrowStart;
+  const normalized = String(filter).toLowerCase();
+  if (normalized === 'today') return targetUtc === todayUtc;
+  if (normalized === 'tomorrow') return targetUtc === tomorrowUtc;
+  if (normalized === 'upcoming') return targetDate.getTime() >= now.getTime() - 2 * 3600_000;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
+    return targetUtc === normalized;
   }
-  if (norm === 'tomorrow') {
-    return kickoffMs >= tomorrowStart && kickoffMs < dayAfterStart;
-  }
-  if (norm === 'yesterday') {
-    return kickoffMs >= yesterdayStart && kickoffMs < todayStart;
-  }
-  if (norm === 'upcoming' || norm === 'next_48h') {
-    return kickoffMs >= nowMs - 2 * 3600_000 && kickoffMs <= nowMs + 7 * oneDay;
-  }
-  if (norm === 'weekend') {
-    const d = new Date(nowMs);
-    const utcDay = d.getUTCDay(); // 0=Sun, 5=Fri, 6=Sat
-    const daysUntilFri = utcDay === 0 ? -2 : utcDay <= 5 ? 5 - utcDay : -1;
-    const friStart = todayStart + daysUntilFri * oneDay;
-    const monStart = friStart + 3 * oneDay;
-    return kickoffMs >= friStart && kickoffMs < monStart;
-  }
-
-  // Exact YYYY-MM-DD match fallback
-  if (/^\d{4}-\d{2}-\d{2}$/.test(norm)) {
-    return String(kickoffIso).slice(0, 10) === norm;
-  }
-
   return true;
 }
