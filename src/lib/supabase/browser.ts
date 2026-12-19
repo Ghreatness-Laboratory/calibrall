@@ -1,66 +1,67 @@
+'use client';
+
 import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-let browserClient: SupabaseClient | null = null;
+let cachedBrowserClient: SupabaseClient | null = null;
 
-function readBrowserSupabaseConfig(): { url: string; anonKey: string; configured: boolean } {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || '';
-  const anonKey =
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
-    '';
-  const configured = Boolean(
-    url &&
-      anonKey &&
-      url.startsWith('https://') &&
-      !url.includes('your-project-id')
-  );
-  return { url, anonKey, configured };
+function getBrowserSupabaseConfig(): { url: string; anonKey: string } | null {
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+  const anonKey = (
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    ''
+  ).trim();
+
+  if (!url || !anonKey || !url.startsWith('https://') || url.includes('your-project-id')) {
+    return null;
+  }
+  return { url, anonKey };
 }
 
 export function isBrowserSupabaseConfigured(): boolean {
-  return readBrowserSupabaseConfig().configured;
+  return getBrowserSupabaseConfig() !== null;
 }
 
 export function getSupabaseBrowserClient(): SupabaseClient | null {
-  const cfg = readBrowserSupabaseConfig();
-  if (!cfg.configured) return null;
-  if (!browserClient) {
-    browserClient = createBrowserClient(cfg.url, cfg.anonKey);
+  if (typeof window === 'undefined') return null;
+  const cfg = getBrowserSupabaseConfig();
+  if (!cfg) return null;
+
+  if (!cachedBrowserClient) {
+    cachedBrowserClient = createBrowserClient(cfg.url, cfg.anonKey);
   }
-  return browserClient;
+  return cachedBrowserClient;
 }
 
 export function clearClientAuthCookiesAndStorage(): void {
   if (typeof window === 'undefined') return;
   try {
-    const cookies = document.cookie.split(';');
-    for (const c of cookies) {
-      const eq = c.indexOf('=');
-      const name = (eq > -1 ? c.slice(0, eq) : c).trim();
+    const cookieStr = document.cookie || '';
+    const cookies = cookieStr.split(';');
+    for (const raw of cookies) {
+      const name = raw.split('=')[0]?.trim();
+      if (!name) continue;
       if (
         name.startsWith('sb-') ||
         name.includes('supabase') ||
-        name === 'calibrall_local_session'
+        name === 'calibrall_local_session' ||
+        name === 'calibrall_auth_next'
       ) {
-        document.cookie = `${name}=; Max-Age=0; path=/`;
+        document.cookie = `${name}=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
       }
     }
   } catch {
-    // ignore cookie failures
+    // ignore
   }
   try {
-    const keysToRemove: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (k && (k.startsWith('sb-') || k.includes('supabase'))) {
-        keysToRemove.push(k);
+    for (let i = window.localStorage.length - 1; i >= 0; i--) {
+      const key = window.localStorage.key(i);
+      if (key && (key.startsWith('sb-') || key.includes('supabase.auth'))) {
+        window.localStorage.removeItem(key);
       }
     }
-    for (const k of keysToRemove) {
-      window.localStorage.removeItem(k);
-    }
   } catch {
-    // ignore storage failures
+    // ignore
   }
 }

@@ -1,167 +1,132 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-function getEnvSupabaseConfig() {
-  const url =
+export type PersistenceBackend = 'supabase' | 'supabase_postgres' | 'local_sqlite' | 'misconfigured';
+
+export interface PersistenceBackendInfo {
+  backend: PersistenceBackend;
+  isRemoteSupabase: boolean;
+  isLocalSqlite: boolean;
+  localSqliteAllowed: boolean;
+  configured: boolean;
+  message: string;
+}
+
+function getSupabaseEnv() {
+  const url = (
     process.env.SUPABASE_URL?.trim() ||
     process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ||
-    '';
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
-  const anonKey =
+    ''
+  );
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const anonKey = (
     process.env.SUPABASE_ANON_KEY?.trim() ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
-    '';
+    ''
+  );
   const key = serviceKey || anonKey;
-  const configured = Boolean(
+  const hasValidUrl = Boolean(
     url &&
-      key &&
-      url.startsWith('https://') &&
+      (url.startsWith('https://') || url.startsWith('http://')) &&
       !url.includes('your-project-id')
   );
-  return { url, key, serviceKey, anonKey, configured };
+  return {
+    url,
+    key,
+    hasValidUrl,
+    isConfigured: hasValidUrl && Boolean(key),
+  };
 }
-
-export const isSupabaseConfigured: boolean = getEnvSupabaseConfig().configured;
 
 export function isProductionRuntime(): boolean {
   return process.env.VERCEL === '1' || process.env.VERCEL_ENV === 'production';
 }
 
-export type PersistenceBackendKind = 'supabase_postgres' | 'local_sqlite' | 'memory' | 'misconfigured';
+const supabaseEnv = getSupabaseEnv();
 
-export interface PersistenceBackendInfo {
-  backend: PersistenceBackendKind;
-  isRemoteSupabase: boolean;
-  localSqliteAllowed: boolean;
-  label: string;
-  message: string;
-  reason?: string;
-}
+export const isSupabaseConfigured: boolean = supabaseEnv.isConfigured;
 
-const globalForDb = globalThis as unknown as {
-  __calibrall_sqlite_db?: any;
-  __calibrall_sqlite_init_attempted?: boolean;
-};
+export const supabase: SupabaseClient | null = supabaseEnv.isConfigured
+  ? createClient(supabaseEnv.url, supabaseEnv.key, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    })
+  : null;
+
+let cachedLocalDb: any = null;
+let attemptedLocalDb = false;
 
 export function getLocalDatabase(): any | null {
   if (typeof window !== 'undefined') return null;
-  if (globalForDb.__calibrall_sqlite_db) return globalForDb.__calibrall_sqlite_db;
-  if (globalForDb.__calibrall_sqlite_init_attempted) return null;
-  globalForDb.__calibrall_sqlite_init_attempted = true;
+  if (isProductionRuntime()) return null;
+  if (attemptedLocalDb) return cachedLocalDb;
+  attemptedLocalDb = true;
 
   try {
-    // Load Node built-ins dynamically so client bundles never choke on node: URIs
+    // Use Node 22 built-in node:sqlite, fs, and path without bundling them on the client
     const req = eval('require') as NodeRequire;
-    const path = req('node:path') as typeof import('node:path');
-    const fs = req('node:fs') as typeof import('node:fs');
-    const sqliteMod = req('node:sqlite');
-    const dbDir = path.join(process.cwd(), 'data');
-    if (!fs.existsSync(dbDir)) {
-      fs.mkdirSync(dbDir, { recursive: true });
+    const fsMod = req('node:fs') as typeof import('node:fs');
+    const pathMod = req('node:path') as typeof import('node:path');
+    const sqlite = req('node:sqlite') as { DatabaseSync: new (p: string) => any };
+    const dbDir = pathMod.join(process.cwd(), 'data');
+    if (!fsMod.existsSync(dbDir)) {
+      fsMod.mkdirSync(dbDir, { recursive: true });
     }
-    const dbPath = path.join(dbDir, 'supabase.db');
-    const db = new sqliteMod.DatabaseSync(dbPath);
+    const dbPath = pathMod.join(dbDir, 'supabase.db');
+    const db = new sqlite.DatabaseSync(dbPath);
     try {
       db.exec('PRAGMA journal_mode = WAL;');
       db.exec('PRAGMA busy_timeout = 5000;');
     } catch {
-      // ignore pragma errors on read-only fs
+      // ignore pragma warnings
     }
-    globalForDb.__calibrall_sqlite_db = db;
-    return db;
-  } catch (err) {
-    console.warn('[Calibrall] Local SQLite unavailable, using in-memory fallback:', (err as Error)?.message);
+    cachedLocalDb = db;
+    return cachedLocalDb;
+  } catch (err: any) {
+    console.warn('[supabase/client] Local SQLite unavailable:', err?.message || err);
+    cachedLocalDb = null;
     return null;
   }
 }
 
 export function persistenceBackendInfo(): PersistenceBackendInfo {
-  if (getEnvSupabaseConfig().configured) {
+  const localAllowed = !isProductionRuntime();
+  if (isSupabaseConfigured && supabase) {
     return {
       backend: 'supabase_postgres',
       isRemoteSupabase: true,
-      localSqliteAllowed: false,
-      label: 'Supabase PostgreSQL',
-      message: 'Connected to remote Supabase PostgreSQL.',
+      isLocalSqlite: false,
+      localSqliteAllowed: localAllowed,
+      configured: true,
+      message: 'Connected to remote Supabase PostgreSQL backend.',
     };
   }
-  const allowLocal = !isProductionRuntime();
-  if (typeof window === 'undefined' && allowLocal && getLocalDatabase()) {
+  if (localAllowed && getLocalDatabase()) {
     return {
       backend: 'local_sqlite',
       isRemoteSupabase: false,
+      isLocalSqlite: true,
       localSqliteAllowed: true,
-      label: 'Local SQLite (data/supabase.db)',
+      configured: true,
       message: 'Using local SQLite database at data/supabase.db.',
     };
   }
   return {
-    backend: 'local_sqlite',
+    backend: 'misconfigured',
     isRemoteSupabase: false,
-    localSqliteAllowed: allowLocal,
-    label: 'In-memory fallback',
-    message: 'Supabase credentials are not configured in this environment.',
-    reason: 'Supabase credentials are not configured in this environment.',
+    isLocalSqlite: false,
+    localSqliteAllowed: localAllowed,
+    configured: false,
+    message:
+      'No persistence backend configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY or enable local SQLite.',
   };
 }
 
-export function assertPersistenceConfigured(context?: string): void {
+export function assertPersistenceConfigured(): void {
   const info = persistenceBackendInfo();
-  if (info.backend === 'misconfigured') {
-    throw new Error(
-      `Persistence backend misconfigured${context ? ` (${context})` : ''}: ${info.reason || 'Configure Supabase credentials.'}`
-    );
+  if (!info.configured) {
+    throw new Error(info.message);
   }
 }
-
-function createNoOpQueryBuilder() {
-  const emptyResult = { data: [] as any[], error: null as any, count: 0 };
-  const builder: any = new Proxy(
-    {},
-    {
-      get(_target, prop) {
-        if (prop === 'then') {
-          return (resolve: any, reject?: any) => Promise.resolve(emptyResult).then(resolve, reject);
-        }
-        if (prop === 'catch') {
-          return (reject: any) => Promise.resolve(emptyResult).catch(reject);
-        }
-        if (prop === 'finally') {
-          return (cb: any) => Promise.resolve(emptyResult).finally(cb);
-        }
-        if (prop === 'single' || prop === 'maybeSingle') {
-          return async () => ({ data: null, error: null });
-        }
-        return () => builder;
-      },
-    }
-  );
-  return builder;
-}
-
-function createFallbackSupabaseClient(): SupabaseClient {
-  return {
-    from: () => createNoOpQueryBuilder(),
-    rpc: async () => ({ data: null, error: null }),
-    auth: {
-      getSession: async () => ({ data: { session: null }, error: null }),
-      getUser: async () => ({ data: { user: null }, error: null }),
-      signOut: async () => ({ error: null }),
-      admin: {
-        listUsers: async () => ({ data: { users: [] }, error: null }),
-        getUserById: async () => ({ data: { user: null }, error: null }),
-        deleteUser: async () => ({ data: null, error: null }),
-      },
-    },
-  } as unknown as SupabaseClient;
-}
-
-const cfg = getEnvSupabaseConfig();
-export const supabase: SupabaseClient = cfg.configured
-  ? createClient(cfg.url, cfg.key, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-      },
-    })
-  : createFallbackSupabaseClient();

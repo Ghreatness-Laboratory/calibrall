@@ -861,6 +861,9 @@ function buildHumanExclusionReason(params: {
     ) {
       return 'No half time goal statistics available for this league';
     }
+    if (code.startsWith('DNB_')) {
+      return 'Draw no bet is substitute only and not stored as a primary recommendation';
+    }
     return 'Market not present on stored pre match board';
   }
   if (gateStatusText) {
@@ -1555,10 +1558,21 @@ function finalizeMarketFinderResponse(params: {
           } ${dayPhrase}, ${qualifyingTotal} qualify, ${excludedCount} below the minimum or abstained`
         );
 
-  const selectedIsShots = isShotsMarketCode(selectedVariant.marketCode);
+  const selectedCodeUpper = selectedVariant.marketCode.toUpperCase();
+  const selectedIsShots = isShotsMarketCode(selectedCodeUpper);
   const selectedIsSot =
-    selectedVariant.marketCode.toUpperCase().startsWith('SOT_') ||
-    selectedVariant.marketCode.toUpperCase().startsWith('TEAM_SOT_');
+    selectedCodeUpper.startsWith('SOT_') ||
+    selectedCodeUpper.startsWith('TEAM_SOT_');
+  const selectedIsDraw =
+    selectedCodeUpper === '1X2_DRAW' ||
+    selectedCodeUpper === '2H_RESULT_DRAW' ||
+    selectedCodeUpper === 'COMBO_DRAW_OR_O25' ||
+    selectedCodeUpper === 'CORNERS_1X2_DRAW';
+  const selectedIsDnb = selectedCodeUpper.startsWith('DNB_');
+  const selectedIsLowCappedDraw =
+    selectedCodeUpper === 'DC_12' ||
+    selectedCodeUpper === '2H_DC_12' ||
+    selectedCodeUpper === 'CORNERS_1X2_DRAW';
 
   const emptyMessage =
     totalRows === 0
@@ -1571,6 +1585,14 @@ function finalizeMarketFinderResponse(params: {
               : `No stored shots data or shadow predictions are available ${dayPhrase} yet. This Over only Experimental market shows real data only.`
             : view === 'by_market' && selectedIsShots && minTier !== 'LOW'
             ? 'Experimental shots previews are capped at Low tier until 40 settled shadow picks clear the 95% interval check. Switch Minimum tier to Low to inspect stored previews.'
+            : view === 'by_market' && windowFixturesCount === 0 && (selectedIsDraw || selectedIsDnb || selectedCodeUpper.startsWith('DC_') || selectedCodeUpper.startsWith('2H_DC_'))
+            ? `No upcoming fixtures are stored ${dayPhrase}, so ${selectedVariant.label} has no qualifying games yet.`
+            : view === 'by_market' && selectedIsDnb
+            ? `Draw no bet (${selectedVariant.label}) is substitute only and is not promoted as a primary board pick. No fixtures qualify ${dayPhrase}.`
+            : view === 'by_market' && selectedCodeUpper === '1X2_DRAW'
+            ? `No game qualifies for Draw (X) ${dayPhrase}. Draw requires at least 30% probability, is disabled on UK leagues (95% CI includes 0), and is enabled on EU leagues.`
+            : view === 'by_market' && selectedIsLowCappedDraw && minTier !== 'LOW'
+            ? `${selectedVariant.label} is capped at Low tier because its walk forward interval does not beat base rate. Switch Minimum tier to Low to inspect stored entries.`
             : day === 'today'
             ? view === 'top_picks'
               ? 'No game qualifies for top picks today. The model abstains when evidence is weak.'

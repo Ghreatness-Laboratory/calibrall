@@ -1,24 +1,36 @@
-interface CacheEntry<T = any> {
-  data: T;
-  status: number;
-  ok: boolean;
-  expiresAt: number;
-}
-
-const memoryCache = new Map<string, CacheEntry>();
-const inFlight = new Map<string, Promise<{ ok: boolean; status: number; data: any }>>();
-
-export interface CachedFetchOptions {
-  ttlMs?: number;
-  bypassCache?: boolean;
-  signal?: AbortSignal;
-}
-
 export interface CachedFetchResult<T = any> {
   ok: boolean;
   status: number;
   data: T | null;
   fromCache?: boolean;
+  error?: string;
+}
+
+export interface CachedFetchOptions {
+  ttlMs?: number;
+  bypassCache?: boolean;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+interface CacheEntry {
+  expiresAt: number;
+  result: CachedFetchResult<any>;
+}
+
+const memoryCache = new Map<string, CacheEntry>();
+const inFlight = new Map<string, Promise<CachedFetchResult<any>>>();
+
+export function bustClientFetchCache(prefixOrUrl?: string): void {
+  if (!prefixOrUrl) {
+    memoryCache.clear();
+    return;
+  }
+  for (const key of Array.from(memoryCache.keys())) {
+    if (key === prefixOrUrl || key.startsWith(prefixOrUrl) || key.includes(prefixOrUrl)) {
+      memoryCache.delete(key);
+    }
+  }
 }
 
 export async function cachedFetchJson<T = any>(
@@ -28,66 +40,55 @@ export async function cachedFetchJson<T = any>(
   const ttlMs = options.ttlMs ?? 60_000;
   const now = Date.now();
 
-  if (!options.bypassCache) {
+  if (!options.bypassCache && ttlMs > 0) {
     const cached = memoryCache.get(url);
     if (cached && cached.expiresAt > now) {
-      return {
-        ok: cached.ok,
-        status: cached.status,
-        data: cached.data as T,
-        fromCache: true,
-      };
-    }
-
-    const existing = inFlight.get(url);
-    if (existing) {
-      const res = await existing;
-      return { ...res, fromCache: true };
+      return { ...cached.result, fromCache: true };
     }
   }
 
-  const reqPromise = (async () => {
+  if (!options.bypassCache) {
+    const pending = inFlight.get(url);
+    if (pending) return pending as Promise<CachedFetchResult<T>>;
+  }
+
+  const req = (async (): Promise<CachedFetchResult<T>> => {
     try {
       const res = await fetch(url, {
         cache: 'no-store',
+        headers: options.headers,
         signal: options.signal,
       });
-      let data: any = null;
+      let data: T | null = null;
       try {
-        data = await res.json();
+        data = (await res.json()) as T;
       } catch {
         data = null;
       }
-      const result = { ok: res.ok, status: res.status, data };
+      const result: CachedFetchResult<T> = {
+        ok: res.ok,
+        status: res.status,
+        data,
+        fromCache: false,
+      };
       if (res.ok && ttlMs > 0) {
-        memoryCache.set(url, {
-          ...result,
-          expiresAt: Date.now() + ttlMs,
-        });
+        memoryCache.set(url, { expiresAt: Date.now() + ttlMs, result });
       }
       return result;
-    } catch {
-      return { ok: false, status: 0, data: null };
+    } catch (err: any) {
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        error: err?.message || 'Network request failed',
+      };
     } finally {
       inFlight.delete(url);
     }
   })();
 
   if (!options.bypassCache) {
-    inFlight.set(url, reqPromise);
+    inFlight.set(url, req);
   }
-
-  return reqPromise;
-}
-
-export function bustClientFetchCache(prefix?: string): void {
-  if (!prefix) {
-    memoryCache.clear();
-    return;
-  }
-  for (const key of Array.from(memoryCache.keys())) {
-    if (key.includes(prefix)) {
-      memoryCache.delete(key);
-    }
-  }
+  return req;
 }

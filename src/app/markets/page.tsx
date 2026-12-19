@@ -1094,6 +1094,19 @@ export default function MarketFinderPage() {
                       <Lock className="w-3.5 h-3.5 shrink-0" />
                       <span>Market finder only (awaiting 40 picks)</span>
                     </button>
+                  ) : row.marketCode === '1X2_DRAW' ||
+                    row.marketCode === '2H_RESULT_DRAW' ||
+                    row.marketCode === 'CORNERS_1X2_DRAW' ||
+                    row.marketCode.startsWith('DNB_') ||
+                    row.marketCode.startsWith('CORRECT_SCORE') ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="flex-1 min-h-[44px] px-3.5 rounded-[11px] border border-[var(--line)] bg-[var(--surface-2)] text-[12px] font-semibold text-[var(--text-2)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-not-allowed opacity-80"
+                    >
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Markets only</span>
+                    </button>
                   ) : (
                     <button
                       type="button"

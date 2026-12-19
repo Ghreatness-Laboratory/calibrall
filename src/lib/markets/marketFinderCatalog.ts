@@ -250,6 +250,77 @@ const RAW_MARKET_FINDER_FAMILIES: MarketFinderFamily[] = [
     ],
   },
   {
+    id: 'draw',
+    label: 'Draw',
+    description: 'Full time, 2nd half, corners, and combo draw options. Markets only.',
+    defaultMarketCode: '1X2_DRAW',
+    variants: [
+      {
+        marketCode: '1X2_DRAW',
+        label: 'Draw (X)',
+        shortLabel: 'Draw (X)',
+        familyId: 'draw',
+        optionType: 'draw',
+        marketCategory: 'match_result',
+        period: 'Regular time',
+      },
+      {
+        marketCode: '2H_RESULT_DRAW',
+        label: '2nd half result: Draw',
+        shortLabel: '2H Draw',
+        familyId: 'draw',
+        optionType: 'second_half_result',
+        marketCategory: 'half_time',
+        period: '2nd half',
+      },
+      {
+        marketCode: 'CORNERS_1X2_DRAW',
+        label: 'Corners 1X2: Equal corners',
+        shortLabel: 'Equal corners',
+        familyId: 'draw',
+        optionType: 'corners',
+        marketCategory: 'total_corners',
+        period: 'Regular time',
+      },
+      {
+        marketCode: 'COMBO_DRAW_OR_O25',
+        label: 'Draw or Over 2.5 goals',
+        shortLabel: 'Draw or O2.5',
+        familyId: 'draw',
+        optionType: 'double_chance',
+        marketCategory: 'combos',
+        line: 2.5,
+        period: 'Regular time',
+      },
+    ],
+  },
+  {
+    id: 'draw_no_bet',
+    label: 'Draw no bet (DNB)',
+    description: 'Stake refunded on a regular time draw. Substitute only market in Markets.',
+    defaultMarketCode: 'DNB_HOME',
+    variants: [
+      {
+        marketCode: 'DNB_HOME',
+        label: 'Home draw no bet (DNB)',
+        shortLabel: 'Home DNB',
+        familyId: 'draw_no_bet',
+        optionType: 'draw_no_bet',
+        marketCategory: 'draw_no_bet',
+        period: 'Regular time',
+      },
+      {
+        marketCode: 'DNB_AWAY',
+        label: 'Away draw no bet (DNB)',
+        shortLabel: 'Away DNB',
+        familyId: 'draw_no_bet',
+        optionType: 'draw_no_bet',
+        marketCategory: 'draw_no_bet',
+        period: 'Regular time',
+      },
+    ],
+  },
+  {
     id: 'btts',
     label: 'BTTS and goal combos',
     description: 'Both teams to score and combined over or under 2.5 options.',
@@ -597,6 +668,24 @@ export function findMarketFinderVariant(
 ): { family: MarketFinderFamily; variant: MarketFinderVariant } {
   const catalog = getMarketFinderCatalog();
   const normCode = String(marketCode || '').trim().toUpperCase();
+  const normFam = String(familyId || '').trim().toLowerCase();
+  if (normFam) {
+    const matchedFam = catalog.find((f) => f.id === normFam);
+    if (matchedFam) {
+      if (normCode) {
+        const hitInFam = matchedFam.variants.find((v) => v.marketCode.toUpperCase() === normCode);
+        if (hitInFam) {
+          return { family: matchedFam, variant: hitInFam };
+        }
+      }
+      const defVar =
+        matchedFam.variants.find((v) => v.marketCode === matchedFam.defaultMarketCode) ||
+        matchedFam.variants[0];
+      if (!normCode) {
+        return { family: matchedFam, variant: defVar };
+      }
+    }
+  }
   if (normCode) {
     for (const fam of catalog) {
       const hit = fam.variants.find((v) => v.marketCode.toUpperCase() === normCode);
@@ -605,7 +694,6 @@ export function findMarketFinderVariant(
       }
     }
   }
-  const normFam = String(familyId || '').trim().toLowerCase();
   if (normFam) {
     const matchedFam = catalog.find((f) => f.id === normFam);
     if (matchedFam) {
@@ -654,6 +742,26 @@ export function getMarketEvidenceSummary(marketCode: string): MarketEvidenceSumm
     c === 'CORNERS_O95' ||
     c === 'CORNERS_U95' ||
     c === 'CARDS_O45';
+
+  if (c.startsWith('DNB_')) {
+    return {
+      badge: 'Evidence: substitute only, Markets only',
+      detail: 'Draw no bet refunds stakes on a draw. Not promoted as a primary board pick; shown here with an honest empty state when none qualify.',
+      hasMarketPriceBenchmark: false,
+      isSpeculativeOnly: true,
+      isExperimental: false,
+    };
+  }
+
+  if (c === '1X2_DRAW') {
+    return {
+      badge: 'Evidence: EU gate enabled, UK gate disabled',
+      detail: 'Draw requires >= 30% model probability. Disabled on UK leagues (BSS 0.0018, 95% CI [-0.001, 0.0048]); enabled on EU leagues (BSS 0.0101).',
+      hasMarketPriceBenchmark: true,
+      isSpeculativeOnly: false,
+      isExperimental: false,
+    };
+  }
 
   if (isPricedLineBenchmark) {
     if (c === 'TOTAL_GOALS_O25' || c === 'TOTAL_GOALS_U25' || c.startsWith('1X2_') || c.startsWith('AH_')) {
