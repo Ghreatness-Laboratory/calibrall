@@ -1,5 +1,5 @@
 export const AUTH_NEXT_COOKIE_NAME = 'calibrall_auth_next';
-export const DEFAULT_AUTH_REDIRECT_PATH = '/fixtures';
+export const DEFAULT_AUTH_REDIRECT_PATH = '/dashboard';
 
 const DISALLOWED_AUTH_LOOP_PREFIXES = [
   '/login',

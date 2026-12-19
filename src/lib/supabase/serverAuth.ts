@@ -120,7 +120,7 @@ export function normalizePendingTier(raw: unknown): 'pro' | 'premium' | null {
   return null;
 }
 
-export function isSafeRedirectPath(raw: string | null | undefined, fallback: string = '/fixtures'): string {
+export function isSafeRedirectPath(raw: string | null | undefined, fallback: string = '/dashboard'): string {
   if (!raw || typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
   if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {

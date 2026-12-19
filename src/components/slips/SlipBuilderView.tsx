@@ -59,7 +59,7 @@ import {
 import SlipCard from './SlipCard';
 import SlipFiltersSheet from './SlipFiltersSheet';
 
-const TARGET_CHIPS = [2, 3, 4, 5, 10, 20, 50, 100, 500, 1000, 10000] as const;
+const TARGET_CHIPS = [1.5, 2, 3, 4, 5, 10, 20, 50, 100, 500, 1000, 10000] as const;
 const MAX_LEGS_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20] as const;
 
 function parseTargetInput(raw: string): number {
@@ -69,7 +69,8 @@ function parseTargetInput(raw: string): number {
 }
 
 function formatTargetChip(val: number): string {
-  return val >= 1000 ? val.toLocaleString('en-US') : String(val);
+  if (val >= 1000) return val.toLocaleString('en-US');
+  return Number.isInteger(val) ? String(val) : val.toFixed(2);
 }
 
 function formatCustomInputDisplay(val: number): string {

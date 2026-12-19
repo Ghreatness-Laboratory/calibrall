@@ -313,7 +313,7 @@ export function computeEffectiveEntitlements(profile: {
 }
 
 export function isSafeRedirectPath(raw: string | null | undefined): string {
-  return sanitizeNextRedirect(raw, '/fixtures');
+  return sanitizeNextRedirect(raw, '/dashboard');
 }
 
 export function mapRowToProfile(
@@ -847,7 +847,10 @@ export async function getMiddlewareAuthSession(
     });
 
     const userResult = await withAuthTimeout(supabase.auth.getUser(), AUTH_CALL_TIMEOUT_MS);
-    if (userResult.timedOut || userResult.value.error || !userResult.value.data?.user) {
+    if (userResult.timedOut) {
+      return null;
+    }
+    if (userResult.value.error || !userResult.value.data?.user) {
       clearAuthCookiesOnResponse(request, getRes(), isHttps);
       return null;
     }
@@ -872,7 +875,6 @@ export async function getMiddlewareAuthSession(
     }
     return buildServerAuthSessionFromUserAndProfile(user, profileResult.value);
   } catch {
-    clearAuthCookiesOnResponse(request, getRes(), isHttps);
     return null;
   }
 }
