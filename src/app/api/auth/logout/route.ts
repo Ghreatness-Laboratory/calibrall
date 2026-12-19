@@ -50,7 +50,12 @@ export async function POST(request: Request) {
 
   for (const c of cookieStore.getAll()) {
     if (c.name.startsWith('sb-') || c.name === 'calibrall_tier') {
-      response.cookies.set(c.name, '', { path: '/', maxAge: 0 });
+      response.cookies.set(c.name, '', {
+        path: '/',
+        maxAge: 0,
+        sameSite: 'lax',
+        ...(isHttps ? { secure: true } : {}),
+      });
     }
   }
 

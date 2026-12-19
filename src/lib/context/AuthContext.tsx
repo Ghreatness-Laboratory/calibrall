@@ -215,8 +215,14 @@ export function AuthProvider({
               AUTH_SESSION_TIMEOUT_MS
             );
             if (!active) return;
-            if (sessionRes.timedOut || sessionRes.value.error) {
-              await clearBrokenSessionOnce(supabase);
+            if (sessionRes.timedOut) {
+              return;
+            }
+            if (sessionRes.value.error) {
+              const sErr = sessionRes.value.error as any;
+              if (sErr?.status === 401 || sErr?.status === 403 || /invalid|expired|jwt/i.test(String(sErr?.message || ''))) {
+                await clearBrokenSessionOnce(supabase);
+              }
               return;
             }
             if (sessionRes.value.data?.session) {
@@ -225,8 +231,14 @@ export function AuthProvider({
                 AUTH_SESSION_TIMEOUT_MS
               );
               if (!active) return;
-              if (userRes.timedOut || userRes.value.error || !userRes.value.data?.user) {
-                await clearBrokenSessionOnce(supabase);
+              if (userRes.timedOut) {
+                return;
+              }
+              if (userRes.value.error || !userRes.value.data?.user) {
+                const uErr = userRes.value.error as any;
+                if (!uErr || uErr?.status === 401 || uErr?.status === 403 || /invalid|expired|jwt|session.*not found/i.test(String(uErr?.message || ''))) {
+                  await clearBrokenSessionOnce(supabase);
+                }
                 return;
               }
               await refreshProfile();

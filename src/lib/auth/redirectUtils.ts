@@ -86,14 +86,23 @@ export interface OriginLikeRequest {
  */
 export function resolveCallbackOrigin(request: OriginLikeRequest): string {
   const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const hostHeader = request.headers.get('host')?.split(',')[0]?.trim();
   const forwardedProtoRaw = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const isLoopbackHost = (h?: string) =>
+    Boolean(h && /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(h));
   const forwardedProto =
     forwardedProtoRaw === 'http' || forwardedProtoRaw === 'https'
       ? forwardedProtoRaw
-      : 'https';
+      : process.env.NODE_ENV === 'production' || (forwardedHost && !isLoopbackHost(forwardedHost)) || (hostHeader && !isLoopbackHost(hostHeader))
+      ? 'https'
+      : 'http';
 
   if (forwardedHost && /^[a-z0-9.-]+(:\d+)?$/i.test(forwardedHost)) {
     return `${forwardedProto}://${forwardedHost}`;
+  }
+
+  if (hostHeader && /^[a-z0-9.-]+(:\d+)?$/i.test(hostHeader) && !isLoopbackHost(hostHeader)) {
+    return `${forwardedProto}://${hostHeader}`;
   }
 
   const nextOrigin = request.nextUrl.origin;

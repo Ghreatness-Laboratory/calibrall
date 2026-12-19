@@ -8,6 +8,7 @@ import {
   isSupabaseUserConfirmed,
   type ServerProfileRecord,
 } from '@/lib/supabase/serverAuth';
+import { countSupabaseAuthCookies } from '@/lib/supabase/authCore';
 import {
   AUTH_NEXT_COOKIE_NAME,
   resolveCallbackOrigin,
@@ -117,11 +118,13 @@ export async function handleAuthCallback(
     ...(isHttps ? { secure: true } : {}),
   });
 
+  let setCookieCount = 0;
   const cookieAdapter = {
     getAll() {
       return request.cookies.getAll();
     },
     setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
+      setCookieCount += cookiesToSet.length;
       cookiesToSet.forEach(({ name, value, options }) => {
         redirectResponse.cookies.set(name, value, {
           path: '/',
@@ -162,9 +165,28 @@ export async function handleAuthCallback(
           console.error('[auth/callback] profile provisioning notice:', provErr);
         }
       }
+      console.info('[auth:callback]', {
+        origin,
+        isHttps,
+        hasSbCookie: countSupabaseAuthCookies(request.cookies.getAll()) > 0,
+        setCookieCount,
+        flow: 'code',
+        outcome: 'ok',
+        redirect: nextPath,
+      });
       return redirectResponse;
     }
-    console.error('[auth/callback] exchangeCodeForSession error:', error?.message || error);
+    console.info('[auth:callback]', {
+      origin,
+      isHttps,
+      hasSbCookie: countSupabaseAuthCookies(request.cookies.getAll()) > 0,
+      setCookieCount,
+      flow: 'code',
+      outcome: 'error',
+      errorStatus: (error as any)?.status ?? null,
+      errorCode: (error as any)?.code ?? null,
+      redirect: '/login?error=auth_callback_failed',
+    });
   }
 
   if (tokenHash && type) {
@@ -186,11 +208,40 @@ export async function handleAuthCallback(
           console.error('[auth/callback] otp profile provisioning notice:', provErr);
         }
       }
+      console.info('[auth:callback]', {
+        origin,
+        isHttps,
+        hasSbCookie: countSupabaseAuthCookies(request.cookies.getAll()) > 0,
+        setCookieCount,
+        flow: 'otp',
+        outcome: 'ok',
+        redirect: nextPath,
+      });
       return redirectResponse;
     }
-    console.error('[auth/callback] verifyOtp error:', error?.message || error);
+    console.info('[auth:callback]', {
+      origin,
+      isHttps,
+      hasSbCookie: countSupabaseAuthCookies(request.cookies.getAll()) > 0,
+      setCookieCount,
+      flow: 'otp',
+      outcome: 'error',
+      errorStatus: (error as any)?.status ?? null,
+      errorCode: (error as any)?.code ?? null,
+      redirect: '/login?error=auth_callback_failed',
+    });
   }
 
+  console.info('[auth:callback]', {
+    origin,
+    isHttps,
+    hasSbCookie: countSupabaseAuthCookies(request.cookies.getAll()) > 0,
+    setCookieCount,
+    hasCode: Boolean(code),
+    hasTokenHash: Boolean(tokenHash),
+    outcome: 'failed',
+    redirect: '/login?error=auth_callback_failed',
+  });
   const failRes = NextResponse.redirect(`${origin}/login?error=auth_callback_failed`);
   for (const c of redirectResponse.cookies.getAll()) {
     failRes.cookies.set(c);

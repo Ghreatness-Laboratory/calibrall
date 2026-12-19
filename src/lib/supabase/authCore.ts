@@ -776,6 +776,31 @@ export function hasAuthCookieInList(
   );
 }
 
+export function isDefinitiveAuthError(error: any): boolean {
+  if (!error) return false;
+  const status = typeof error.status === 'number' ? error.status : 0;
+  if (status === 401 || status === 403) return true;
+  if (status === 0 || status >= 500 || status === 429) return false;
+  const code = String(error.code || '').toLowerCase();
+  const msg = String(error.message || '').toLowerCase();
+  if (
+    code.includes('session_not_found') ||
+    code.includes('refresh_token') ||
+    code.includes('invalid_jwt') ||
+    code.includes('bad_jwt') ||
+    code.includes('user_not_found')
+  ) {
+    return true;
+  }
+  return /invalid|expired|jwt|session.*not found|refresh token|auth session missing/i.test(msg);
+}
+
+export function countSupabaseAuthCookies(
+  cookieList: ReadonlyArray<{ name: string; value?: string }>
+): number {
+  return cookieList.filter((c) => Boolean(c.value) && c.name.startsWith('sb-')).length;
+}
+
 /**
  * Middleware-specific auth resolver supporting NextRequest + NextResponse cookie refresh
  * (recreating NextResponse.next({ request }) so Server Components see refreshed cookies too)
@@ -785,7 +810,11 @@ export async function getMiddlewareAuthSession(
   request: NextRequest,
   responseOrHolder: NextResponse | { response: NextResponse }
 ): Promise<ServerAuthSession | null> {
-  if (!hasAuthCookieInList(request.cookies.getAll())) {
+  const allCookies = request.cookies.getAll();
+  const sbChunkCount = countSupabaseAuthCookies(allCookies);
+  const hasAuthCookie = hasAuthCookieInList(allCookies);
+  const pathname = request.nextUrl.pathname;
+  if (!hasAuthCookie) {
     return null;
   }
 
@@ -801,6 +830,15 @@ export async function getMiddlewareAuthSession(
   const { url, anonKey, isAuthConfigured } = getServerSupabaseConfig();
   if (!isAuthConfigured) {
     if (!isLocalAuthAllowed()) {
+      console.info('[auth:middleware]', {
+        path: pathname,
+        hasAuthCookie,
+        sbChunkCount,
+        isHttps,
+        authConfigured: false,
+        getUser: 'skipped_unconfigured',
+        redirect: null,
+      });
       return null;
     }
     try {
@@ -810,6 +848,16 @@ export async function getMiddlewareAuthSession(
         if (localToken) {
           clearAuthCookiesOnResponse(request, getRes(), isHttps);
         }
+        console.info('[auth:middleware]', {
+          path: pathname,
+          hasAuthCookie,
+          sbChunkCount,
+          isHttps,
+          source: 'local',
+          getUser: 'invalid_local',
+          clearedCookies: Boolean(localToken),
+          redirect: null,
+        });
         return null;
       }
       return buildLocalFallbackSession(payload);
@@ -819,6 +867,7 @@ export async function getMiddlewareAuthSession(
   }
 
   try {
+    let refreshedCount = 0;
     const supabase = createServerClient(url, anonKey, {
       global: {
         fetch: createFetchWithTimeout(AUTH_CALL_TIMEOUT_MS),
@@ -828,6 +877,7 @@ export async function getMiddlewareAuthSession(
           return request.cookies.getAll();
         },
         setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
+          refreshedCount += cookiesToSet.length;
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
           if (!(responseOrHolder instanceof NextResponse)) {
             const refreshedRes = NextResponse.next({ request });
@@ -848,14 +898,51 @@ export async function getMiddlewareAuthSession(
 
     const userResult = await withAuthTimeout(supabase.auth.getUser(), AUTH_CALL_TIMEOUT_MS);
     if (userResult.timedOut) {
+      console.info('[auth:middleware]', {
+        path: pathname,
+        hasAuthCookie,
+        sbChunkCount,
+        isHttps,
+        getUser: 'timeout',
+        refreshedCount,
+        clearedCookies: false,
+        redirect: null,
+      });
       return null;
     }
-    if (userResult.value.error || !userResult.value.data?.user) {
-      clearAuthCookiesOnResponse(request, getRes(), isHttps);
+    const authErr = userResult.value.error;
+    const user = userResult.value.data?.user;
+    if (authErr || !user) {
+      const definitive = !authErr || isDefinitiveAuthError(authErr);
+      if (definitive) {
+        clearAuthCookiesOnResponse(request, getRes(), isHttps);
+      }
+      console.info('[auth:middleware]', {
+        path: pathname,
+        hasAuthCookie,
+        sbChunkCount,
+        isHttps,
+        getUser: 'error',
+        errorStatus: (authErr as any)?.status ?? null,
+        errorCode: (authErr as any)?.code ?? null,
+        refreshedCount,
+        clearedCookies: definitive,
+        redirect: null,
+      });
       return null;
     }
 
-    const user = userResult.value.data.user;
+    console.info('[auth:middleware]', {
+      path: pathname,
+      hasAuthCookie,
+      sbChunkCount,
+      isHttps,
+      getUser: 'ok',
+      refreshedCount,
+      clearedCookies: false,
+      redirect: null,
+    });
+
     const fallbackName =
       (user.user_metadata?.display_name as string | undefined) ||
       (user.user_metadata?.full_name as string | undefined) ||
@@ -874,7 +961,17 @@ export async function getMiddlewareAuthSession(
       return null;
     }
     return buildServerAuthSessionFromUserAndProfile(user, profileResult.value);
-  } catch {
+  } catch (err: any) {
+    console.info('[auth:middleware]', {
+      path: pathname,
+      hasAuthCookie,
+      sbChunkCount,
+      isHttps,
+      getUser: 'exception',
+      errorCode: err?.name || 'Error',
+      clearedCookies: false,
+      redirect: null,
+    });
     return null;
   }
 }

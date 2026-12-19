@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { getLocalDatabase, isProductionRuntime } from '@/lib/supabase/client';
@@ -9,6 +10,12 @@ import {
 } from '@/lib/auth/localSession';
 import { getLocalProfileRow } from '@/lib/auth/localAuthDb';
 import { MS_PER_DAY, TRIAL_TIER } from '@/lib/tiers';
+import {
+  AUTH_CALL_TIMEOUT_MS,
+  countSupabaseAuthCookies,
+  createFetchWithTimeout,
+  withAuthTimeout,
+} from '@/lib/supabase/authCore';
 
 export type AccountRole = 'user' | 'admin';
 export type AccountTier = 'free' | 'pro' | 'premium';
@@ -364,20 +371,180 @@ function readCookieFromHeader(header: string | null, name: string): string | nul
   return null;
 }
 
-export async function getServerAuthSession(request?: Request): Promise<ServerAuthSession | null> {
-  try {
-    let localCookie: string | null = null;
-    if (request) {
-      localCookie = readCookieFromHeader(request.headers.get('cookie'), LOCAL_SESSION_COOKIE_NAME);
-    } else {
-      try {
-        const cookieStore = cookies();
-        localCookie = cookieStore.get(LOCAL_SESSION_COOKIE_NAME)?.value ?? null;
-      } catch {
-        localCookie = null;
-      }
+function parseAllCookiesFromHeader(
+  header: string | null
+): Array<{ name: string; value: string }> {
+  if (!header) return [];
+  const out: Array<{ name: string; value: string }> = [];
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    const name = part.slice(0, eq).trim();
+    if (!name) continue;
+    const rawVal = part.slice(eq + 1).trim();
+    try {
+      out.push({ name, value: decodeURIComponent(rawVal) });
+    } catch {
+      out.push({ name, value: rawVal });
     }
+  }
+  return out;
+}
 
+export async function getServerAuthSession(request?: Request): Promise<ServerAuthSession | null> {
+  const allCookies = request
+    ? parseAllCookiesFromHeader(request.headers.get('cookie'))
+    : (() => {
+        try {
+          return cookies()
+            .getAll()
+            .map((c) => ({ name: c.name, value: c.value }));
+        } catch {
+          return [] as Array<{ name: string; value: string }>;
+        }
+      })();
+
+  const sbChunkCount = countSupabaseAuthCookies(allCookies);
+  const localCookie = allCookies.find((c) => c.name === LOCAL_SESSION_COOKIE_NAME)?.value ?? null;
+  const { url, anonKey, isAuthConfigured } = getServerSupabaseConfig();
+
+  if (isAuthConfigured && sbChunkCount > 0) {
+    try {
+      const supabase = createServerClient(url, anonKey, {
+        global: {
+          fetch: createFetchWithTimeout(AUTH_CALL_TIMEOUT_MS),
+        },
+        cookies: {
+          getAll() {
+            return allCookies;
+          },
+          setAll(_cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
+            // Read-only inside Server Components / bare Request helpers; middleware handles refresh writes.
+          },
+        },
+      });
+
+      const userResult = await withAuthTimeout(supabase.auth.getUser(), AUTH_CALL_TIMEOUT_MS);
+      if (userResult.timedOut) {
+        console.info('[auth:server]', {
+          hasSbCookie: true,
+          sbChunkCount,
+          hasLocalCookie: Boolean(localCookie),
+          getUser: 'timeout',
+        });
+        return null;
+      }
+
+      const authErr = userResult.value.error;
+      const authUser = userResult.value.data?.user;
+      if (authErr || !authUser) {
+        console.info('[auth:server]', {
+          hasSbCookie: true,
+          sbChunkCount,
+          hasLocalCookie: Boolean(localCookie),
+          getUser: 'error',
+          errorStatus: (authErr as any)?.status ?? null,
+          errorCode: (authErr as any)?.code ?? null,
+        });
+      } else {
+        const displayName =
+          (authUser.user_metadata?.display_name as string | undefined) ||
+          (authUser.user_metadata?.full_name as string | undefined) ||
+          (authUser.user_metadata?.name as string | undefined) ||
+          null;
+        const emailConfirmed = isSupabaseUserConfirmed(authUser);
+
+        let profile: ServerProfileRecord | null = null;
+        try {
+          profile = await fetchOrProvisionProfile({
+            userId: authUser.id,
+            email: authUser.email || '',
+            displayName,
+          });
+        } catch {
+          profile = null;
+        }
+
+        if (!profile) {
+          try {
+            const { data: ownRow } = await supabase
+              .from('profiles')
+              .select('*')
+              .eq('id', authUser.id)
+              .maybeSingle();
+            if (ownRow) {
+              profile = mapRowToProfile(ownRow);
+            }
+          } catch {
+            profile = null;
+          }
+        }
+
+        if (!profile) {
+          const createdAt = authUser.created_at || new Date().toISOString();
+          const createdMs = Date.parse(createdAt);
+          const safeBaseMs = Number.isFinite(createdMs) ? createdMs : Date.now();
+          profile = {
+            id: authUser.id,
+            email: authUser.email || '',
+            displayName: displayName || (authUser.email || '').split('@')[0] || 'Member',
+            role: 'user',
+            tier: TRIAL_TIER,
+            storedTier: TRIAL_TIER,
+            tierExpiresAt: null,
+            trialStartedAt: new Date(safeBaseMs).toISOString(),
+            trialEndsAt: new Date(safeBaseMs + 7 * MS_PER_DAY).toISOString(),
+            suspended: false,
+            emailConfirmed,
+            createdAt,
+          };
+        }
+
+        if (profile.suspended) {
+          console.info('[auth:server]', {
+            hasSbCookie: true,
+            sbChunkCount,
+            getUser: 'ok_suspended',
+          });
+          return null;
+        }
+
+        const entitlements = getEntitlements(profile, { emailConfirmed });
+        console.info('[auth:server]', {
+          hasSbCookie: true,
+          sbChunkCount,
+          source: 'supabase',
+          getUser: 'ok',
+        });
+        return {
+          user: {
+            id: authUser.id,
+            email: authUser.email || profile.email,
+            email_confirmed_at: authUser.email_confirmed_at ?? null,
+          },
+          profile: {
+            ...profile,
+            tier: entitlements.effectiveTier,
+            emailConfirmed,
+          },
+          effectiveTier: entitlements.effectiveTier,
+          isExpired: entitlements.isExpired,
+          isAdmin: profile.role === 'admin',
+          entitlements,
+          source: 'supabase',
+        };
+      }
+    } catch (err: any) {
+      console.info('[auth:server]', {
+        hasSbCookie: true,
+        sbChunkCount,
+        getUser: 'exception',
+        errorCode: err?.name || 'Error',
+      });
+    }
+  }
+
+  try {
     if (localCookie && isLocalAuthAllowed()) {
       const payload = await verifyLocalSessionToken(localCookie);
       if (payload) {
