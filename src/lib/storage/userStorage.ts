@@ -157,19 +157,37 @@ export function clearManualSlipLegs(): void {
   }
 }
 
-const DEFAULT_PREFERENCES: UserPreferences = {
+const DEFAULT_PREFERENCES = {
   oddsFormat: 'decimal',
   showImpliedProbability: true,
   defaultSport: 'football',
   monochromeMode: false,
   compactCards: false,
   minimumConfidence: 'MEDIUM',
-  savedCompetitionIds: [],
-};
+  savedCompetitionIds: [] as string[],
+  timezone: 'Africa/Lagos',
+  preferredCompetitions: [] as string[],
+  favoriteTeams: [] as string[],
+  preferredMarkets: [] as string[],
+  minProbabilityThreshold: 0.65,
+} as unknown as UserPreferences;
 
 export function getStoredPreferences(): UserPreferences {
   const stored = safeReadJson<Partial<UserPreferences>>(PREFERENCES_KEY, {});
-  return { ...DEFAULT_PREFERENCES, ...stored };
+  const merged = { ...DEFAULT_PREFERENCES, ...stored } as UserPreferences & Record<string, any>;
+  if (!Array.isArray(merged.preferredCompetitions)) {
+    merged.preferredCompetitions = [];
+  }
+  if (!Array.isArray(merged.favoriteTeams)) {
+    merged.favoriteTeams = [];
+  }
+  if (!Array.isArray(merged.preferredMarkets)) {
+    merged.preferredMarkets = [];
+  }
+  if (typeof merged.minProbabilityThreshold !== 'number' || !Number.isFinite(merged.minProbabilityThreshold)) {
+    merged.minProbabilityThreshold = 0.65;
+  }
+  return merged;
 }
 
 export function setStoredPreferences(patch: Partial<UserPreferences>): UserPreferences {
