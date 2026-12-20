@@ -101,15 +101,37 @@ function isEdgeSupabaseUserConfirmed(user: {
   return String(user.app_metadata?.provider || '').toLowerCase() === 'google';
 }
 
+export interface MiddlewareResponseHolder {
+  response: NextResponse;
+}
+
+function isMiddlewareResponseHolder(
+  target: NextResponse | MiddlewareResponseHolder | undefined
+): target is MiddlewareResponseHolder {
+  return (
+    target != null &&
+    typeof target === 'object' &&
+    'response' in target &&
+    !(target instanceof NextResponse)
+  );
+}
+
 export async function getMiddlewareAuthSession(
   request: NextRequest,
-  existingResponse?: NextResponse
+  responseTarget?: NextResponse | MiddlewareResponseHolder
 ): Promise<MiddlewareAuthSessionResult> {
-  let response =
-    existingResponse ??
-    NextResponse.next({
-      request,
-    });
+  let holder: MiddlewareResponseHolder | null = null;
+  let response: NextResponse;
+  if (isMiddlewareResponseHolder(responseTarget)) {
+    holder = responseTarget;
+    response = responseTarget.response;
+  } else {
+    response =
+      responseTarget ??
+      NextResponse.next({
+        request,
+      });
+  }
 
   const cfg = getEdgeSupabaseConfig();
   if (cfg.isConfigured) {
@@ -129,10 +151,13 @@ export async function getMiddlewareAuthSession(
                 // ignore read-only request cookie mutations
               }
             }
-            if (!existingResponse) {
+            if (holder || !responseTarget) {
               response = NextResponse.next({
                 request,
               });
+              if (holder) {
+                holder.response = response;
+              }
             }
             for (const { name, value, options } of cookiesToSet) {
               response.cookies.set(name, value, options);
