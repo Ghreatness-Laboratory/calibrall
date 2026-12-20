@@ -67,15 +67,17 @@ export interface TeamHistoricalStats {
   awayTeam2HGoalsAvg?: number;
   rollingCardsBaseline?: {
     avgTotalCards: number;
-    avgTeamCards: number;
-    o25Rate: number;
-    o35Rate: number;
-    o45Rate: number;
-    o55Rate: number;
-    homeO15Rate: number;
-    homeO25Rate: number;
-    awayO15Rate: number;
-    awayO25Rate: number;
+    avgTeamCards?: number;
+    o25Rate?: number;
+    o35Rate?: number;
+    o45Rate?: number;
+    o55Rate?: number;
+    homeO15Rate?: number;
+    homeO25Rate?: number;
+    awayO15Rate?: number;
+    awayO25Rate?: number;
+    sampleSize?: number;
+    [key: string]: any;
   };
 }
 
@@ -641,15 +643,14 @@ export function getMarketBaseline(
     const isOver = !marketCode.includes('_U');
     const l = line ?? 1.5;
     const rb = teamStats?.rollingCardsBaseline;
+    const rbTeamRate = isHomeTeam
+      ? (l <= 1.5 ? rb?.homeO15Rate : rb?.homeO25Rate)
+      : (l <= 1.5 ? rb?.awayO15Rate : rb?.awayO25Rate);
     let cOver: number;
-    if (rb) {
-      if (isHomeTeam) {
-        cOver = l <= 1.5 ? rb.homeO15Rate : rb.homeO25Rate;
-      } else {
-        cOver = l <= 1.5 ? rb.awayO15Rate : rb.awayO25Rate;
-      }
+    if (typeof rbTeamRate === 'number' && Number.isFinite(rbTeamRate)) {
+      cOver = rbTeamRate;
     } else {
-      const teamMean = (comp.avgCards || 4.1) / 2;
+      const teamMean = rb?.avgTeamCards ?? ((rb?.avgTotalCards ?? comp.avgCards ?? 4.1) / 2);
       let underP = 0;
       for (let k = 0; k <= Math.floor(l); k++) {
         underP += poissonProb(teamMean, k);
