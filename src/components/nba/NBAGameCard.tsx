@@ -7,6 +7,10 @@ import { Bookmark, ChevronRight, Lock } from 'lucide-react';
 import { toggleStoredSavedFixture, getStoredSavedFixtures } from '@/lib/storage/userStorage';
 import TeamCrest from '../TeamCrest';
 import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
+import {
+  resolveBasketballTeamDisplayName,
+  resolveBasketballTeamShortName,
+} from '@/lib/basketball/teamDisplay';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
 import type { BasketballMarketCategory } from '@/lib/basketball/markets';
 import { generateBasketballExplanationForPick } from '@/lib/prediction/explanationGenerator';
@@ -125,8 +129,10 @@ export default function NBAGameCard({
     ? 'Needs history: 1st half box score history unavailable'
     : evaluation?.abstentionReason || stats?.abstentionReason || 'Needs history';
 
-  const homeName = displayName(fixture.homeTeam) || fixture.homeTeam.shortName || fixture.homeTeam.name;
-  const awayName = displayName(fixture.awayTeam) || fixture.awayTeam.shortName || fixture.awayTeam.name;
+  const homeName = resolveBasketballTeamDisplayName(fixture.homeTeam) || displayName(fixture.homeTeam);
+  const awayName = resolveBasketballTeamDisplayName(fixture.awayTeam) || displayName(fixture.awayTeam);
+  const homeShortName = resolveBasketballTeamShortName(fixture.homeTeam) || homeName;
+  const awayShortName = resolveBasketballTeamShortName(fixture.awayTeam) || awayName;
   const isFinalized = isFinished || isPostponed || isCanceled;
 
   const hasFinalScores =
@@ -339,7 +345,10 @@ export default function NBAGameCard({
               size={28}
             />
             <div className="flex flex-col min-w-0">
-              <span className="font-display text-[14px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
+              <span className="font-display text-[14px] font-semibold text-[var(--text)] leading-tight line-clamp-2 sm:hidden">
+                {cleanDisplayText(homeShortName)}
+              </span>
+              <span className="font-display text-[14px] font-semibold text-[var(--text)] leading-tight line-clamp-2 hidden sm:block">
                 {cleanDisplayText(homeName)}
               </span>
               <span className="text-[10.5px] text-[var(--text-3)] tabular-nums leading-snug">
@@ -363,7 +372,10 @@ export default function NBAGameCard({
               size={28}
             />
             <div className="flex flex-col min-w-0">
-              <span className="font-display text-[14px] font-semibold text-[var(--text)] leading-tight line-clamp-2">
+              <span className="font-display text-[14px] font-semibold text-[var(--text)] leading-tight line-clamp-2 sm:hidden">
+                {cleanDisplayText(awayShortName)}
+              </span>
+              <span className="font-display text-[14px] font-semibold text-[var(--text)] leading-tight line-clamp-2 hidden sm:block">
                 {cleanDisplayText(awayName)}
               </span>
               <span className="text-[10.5px] text-[var(--text-3)] tabular-nums leading-snug">

@@ -1,102 +1,119 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+export type PersistenceBackendKind = 'supabase' | 'sqlite' | 'memory' | 'misconfigured';
+
 export interface PersistenceBackendInfo {
-  backend: 'supabase_postgres' | 'local_sqlite' | 'misconfigured';
+  backend: PersistenceBackendKind;
   isRemoteSupabase: boolean;
-  localSqliteAllowed: boolean;
+  isLocalSqlite: boolean;
+  isConfigured: boolean;
   message: string;
 }
 
-function resolveSupabaseEnv(): { url: string; key: string } {
+function getSupabaseEnv() {
   const url = (
     process.env.SUPABASE_URL ||
     process.env.NEXT_PUBLIC_SUPABASE_URL ||
     ''
   ).trim();
-  const key = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  const anonKey = (
     process.env.SUPABASE_ANON_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     ''
   ).trim();
-  const validUrl = Boolean(url && url.startsWith('https://') && !url.includes('your-project-id'));
-  return { url: validUrl ? url : '', key: validUrl ? key : '' };
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  return { url, anonKey, serviceKey };
 }
 
 export function isProductionRuntime(): boolean {
-  return process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
+  const env = (process.env.ENVIRONMENT || process.env.NODE_ENV || '').toLowerCase();
+  return env === 'production' || env === 'prod';
 }
 
-const resolvedEnv = resolveSupabaseEnv();
+const { url: _supaUrl, anonKey: _supaAnon, serviceKey: _supaService } = getSupabaseEnv();
+const _activeKey = _supaService || _supaAnon;
 
-export const isSupabaseConfigured: boolean = Boolean(resolvedEnv.url && resolvedEnv.key);
+export const isSupabaseConfigured: boolean = Boolean(
+  _supaUrl && _activeKey && /^https?:\/\//i.test(_supaUrl)
+);
 
 export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(resolvedEnv.url, resolvedEnv.key, {
-      auth: { persistSession: false, autoRefreshToken: false },
+  ? createClient(_supaUrl, _activeKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
     })
   : null;
 
-let cachedLocalDb: any = null;
-let localDbTried = false;
+const globalForSqlite = globalThis as unknown as {
+  __calibrall_local_sqlite_db?: any;
+  __calibrall_local_sqlite_tried?: boolean;
+};
 
-export function getLocalDatabase(): any {
-  if (localDbTried) return cachedLocalDb;
+export function getLocalDatabase(): any | null {
   if (typeof window !== 'undefined') return null;
-  localDbTried = true;
+  if (globalForSqlite.__calibrall_local_sqlite_db) {
+    return globalForSqlite.__calibrall_local_sqlite_db;
+  }
+  if (globalForSqlite.__calibrall_local_sqlite_tried) {
+    return null;
+  }
+  globalForSqlite.__calibrall_local_sqlite_tried = true;
 
   try {
-    // Load Node built-ins lazily on server only so client webpack bundles never include node:* modules.
-    const nodeRequire = eval('require');
-    const sqlite = nodeRequire('node:sqlite');
-    const path = nodeRequire('node:path');
-    const fs = nodeRequire('node:fs');
-    if (!sqlite?.DatabaseSync) return null;
-
-    const dbPath = path.join(process.cwd(), 'data', 'supabase.db');
-    if (!fs.existsSync(dbPath)) {
-      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    // Load Node built-ins dynamically so client webpack bundles do not resolve node:fs/node:path/node:sqlite
+    const req = eval('require') as NodeRequire;
+    const fs = req('fs') as typeof import('fs');
+    const path = req('path') as typeof import('path');
+    const sqlite = req('node:sqlite') as { DatabaseSync: new (p: string) => any };
+    const dbDir = path.resolve(process.cwd(), 'data');
+    if (!fs.existsSync(dbDir)) {
+      fs.mkdirSync(dbDir, { recursive: true });
     }
-    cachedLocalDb = new sqlite.DatabaseSync(dbPath);
+    const dbPath = path.join(dbDir, 'supabase.db');
+    const db = new sqlite.DatabaseSync(dbPath);
     try {
-      cachedLocalDb.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;');
+      db.exec('PRAGMA journal_mode = WAL;');
+      db.exec('PRAGMA busy_timeout = 5000;');
     } catch {
-      // ignore pragma warnings on read-only FS
+      // ignore pragma warnings on read-only fs
     }
-    return cachedLocalDb;
-  } catch (err) {
-    console.warn('[Calibrall] Local SQLite unavailable, using in-memory fallback:', (err as any)?.message);
-    cachedLocalDb = null;
+    globalForSqlite.__calibrall_local_sqlite_db = db;
+    return db;
+  } catch {
+    console.warn('[AI Studio] Local SQLite unavailable — falling back to in-memory mode');
     return null;
   }
 }
 
 export function persistenceBackendInfo(): PersistenceBackendInfo {
-  if (isSupabaseConfigured) {
+  if (isSupabaseConfigured && supabase) {
     return {
-      backend: 'supabase_postgres',
+      backend: 'supabase',
       isRemoteSupabase: true,
-      localSqliteAllowed: false,
+      isLocalSqlite: false,
+      isConfigured: true,
       message: 'Connected to Supabase PostgreSQL.',
     };
   }
-
   const db = getLocalDatabase();
   if (db) {
     return {
-      backend: 'local_sqlite',
+      backend: 'sqlite',
       isRemoteSupabase: false,
-      localSqliteAllowed: true,
+      isLocalSqlite: true,
+      isConfigured: true,
       message: 'Using local SQLite database (data/supabase.db).',
     };
   }
-
   return {
-    backend: 'misconfigured',
+    backend: 'memory',
     isRemoteSupabase: false,
-    localSqliteAllowed: false,
-    message: 'Neither Supabase nor local SQLite persistence is available.',
+    isLocalSqlite: false,
+    isConfigured: true,
+    message: 'Using in-memory fallback store (no external database configured).',
   };
 }
 

@@ -1,8 +1,14 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
+import Image from 'next/image';
 import { lookupTeamCrest } from '@/lib/data/teamCrests';
 import { getTeamInitials, getTeamBadgeColor } from '@/lib/data/teamCrestUtils';
+import {
+  isInternalBasketballTeamId,
+  resolveBasketballTeamDisplayName,
+  resolveBasketballTeamLogoUrl,
+} from '@/lib/basketball/teamDisplay';
 
 export { getTeamInitials, getTeamBadgeColor };
 
@@ -35,10 +41,21 @@ export default function TeamCrest({
   size = 28,
   className = '',
 }: TeamCrestProps) {
+  const resolvedName = useMemo(() => {
+    if (isInternalBasketballTeamId(teamName)) {
+      return resolveBasketballTeamDisplayName(teamName);
+    }
+    if (!teamName && isInternalBasketballTeamId(canonicalTeamId)) {
+      return resolveBasketballTeamDisplayName(canonicalTeamId);
+    }
+    return teamName;
+  }, [teamName, canonicalTeamId]);
+
   // Ordered fallback chain:
-  // 1) Primary crestUrl (Supabase Storage /crests/ or teams.logo_url)
-  // 2) Old source fallback (fallbackCrestUrl prop / provider crest / VERIFIED_CRESTS_MAP)
-  // 3) Deterministic initials circle with stable team id color
+  // 1) Primary crestUrl (provider / DB-cached logo_url / Supabase Storage /crests/)
+  // 2) Old source fallback (fallbackCrestUrl prop)
+  // 3) Verified bundled local crest asset (public/crests/bbt_*.webp or football VERIFIED_CRESTS_MAP)
+  // 4) Deterministic initials circle with stable team id color
   const imageCandidates = useMemo(() => {
     const candidates: string[] = [];
     const seen = new Set<string>();
@@ -54,15 +71,19 @@ export default function TeamCrest({
     addCandidate(crestUrl);
     addCandidate(fallbackCrestUrl);
 
+    if (isInternalBasketballTeamId(canonicalTeamId)) {
+      addCandidate(resolveBasketballTeamLogoUrl(canonicalTeamId));
+    }
+
     const record =
       lookupTeamCrest(canonicalTeamId) ||
-      lookupTeamCrest(teamName);
+      lookupTeamCrest(resolvedName);
     if (record && record.verified && record.crestUrl) {
       addCandidate(record.crestUrl);
     }
 
     return candidates;
-  }, [crestUrl, fallbackCrestUrl, canonicalTeamId, teamName]);
+  }, [crestUrl, fallbackCrestUrl, canonicalTeamId, resolvedName]);
 
   const candidatesKey = imageCandidates.join('|');
   const [candidateIdx, setCandidateIdx] = useState(0);
@@ -81,8 +102,8 @@ export default function TeamCrest({
   };
 
   const badgeBg = useMemo(
-    () => getTeamBadgeColor(canonicalTeamId || teamName),
-    [canonicalTeamId, teamName]
+    () => getTeamBadgeColor(canonicalTeamId || resolvedName),
+    [canonicalTeamId, resolvedName]
   );
 
   const activeUrl = candidateIdx < imageCandidates.length ? imageCandidates[candidateIdx] : null;
@@ -92,7 +113,7 @@ export default function TeamCrest({
       teamAbbr && typeof teamAbbr === 'string'
         ? teamAbbr.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
         : '';
-    const initials = cleanAbbr || getTeamInitials(teamName);
+    const initials = cleanAbbr || getTeamInitials(resolvedName);
     const fontSizeClass =
       initials.length >= 5
         ? 'text-[8px]'
@@ -106,8 +127,8 @@ export default function TeamCrest({
           backgroundColor: badgeBg,
         }}
         className={`shrink-0 rounded-full border border-[var(--line)] flex items-center justify-center ${fontSizeClass} font-bold text-[#EEF2F0] select-none tracking-tight ${className}`}
-        title={`${teamName} crest`}
-        aria-label={`${teamName} crest fallback`}
+        title={`${resolvedName} logo`}
+        aria-label={`${resolvedName} logo fallback`}
       >
         {initials}
       </div>
@@ -117,17 +138,15 @@ export default function TeamCrest({
   return (
     <div
       style={styleDimension}
-      className={`shrink-0 rounded-full flex items-center justify-center overflow-hidden bg-[var(--surface-2)] border border-[var(--line)] ${className}`}
+      className={`shrink-0 rounded-full flex items-center justify-center overflow-hidden bg-[var(--surface-2)] border border-[var(--line)] relative ${className}`}
     >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
+      <Image
         src={activeUrl}
-        alt={`${teamName} crest`}
+        alt={`${resolvedName} logo`}
         width={size}
         height={size}
+        unoptimized
         loading="lazy"
-        decoding="async"
-        referrerPolicy="no-referrer"
         className="w-full h-full object-contain p-0.5"
         onError={() => setCandidateIdx((prev) => prev + 1)}
       />

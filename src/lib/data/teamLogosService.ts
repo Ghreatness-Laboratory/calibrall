@@ -2361,33 +2361,100 @@ export async function fetchMissingTeamLogos(options?: {
 export async function getBasketballTeamLogoUrlMap(): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   const client = getSupabaseServiceClient() || supabase;
-  if (!isSupabaseConfigured || !client) return map;
 
+  if (isSupabaseConfigured && client) {
+    try {
+      const { data: rows, error } = await fetchAllRows<any>((from, to) =>
+        client
+          .from('bb_teams')
+          .select('id, logo_url')
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
+      if (!error && Array.isArray(rows)) {
+        for (const r of rows) {
+          const id = String(r?.id || '').trim();
+          const rawLogo = typeof r?.logo_url === 'string' ? r.logo_url.trim() : '';
+          if (!id || !rawLogo) continue;
+          if (rawLogo.startsWith(`/${CRESTS_BUCKET}/`)) {
+            if (await localCrestFileExistsOnDisk(rawLogo)) {
+              map.set(id, rawLogo);
+            }
+          } else if (isUsableHttpOrStoredUrl(rawLogo)) {
+            map.set(id, rawLogo);
+          }
+        }
+      }
+    } catch {
+      // Non-fatal fallback to local DB / bundled crests / initials circle
+    }
+    return map;
+  }
+
+  // Local SQLite cache fallback (data/supabase.db)
   try {
-    const { data: rows, error } = await fetchAllRows<any>((from, to) =>
-      client
-        .from('bb_teams')
-        .select('id, logo_url')
-        .order('id', { ascending: true })
-        .range(from, to)
-    );
-    if (error || !Array.isArray(rows)) return map;
-    for (const r of rows) {
-      const id = String(r?.id || '').trim();
-      const rawLogo = typeof r?.logo_url === 'string' ? r.logo_url.trim() : '';
-      if (!id || !rawLogo) continue;
-      if (rawLogo.startsWith(`/${CRESTS_BUCKET}/`)) {
-        if (await localCrestFileExistsOnDisk(rawLogo)) {
+    const req = eval('require') as NodeRequire;
+    const { getLocalDatabase } = req('@/lib/supabase/client');
+    const db = getLocalDatabase();
+    if (db) {
+      const rows = db
+        .prepare('SELECT id, logo_url FROM bb_teams WHERE logo_url IS NOT NULL AND TRIM(logo_url) != ""')
+        .all() as Array<{ id?: string; logo_url?: string }>;
+      for (const r of rows) {
+        const id = String(r?.id || '').trim();
+        const rawLogo = String(r?.logo_url || '').trim();
+        if (!id || !rawLogo) continue;
+        if (rawLogo.startsWith(`/${CRESTS_BUCKET}/`)) {
+          if (await localCrestFileExistsOnDisk(rawLogo)) {
+            map.set(id, rawLogo);
+          }
+        } else if (isUsableHttpOrStoredUrl(rawLogo)) {
           map.set(id, rawLogo);
         }
-      } else if (isUsableHttpOrStoredUrl(rawLogo)) {
-        map.set(id, rawLogo);
       }
     }
   } catch {
-    // Non-fatal fallback to initials circle
+    // Non-fatal fallback to bundled crests / initials circle
   }
   return map;
+}
+
+/**
+ * Persists a verified basketball team logo URL into the bb_teams cache (Supabase or local SQLite).
+ */
+export async function cacheBasketballTeamLogoUrl(
+  teamId: string,
+  logoUrl: string,
+  logoSource: string = 'bundled_crest'
+): Promise<boolean> {
+  if (!isSafeTeamId(teamId) || !logoUrl.trim()) return false;
+  const cleanUrl = logoUrl.trim();
+  const client = getSupabaseServiceClient() || supabase;
+  if (isSupabaseConfigured && client) {
+    try {
+      const { error } = await client
+        .from('bb_teams')
+        .update({ logo_url: cleanUrl, logo_source: logoSource })
+        .eq('id', teamId);
+      return !error;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const req = eval('require') as NodeRequire;
+    const { getLocalDatabase } = req('@/lib/supabase/client');
+    const db = getLocalDatabase();
+    if (!db) return false;
+    db.prepare('UPDATE bb_teams SET logo_url = ?, logo_source = ? WHERE id = ?').run(
+      cleanUrl,
+      logoSource,
+      teamId
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

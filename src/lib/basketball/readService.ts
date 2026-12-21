@@ -29,6 +29,11 @@ import {
   updateLeagueStateWithGame,
 } from './model';
 import { getCanonicalBasketballAbbr } from './canonicalTeams';
+import {
+  resolveBasketballTeamDisplayName,
+  resolveBasketballTeamShortName,
+  resolveBasketballTeamLogoUrl,
+} from './teamDisplay';
 import { getBasketballTeamLogoUrlMap } from '@/lib/data/teamLogosService';
 import { evaluateBasketballSettlementOutcome } from './settlementService';
 import { CALIBRATED_BASKETBALL_PARAMS } from './calibratedParams';
@@ -156,15 +161,17 @@ function toUiTeam(
   verifiedLogoMap?: Map<string, string>
 ): Team {
   const rawName = team?.name || fallbackId;
-  const cleanName = cleanDisplayText(rawName);
+  const displayFull = resolveBasketballTeamDisplayName({ id: fallbackId, name: rawName });
+  const displayShort = resolveBasketballTeamShortName({ id: fallbackId, name: rawName });
   const providerAbbr =
     typeof team?.provider_ids?.abbr === 'string' ? team.provider_ids.abbr : null;
-  const crestUrl = verifiedLogoMap?.get(fallbackId) || '';
+  const dbLogoUrl = verifiedLogoMap?.get(fallbackId) || team?.logo_url || null;
+  const crestUrl = resolveBasketballTeamLogoUrl(fallbackId, dbLogoUrl) || '';
   return {
     id: fallbackId,
-    name: cleanName,
-    shortName: cleanName,
-    tla: getCanonicalBasketballAbbr(league, fallbackId, rawName, providerAbbr),
+    name: displayFull,
+    shortName: displayShort,
+    tla: getCanonicalBasketballAbbr(league, fallbackId, displayFull, providerAbbr),
     crestUrl,
     competitionId,
   };

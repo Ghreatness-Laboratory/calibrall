@@ -1,36 +1,33 @@
-export function chunkArray<T>(items: T[], size: number): T[][] {
+export function chunkArray<T>(items: readonly T[], size: number): T[][] {
   const safeSize = Math.max(1, Math.floor(size));
-  const chunks: T[][] = [];
+  const out: T[][] = [];
   for (let i = 0; i < items.length; i += safeSize) {
-    chunks.push(items.slice(i, i + safeSize));
+    out.push(items.slice(i, i + safeSize));
   }
-  return chunks;
+  return out;
 }
 
 export async function fetchAllRows<T = any>(
-  buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>,
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>,
   pageSize: number = 1000,
   maxRows: number = 50_000
 ): Promise<{ data: T[]; error: any }> {
-  const safePageSize = Math.max(1, Math.floor(pageSize));
-  const allRows: T[] = [];
+  const all: T[] = [];
   let from = 0;
+  const step = Math.max(1, Math.min(5000, Math.floor(pageSize)));
 
-  while (allRows.length < maxRows) {
-    const to = from + safePageSize - 1;
-    const { data, error } = await buildQuery(from, to);
-    if (error) {
-      return { data: allRows, error };
+  while (all.length < maxRows) {
+    const to = from + step - 1;
+    const res = await fetchPage(from, to);
+    if (res?.error) {
+      return { data: all, error: res.error };
     }
-    if (!Array.isArray(data) || data.length === 0) {
-      break;
-    }
-    allRows.push(...data);
-    if (data.length < safePageSize) {
-      break;
-    }
-    from += safePageSize;
+    const batch = Array.isArray(res?.data) ? res.data : [];
+    if (batch.length === 0) break;
+    all.push(...batch);
+    if (batch.length < step) break;
+    from += step;
   }
 
-  return { data: allRows, error: null };
+  return { data: all, error: null };
 }

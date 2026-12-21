@@ -1,50 +1,79 @@
-export function cleanDisplayText(input: unknown): string {
-  if (input === null || input === undefined) return '';
-  return String(input)
-    .replace(/[\u2010-\u2015\u2212]/g, ' ')
-    .replace(/(\w)-(\w)/g, '$1 $2')
-    .replace(/\s+/g, ' ')
-    .trim();
+import {
+  formatMatchLabelDisplayNames,
+  isInternalBasketballTeamId,
+  resolveBasketballTeamDisplayName,
+} from '@/lib/basketball/teamDisplay';
+
+export interface NamedTeamLike {
+  id?: string | null;
+  name?: string | null;
+  shortName?: string | null;
+  tla?: string | null;
+  displayName?: string | null;
+  abbreviation?: string | null;
 }
 
-export function displayName(input: unknown): string {
-  if (typeof input === 'object' && input !== null) {
-    const obj = input as { name?: string; shortName?: string; displayName?: string };
-    return cleanDisplayText(obj.shortName || obj.name || obj.displayName || '');
-  }
-  return cleanDisplayText(input);
+export function cleanDisplayText(input: string | null | undefined): string {
+  if (!input) return '';
+  return formatMatchLabelDisplayNames(
+    String(input)
+      .replace(/[\u2013\u2014]/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
 }
 
-export function getTeamAbbreviation(
-  team: { name?: string; shortName?: string; tla?: string; abbreviation?: string } | string | null | undefined
-): string {
-  if (!team) return 'TBD';
+export function displayName(team: NamedTeamLike | string | null | undefined): string {
+  if (!team) return '';
   if (typeof team === 'string') {
-    const cleaned = team.replace(/[^A-Za-z0-9\s]/g, '').trim();
-    const parts = cleaned.split(/\s+/).filter(Boolean);
-    if (parts.length >= 3) {
-      return (parts[0][0] + parts[1][0] + parts[2][0]).toUpperCase();
-    }
-    if (parts.length === 2) {
-      return (parts[0].slice(0, 2) + parts[1][0]).toUpperCase();
-    }
-    return cleaned.slice(0, 3).toUpperCase() || 'TBD';
+    const cleaned = cleanDisplayText(team);
+    return isInternalBasketballTeamId(cleaned)
+      ? resolveBasketballTeamDisplayName(cleaned)
+      : cleaned;
   }
-  if (team.tla && team.tla.trim().length >= 2) {
-    return team.tla.trim().slice(0, 3).toUpperCase();
+  if (isInternalBasketballTeamId(team.id)) {
+    return resolveBasketballTeamDisplayName(team);
   }
-  if (team.abbreviation && team.abbreviation.trim().length >= 2) {
-    return team.abbreviation.trim().slice(0, 3).toUpperCase();
+  const candidate = team.shortName || team.displayName || team.name || team.tla || '';
+  if (isInternalBasketballTeamId(candidate)) {
+    return resolveBasketballTeamDisplayName({ ...team, name: candidate });
   }
-  return getTeamAbbreviation(team.shortName || team.name || '');
+  return cleanDisplayText(candidate);
 }
 
-export function formatMatchTime(iso: string | Date | null | undefined): string {
-  if (!iso) return 'Scheduled';
-  const d = iso instanceof Date ? iso : new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'Scheduled';
+export function getTeamAbbreviation(team: NamedTeamLike | string | null | undefined): string {
+  if (!team) return '';
+  if (typeof team !== 'string') {
+    const explicit = team.tla || team.abbreviation;
+    if (explicit && String(explicit).trim()) {
+      return String(explicit).trim().toUpperCase().slice(0, 4);
+    }
+  }
+  const name = displayName(team);
+  if (!name) return '';
+  const words = name
+    .replace(/[^A-Za-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length >= 3) {
+    return words
+      .slice(0, 3)
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase();
+  }
+  if (words.length === 2) {
+    return (words[0].slice(0, 2) + words[1][0]).toUpperCase();
+  }
+  return name.slice(0, 3).toUpperCase();
+}
+
+export function formatMatchTime(kickoffTime: string | Date | null | undefined): string {
+  if (!kickoffTime) return 'TBD';
+  const d = typeof kickoffTime === 'string' ? new Date(kickoffTime) : kickoffTime;
+  if (Number.isNaN(d.getTime())) return 'TBD';
   const now = new Date();
-  const sameDay =
+  const isToday =
     d.getUTCFullYear() === now.getUTCFullYear() &&
     d.getUTCMonth() === now.getUTCMonth() &&
     d.getUTCDate() === now.getUTCDate();
@@ -53,30 +82,38 @@ export function formatMatchTime(iso: string | Date | null | undefined): string {
     d.getUTCFullYear() === tomorrow.getUTCFullYear() &&
     d.getUTCMonth() === tomorrow.getUTCMonth() &&
     d.getUTCDate() === tomorrow.getUTCDate();
-
-  const time = d.toLocaleTimeString('en-GB', {
+  const timeStr = d.toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   });
-  if (sameDay) return `Today ${time}`;
-  if (isTomorrow) return `Tomorrow ${time}`;
-  const day = d.toLocaleDateString('en-GB', {
+  if (isToday) return `Today ${timeStr}`;
+  if (isTomorrow) return `Tomorrow ${timeStr}`;
+  const dayStr = d.toLocaleDateString('en-GB', {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
   });
-  return `${day}, ${time}`;
+  return cleanDisplayText(`${dayStr}, ${timeStr}`);
 }
 
-export function formatLastCheckedLabel(input: string | Date | null | undefined): string {
-  if (!input) return '';
-  const d = input instanceof Date ? input : new Date(input);
-  if (Number.isNaN(d.getTime())) return cleanDisplayText(input);
-  const diffMin = Math.max(0, Math.round((Date.now() - d.getTime()) / 60_000));
+export function formatLastCheckedLabel(value: string | number | Date | null | undefined): string {
+  if (!value) return '';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    const parsed = Date.parse(trimmed);
+    if (!Number.isFinite(parsed)) {
+      return cleanDisplayText(trimmed);
+    }
+    value = parsed;
+  }
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60_000);
   if (diffMin < 1) return 'Checked just now';
   if (diffMin < 60) return `Checked ${diffMin}m ago`;
-  const diffHr = Math.round(diffMin / 60);
+  const diffHr = Math.floor(diffMin / 60);
   if (diffHr < 48) return `Checked ${diffHr}h ago`;
   return `Checked ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
 }
@@ -85,30 +122,21 @@ export function formatFullTimeScoreLabel(
   homeScore: number | null | undefined,
   awayScore: number | null | undefined
 ): string {
-  if (typeof homeScore === 'number' && typeof awayScore === 'number') {
-    return `FT ${homeScore} : ${awayScore}`;
+  if (homeScore === null || homeScore === undefined || awayScore === null || awayScore === undefined) {
+    return 'FT';
   }
-  return 'Final';
+  return `FT ${homeScore} - ${awayScore}`;
 }
 
 export function formatSettlementBadgeLabel(status: string | null | undefined): string {
-  const s = String(status || 'PENDING').toUpperCase();
-  switch (s) {
-    case 'WON':
-    case 'HIT':
-      return 'Won';
-    case 'HALF_WON':
-      return 'Half won';
-    case 'LOST':
-    case 'MISS':
-      return 'Lost';
-    case 'PUSH':
-      return 'Push';
-    case 'VOID':
-      return 'Void';
-    default:
-      return 'Pending';
-  }
+  const s = String(status || '').toUpperCase().trim();
+  if (s === 'WON') return 'Won';
+  if (s === 'HALF_WON') return 'Half won';
+  if (s === 'LOST') return 'Lost';
+  if (s === 'HALF_LOST') return 'Half lost';
+  if (s === 'PUSH') return 'Push';
+  if (s === 'VOID') return 'Void';
+  return 'Pending';
 }
 
 export function formatBinRange(low: number, high: number): string {

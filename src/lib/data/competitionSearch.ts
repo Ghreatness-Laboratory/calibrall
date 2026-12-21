@@ -4,6 +4,10 @@
 import type { Competition, Fixture, Sport, SportFilter } from '@/types';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { matchesDayFilter, type DayFilterType } from '@/lib/utils/dateWindow';
+import {
+  resolveBasketballTeamDisplayName,
+  resolveBasketballTeamShortName,
+} from '@/lib/basketball/teamDisplay';
 
 export interface CompetitionWithCount extends Competition {
   sport: Sport;
@@ -785,9 +789,13 @@ export function fixtureMatchesSearchQuery(fixture: Fixture, rawQuery: string): b
     fixture.homeTeam?.name,
     fixture.homeTeam?.shortName,
     fixture.homeTeam?.tla,
+    resolveBasketballTeamDisplayName(fixture.homeTeam),
+    resolveBasketballTeamShortName(fixture.homeTeam),
     fixture.awayTeam?.name,
     fixture.awayTeam?.shortName,
     fixture.awayTeam?.tla,
+    resolveBasketballTeamDisplayName(fixture.awayTeam),
+    resolveBasketballTeamShortName(fixture.awayTeam),
     comp?.name,
     comp?.country,
     comp?.code,
