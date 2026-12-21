@@ -1184,14 +1184,23 @@ export default function PredictionsPage() {
                   ) : needsHistory ? (
                     <div className="bg-[var(--medium-soft)] border border-[var(--medium)]/30 rounded-[12px] p-3 space-y-1">
                       <span className="inline-block px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)]">
-                        Needs history
+                        {/interval too wide/i.test(abstentionReason || '')
+                          ? 'Interval too wide'
+                          : /needs\s+\d+\s+more\s+game/i.test(abstentionReason || '')
+                          ? 'Insufficient games'
+                          : 'Needs more games'}
                       </span>
                       <p className="text-[12px] text-[var(--text)]">
-                        {cleanDisplayText(abstentionReason || 'Needs history')}
+                        {cleanDisplayText(abstentionReason || 'Needs more games')}
                       </p>
                     </div>
                   ) : (
                     <div className="space-y-2">
+                      {(evaluations?.[fixture.id]?.isEarlySeason || fixture.basketballStats?.isEarlySeason) && (
+                        <span className="inline-block px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--medium-soft)] text-[var(--medium)] border border-[var(--medium)]/30">
+                          Early season · wider interval
+                        </span>
+                      )}
                       {picks.map((p) => {
                         const badge = getRiskTierBadge(p.tier);
                         return (

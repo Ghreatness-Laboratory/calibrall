@@ -415,14 +415,16 @@ export default function MatchAnalysisPage() {
     const minGamesReq = bStats?.minGamesRequired ?? 6;
     const homeGames = bStats?.homeGamesPlayed ?? 0;
     const awayGames = bStats?.awayGamesPlayed ?? 0;
+    const isEarlySeason = Boolean(!needsHistory && (bbEvaluation?.isEarlySeason ?? proj?.isEarlySeason ?? bStats?.isEarlySeason));
+    const fmtMissing = (n: number) => (n === 1 ? 'Needs 1 more game' : `Needs ${n} more games`);
     const homeSubStat =
       homeGames > 0 && bStats?.homeOff != null && bStats?.homeDef != null
         ? `Avg ${bStats.homeOff.toFixed(1)} / ${bStats.homeDef.toFixed(1)} · ${homeGames}g`
-        : `Needs history (${homeGames}/${minGamesReq}g)`;
+        : `${fmtMissing(Math.max(1, minGamesReq - homeGames))} (${homeGames}/${minGamesReq}g)`;
     const awaySubStat =
       awayGames > 0 && bStats?.awayOff != null && bStats?.awayDef != null
         ? `Avg ${bStats.awayOff.toFixed(1)} / ${bStats.awayDef.toFixed(1)} · ${awayGames}g`
-        : `Needs history (${awayGames}/${minGamesReq}g)`;
+        : `${fmtMissing(Math.max(1, minGamesReq - awayGames))} (${awayGames}/${minGamesReq}g)`;
 
     const tierStyle = (t: BasketballPickCandidate['tier']) =>
       t === 'HIGH'
@@ -459,6 +461,11 @@ export default function MatchAnalysisPage() {
               <span className="font-semibold text-[var(--text)]">{leagueCode}</span>
               <span className="text-[var(--text-3)]">·</span>
               <span>{fixture.seasonYear || '2026-27'}</span>
+              {isEarlySeason && (
+                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--medium-soft)] text-[var(--medium)] border border-[var(--medium)]/30">
+                  Early season
+                </span>
+              )}
             </div>
             <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface-2)] text-[var(--text-2)] text-[11px] font-medium border border-[var(--line)]">
               {isFinished
@@ -591,10 +598,14 @@ export default function MatchAnalysisPage() {
           <div className="rounded-[18px] p-4 border border-[var(--medium)]/30 bg-[var(--medium-soft)] space-y-1.5">
             <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--medium)]">
               <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={2} />
-              <span>Needs history</span>
+              <span>
+                {/interval too wide/i.test(abstentionReason)
+                  ? 'Interval too wide'
+                  : 'Insufficient history'}
+              </span>
             </div>
             <p className="text-[12.5px] text-[var(--text)] leading-[1.5]">
-              {cleanDisplayText(abstentionReason)}. Model lines are withheld when sample history is incomplete.
+              {cleanDisplayText(abstentionReason)}. Model lines are withheld when sample history or interval gates are not met.
             </p>
           </div>
         ) : !needsHistory ? (

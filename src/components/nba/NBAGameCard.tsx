@@ -156,6 +156,12 @@ export default function NBAGameCard({
   const minGamesReq = stats?.minGamesRequired ?? 6;
   const homeGames = stats?.homeGamesPlayed ?? 0;
   const awayGames = stats?.awayGamesPlayed ?? 0;
+  const homeMissing = Math.max(0, minGamesReq - homeGames);
+  const awayMissing = Math.max(0, minGamesReq - awayGames);
+  const isEarlySeason = Boolean(
+    !needsHistory && (evaluation?.isEarlySeason ?? stats?.isEarlySeason)
+  );
+  const fmtMissing = (n: number) => (n === 1 ? 'Needs 1 more game' : `Needs ${n} more games`);
 
   const homeSubLine =
     homeGames > 0 && stats?.homeOff != null && stats?.homeDef != null
@@ -168,7 +174,7 @@ export default function NBAGameCard({
             ? ` · ${stats.homeRestDays}d rest`
             : ''
         }`
-      : `Needs history (${homeGames} of ${minGamesReq} games)`;
+      : fmtMissing(homeMissing || minGamesReq);
 
   const awaySubLine =
     awayGames > 0 && stats?.awayOff != null && stats?.awayDef != null
@@ -181,7 +187,7 @@ export default function NBAGameCard({
             ? ` · ${stats.awayRestDays}d rest`
             : ''
         }`
-      : `Needs history (${awayGames} of ${minGamesReq} games)`;
+      : fmtMissing(awayMissing || minGamesReq);
 
   const displayPick = selectPickForFilter(evaluation, marketGroupFilter);
   const writtenExplanation = (() => {
@@ -291,6 +297,11 @@ export default function NBAGameCard({
           {stats?.neutral && (
             <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--surface-2)] text-[var(--text-2)] border border-[var(--line)]">
               Neutral
+            </span>
+          )}
+          {isEarlySeason && (
+            <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--medium-soft)] text-[var(--medium)] border border-[var(--medium)]/30 font-medium">
+              Early season
             </span>
           )}
           {!isFinished && !isPostponed && !isCanceled && !needsHistory && displayPick && !hasRealPrice && (
@@ -493,7 +504,11 @@ export default function NBAGameCard({
       ) : needsHistory ? (
         <div className="bg-[var(--surface-2)] rounded-[12px] p-3 flex items-start justify-between gap-2 text-[11.5px] border border-[var(--line)]">
           <span className="px-2.5 py-0.5 rounded-full bg-[var(--medium-soft)] text-[var(--medium)] border border-[var(--medium)]/30 font-semibold text-[10.5px] shrink-0">
-            Needs history
+            {(() => {
+              const needMax = Math.max(homeMissing, awayMissing);
+              if (needMax > 0) return fmtMissing(needMax);
+              return /interval too wide/i.test(abstentionReason) ? 'Interval too wide' : 'Needs more games';
+            })()}
           </span>
           <span className="text-[var(--text-2)] text-right leading-snug">
             {cleanDisplayText(abstentionReason)}

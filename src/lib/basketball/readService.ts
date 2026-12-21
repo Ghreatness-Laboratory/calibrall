@@ -453,9 +453,16 @@ export function buildFixtureFromEvaluation(
       neutral: game.neutral,
       needsHistory: ev.needsHistory,
       needsH1History: proj.needsH1History,
+      isEarlySeason: proj.isEarlySeason,
+      earlySeasonLabel: proj.earlySeasonLabel,
+      intervalWidth90: proj.intervalWidth90,
       abstentionReason: ev.abstentionReason,
       homeGamesPlayed: proj.homeGamesPlayed,
       awayGamesPlayed: proj.awayGamesPlayed,
+      homeCurrentSeasonGames: proj.homeCurrentSeasonGames,
+      awayCurrentSeasonGames: proj.awayCurrentSeasonGames,
+      homeMissingGames: proj.homeMissingGames,
+      awayMissingGames: proj.awayMissingGames,
       minGamesRequired: proj.minGamesRequired,
       homeOffEff:
         hasHomeHistory && proj.homeAvgScored !== null
@@ -550,8 +557,8 @@ export async function buildEvaluatedBasketballSlate(forceRefresh = false): Promi
   const windowStartIso = new Date(now.getTime() - 10 * 86_400_000).toISOString().slice(0, 10);
   const windowEndIso = new Date(now.getTime() + 14 * 86_400_000).toISOString().slice(0, 10);
 
-  // Warmup starts 14 months back (covers complete prior season + current season for accurate shrinkage/carryover)
-  const warmupStartIso = new Date(Date.UTC(now.getUTCFullYear() - 1, 8, 1)).toISOString().slice(0, 10);
+  // Warmup starts 2 full prior seasons back (e.g. Sept 2024 for 2026-27) for regressed carryover ratings
+  const warmupStartIso = new Date(Date.UTC(now.getUTCFullYear() - 2, 8, 1)).toISOString().slice(0, 10);
 
   const [{ data: teamRows }, { data: rawGames }, verifiedLogoMap] = await Promise.all([
     fetchAllRows<any>((from, to) =>
@@ -875,8 +882,8 @@ async function computeRealProjectionsForGames(
   }
   const maxDateObj = new Date(`${maxDate}T00:00:00Z`);
   const warmupStartIso = Number.isNaN(maxDateObj.getTime())
-    ? new Date(Date.UTC(new Date().getUTCFullYear() - 1, 8, 1)).toISOString().slice(0, 10)
-    : new Date(Date.UTC(maxDateObj.getUTCFullYear() - 1, 8, 1)).toISOString().slice(0, 10);
+    ? new Date(Date.UTC(new Date().getUTCFullYear() - 2, 8, 1)).toISOString().slice(0, 10)
+    : new Date(Date.UTC(maxDateObj.getUTCFullYear() - 2, 8, 1)).toISOString().slice(0, 10);
 
   const { data: rawWarmup } = await fetchAllRows<any>((from, to) => {
     let q = supabase!
@@ -1023,6 +1030,8 @@ function buildStoredBasketballEvaluation(params: {
       league: game.league,
       projection,
       needsHistory: projection.needsHistory,
+      isEarlySeason: projection.isEarlySeason,
+      earlySeasonLabel: projection.earlySeasonLabel,
       abstentionReason: projection.needsHistory ? projection.abstentionReason : null,
       topPick: topCandidate,
       picks: candidates,

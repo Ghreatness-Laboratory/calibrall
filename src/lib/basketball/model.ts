@@ -14,7 +14,9 @@ export interface LeagueHyperparams {
   kVar: number;
   kH1Share: number;
   minGames: number;
-  minRecentGames: number; // within 240 days so stale/inactive teams abstain
+  minRecentGames: number; // within recentWindowDays (covers prior season) so stale/inactive teams abstain
+  recentWindowDays: number;
+  maxTotalStd: number; // evidence gate: abstain if projected total std is too wide
   minH1Games: number;
   paceInteractWeight: number;
   applyRest: boolean;
@@ -32,7 +34,7 @@ export interface LeagueHyperparams {
 export const LEAGUE_HYPERPARAMS: Record<BasketballLeague, LeagueHyperparams> = {
   NBA: {
     halfLifeDays: 42,
-    seasonCarryover: 0.30,
+    seasonCarryover: 0.50,
     kOff: 7.5,
     kDef: 7.5,
     kPace: 10.0,
@@ -40,6 +42,8 @@ export const LEAGUE_HYPERPARAMS: Record<BasketballLeague, LeagueHyperparams> = {
     kH1Share: 16.0,
     minGames: 5,
     minRecentGames: 3,
+    recentWindowDays: 450,
+    maxTotalStd: 28.0,
     minH1Games: 4,
     paceInteractWeight: 0.35,
     applyRest: true,
@@ -54,9 +58,9 @@ export const LEAGUE_HYPERPARAMS: Record<BasketballLeague, LeagueHyperparams> = {
     defaultOtVar: 26.0,
   },
   NCAAB: {
-    // Hard shrinkage for 368 D1 programs with wide strength spread and high roster turnover
+    // Regress prior-season ratings toward the league mean without wiping them out during the offseason
     halfLifeDays: 32,
-    seasonCarryover: 0.16,
+    seasonCarryover: 0.40,
     kOff: 10.0,
     kDef: 10.0,
     kPace: 12.0,
@@ -64,6 +68,8 @@ export const LEAGUE_HYPERPARAMS: Record<BasketballLeague, LeagueHyperparams> = {
     kH1Share: 18.0,
     minGames: 6,
     minRecentGames: 3,
+    recentWindowDays: 450,
+    maxTotalStd: 25.0,
     minH1Games: 5,
     paceInteractWeight: 0.30,
     applyRest: false,
@@ -80,7 +86,7 @@ export const LEAGUE_HYPERPARAMS: Record<BasketballLeague, LeagueHyperparams> = {
   EUROLEAGUE: {
     // Strictly 40-minute European baseline separated from NBA
     halfLifeDays: 45,
-    seasonCarryover: 0.28,
+    seasonCarryover: 0.45,
     kOff: 7.5,
     kDef: 7.5,
     kPace: 10.0,
@@ -88,6 +94,8 @@ export const LEAGUE_HYPERPARAMS: Record<BasketballLeague, LeagueHyperparams> = {
     kH1Share: 16.0,
     minGames: 5,
     minRecentGames: 3,
+    recentWindowDays: 450,
+    maxTotalStd: 25.0,
     minH1Games: 4,
     paceInteractWeight: 0.30,
     applyRest: true,
@@ -108,9 +116,10 @@ export interface TeamRatingState {
   lastSeason: string;
   lastGameDate: string;
   totalGames: number;
+  currentSeasonGames: number;
   h1Games: number;
   recentGames240d: number;
-  recentGameDates: string[]; // track dates for sliding 240d window cleanly
+  recentGameDates: string[]; // track dates for sliding recency window cleanly
   lastUpdateDaysEpoch: number;
   rawPtsForSum: number;
   rawPtsAgainstSum: number;
@@ -166,14 +175,21 @@ export interface GameProjection {
   neutral: boolean;
   needsHistory: boolean;
   needsH1History: boolean;
+  isEarlySeason: boolean;
+  earlySeasonLabel: 'Early season' | null;
   abstentionReason: string | null;
   h1AbstentionReason: string | null;
   // Sample counts
   homeGamesPlayed: number;
   awayGamesPlayed: number;
+  homeCurrentSeasonGames: number;
+  awayCurrentSeasonGames: number;
+  homeMissingGames: number;
+  awayMissingGames: number;
   homeRecentGames240d: number;
   awayRecentGames240d: number;
   minGamesRequired: number;
+  intervalWidth90: number;
   homeH1GamesPlayed: number;
   awayH1GamesPlayed: number;
   homeRestDays: number | null;
@@ -440,13 +456,22 @@ function getLeaguePriorStats(state: LeagueBaselineState) {
   };
 }
 
+function formatMoreGames(count: number): string {
+  const n = Math.max(1, Math.round(count));
+  return n === 1 ? '1 more game' : `${n} more games`;
+}
+
 function decayTeamToDate(team: TeamRatingState, targetEpochDays: number, targetSeason: string, hp: LeagueHyperparams) {
-  if (team.lastUpdateDaysEpoch > 0 && targetEpochDays > team.lastUpdateDaysEpoch) {
+  const crossingSeason = Boolean(team.lastSeason && team.lastSeason !== targetSeason);
+  let factor = 1;
+  if (crossingSeason) {
+    // Regress prior-season ratings smoothly toward the league mean without offseason double-decay
+    factor = hp.seasonCarryover;
+  } else if (team.lastUpdateDaysEpoch > 0 && targetEpochDays > team.lastUpdateDaysEpoch) {
     const dt = targetEpochDays - team.lastUpdateDaysEpoch;
-    let factor = Math.pow(0.5, dt / hp.halfLifeDays);
-    if (team.lastSeason && team.lastSeason !== targetSeason) {
-      factor *= hp.seasonCarryover;
-    }
+    factor = Math.pow(0.5, dt / hp.halfLifeDays);
+  }
+  if (factor !== 1 || crossingSeason) {
     team.wSum *= factor;
     team.offWeightedSum *= factor;
     team.defWeightedSum *= factor;
@@ -458,7 +483,10 @@ function decayTeamToDate(team: TeamRatingState, targetEpochDays: number, targetS
     team.h1DefRatioSum *= factor;
     team.h1VarSum *= factor;
     team.lastUpdateDaysEpoch = targetEpochDays;
-    team.lastSeason = targetSeason;
+    if (crossingSeason) {
+      team.currentSeasonGames = 0;
+      team.lastSeason = targetSeason;
+    }
   }
 }
 
@@ -473,6 +501,7 @@ function getEffectiveTeamSnapshot(
   if (!team || team.totalGames === 0) {
     return {
       totalGames: 0,
+      currentSeasonGames: 0,
       recentGames240d: 0,
       h1Games: 0,
       restDays: null as number | null,
@@ -491,10 +520,14 @@ function getEffectiveTeamSnapshot(
   const targetEpoch = dateToEpochDays(targetDate);
   const lastEpoch = dateToEpochDays(team.lastGameDate);
   const daysSince = targetEpoch > 0 && lastEpoch > 0 ? Math.max(0, targetEpoch - lastEpoch) : null;
-  let decay = daysSince !== null && daysSince > 0 ? Math.pow(0.5, daysSince / hp.halfLifeDays) : 1;
-  if (team.lastSeason && team.lastSeason !== targetSeason) {
-    decay *= hp.seasonCarryover;
-  }
+  const crossingSeason = Boolean(team.lastSeason && team.lastSeason !== targetSeason);
+  const currentSeasonGames = crossingSeason ? 0 : team.currentSeasonGames;
+  // Across a season boundary, regress prior-season ratings via seasonCarryover only (no summer exponential collapse)
+  const decay = crossingSeason
+    ? hp.seasonCarryover
+    : daysSince !== null && daysSince > 0
+    ? Math.pow(0.5, daysSince / hp.halfLifeDays)
+    : 1;
 
   const effW = team.wSum * decay;
   const offDelta = (team.offWeightedSum * decay) / (effW + hp.kOff);
@@ -516,13 +549,13 @@ function getEffectiveTeamSnapshot(
     0.58
   );
 
-  // Count already-finished games within past 240 days
-  const cutoffEpoch = targetEpoch - 240;
-  let recent240 = 0;
+  // Count already-finished games within sliding recency window (450 days covers previous season)
+  const cutoffEpoch = targetEpoch - hp.recentWindowDays;
+  let recentCount = 0;
   for (let i = team.recentGameDates.length - 1; i >= 0; i--) {
     const e = dateToEpochDays(team.recentGameDates[i]);
     if (e >= cutoffEpoch && e <= targetEpoch) {
-      recent240++;
+      recentCount++;
     } else if (e < cutoffEpoch) {
       break;
     }
@@ -533,7 +566,8 @@ function getEffectiveTeamSnapshot(
 
   return {
     totalGames: team.totalGames,
-    recentGames240d: recent240,
+    currentSeasonGames,
+    recentGames240d: recentCount,
     h1Games: team.h1Games,
     restDays,
     isB2B,
@@ -575,42 +609,39 @@ export function projectBasketballGame(
     prior.h1Share
   );
 
-  const hasEnoughHome =
-    homeSnap.totalGames >= hp.minGames && homeSnap.recentGames240d >= hp.minRecentGames;
-  const hasEnoughAway =
-    awaySnap.totalGames >= hp.minGames && awaySnap.recentGames240d >= hp.minRecentGames;
-  const needsHistory = !hasEnoughHome || !hasEnoughAway;
+  const homeMissingTotal = Math.max(0, hp.minGames - homeSnap.totalGames);
+  const awayMissingTotal = Math.max(0, hp.minGames - awaySnap.totalGames);
+  const homeMissingRecent = Math.max(0, hp.minRecentGames - homeSnap.recentGames240d);
+  const awayMissingRecent = Math.max(0, hp.minRecentGames - awaySnap.recentGames240d);
+  const homeMissingGames = Math.max(homeMissingTotal, homeMissingRecent);
+  const awayMissingGames = Math.max(awayMissingTotal, awayMissingRecent);
 
-  const hasEnoughH1 =
+  const hasEnoughHome = homeMissingTotal === 0 && homeMissingRecent === 0;
+  const hasEnoughAway = awayMissingTotal === 0 && awayMissingRecent === 0;
+  let needsHistory = !hasEnoughHome || !hasEnoughAway;
+
+  const isEarlySeason =
     !needsHistory &&
-    homeSnap.h1Games >= hp.minH1Games &&
-    awaySnap.h1Games >= hp.minH1Games;
-  const needsH1History = !hasEnoughH1;
+    (homeSnap.currentSeasonGames < hp.minGames || awaySnap.currentSeasonGames < hp.minGames);
 
   let abstentionReason: string | null = null;
   if (needsHistory) {
     const deficits: string[] = [];
     if (!hasEnoughHome) {
-      if (homeSnap.totalGames < hp.minGames) {
-        deficits.push(`home ${homeSnap.totalGames} of ${hp.minGames} games`);
+      if (homeMissingTotal > 0) {
+        deficits.push(`Home needs ${formatMoreGames(homeMissingTotal)} (${homeSnap.totalGames}/${hp.minGames})`);
       } else {
-        deficits.push(`home ${homeSnap.recentGames240d} of ${hp.minRecentGames} recent games`);
+        deficits.push(`Home needs ${formatMoreGames(homeMissingRecent)} in recent window`);
       }
     }
     if (!hasEnoughAway) {
-      if (awaySnap.totalGames < hp.minGames) {
-        deficits.push(`away ${awaySnap.totalGames} of ${hp.minGames} games`);
+      if (awayMissingTotal > 0) {
+        deficits.push(`Away needs ${formatMoreGames(awayMissingTotal)} (${awaySnap.totalGames}/${hp.minGames})`);
       } else {
-        deficits.push(`away ${awaySnap.recentGames240d} of ${hp.minRecentGames} recent games`);
+        deficits.push(`Away needs ${formatMoreGames(awayMissingRecent)} in recent window`);
       }
     }
-    abstentionReason = `Needs history (${deficits.join(', ')})`;
-  }
-  let h1AbstentionReason: string | null = null;
-  if (needsH1History) {
-    h1AbstentionReason = needsHistory
-      ? abstentionReason
-      : `Needs history (1st half: home ${homeSnap.h1Games} of ${hp.minH1Games}, away ${awaySnap.h1Games} of ${hp.minH1Games} games)`;
+    abstentionReason = deficits.join(' · ');
   }
 
   const homeAdv = game.neutral ? 0 : prior.homeAdv;
@@ -661,9 +692,41 @@ export function projectBasketballGame(
   const maxCov = 0.75 * Math.sqrt(varH * varA);
   const covHA = clamp(prior.regCovHA, -maxCov, maxCov);
 
-  const homeStd = Math.sqrt(Math.max(16, varH + prior.otTeamVar));
-  const awayStd = Math.sqrt(Math.max(16, varA + prior.otTeamVar));
-  const gameTotalStd = Math.sqrt(Math.max(36, varH + varA + 2 * covHA + prior.otTotalVar));
+  // Early-season variance inflation: wider interval when relying on regressed prior-season ratings
+  const homeEarlyRatio = Math.max(0, (hp.minGames - homeSnap.currentSeasonGames) / hp.minGames);
+  const awayEarlyRatio = Math.max(0, (hp.minGames - awaySnap.currentSeasonGames) / hp.minGames);
+  const earlyVarScale = isEarlySeason ? 1 + 0.25 * (homeEarlyRatio + awayEarlyRatio) : 1;
+  const earlyStdScale = Math.sqrt(earlyVarScale);
+
+  const homeStd = Math.sqrt(Math.max(16, varH + prior.otTeamVar)) * earlyStdScale;
+  const awayStd = Math.sqrt(Math.max(16, varA + prior.otTeamVar)) * earlyStdScale;
+  const gameTotalStd = Math.sqrt(Math.max(36, varH + varA + 2 * covHA + prior.otTotalVar)) * earlyStdScale;
+  const intervalWidth90 = Math.round(2 * 1.6449 * gameTotalStd * 10) / 10;
+
+  // Evidence gate: abstain if uncertainty interval is too wide
+  if (!needsHistory && gameTotalStd > hp.maxTotalStd) {
+    needsHistory = true;
+    abstentionReason = `Interval too wide (±${(1.6449 * gameTotalStd).toFixed(1)} pts)`;
+  }
+
+  const hasEnoughH1 =
+    !needsHistory &&
+    homeSnap.h1Games >= hp.minH1Games &&
+    awaySnap.h1Games >= hp.minH1Games;
+  const needsH1History = !hasEnoughH1;
+  let h1AbstentionReason: string | null = null;
+  if (needsH1History) {
+    if (needsHistory) {
+      h1AbstentionReason = abstentionReason;
+    } else {
+      const h1MissH = Math.max(0, hp.minH1Games - homeSnap.h1Games);
+      const h1MissA = Math.max(0, hp.minH1Games - awaySnap.h1Games);
+      const parts: string[] = [];
+      if (h1MissH > 0) parts.push(`Home needs ${formatMoreGames(h1MissH)} with 1H scores`);
+      if (h1MissA > 0) parts.push(`Away needs ${formatMoreGames(h1MissA)} with 1H scores`);
+      h1AbstentionReason = parts.join(' · ') || '1st half box score history unavailable';
+    }
+  }
 
   // 1st-Half projections (strictly NO overtime effect)
   const h1HomeShare = clamp(0.5 * homeSnap.h1OffShare + 0.5 * awaySnap.h1DefShare, 0.42, 0.56);
@@ -678,9 +741,9 @@ export function projectBasketballGame(
   const maxH1Cov = 0.75 * Math.sqrt(h1VarH * h1VarA);
   const h1Cov = clamp(prior.h1CovHA, -maxH1Cov, maxH1Cov);
 
-  const h1HomeStd = Math.sqrt(Math.max(9, h1VarH));
-  const h1AwayStd = Math.sqrt(Math.max(9, h1VarA));
-  const h1TotalStd = Math.sqrt(Math.max(16, h1VarH + h1VarA + 2 * h1Cov));
+  const h1HomeStd = Math.sqrt(Math.max(9, h1VarH)) * earlyStdScale;
+  const h1AwayStd = Math.sqrt(Math.max(9, h1VarA)) * earlyStdScale;
+  const h1TotalStd = Math.sqrt(Math.max(16, h1VarH + h1VarA + 2 * h1Cov)) * earlyStdScale;
 
   // H2H context
   const pairKey = game.home_id < game.away_id ? `${game.home_id}|${game.away_id}` : `${game.away_id}|${game.home_id}`;
@@ -698,13 +761,20 @@ export function projectBasketballGame(
     neutral: game.neutral,
     needsHistory,
     needsH1History,
+    isEarlySeason: !needsHistory && isEarlySeason,
+    earlySeasonLabel: !needsHistory && isEarlySeason ? 'Early season' : null,
     abstentionReason,
     h1AbstentionReason,
     homeGamesPlayed: homeSnap.totalGames,
     awayGamesPlayed: awaySnap.totalGames,
+    homeCurrentSeasonGames: homeSnap.currentSeasonGames,
+    awayCurrentSeasonGames: awaySnap.currentSeasonGames,
+    homeMissingGames,
+    awayMissingGames,
     homeRecentGames240d: homeSnap.recentGames240d,
     awayRecentGames240d: awaySnap.recentGames240d,
     minGamesRequired: hp.minGames,
+    intervalWidth90,
     homeH1GamesPlayed: homeSnap.h1Games,
     awayH1GamesPlayed: awaySnap.h1Games,
     homeRestDays: homeSnap.restDays,
@@ -841,6 +911,7 @@ export function updateLeagueStateWithGame(
         lastSeason: game.season,
         lastGameDate: game.game_date,
         totalGames: 0,
+        currentSeasonGames: 0,
         h1Games: 0,
         recentGames240d: 0,
         recentGameDates: [],
@@ -870,6 +941,7 @@ export function updateLeagueStateWithGame(
         lastSeason: game.season,
         lastGameDate: game.game_date,
         totalGames: 0,
+        currentSeasonGames: 0,
         h1Games: 0,
         recentGames240d: 0,
         recentGameDates: [],
@@ -910,6 +982,7 @@ export function updateLeagueStateWithGame(
     const actualAwayPts = Number(game.away_pts);
 
     homeTeam.totalGames += 1;
+    homeTeam.currentSeasonGames += 1;
     homeTeam.rawPtsForSum += actualHomePts;
     homeTeam.rawPtsAgainstSum += actualAwayPts;
     homeTeam.lastGameDate = game.game_date;
@@ -924,6 +997,7 @@ export function updateLeagueStateWithGame(
     homeTeam.varWeight += 1;
 
     awayTeam.totalGames += 1;
+    awayTeam.currentSeasonGames += 1;
     awayTeam.rawPtsForSum += actualAwayPts;
     awayTeam.rawPtsAgainstSum += actualHomePts;
     awayTeam.lastGameDate = game.game_date;

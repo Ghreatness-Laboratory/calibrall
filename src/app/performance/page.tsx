@@ -248,6 +248,20 @@ export default function PerformancePage() {
         if (active) setLoading(false);
       });
 
+    if (!isBasketball) {
+      cachedFetchJson<any>('/api/v1/performance/summary?sport=basketball&page=1&pageSize=1', {
+        ttlMs: 120_000,
+      })
+        .then((res) => {
+          if (active && res.ok && res.data) {
+            setBbData(res.data as BasketballResponsePayload);
+          }
+        })
+        .catch(() => {
+          // Non-fatal: basketball ledger summary stays empty if unavailable
+        });
+    }
+
     return () => {
       active = false;
     };
@@ -891,6 +905,54 @@ export default function PerformancePage() {
           </div>
         </div>
       )}
+
+      {/* Separate Basketball Forward Record Summary (never mixed with football) */}
+      {(() => {
+        const bbFwd = bbData?.forwardSummary;
+        const bbSettled = bbFwd?.settledCount ?? 0;
+        return (
+          <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="font-display text-[14px] font-[600] text-[var(--text)]">
+                  Basketball forward record
+                </h2>
+                <p className="text-[11.5px] text-[var(--text-2)]">
+                  Separate pre tipoff ledger (NBA, NCAAB, EuroLeague). Never mixed with football.
+                </p>
+              </div>
+              <span className="text-[11px] font-medium text-[var(--text-2)] tabular-nums">
+                {bbSettled} settled · {bbFwd?.pendingCount ?? 0} pending
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center bg-[var(--surface-2)] rounded-[12px] p-2.5 text-[11px] tabular-nums border border-[var(--line)]">
+              <div>
+                <span className="text-[var(--text-3)] block text-[10px]">Record</span>
+                <span className="text-[var(--text)] font-semibold">
+                  {bbFwd ? `${bbFwd.wonCount}W · ${bbFwd.lostCount}L · ${bbFwd.pushCount}P` : '0W · 0L · 0P'}
+                </span>
+              </div>
+              <div>
+                <span className="text-[var(--text-3)] block text-[10px]">Brier score</span>
+                <span className="text-[var(--accent)] font-semibold">
+                  {bbFwd && bbFwd.brierScore !== null ? bbFwd.brierScore.toFixed(4) : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="text-[var(--text-3)] block text-[10px]">Log loss</span>
+                <span className="text-[var(--text)] font-semibold">
+                  {bbFwd && bbFwd.logLoss !== null ? bbFwd.logLoss.toFixed(4) : '—'}
+                </span>
+              </div>
+            </div>
+            {bbSettled < 100 && (
+              <p className="text-[11px] text-[var(--text-2)]">
+                Sample size note (&lt; 100 settled picks): Only {bbSettled} settled basketball picks recorded in the live forward ledger so far. Switch sport to Basketball for full breakdowns and filters.
+              </p>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Calibration Curve computed strictly from real settled picks */}
       {summary && summary.calibrationBuckets.length > 0 ? (

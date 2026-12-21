@@ -76,6 +76,8 @@ export interface BasketballGameEvaluation {
   league: BasketballLeague;
   projection: GameProjection;
   needsHistory: boolean;
+  isEarlySeason?: boolean;
+  earlySeasonLabel?: 'Early season' | null;
   abstentionReason: string | null;
   topPick: BasketballPickCandidate | null;
   picks: BasketballPickCandidate[];
@@ -166,6 +168,10 @@ function buildEvidenceLine(
 
   if (proj.h2hMeetings >= 3 && proj.h2hAvgTotal !== null && cat === 'game_total') {
     parts.push(`${proj.h2hMeetings} H2H meetings average ${proj.h2hAvgTotal.toFixed(1)} pts`);
+  }
+
+  if (proj.isEarlySeason) {
+    parts.push(`Early season: regressed prior-season ratings with wider ±${(1.6449 * proj.gameTotalStd).toFixed(1)} pt interval`);
   }
 
   const directionWord = isOver ? 'above' : 'below';
@@ -564,6 +570,8 @@ export function evaluateBasketballGameMarkets(params: {
     league,
     projection,
     needsHistory: false,
+    isEarlySeason: projection.isEarlySeason,
+    earlySeasonLabel: projection.earlySeasonLabel,
     abstentionReason: null,
     topPick: eligibleTop,
     picks,
