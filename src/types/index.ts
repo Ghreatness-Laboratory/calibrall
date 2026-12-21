@@ -605,6 +605,8 @@ export interface Fixture {
   predictions?: MarketPrediction[];
   topPick?: MarketPrediction | null;
   writtenExplanation?: WrittenMatchExplanation;
+  predictionLocked?: boolean;
+  lockedLabel?: string;
   lastCheckedAt?: string | null;
   dataFreshness?: string | null;
   [key: string]: any;

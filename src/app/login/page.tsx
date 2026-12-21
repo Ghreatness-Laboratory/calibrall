@@ -49,7 +49,7 @@ function LoginForm() {
     hasRedirectedRef.current = true;
     const dest =
       user.hasModelAccess === false && !isExpiredAllowedPagePath(nextTarget.split('?')[0])
-        ? '/pricing?reason=trial_ended'
+        ? '/pricing'
         : nextTarget;
     router.replace(dest);
   }, [isLoading, isAuthenticated, user, nextTarget, router]);
@@ -118,14 +118,14 @@ function LoginForm() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setErrorMsg(json?.error || 'Unable to start local trial session.');
+        setErrorMsg(json?.error || 'Unable to start local session.');
         return;
       }
       await refreshProfile();
       router.push(nextTarget);
       router.refresh();
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to start local trial session.');
+      setErrorMsg(err?.message || 'Unable to start local session.');
     } finally {
       setOauthLoading(false);
     }
@@ -283,7 +283,7 @@ function LoginForm() {
               className="w-full min-h-[44px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[13px] font-semibold text-[var(--text)] flex items-center justify-center gap-2 transition-colors disabled:opacity-50 touch-press"
             >
               {oauthLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Continue with local trial account</span>
+              <span>Continue with local account</span>
             </button>
           </>
         )}
@@ -299,7 +299,7 @@ function LoginForm() {
           }
           className="text-[var(--accent)] font-semibold hover:underline"
         >
-          Start your 7-day free trial
+          Create a free account
         </Link>
       </p>
     </div>

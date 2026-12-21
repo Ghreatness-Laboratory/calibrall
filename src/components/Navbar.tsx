@@ -121,7 +121,7 @@ export default function Navbar() {
   };
 
   const hasModelAccess = user?.hasModelAccess !== false;
-  const gatedHref = (path: string) => (hasModelAccess ? path : '/pricing?reason=trial_ended');
+  const gatedHref = (path: string) => (hasModelAccess ? path : '/pricing');
 
   const navLinks = [
     { label: 'Fixtures', href: gatedHref('/fixtures'), matchPrefixes: ['/fixtures', '/matches'] },
@@ -136,12 +136,10 @@ export default function Navbar() {
   const tierLabel = isAdmin
     ? 'Admin (Full)'
     : user?.entitlementStatus === 'expired'
-    ? 'Expired'
-    : user?.entitlementStatus === 'trial'
-    ? `Trial (${user.trialDaysRemaining}d left)`
+    ? 'Free'
     : user?.tier
     ? user.tier.charAt(0).toUpperCase() + user.tier.slice(1)
-    : 'Trial';
+    : 'Free';
 
   return (
     <header

@@ -195,6 +195,8 @@ export default function PredictionsPage() {
     isOffline,
     isSavedCopy,
     evaluations,
+    freeLimitPerLeague,
+    lockedCount,
   } = useLiveFixtures(
     selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
     'ALL',
@@ -269,6 +271,10 @@ export default function PredictionsPage() {
           return;
         const kickoffMs = new Date(fixture.kickoffTime).getTime();
         if (!isNaN(kickoffMs) && kickoffMs <= now) return;
+      }
+
+      if (fixture.predictionLocked) {
+        return;
       }
 
       const stats = getFixtureStatistics(fixture);
@@ -356,6 +362,17 @@ export default function PredictionsPage() {
       if (!isNaN(kickoffMs) && kickoffMs <= now) continue;
 
       const ev = evaluations?.[fixture.id];
+      if (fixture.predictionLocked || ev?.predictionLocked) {
+        out.push({
+          fixture,
+          evaluation: ev,
+          needsHistory: false,
+          abstentionReason: null,
+          picks: [],
+          hasRealOdds: false,
+        });
+        continue;
+      }
       const needsHistory = Boolean(
         ev?.needsHistory ?? fixture.basketballStats?.needsHistory ?? fixture.insufficientData
       );
@@ -600,6 +617,25 @@ export default function PredictionsPage() {
 
     return Array.from(map.values());
   }, [filtered]);
+
+  const lockedFootballFixtures = useMemo(() => {
+    if (isBasketball) return [];
+    const now = Date.now();
+    return fixtures.filter((fixture) => {
+      if (fixture.sport === 'basketball' || !fixture.predictionLocked) return false;
+      if (selectedCompSet.size > 0 && !selectedCompSet.has(getFixtureCanonicalCompetitionId(fixture))) {
+        return false;
+      }
+      if (!storedHistoryMode) {
+        if (fixture.status === 'FINISHED' || fixture.status === 'IN_PLAY' || fixture.status === 'PAUSED') {
+          return false;
+        }
+        const kickoffMs = new Date(fixture.kickoffTime).getTime();
+        if (!isNaN(kickoffMs) && kickoffMs <= now) return false;
+      }
+      return true;
+    });
+  }, [fixtures, isBasketball, selectedCompSet, storedHistoryMode]);
 
   const footballMarketFilters: { id: MarketGroupFilter; label: string }[] = [
     { id: 'ALL', label: 'All markets' },
@@ -1127,7 +1163,25 @@ export default function PredictionsPage() {
                     </Link>
                   </div>
 
-                  {needsHistory ? (
+                  {fixture.predictionLocked || (evaluations?.[fixture.id]?.predictionLocked) ? (
+                    <div
+                      data-testid="locked-prediction-card"
+                      className="bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] rounded-[12px] p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                        <span className="text-[12.5px] font-semibold text-[var(--text)] truncate">
+                          {fixture.lockedLabel || evaluations?.[fixture.id]?.lockedLabel || 'Upgrade to see all'}
+                        </span>
+                      </div>
+                      <Link
+                        href="/pricing"
+                        className="min-h-[34px] px-3 rounded-[9px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold inline-flex items-center shrink-0 hover:opacity-95 transition-opacity"
+                      >
+                        View plans
+                      </Link>
+                    </div>
+                  ) : needsHistory ? (
                     <div className="bg-[var(--medium-soft)] border border-[var(--medium)]/30 rounded-[12px] p-3 space-y-1">
                       <span className="inline-block px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)]">
                         Needs history
@@ -1349,8 +1403,68 @@ export default function PredictionsPage() {
         </div>
       )}
 
+      {!isBasketball && lockedFootballFixtures.length > 0 && (
+        <div className="space-y-2" data-testid="locked-predictions-section">
+          <div className="px-3.5 py-2.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+            <div className="flex items-center gap-2 text-[var(--text-2)]">
+              <Lock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span>
+                Free plan shows top {freeLimitPerLeague ?? 5} predictions per league by model confidence.{' '}
+                <strong className="text-[var(--text)]">
+                  {lockedCount || lockedFootballFixtures.length} locked.
+                </strong>
+              </span>
+            </div>
+            <Link
+              href="/pricing"
+              className="text-[var(--accent)] font-semibold hover:underline shrink-0"
+            >
+              Upgrade to see all
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {lockedFootballFixtures.map((fixture) => {
+              const homeName = displayName(fixture.homeTeam);
+              const awayName = displayName(fixture.awayTeam);
+              return (
+                <div
+                  key={fixture.id}
+                  data-testid="locked-prediction-card"
+                  className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 flex flex-col justify-between space-y-3"
+                >
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-2)]">
+                    <span className="truncate font-medium">
+                      {cleanDisplayText(fixture.competition.name)}
+                    </span>
+                    <span className="tabular-nums shrink-0" suppressHydrationWarning>
+                      {formatMatchTime(fixture.kickoffTime)}
+                    </span>
+                  </div>
+                  <div className="text-[14px] font-display font-semibold text-[var(--text)]">
+                    {homeName} vs {awayName}
+                  </div>
+                  <div className="bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] rounded-[12px] p-3 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text)]">
+                      <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                      <span>{fixture.lockedLabel || 'Upgrade to see all'}</span>
+                    </div>
+                    <Link
+                      href="/pricing"
+                      className="min-h-[34px] px-3 rounded-[9px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold inline-flex items-center shrink-0 hover:opacity-95"
+                    >
+                      View plans
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {!isBasketball &&
         visibleGroupedMatches.length === 0 &&
+        lockedFootballFixtures.length === 0 &&
         (!isMultiSport || visibleBasketballMatches.length === 0) && (
           <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-6 text-center space-y-1.5">
             <p className="font-display text-[14px] font-semibold text-[var(--text)]">

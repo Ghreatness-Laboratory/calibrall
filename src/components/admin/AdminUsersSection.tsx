@@ -164,9 +164,7 @@ export default function AdminUsersSection() {
             className="w-full min-w-0 h-9 px-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] text-[13px] text-[var(--text)]"
           >
             <option value="all">All statuses</option>
-            <option value="trial">In trial</option>
-            <option value="no_trial">No trial yet</option>
-            <option value="trial_ending_3d">Trial ending in 3d</option>
+            <option value="free">Free plan</option>
             <option value="paid">Paid plan</option>
             <option value="expired">Expired</option>
             <option value="active">Active (not suspended)</option>
@@ -235,24 +233,6 @@ export default function AdminUsersSection() {
                       <span className="text-[var(--text)] font-medium">
                         {formatTierName(u.tier)}
                       </span>
-                    </div>
-                    <div className="min-w-0 break-words">
-                      <span className="text-[var(--text-3)]">Trial days left: </span>
-                      <span className="text-[var(--text)] tabular-nums">
-                        {u.accessStatus === 'trial'
-                          ? `${u.trialDaysRemaining}d`
-                          : u.trialEndsAt
-                          ? '0d'
-                          : 'None'}
-                      </span>
-                    </div>
-                    <div className="min-w-0 break-words">
-                      <span className="text-[var(--text-3)]">Trial start: </span>
-                      <span className="text-[var(--text)]">{formatAdminDate(u.trialStartedAt)}</span>
-                    </div>
-                    <div className="min-w-0 break-words">
-                      <span className="text-[var(--text-3)]">Trial end: </span>
-                      <span className="text-[var(--text)]">{formatAdminDate(u.trialEndsAt)}</span>
                     </div>
                     <div className="min-w-0 break-words">
                       <span className="text-[var(--text-3)]">Paid expiry: </span>

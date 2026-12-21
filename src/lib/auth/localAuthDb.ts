@@ -1,7 +1,5 @@
 import crypto from 'node:crypto';
 import { getLocalDatabase } from '@/lib/supabase/client';
-import { TRIAL_TIER } from '@/lib/tiers';
-import { buildInitialTrialAssignment } from '@/lib/supabase/authCore';
 import {
   LOCAL_SESSION_TTL_MS,
   type LocalSessionTokenPayload,
@@ -94,8 +92,8 @@ export function getLocalProfileRow(userId: string): Record<string, any> | null {
 
 /**
  * Single server-side profile provisioning entrypoint for local auth.
- * Starts the TRIAL_TIER trial strictly once on first profile creation,
- * never modifies trial dates on subsequent sign-ins, and prevents repeat trials per email.
+ * Provisions new accounts directly onto the Free plan with no trial grant,
+ * and leaves existing accounts intact (only updating last_sign_in_at).
  */
 export function provisionInitialLocalProfile(
   db: any,
@@ -127,42 +125,15 @@ export function provisionInitialLocalProfile(
     return getLocalProfileRow(existingByEmail.id)!;
   }
 
-  // First profile creation: check trial_claims to block duplicate trials on same email
-  const initialTrial = buildInitialTrialAssignment(nowMs);
-  db.prepare(
-    `INSERT OR IGNORE INTO trial_claims (email_normalized, first_user_id, trial_started_at, trial_ends_at, created_at)
-     VALUES (?, ?, ?, ?, ?)`
-  ).run(
-    normalizedEmail,
-    input.userId,
-    initialTrial.trialStartedAt,
-    initialTrial.trialEndsAt,
-    nowIso
-  );
-
-  const canonicalClaim = db
-    .prepare(
-      `SELECT trial_started_at, trial_ends_at FROM trial_claims WHERE email_normalized = ? LIMIT 1`
-    )
-    .get(normalizedEmail) as { trial_started_at: string; trial_ends_at: string } | undefined;
-
-  const assignedStartIso = canonicalClaim?.trial_started_at || initialTrial.trialStartedAt;
-  const assignedEndIso = canonicalClaim?.trial_ends_at || initialTrial.trialEndsAt;
-  const endMs = Date.parse(assignedEndIso);
-  const assignedTier = Number.isFinite(endMs) && endMs > nowMs ? TRIAL_TIER : 'free';
-
   db.prepare(
     `INSERT OR IGNORE INTO profiles (
       id, email, display_name, role, tier, tier_expires_at,
       trial_started_at, trial_ends_at, last_sign_in_at, created_at
-    ) VALUES (?, ?, ?, 'user', ?, NULL, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, 'user', 'free', NULL, NULL, NULL, ?, ?)`
   ).run(
     input.userId,
     normalizedEmail,
     cleanName,
-    assignedTier,
-    assignedStartIso,
-    assignedEndIso,
     nowIso,
     nowIso
   );

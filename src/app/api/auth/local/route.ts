@@ -64,8 +64,7 @@ export async function POST(request: Request) {
       if (isDisposableEmail(email)) {
         return NextResponse.json(
           {
-            error:
-              'Please use a permanent email address. Disposable email domains are not eligible for the 7-day free trial.',
+            error: 'Please use a permanent email address to create an account.',
           },
           { status: 400 }
         );

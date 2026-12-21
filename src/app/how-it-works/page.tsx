@@ -59,7 +59,7 @@ export default function HowItWorksPage() {
           <span>Independent &amp; community supported</span>
         </h2>
         <p>
-          Calibrall is free to start with a 7 day trial. If our research workspace helped you, you can make a voluntary contribution to support the team.
+          Calibrall is free to start with top 5 predictions per league and full public record access. If our research workspace helped you, you can make a voluntary contribution to support the team.
         </p>
         <div className="pt-1">
           <Link

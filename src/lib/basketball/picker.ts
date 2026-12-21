@@ -80,6 +80,8 @@ export interface BasketballGameEvaluation {
   topPick: BasketballPickCandidate | null;
   picks: BasketballPickCandidate[];
   writtenExplanation?: WrittenMatchExplanation;
+  predictionLocked?: boolean;
+  lockedLabel?: string;
 }
 
 export const MODEL_LINE_PRICE_LABEL = 'model line - no market price';

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { Fixture, MarketPrediction, WrittenMatchExplanation } from '@/types';
-import { Bookmark, ChevronRight, CheckCircle2, XCircle, MinusCircle } from 'lucide-react';
+import { Bookmark, ChevronRight, CheckCircle2, XCircle, MinusCircle, Lock } from 'lucide-react';
 import { toggleStoredSavedFixture, getStoredSavedFixtures } from '@/lib/storage/userStorage';
 import TeamCrest from '@/components/TeamCrest';
 import LineupChip from '@/components/LineupChip';
@@ -352,7 +352,25 @@ export default function FixtureCard({
       )}
 
       {/* Inset projection panel (12px radius, --surface-2) */}
-      {topPrediction ? (
+      {fixture.predictionLocked ? (
+        <div
+          data-testid="locked-prediction-card"
+          className="bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] rounded-[12px] p-3.5 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            <span className="text-[12.5px] font-semibold text-[var(--text)] truncate">
+              {fixture.lockedLabel || 'Upgrade to see all'}
+            </span>
+          </div>
+          <Link
+            href="/pricing"
+            className="min-h-[34px] px-3 rounded-[9px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold inline-flex items-center shrink-0 hover:opacity-95 transition-opacity touch-press"
+          >
+            View plans
+          </Link>
+        </div>
+      ) : topPrediction ? (
         <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3 space-y-2.5">
           {/* Status chips row */}
           <div className="flex items-center justify-between gap-2 flex-wrap">

@@ -497,6 +497,61 @@ export default function MarketFinderPage() {
           </div>
         </div>
 
+        {/* Always-Visible Draw Market Options (Markets only) */}
+        <div
+          aria-label="Draw market options"
+          className="flex items-center gap-1.5 flex-wrap pt-0.5"
+        >
+          <span className="text-[11px] font-semibold text-[var(--text-2)] mr-1">
+            Draw markets:
+          </span>
+          {(['draw', 'draw_no_bet', 'double_chance'] as const).map((id) => {
+            const fam = catalog.find((f) => f.id === id);
+            if (!fam) return null;
+            const isSelected = viewMode === 'by_market' && familyId === fam.id;
+            return (
+              <button
+                key={fam.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => handleFamilyChange(fam.id)}
+                className={`min-h-[34px] px-2.5 rounded-[9px] border text-[11.5px] font-semibold transition-colors whitespace-nowrap touch-press ${
+                  isSelected
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)]'
+                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                }`}
+              >
+                {cleanDisplayText(fam.label)}
+              </button>
+            );
+          })}
+          {viewMode === 'by_market' &&
+            (familyId === 'draw' || familyId === 'draw_no_bet' || familyId === 'double_chance') &&
+            activeVariants.map((variant) => {
+              const isVarSelected = marketCode === variant.marketCode;
+              return (
+                <button
+                  key={variant.marketCode}
+                  type="button"
+                  aria-pressed={isVarSelected}
+                  onClick={() => {
+                    setMarketCode(variant.marketCode);
+                    if (sort === 'lift') setSort('confidence');
+                    setPage(1);
+                    setShowExcluded(false);
+                  }}
+                  className={`min-h-[30px] px-2 rounded-[8px] border text-[11px] font-medium transition-colors whitespace-nowrap touch-press ${
+                    isVarSelected
+                      ? 'bg-[var(--medium-soft)] border-[var(--medium)]/50 text-[var(--medium)] font-semibold'
+                      : 'bg-[var(--bg)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {cleanDisplayText(variant.shortLabel)}
+                </button>
+              );
+            })}
+        </div>
+
         {/* All Filters Stay Available Below */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {/* 1. Market Family */}

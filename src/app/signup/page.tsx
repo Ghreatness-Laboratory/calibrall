@@ -50,7 +50,7 @@ function SignupForm() {
     hasRedirectedRef.current = true;
     const dest =
       user.hasModelAccess === false && !isExpiredAllowedPagePath(nextTarget.split('?')[0])
-        ? '/pricing?reason=trial_ended'
+        ? '/pricing'
         : nextTarget;
     router.replace(dest);
   }, [isLoading, isAuthenticated, user, nextTarget, router]);
@@ -65,7 +65,7 @@ function SignupForm() {
     }
 
     if (isDisposableEmail(email)) {
-      setErrorMsg('Please use a permanent email address. Disposable email domains are not eligible for the 7-day free trial.');
+      setErrorMsg('Please use a permanent email address to create an account.');
       return;
     }
 
@@ -190,10 +190,10 @@ function SignupForm() {
     <div className="max-w-md mx-auto py-6 sm:py-10 space-y-5">
       <div className="space-y-1.5 text-center">
         <h1 className="font-display text-[26px] font-bold leading-[1.15] tracking-[-0.02em] text-[var(--text)]">
-          Start your 7-day free trial. No card needed.
+          Create your free Calibrall account
         </h1>
         <p className="text-[13px] text-[var(--text-2)]">
-          Access calibrated football and basketball probabilities after confirming your email.
+          Get top 5 predictions per league by model confidence and full access to the public record.
         </p>
       </div>
 
@@ -204,10 +204,10 @@ function SignupForm() {
               <CheckCircle2 className="w-5 h-5" />
             </div>
             <h2 className="font-display text-[17px] font-semibold text-[var(--text)]">
-              Confirm your email to start your trial
+              Confirm your email address
             </h2>
             <p className="text-[13px] text-[var(--text-2)] leading-[1.55]">
-              We sent a verification link to <span className="text-[var(--text)] font-medium">{email}</span>. Your 7-day free trial starts as soon as you confirm your email address.
+              We sent a verification link to <span className="text-[var(--text)] font-medium">{email}</span>. Confirm your email to activate your free account.
             </p>
             <div className="pt-2">
               <Link
@@ -318,7 +318,7 @@ function SignupForm() {
                 ) : (
                   <UserPlus className="w-4 h-4" strokeWidth={2.2} />
                 )}
-                <span>{submitting ? 'Creating account...' : 'Start 7-day free trial'}</span>
+                <span>{submitting ? 'Creating account...' : 'Create free account'}</span>
               </button>
             </form>
 

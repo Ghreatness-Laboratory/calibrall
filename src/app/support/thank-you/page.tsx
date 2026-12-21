@@ -167,7 +167,7 @@ function ThankYouContent() {
           </div>
 
           <p className="text-[12.5px] text-[var(--text-2)] leading-[1.55]">
-            Paystack has sent a receipt to your email. Thank you for helping keep Calibrall independent. This contribution does not alter your plan or trial access.
+            Paystack has sent a receipt to your email. Thank you for helping keep Calibrall independent. This contribution does not alter your plan.
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">

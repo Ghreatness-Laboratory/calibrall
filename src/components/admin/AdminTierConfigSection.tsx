@@ -6,7 +6,7 @@ import {
   TIER_ORDER,
   TIER_RULES,
   ADMIN_OVERRIDE_RULE,
-  FREE_DAILY_SUMMARY_LIMIT,
+  FREE_PREDICTIONS_PER_LEAGUE,
 } from '@/lib/tiers';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 
@@ -25,7 +25,7 @@ export default function AdminTierConfigSection() {
             </p>
           </div>
           <span className="px-2.5 py-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[11px] text-[var(--text-2)]">
-            Free daily summary cap: {FREE_DAILY_SUMMARY_LIMIT}
+            Free cap: {FREE_PREDICTIONS_PER_LEAGUE} predictions/league
           </span>
         </div>
 

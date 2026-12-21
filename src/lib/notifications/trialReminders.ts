@@ -102,80 +102,11 @@ async function sendResendEmail(params: {
 }
 
 /**
- * Sends at most one email at 2 days remaining (Day 5) and one email when trial ends (Day 7).
- * Strictly no-ops if no email provider/key is configured.
+ * Trial emails are permanently disabled after removal of the 7-day free trial.
  */
 export async function maybeSendTrialReminderEmail(
-  session: ServerAuthSession
+  _session: ServerAuthSession
 ): Promise<{ sent: '5d' | 'ended' | null }> {
-  const cfg = getEmailProviderConfig();
-  if (!cfg.configured || !session.user.email) {
-    return { sent: null };
-  }
-  if (wasCheckedRecently(`trial:${session.user.id}:${session.entitlements.status}:${session.entitlements.trialDaysRemaining}`)) {
-    return { sent: null };
-  }
-
-  const { entitlements, profile, user } = session;
-  if (entitlements.status === 'admin' || entitlements.status === 'paid') {
-    return { sent: null };
-  }
-
-  const nowIso = new Date().toISOString();
-
-  // Day 5+ (<= 2 days left in trial)
-  if (
-    entitlements.status === 'trial' &&
-    entitlements.trialDaysRemaining <= 2 &&
-    !profile.trialReminder5dSentAt
-  ) {
-    const claimed = await claimReminderColumn(user.id, 'trial_reminder_5d_sent_at', nowIso);
-    if (!claimed) return { sent: null };
-
-    const days = entitlements.trialDaysRemaining;
-    const dayWord = days === 1 ? 'day' : 'days';
-    const pricingUrl = `${cfg.appUrl}/pricing`;
-
-    try {
-      await sendResendEmail({
-        apiKey: cfg.apiKey,
-        from: cfg.fromAddress,
-        to: user.email,
-        subject: `Calibrall trial: ${days} ${dayWord} left`,
-        text: `Your Calibrall 7-day free trial has ${days} ${dayWord} remaining. Choose Pro or Premium to keep viewing predictions and model breakdowns: ${pricingUrl}`,
-        html: `<p>Your Calibrall 7-day free trial has <strong>${days} ${dayWord}</strong> remaining.</p><p>Choose Pro or Premium before it ends to keep viewing model predictions and records: <a href="${pricingUrl}">${pricingUrl}</a></p>`,
-      });
-      return { sent: '5d' };
-    } catch {
-      return { sent: null };
-    }
-  }
-
-  // Day 7 / Trial ended
-  if (
-    entitlements.status === 'expired' &&
-    profile.trialEndsAt &&
-    !profile.trialEndedEmailSentAt
-  ) {
-    const claimed = await claimReminderColumn(user.id, 'trial_ended_email_sent_at', nowIso);
-    if (!claimed) return { sent: null };
-
-    const pricingUrl = `${cfg.appUrl}/pricing?reason=trial_ended`;
-    try {
-      await sendResendEmail({
-        apiKey: cfg.apiKey,
-        from: cfg.fromAddress,
-        to: user.email,
-        subject: 'Your Calibrall 7-day free trial has ended',
-        text: `Your 7-day free trial has ended. Choose Pro or Premium to restore immediate access to Calibrall models: ${pricingUrl}`,
-        html: `<p>Your 7-day free trial has ended.</p><p>Choose a Pro or Premium plan to restore access immediately: <a href="${pricingUrl}">${pricingUrl}</a></p>`,
-      });
-      return { sent: 'ended' };
-    } catch {
-      return { sent: null };
-    }
-  }
-
   return { sent: null };
 }
 

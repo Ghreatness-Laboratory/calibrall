@@ -974,12 +974,12 @@ export default function AdminOverviewSection() {
           </div>
           <div className="grid grid-cols-2 gap-2 pt-1 text-[12px] text-[var(--text-2)]">
             <div className="flex items-center justify-between p-2 rounded-[8px] bg-[var(--surface-2)]">
-              <span>Users in trial</span>
-              <span className="font-semibold text-[var(--text)] tabular-nums">{data.users.usersInTrial ?? 0}</span>
+              <span>Free accounts</span>
+              <span className="font-semibold text-[var(--text)] tabular-nums">{data.users.usersByTier.free ?? 0}</span>
             </div>
             <div className="flex items-center justify-between p-2 rounded-[8px] bg-[var(--surface-2)]">
-              <span>Trials ending (3d)</span>
-              <span className="font-semibold text-amber-500 tabular-nums">{data.users.trialsEndingIn3d ?? 0}</span>
+              <span>Paid expiring (7d)</span>
+              <span className="font-semibold text-amber-500 tabular-nums">{data.users.expiringIn7d ?? 0}</span>
             </div>
             <div className="flex items-center justify-between p-2 rounded-[8px] bg-[var(--surface-2)]">
               <span>Paid accounts</span>

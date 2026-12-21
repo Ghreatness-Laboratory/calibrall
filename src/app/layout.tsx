@@ -12,10 +12,7 @@ import TopSportBar from '@/components/TopSportBar';
 import { SportProvider } from '@/lib/context/SportContext';
 import { AuthProvider, type AuthUserSummary } from '@/lib/context/AuthContext';
 import { getServerAuthSession, getServerSupabaseConfig } from '@/lib/supabase/serverAuth';
-import {
-  maybeSendPaidRenewalReminderEmail,
-  maybeSendTrialReminderEmail,
-} from '@/lib/notifications/trialReminders';
+import { maybeSendPaidRenewalReminderEmail } from '@/lib/notifications/trialReminders';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,7 +29,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: 'Calibrall | Every call, on record.',
   description:
-    'Start your 7-day free trial. Probabilistic football and basketball predictions where every pick is timestamped before kickoff and scored after full time.',
+    'Probabilistic football and basketball predictions where every pick is timestamped before kickoff and scored after full time.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
@@ -52,7 +49,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'Calibrall | Every call, on record.',
     description:
-      'Start your 7-day free trial. Probabilistic football and basketball predictions where every pick is timestamped before kickoff and scored after full time.',
+      'Probabilistic football and basketball predictions where every pick is timestamped before kickoff and scored after full time.',
     type: 'website',
   },
 };
@@ -65,7 +62,6 @@ export default async function RootLayout({
   const session = await getServerAuthSession();
   const { isAuthConfigured } = getServerSupabaseConfig();
   if (session) {
-    void maybeSendTrialReminderEmail(session).catch(() => {});
     void maybeSendPaidRenewalReminderEmail(session).catch(() => {});
   }
 

@@ -56,7 +56,6 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
   const [expiryPreset, setExpiryPreset] = useState<string>('30');
   const [customExpiryDate, setCustomExpiryDate] = useState('');
   const [extendFromCurrent, setExtendFromCurrent] = useState(true);
-  const [trialExtendDays, setTrialExtendDays] = useState<string>('7');
   const [pendingTierInput, setPendingTierInput] = useState<'' | 'pro' | 'premium'>('');
   const [pendingEffectiveInput, setPendingEffectiveInput] = useState('');
   const [cancelAtPeriodEndInput, setCancelAtPeriodEndInput] = useState(false);
@@ -282,28 +281,6 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 text-[12px] pt-2 border-t border-[var(--border)] min-w-0">
           <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
-            <div className="text-[var(--text-3)]">Trial start</div>
-            <div className="text-[var(--text)] font-medium mt-0.5 break-words">
-              {formatAdminDate(targetUser.trialStartedAt)}
-            </div>
-          </div>
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
-            <div className="text-[var(--text-3)]">Trial end</div>
-            <div className="text-[var(--text)] font-medium mt-0.5 break-words">
-              {formatAdminDate(targetUser.trialEndsAt)}
-            </div>
-          </div>
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
-            <div className="text-[var(--text-3)]">Trial days left</div>
-            <div className="text-[var(--text)] font-medium mt-0.5 tabular-nums">
-              {targetUser.accessStatus === 'trial'
-                ? `${targetUser.trialDaysRemaining} day(s)`
-                : targetUser.trialEndsAt
-                ? '0 days (ended)'
-                : 'No trial yet'}
-            </div>
-          </div>
-          <div className="p-2.5 rounded-[8px] bg-[var(--surface-2)] min-w-0">
             <div className="text-[var(--text-3)]">Subscription expiry</div>
             <div className="text-[var(--text)] font-medium mt-0.5 break-words">
               {targetUser.role === 'admin'
@@ -492,70 +469,6 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
             >
               Revoke to free
             </button>
-          </div>
-
-          <div className="pt-3 border-t border-[var(--border)] space-y-2">
-            <div className="text-[12.5px] font-semibold text-[var(--text)]">Trial controls</div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={submitting || targetUser.role === 'admin'}
-                onClick={() => {
-                  const days = Math.max(1, Math.min(365, Math.floor(Number(trialExtendDays) || 7)));
-                  runMutation(
-                    {
-                      action: 'start_trial',
-                      trialDays: days,
-                      note: noteInput.trim() || `Started ${days}-day Pro trial`,
-                    },
-                    `Started ${days}-day Pro trial.`
-                  );
-                }}
-                className="h-9 px-3 rounded-[8px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-semibold disabled:opacity-40"
-              >
-                Start trial
-              </button>
-              <input
-                type="number"
-                min={1}
-                max={365}
-                value={trialExtendDays}
-                onChange={(e) => setTrialExtendDays(e.target.value)}
-                aria-label="Trial days"
-                className="w-20 h-9 px-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] text-[13px] text-[var(--text)] tabular-nums"
-              />
-              <button
-                type="button"
-                disabled={submitting || targetUser.role === 'admin'}
-                onClick={() => {
-                  const days = Math.max(1, Math.min(365, Math.floor(Number(trialExtendDays) || 7)));
-                  runMutation(
-                    {
-                      action: 'extend_trial',
-                      trialDays: days,
-                      note: noteInput.trim() || `Extended trial by ${days} day(s)`,
-                    },
-                    `Trial extended by ${days} day(s).`
-                  );
-                }}
-                className="h-9 px-3 rounded-[8px] border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[12px] font-semibold text-[var(--accent)] disabled:opacity-40"
-              >
-                Extend trial by {Math.max(1, Math.min(365, Math.floor(Number(trialExtendDays) || 7)))} days
-              </button>
-              <button
-                type="button"
-                disabled={submitting || targetUser.role === 'admin'}
-                onClick={() =>
-                  runMutation(
-                    { action: 'end_trial', note: noteInput.trim() || 'Trial ended by admin' },
-                    'Trial ended immediately.'
-                  )
-                }
-                className="h-9 px-3 rounded-[8px] border border-[var(--danger)]/40 bg-[var(--danger-soft)] text-[12px] font-semibold text-[var(--danger)] disabled:opacity-40"
-              >
-                End trial now
-              </button>
-            </div>
           </div>
 
           <div className="pt-3 border-t border-[var(--border)] space-y-2.5">

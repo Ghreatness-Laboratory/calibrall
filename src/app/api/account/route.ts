@@ -6,10 +6,7 @@ import {
   getServerSupabaseConfig,
   getSupabaseServiceClient,
 } from '@/lib/supabase/serverAuth';
-import {
-  maybeSendPaidRenewalReminderEmail,
-  maybeSendTrialReminderEmail,
-} from '@/lib/notifications/trialReminders';
+import { maybeSendPaidRenewalReminderEmail } from '@/lib/notifications/trialReminders';
 import {
   LOCAL_SESSION_COOKIE_NAME,
   isLocalAuthAllowed,
@@ -31,8 +28,7 @@ export async function GET(request: Request) {
     );
   }
 
-  // Non-blocking optional reminder emails (only sends if email provider is configured)
-  void maybeSendTrialReminderEmail(session).catch(() => {});
+  // Non-blocking optional renewal reminder email (only sends if email provider is configured)
   void maybeSendPaidRenewalReminderEmail(session).catch(() => {});
 
   return NextResponse.json(

@@ -4,10 +4,12 @@ export type SlipRiskLevel = 'safe' | 'balanced' | 'bold';
 export type SlipBuildStyle = 'safest' | 'safe' | 'balanced' | 'bold' | string;
 
 export const MS_PER_DAY = 24 * 60 * 60 * 1000;
-export const TRIAL_DAYS = 7;
-export const TRIAL_TIER: AccountTierId = 'pro';
+export const TRIAL_DAYS = 0;
+export const TRIAL_TIER: AccountTierId = 'free';
 export const PLAN_PERIOD_DAYS = 30;
 export const FREE_DAILY_SUMMARY_LIMIT = 3;
+export const FREE_PREDICTIONS_PER_LEAGUE = 5;
+export const UPGRADE_TO_SEE_ALL_LABEL = 'Upgrade to see all';
 
 export const TIER_ORDER: readonly AccountTierId[] = ['free', 'pro', 'premium'] as const;
 
@@ -36,7 +38,7 @@ export const TIER_RULES: Record<AccountTierId, TierRuleSpec> = {
     id: 'free',
     name: 'Free',
     label: 'Free',
-    summary: 'Limited preview access after trial expiry.',
+    summary: 'Free access to top 5 predictions per league and the public record.',
     billingLabel: '₦0 / month',
     priceNgn: 0,
     monthlyPriceNgn: 0,
@@ -48,7 +50,7 @@ export const TIER_RULES: Record<AccountTierId, TierRuleSpec> = {
     dailySlipScans: 0,
     maxTargetOdds: 0,
     features: [
-      '3 daily match summaries',
+      'Top 5 predictions per league by model confidence',
       'Public pre-kickoff track record',
       'Basic fixture schedule',
     ],
@@ -527,7 +529,7 @@ export function calculateProToPremiumUpgradeQuote(
   };
 }
 
-export function getTrialBannerState(input: {
+export function getTrialBannerState(_input: {
   entitlementStatus?: string | null;
   trialEndsAt?: string | null;
   trialDaysRemaining?: number | null;
@@ -542,46 +544,6 @@ export function getTrialBannerState(input: {
   isReminderDay: boolean;
   reminderStage: 'day5' | 'day7' | 'expired' | null;
 } {
-  if (input.isAdmin || input.entitlementStatus === 'active') {
-    return {
-      visible: false,
-      show: false,
-      tone: 'normal',
-      label: '',
-      title: '',
-      body: '',
-      isReminderDay: false,
-      reminderStage: null,
-    };
-  }
-  if (input.entitlementStatus === 'expired') {
-    return {
-      visible: true,
-      show: true,
-      tone: 'red',
-      label: 'Your free trial has ended',
-      title: 'Your free trial has ended',
-      body: 'Choose Pro or Premium to continue accessing calibrated predictions.',
-      isReminderDay: true,
-      reminderStage: 'expired',
-    };
-  }
-  if (input.entitlementStatus === 'trial') {
-    const days = input.trialDaysRemaining ?? 7;
-    const label = `${days} day${days === 1 ? '' : 's'} left on your free trial`;
-    const isDay7 = days <= 1;
-    const isDay5 = days <= 2;
-    return {
-      visible: true,
-      show: true,
-      tone: isDay7 ? 'red' : isDay5 ? 'amber' : 'normal',
-      label,
-      title: label,
-      body: 'Full access is unlocked while your trial is active. No card required.',
-      isReminderDay: isDay5,
-      reminderStage: isDay7 ? 'day7' : isDay5 ? 'day5' : null,
-    };
-  }
   return {
     visible: false,
     show: false,

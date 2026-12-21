@@ -70,7 +70,7 @@ export async function GET(request: Request) {
         summary: hasSummary
           ? allowed
             ? firstSentenceSummary(row.summary)
-            : 'Daily free summary limit reached (3 per day). Upgrade for full match analysis.'
+            : 'Upgrade to see all'
           : undefined,
         reasoning: undefined,
         alternates: undefined,

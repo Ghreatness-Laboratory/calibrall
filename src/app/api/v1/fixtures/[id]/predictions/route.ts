@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
-import { getEvaluatedFixture } from '@/lib/data/provider';
-import { resolveTierFromSession, redactExplanationForTier } from '@/lib/auth/tierAccess';
+import { getEvaluatedFixture, getFootballDataProvider } from '@/lib/data/provider';
+import {
+  resolveTierFromSession,
+  redactExplanationForTier,
+  getFreeTierUnlockedIds,
+  FREE_PREDICTIONS_PER_LEAGUE,
+  UPGRADE_TO_SEE_ALL_LABEL,
+} from '@/lib/auth/tierAccess';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 
 export const dynamic = 'force-dynamic';
@@ -24,6 +30,46 @@ export async function GET(
     );
   }
 
+  let isLockedForFree = false;
+  if (tier === 'free') {
+    const provider = getFootballDataProvider();
+    const leagueId = result.fixture.competition?.id || result.fixture.competitionId;
+    const leagueResult = await provider.getLiveFixtures({
+      competitionId: leagueId,
+      limit: 100,
+    });
+    const unlockedIds = getFreeTierUnlockedIds(
+      leagueResult.fixtures,
+      undefined,
+      FREE_PREDICTIONS_PER_LEAGUE
+    );
+    isLockedForFree = !unlockedIds.has(result.fixture.id);
+  }
+
+  if (isLockedForFree) {
+    return NextResponse.json(
+      {
+        fixtureId: params.id,
+        tier,
+        predictionLocked: true,
+        lockedLabel: UPGRADE_TO_SEE_ALL_LABEL,
+        matchName: `${result.fixture.homeTeam.name} vs ${result.fixture.awayTeam.name}`,
+        competition: result.fixture.competition.name,
+        context: null,
+        writtenExplanation: undefined,
+        topRecommendation: null,
+        noRecommendationReason: UPGRADE_TO_SEE_ALL_LABEL,
+        allPredictions: [],
+        timestamp: new Date().toISOString(),
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store, max-age=0',
+        },
+      }
+    );
+  }
+
   const redactedExplanation = redactExplanationForTier(result.writtenExplanation, tier, 0);
   const topRecommendation = result.topPick
     ? { ...result.topPick, writtenExplanation: redactedExplanation }
@@ -33,6 +79,7 @@ export async function GET(
     {
       fixtureId: params.id,
       tier,
+      predictionLocked: false,
       matchName: `${result.fixture.homeTeam.name} vs ${result.fixture.awayTeam.name}`,
       competition: result.fixture.competition.name,
       context: {
@@ -48,7 +95,7 @@ export async function GET(
       writtenExplanation: redactedExplanation,
       topRecommendation,
       noRecommendationReason: result.noRecommendationReason,
-      allPredictions: result.predictions,
+      allPredictions: tier === 'free' ? (result.topPick ? [result.topPick] : []) : result.predictions,
       timestamp: new Date().toISOString(),
     },
     {

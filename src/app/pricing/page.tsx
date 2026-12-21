@@ -19,7 +19,6 @@ import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
   TIER_RULES,
   ADMIN_OVERRIDE_RULE,
-  TRIAL_DAYS,
   formatMonthlyPrice,
   formatNaira,
   getPaidRenewalBannerState,
@@ -39,7 +38,6 @@ function formatShortDate(iso: string | null | undefined): string {
 
 function PricingContent() {
   const searchParams = useSearchParams();
-  const reason = searchParams.get('reason');
   const cancelledParam = searchParams.get('cancelled');
   const reference = searchParams.get('reference') || searchParams.get('trxref');
   const { user, isAuthenticated, isAdmin, refreshProfile } = useAuth();
@@ -210,9 +208,7 @@ function PricingContent() {
 
   const effectiveEntitlementStatus = planState?.entitlementStatus ?? user?.entitlementStatus;
   const isExpired =
-    !isAdmin &&
-    (effectiveEntitlementStatus === 'expired' || user?.isExpired || reason === 'trial_ended');
-  const isTrial = !isAdmin && effectiveEntitlementStatus === 'trial';
+    !isAdmin && (effectiveEntitlementStatus === 'expired' || user?.isExpired);
   const isPaid = !isAdmin && effectiveEntitlementStatus === 'paid';
   const storedTier = planState?.storedTier ?? user?.storedTier ?? user?.tier ?? 'free';
   const tierExpiresAt = planState?.tierExpiresAt ?? user?.tierExpiresAt ?? null;
@@ -221,8 +217,8 @@ function PricingContent() {
     planState?.pendingTierEffectiveAt ?? user?.pendingTierEffectiveAt ?? tierExpiresAt;
   const cancelAtPeriodEnd = Boolean(planState?.cancelAtPeriodEnd ?? user?.cancelAtPeriodEnd);
 
-  const activeTier = isAdmin ? 'premium' : isPaid ? storedTier : null;
-  const paidTiers: Array<'pro' | 'premium'> = ['pro', 'premium'];
+  const activeTier = isAdmin ? 'premium' : isPaid ? storedTier : 'free';
+  const allTiers: Array<'free' | 'pro' | 'premium'> = ['free', 'pro', 'premium'];
   const expiryLabel = formatShortDate(tierExpiresAt);
   const pendingDateLabel = formatShortDate(pendingTierEffectiveAt || tierExpiresAt);
   const renewalBanner = getPaidRenewalBannerState({
@@ -343,7 +339,7 @@ function PricingContent() {
             {cancelAtPeriodEnd && (
               <div className="pt-2.5 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12.5px]">
                 <span className="text-[var(--medium)] font-medium">
-                  Cancellation scheduled: moves to expired on {expiryLabel || 'expiry'} (trial does not restart).
+                  Cancellation scheduled: moves to Free on {expiryLabel || 'expiry'}.
                 </span>
                 <button
                   type="button"
@@ -358,15 +354,13 @@ function PricingContent() {
           </div>
         )}
 
-        {/* Expired trial / expired paid notice */}
+        {/* Expired paid notice */}
         {isExpired && (
-          <div className="p-3.5 bg-[var(--danger-soft)] border border-[var(--danger)]/35 rounded-[12px] text-[13px] text-[var(--danger)] font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="p-3.5 bg-[var(--surface)] border border-[var(--line)] rounded-[12px] text-[13px] text-[var(--text)] font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--accent)]" />
               <span>
-                {!tierExpiresAt
-                  ? 'Your 7-day free trial has ended. Choose a plan to continue.'
-                  : 'Your paid period has ended. Choose a plan to continue.'}
+                Your paid period has ended. You are on the Free plan — upgrade anytime for full access.
               </span>
             </div>
             {isAuthenticated && (
@@ -381,27 +375,6 @@ function PricingContent() {
                 Choose a plan
               </button>
             )}
-          </div>
-        )}
-
-        {/* Trial notice */}
-        {isTrial && user && (
-          <div className="p-3.5 bg-[var(--surface)] border border-[var(--line)] rounded-[14px] text-[12.5px] text-[var(--text-2)] flex flex-wrap items-center justify-between gap-2.5">
-            <span>
-              <strong className="text-[var(--text)]">Free trial:</strong>{' '}
-              {user.trialDaysRemaining} {user.trialDaysRemaining === 1 ? 'day' : 'days'} left
-              {user.trialEndsAt ? ` (ends ${formatShortDate(user.trialEndsAt)})` : ''}.
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setSheetFocusPlan(null);
-                setSheetOpen(true);
-              }}
-              className="min-h-[44px] px-4 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold touch-press"
-            >
-              Choose a plan
-            </button>
           </div>
         )}
 
@@ -456,10 +429,15 @@ function PricingContent() {
       </header>
 
       {/* Plan Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {paidTiers.map((tierId) => {
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {allTiers.map((tierId) => {
           const rule = TIER_RULES[tierId];
-          const isCurrent = activeTier === tierId && (isAdmin || isPaid);
+          const isFreeTier = tierId === 'free';
+          const isCurrent = isAdmin
+            ? tierId === 'premium'
+            : isPaid
+            ? activeTier === tierId
+            : isFreeTier && isAuthenticated;
           const billingLabel = formatMonthlyPrice(tierId);
           const isBusy = checkingOutPlan === tierId;
           const isUpgradeFromPro = isPaid && storedTier === 'pro' && tierId === 'premium';
@@ -514,6 +492,24 @@ function PricingContent() {
                 <div className="w-full min-h-[44px] rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] flex items-center justify-center text-[12.5px] font-semibold text-[var(--accent)]">
                   Admin: full access
                 </div>
+              ) : isFreeTier ? (
+                isAuthenticated ? (
+                  <Link
+                    href="/fixtures"
+                    className="w-full min-h-[46px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--accent)] text-[var(--text)] font-bold text-[13.5px] flex items-center justify-center gap-2 transition-colors touch-press"
+                  >
+                    <span>{isPaid ? 'Included in your plan' : 'Open fixtures'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </Link>
+                ) : (
+                  <Link
+                    href="/signup"
+                    className="w-full min-h-[46px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--accent)] text-[var(--text)] font-bold text-[13.5px] flex items-center justify-center gap-2 transition-colors touch-press"
+                  >
+                    <span>Create free account</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </Link>
+                )
               ) : !isAuthenticated ? (
                 <Link
                   href="/signup"
@@ -645,14 +641,14 @@ function PricingContent() {
         })}
       </div>
 
-      {!isExpired && !isAdmin && effectiveEntitlementStatus !== 'paid' && (
+      {!isAdmin && (
         <div className="p-4 rounded-[16px] bg-[var(--surface)] border border-[var(--line)] text-[12.5px] text-[var(--text-2)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <span className="font-semibold text-[var(--text)]">{TIER_RULES.free.name}:</span>{' '}
-            Includes {TRIAL_DAYS} days after email confirmation with 3 daily match summaries.
+            <span className="font-semibold text-[var(--text)]">Public record:</span>{' '}
+            Every pre-kickoff prediction and settled outcome stays visible on the Record page across Free, Pro, and Premium.
           </div>
-          <Link href="/account" className="text-[var(--accent)] font-semibold hover:underline shrink-0">
-            Manage account
+          <Link href={isAuthenticated ? '/performance' : '/signup'} className="text-[var(--accent)] font-semibold hover:underline shrink-0">
+            View record
           </Link>
         </div>
       )}

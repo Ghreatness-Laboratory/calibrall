@@ -1,15 +1,13 @@
-export const TRIAL_DURATION_DAYS = 7;
+export const TRIAL_DURATION_DAYS = 0;
 export const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-export function buildInitialTrialAssignment(nowMs: number = Date.now()): {
-  trialStartedAt: string;
-  trialEndsAt: string;
+export function buildInitialTrialAssignment(_nowMs: number = Date.now()): {
+  trialStartedAt: string | null;
+  trialEndsAt: string | null;
 } {
-  const startMs = Number.isFinite(nowMs) ? nowMs : Date.now();
-  const endMs = startMs + TRIAL_DURATION_DAYS * MS_PER_DAY;
   return {
-    trialStartedAt: new Date(startMs).toISOString(),
-    trialEndsAt: new Date(endMs).toISOString(),
+    trialStartedAt: null,
+    trialEndsAt: null,
   };
 }
 

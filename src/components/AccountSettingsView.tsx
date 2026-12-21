@@ -60,7 +60,7 @@ function getAccountPlanStatusDisplay(
 
   if (!user) {
     return {
-      badge: 'Trial',
+      badge: 'Free',
       detail: 'Loading account status...',
       isExpired: false,
     };
@@ -80,15 +80,21 @@ function getAccountPlanStatusDisplay(
     };
   }
 
-  if (user.entitlementStatus === 'trial') {
-    const days = Math.max(1, user.trialDaysRemaining || 1);
-    const dayWord = days === 1 ? 'day' : 'days';
+  if (user.entitlementStatus === 'trial' && user.trialEndsAt) {
     const endsDate = formatPlanDate(user.trialEndsAt);
     return {
-      badge: `Trial (${days}d left)`,
+      badge: 'Pro (legacy)',
       detail: endsDate
-        ? `Trial: ${days} ${dayWord} left (ends ${endsDate})`
-        : `Trial: ${days} ${dayWord} left`,
+        ? `Access until ${endsDate} (switches to Free)`
+        : 'Switches to Free at end of period',
+      isExpired: false,
+    };
+  }
+
+  if (user.entitlementStatus === 'free' || user.tier === 'free') {
+    return {
+      badge: 'Free',
+      detail: 'Free plan (top 5 predictions per league & public record)',
       isExpired: false,
     };
   }

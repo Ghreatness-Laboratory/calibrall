@@ -290,7 +290,7 @@ export default function SupportPage() {
             </span>
           </p>
           <p className="text-[11px] text-[var(--text-3)]">
-            You must be 18 or older to make a voluntary contribution. Support payments never change your subscription tier or trial access.
+            You must be 18 or older to make a voluntary contribution. Support payments never change your subscription plan.
           </p>
         </div>
       </form>

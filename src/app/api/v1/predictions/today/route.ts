@@ -13,7 +13,12 @@ import {
 } from '@/lib/prediction/explanationGenerator';
 import { reconstructFootballEvalFromStoredBundle } from '@/lib/slips/candidateBuilder';
 import { getBasketballFixturesAndEvaluations } from '@/lib/basketball/readService';
-import { resolveTierFromSession, redactExplanationForTier } from '@/lib/auth/tierAccess';
+import {
+  resolveTierFromSession,
+  redactExplanationForTier,
+  applyFreeTierLeagueCapToRecommendations,
+  FREE_PREDICTIONS_PER_LEAGUE,
+} from '@/lib/auth/tierAccess';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import { displayName } from '@/lib/utils/formatText';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
@@ -75,21 +80,32 @@ export async function GET(request: Request) {
       }
     }
 
-    const recommendations = bbCached.items.map((item, idx) => ({
+    const bbCapped = applyFreeTierLeagueCapToRecommendations(
+      bbCached.items,
+      tier,
+      FREE_PREDICTIONS_PER_LEAGUE
+    );
+    const recommendations = bbCapped.items.map((item, idx) => ({
       fixtureId: item.fixtureId,
       league: item.league,
       match: item.match,
       competition: item.competition,
       kickoff: item.kickoff,
-      topPick: item.topPick,
-      picks: item.picks,
-      writtenExplanation: redactExplanationForTier(item.rawWrittenExplanation, tier, idx),
+      topPick: item.predictionLocked ? null : item.topPick,
+      picks: item.predictionLocked ? [] : item.picks,
+      predictionLocked: item.predictionLocked,
+      lockedLabel: item.lockedLabel,
+      writtenExplanation: item.predictionLocked
+        ? undefined
+        : redactExplanationForTier(item.rawWrittenExplanation, tier, idx),
     }));
 
     return NextResponse.json(
       {
         sport: 'basketball',
         tier,
+        freeLimitPerLeague: tier === 'free' ? FREE_PREDICTIONS_PER_LEAGUE : null,
+        lockedCount: bbCapped.lockedCount,
         totalQualified: recommendations.length,
         recommendations,
         liveDataAvailable: bbCached.liveDataAvailable,
@@ -195,18 +211,29 @@ export async function GET(request: Request) {
     await serverCache.set(fbCacheKey, fbCached, 120);
   }
 
-  const qualified = fbCached.items.map((item, idx) => ({
+  const fbCapped = applyFreeTierLeagueCapToRecommendations(
+    fbCached.items,
+    tier,
+    FREE_PREDICTIONS_PER_LEAGUE
+  );
+  const qualified = fbCapped.items.map((item, idx) => ({
     fixtureId: item.fixtureId,
     match: item.match,
     competition: item.competition,
     kickoff: item.kickoff,
-    topPick: item.topPick,
-    writtenExplanation: redactExplanationForTier(item.rawWrittenExplanation, tier, idx),
+    topPick: item.predictionLocked ? null : item.topPick,
+    predictionLocked: item.predictionLocked,
+    lockedLabel: item.lockedLabel,
+    writtenExplanation: item.predictionLocked
+      ? undefined
+      : redactExplanationForTier(item.rawWrittenExplanation, tier, idx),
   }));
 
   return NextResponse.json(
     {
       tier,
+      freeLimitPerLeague: tier === 'free' ? FREE_PREDICTIONS_PER_LEAGUE : null,
+      lockedCount: fbCapped.lockedCount,
       totalQualified: qualified.length,
       recommendations: qualified,
       liveDataAvailable: true,

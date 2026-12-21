@@ -370,6 +370,17 @@ function MatchesPageInner() {
     if (isBasketball) return [];
     const footballOnly = fixtures.filter((f) => f.sport !== 'basketball');
     const canonical = footballOnly.map((fixture) => {
+      if (fixture.predictionLocked) {
+        return {
+          fixtureId: fixture.id,
+          fixture,
+          context: undefined as any,
+          topPick: null,
+          predictions: [] as MarketPrediction[],
+          noRecommendationReason: fixture.lockedLabel || 'Upgrade to see all',
+          writtenExplanation: undefined,
+        };
+      }
       const stats = getFixtureStatistics(fixture);
       const context = buildFixtureContextFromStats(fixture, stats);
       const evalResult = applyCanonicalTopPick(
@@ -1188,6 +1199,7 @@ function MatchesPageInner() {
                     )[0] || topPick
                 : topPick;
             const syncedWrittenExplanation =
+              !fixture.predictionLocked &&
               focusedPick &&
               topPick?.marketCode !== focusedPick.marketCode
                 ? (() => {

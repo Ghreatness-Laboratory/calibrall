@@ -1591,6 +1591,12 @@ function finalizeMarketFinderResponse(params: {
             ? `Draw no bet (${selectedVariant.label}) is substitute only and is not promoted as a primary board pick. No fixtures qualify ${dayPhrase}.`
             : view === 'by_market' && selectedCodeUpper === '1X2_DRAW'
             ? `No game qualifies for Draw (X) ${dayPhrase}. Draw requires at least 30% probability, is disabled on UK leagues (95% CI includes 0), and is enabled on EU leagues.`
+            : view === 'by_market' && selectedCodeUpper === '2H_RESULT_DRAW'
+            ? `No game qualifies for 2nd half result: Draw ${dayPhrase}. Enabled on UK and EU leagues; abstains when half-level evidence or tier threshold is not met.`
+            : view === 'by_market' && selectedCodeUpper === 'CORNERS_1X2_DRAW'
+            ? `No game qualifies for Corners 1X2: Equal corners ${dayPhrase}. Enabled on UK leagues only (EU 95% CI includes 0) and requires verified corner history.`
+            : view === 'by_market' && selectedCodeUpper === 'COMBO_DRAW_OR_O25'
+            ? `No game qualifies for Draw or Over 2.5 goals ${dayPhrase}. Enabled via double chance gating; abstains when stored entries do not clear the minimum tier.`
             : view === 'by_market' && selectedIsLowCappedDraw && minTier !== 'LOW'
             ? `${selectedVariant.label} is capped at Low tier because its walk forward interval does not beat base rate. Switch Minimum tier to Low to inspect stored entries.`
             : day === 'today'

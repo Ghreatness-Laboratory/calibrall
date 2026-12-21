@@ -24,7 +24,7 @@ import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
 export interface PlanStateResponse {
   isAdmin: boolean;
-  entitlementStatus: 'admin' | 'paid' | 'trial' | 'expired';
+  entitlementStatus: 'admin' | 'paid' | 'free' | 'trial' | 'expired';
   effectiveTier: 'free' | 'pro' | 'premium';
   storedTier: 'free' | 'pro' | 'premium';
   tierExpiresAt: string | null;
@@ -290,7 +290,7 @@ export default function ChangePlanSheet({
               {isPaidActive && planState?.cancelAtPeriodEnd && (
                 <div className="p-3.5 rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[12.5px]">
                   <div className="text-[var(--text)] font-medium">
-                    Renewal stopped. Access stays active until {expiryLabel}, then expires without restarting trial.
+                    Renewal stopped. Access stays active until {expiryLabel}, then switches to Free.
                   </div>
                   <button
                     type="button"

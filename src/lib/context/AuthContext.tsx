@@ -140,7 +140,7 @@ export function AuthProvider({
             isAdmin: Boolean(json.profile.isAdmin),
             entitlementStatus:
               json.profile.entitlementStatus ||
-              (json.profile.isAdmin ? 'admin' : json.profile.isExpired ? 'expired' : 'trial'),
+              (json.profile.isAdmin ? 'admin' : json.profile.isExpired ? 'expired' : 'free'),
             hasModelAccess:
               json.profile.hasModelAccess !== undefined
                 ? Boolean(json.profile.hasModelAccess)

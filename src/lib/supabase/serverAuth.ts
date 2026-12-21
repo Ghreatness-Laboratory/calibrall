@@ -13,7 +13,7 @@ import { buildInitialTrialAssignment, MS_PER_DAY } from '@/lib/supabase/authCore
 
 export type AccountRole = 'user' | 'admin';
 export type AccountTier = 'free' | 'pro' | 'premium';
-export type EntitlementStatus = 'trial' | 'active' | 'paid' | 'expired' | 'admin' | 'unconfirmed';
+export type EntitlementStatus = 'free' | 'trial' | 'active' | 'paid' | 'expired' | 'admin' | 'unconfirmed';
 
 export interface ServerProfileRecord {
   id: string;
@@ -230,14 +230,16 @@ export function getEntitlements(
   const paidExpMs = profile.tierExpiresAt ? Date.parse(profile.tierExpiresAt) : NaN;
   const hasActivePaid =
     (profile.tier === 'pro' || profile.tier === 'premium') &&
-    (!profile.tierExpiresAt || (Number.isFinite(paidExpMs) && paidExpMs > nowMs));
+    (profile.tierExpiresAt
+      ? Number.isFinite(paidExpMs) && paidExpMs > nowMs
+      : !profile.trialEndsAt);
 
   if (hasActivePaid) {
     const entitlements: ServerEntitlements = {
-      status: 'active',
+      status: 'paid',
       hasModelAccess: true,
-      trialStartedAt: profile.trialStartedAt,
-      trialEndsAt: profile.trialEndsAt,
+      trialStartedAt: null,
+      trialEndsAt: null,
       trialDaysRemaining: null,
       emailConfirmed,
     };
@@ -248,22 +250,24 @@ export function getEntitlements(
     const entitlements: ServerEntitlements = {
       status: 'unconfirmed',
       hasModelAccess: false,
-      trialStartedAt: profile.trialStartedAt,
-      trialEndsAt: profile.trialEndsAt,
+      trialStartedAt: null,
+      trialEndsAt: null,
       trialDaysRemaining: null,
       emailConfirmed: false,
     };
     return { effectiveTier: 'free', isExpired: false, isAdmin: false, ...entitlements, entitlements };
   }
 
+  // Legacy existing users still inside an unexpired trial keep access only until trialEndsAt;
+  // never extend or upgrade them. Once ended, they drop straight to the Free plan.
   const trialEndMs = profile.trialEndsAt ? Date.parse(profile.trialEndsAt) : NaN;
-  if (Number.isFinite(trialEndMs) && trialEndMs > nowMs) {
+  if (!profile.tierExpiresAt && Number.isFinite(trialEndMs) && trialEndMs > nowMs) {
     const daysRemaining = Math.max(1, Math.ceil((trialEndMs - nowMs) / MS_PER_DAY));
     const entitlements: ServerEntitlements = {
       status: 'trial',
       hasModelAccess: true,
-      trialStartedAt: profile.trialStartedAt,
-      trialEndsAt: profile.trialEndsAt,
+      trialStartedAt: profile.trialStartedAt ?? null,
+      trialEndsAt: profile.trialEndsAt ?? null,
       trialDaysRemaining: daysRemaining,
       emailConfirmed: true,
     };
@@ -271,14 +275,14 @@ export function getEntitlements(
   }
 
   const entitlements: ServerEntitlements = {
-    status: 'expired',
-    hasModelAccess: false,
-    trialStartedAt: profile.trialStartedAt,
-    trialEndsAt: profile.trialEndsAt,
+    status: 'free',
+    hasModelAccess: true,
+    trialStartedAt: null,
+    trialEndsAt: null,
     trialDaysRemaining: 0,
     emailConfirmed: true,
   };
-  return { effectiveTier: 'free', isExpired: true, isAdmin: false, ...entitlements, entitlements };
+  return { effectiveTier: 'free', isExpired: false, isAdmin: false, ...entitlements, entitlements };
 }
 
 function mapRowToProfile(row: Record<string, any>, fallbackEmail: string): ServerProfileRecord {
@@ -329,7 +333,6 @@ export async function fetchOrProvisionProfile(
       return mapRowToProfile(existing, normalizedEmail);
     }
 
-    const trial = buildInitialTrialAssignment();
     const { data: created } = await serviceClient
       .from('profiles')
       .upsert({
@@ -337,9 +340,9 @@ export async function fetchOrProvisionProfile(
         email: normalizedEmail,
         display_name: displayName,
         role: 'user',
-        tier: 'pro',
-        trial_started_at: trial.trialStartedAt,
-        trial_ends_at: trial.trialEndsAt,
+        tier: 'free',
+        trial_started_at: null,
+        trial_ends_at: null,
         last_sign_in_at: nowIso,
         created_at: nowIso,
       })
@@ -359,21 +362,21 @@ export async function fetchOrProvisionProfile(
     return mapRowToProfile(row, normalizedEmail);
   }
 
-  const trial = buildInitialTrialAssignment();
+  const _trial = buildInitialTrialAssignment();
   return {
     id: userId,
     email: normalizedEmail,
     displayName,
     role: 'user',
-    tier: 'pro',
-    storedTier: 'pro',
+    tier: 'free',
+    storedTier: 'free',
     tierExpiresAt: null,
     pendingTier: null,
     pendingTierEffectiveAt: null,
     cancelAtPeriodEnd: false,
     renewalReminderSentAt: null,
-    trialStartedAt: trial.trialStartedAt,
-    trialEndsAt: trial.trialEndsAt,
+    trialStartedAt: _trial.trialStartedAt,
+    trialEndsAt: _trial.trialEndsAt,
     trialReminder5dSentAt: null,
     trialEndedEmailSentAt: null,
     suspended: false,

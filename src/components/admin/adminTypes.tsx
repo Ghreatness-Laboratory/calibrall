@@ -17,7 +17,7 @@ export interface AdminUserItem {
   trialStartedAt: string | null;
   trialEndsAt: string | null;
   trialDaysRemaining: number;
-  accessStatus: 'admin' | 'paid' | 'trial' | 'expired';
+  accessStatus: 'admin' | 'paid' | 'free' | 'trial' | 'expired';
   suspended: boolean;
   suspendedAt: string | null;
   suspendedReason: string | null;
@@ -126,15 +126,11 @@ export function getAdminUserStatusDisplay(user: Pick<
       tone: 'accent',
     };
   }
-  if (user.accessStatus === 'trial') {
-    const days = Math.max(1, Number(user.trialDaysRemaining) || 1);
-    return {
-      label: `Trial: ${days} ${days === 1 ? 'day' : 'days'} left`,
-      tone: 'amber',
-    };
+  if (user.accessStatus === 'free' || (!user.tierExpiresAt && user.tier === 'free')) {
+    return { label: 'Free', tone: 'neutral' };
   }
-  if (!user.trialEndsAt && !user.tierExpiresAt && user.tier === 'free') {
-    return { label: 'No trial yet', tone: 'neutral' };
+  if (user.accessStatus === 'trial') {
+    return { label: 'Legacy Pro', tone: 'amber' };
   }
   return { label: 'EXPIRED', tone: 'danger' };
 }
