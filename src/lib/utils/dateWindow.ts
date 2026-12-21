@@ -1,92 +1,85 @@
-export type DayFilterType = 'ALL' | 'today' | 'tomorrow' | 'weekend';
+export type DayFilterType =
+  | 'ALL'
+  | 'today'
+  | 'tomorrow'
+  | 'weekend'
+  | 'next_7_days'
+  | 'yesterday'
+  | string;
 
-function toUtcDayKey(d: Date): string {
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+function toUtcDateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+export function computeRequestDateWindow(daysAhead: number = 14): {
+  dateFrom: string;
+  dateTo: string;
+  datesList: string[];
+} {
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const totalDays = Math.max(1, Math.floor(daysAhead));
+  const datesList: string[] = [];
+
+  for (let i = 0; i <= totalDays; i++) {
+    const d = new Date(start.getTime() + i * 86_400_000);
+    datesList.push(toUtcDateKey(d));
+  }
+
+  return {
+    dateFrom: datesList[0],
+    dateTo: datesList[datesList.length - 1],
+    datesList,
+  };
 }
 
 export function matchesDayFilter(
-  kickoffIso: string | Date | null | undefined,
-  dayFilter: DayFilterType | string | null | undefined,
-  nowMs: number = Date.now()
+  kickoffIso: string | null | undefined,
+  dayFilter: DayFilterType | null | undefined
 ): boolean {
-  const filter = String(dayFilter || 'ALL').trim().toLowerCase();
-  if (!filter || filter === 'all') return true;
+  if (!dayFilter) return true;
+  const normalized = String(dayFilter).trim().toLowerCase();
+  if (!normalized || normalized === 'all') return true;
   if (!kickoffIso) return false;
 
-  const kickoff = kickoffIso instanceof Date ? kickoffIso : new Date(kickoffIso);
-  if (Number.isNaN(kickoff.getTime())) return false;
+  const ts = Date.parse(kickoffIso);
+  if (!Number.isFinite(ts)) return false;
 
-  const now = new Date(nowMs);
-  const kickoffKey = toUtcDayKey(kickoff);
+  const target = new Date(ts);
+  const targetKey = toUtcDateKey(target);
 
-  if (filter === 'today') {
-    return kickoffKey === toUtcDayKey(now);
+  const now = new Date();
+  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const todayKey = toUtcDateKey(todayUtc);
+
+  if (normalized === 'today') {
+    return targetKey === todayKey;
   }
 
-  if (filter === 'tomorrow') {
-    const tomorrow = new Date(nowMs + 86_400_000);
-    return kickoffKey === toUtcDayKey(tomorrow);
+  if (normalized === 'tomorrow') {
+    const tomorrowUtc = new Date(todayUtc.getTime() + 86_400_000);
+    return targetKey === toUtcDateKey(tomorrowUtc);
   }
 
-  if (filter === 'weekend') {
-    const diffDays = (kickoff.getTime() - nowMs) / 86_400_000;
-    const dow = kickoff.getUTCDay();
-    return diffDays >= -0.5 && diffDays <= 7 && (dow === 0 || dow === 6 || dow === 5);
+  if (normalized === 'yesterday') {
+    const yesterdayUtc = new Date(todayUtc.getTime() - 86_400_000);
+    return targetKey === toUtcDateKey(yesterdayUtc);
   }
 
-  if (filter === 'next7') {
-    const startOfToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    const endOfRange = startOfToday + 7 * 86_400_000;
-    const t = kickoff.getTime();
-    return t >= startOfToday && t < endOfRange;
+  if (normalized === 'weekend') {
+    const dow = target.getUTCDay();
+    const diffDays = Math.floor((Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate()) - todayUtc.getTime()) / 86_400_000);
+    return (dow === 0 || dow === 5 || dow === 6) && diffDays >= -1 && diffDays <= 7;
   }
 
-  // Exact YYYY-MM-DD match
-  if (/^\d{4}-\d{2}-\d{2}$/.test(filter)) {
-    return kickoffKey === filter;
+  if (normalized === 'next_7_days' || normalized === 'week' || normalized === '7d') {
+    const diffMs = Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate()) - todayUtc.getTime();
+    return diffMs >= 0 && diffMs <= 7 * 86_400_000;
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
+    return targetKey === normalized;
   }
 
   return true;
-}
-
-export function computeRequestDateWindow(
-  dayFilterOrDaysAhead: DayFilterType | string | number | null = 'ALL',
-  optionsOrDaysBack?: { daysBack?: number; daysAhead?: number; nowMs?: number } | number
-): { from: string; to: string; dateFrom: string; dateTo: string; datesList: string[] } {
-  const opts = typeof optionsOrDaysBack === 'object' && optionsOrDaysBack ? optionsOrDaysBack : {};
-  const nowMs = opts.nowMs ?? Date.now();
-
-  let daysBack = 0;
-  let daysAhead = 7;
-
-  if (typeof dayFilterOrDaysAhead === 'number') {
-    daysBack = Math.max(0, dayFilterOrDaysAhead);
-    daysAhead = typeof optionsOrDaysBack === 'number' ? Math.max(0, optionsOrDaysBack) : 7;
-  } else {
-    daysBack = opts.daysBack ?? 1;
-    daysAhead = opts.daysAhead ?? 7;
-    const f = String(dayFilterOrDaysAhead || 'ALL').trim().toLowerCase();
-    if (f === 'today') {
-      const d = toUtcDayKey(new Date(nowMs));
-      return { from: d, to: d, dateFrom: d, dateTo: d, datesList: [d] };
-    }
-    if (f === 'tomorrow') {
-      const d = toUtcDayKey(new Date(nowMs + 86_400_000));
-      return { from: d, to: d, dateFrom: d, dateTo: d, datesList: [d] };
-    }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(f)) {
-      return { from: f, to: f, dateFrom: f, dateTo: f, datesList: [f] };
-    }
-  }
-
-  const datesList: string[] = [];
-  for (let offset = -daysBack; offset <= daysAhead; offset++) {
-    datesList.push(toUtcDayKey(new Date(nowMs + offset * 86_400_000)));
-  }
-  const from = datesList[0] || toUtcDayKey(new Date(nowMs));
-  const to = datesList[datesList.length - 1] || from;
-  return { from, to, dateFrom: from, dateTo: to, datesList };
 }

@@ -762,7 +762,7 @@ export function recomputeSlipSummaryFromToggles(params: {
     rawJointPct = Math.round(cal.rawJointProbability * 1000) / 10;
     estimatedHitChance = cal.calibratedProbability;
     estimatedHitChancePct = Math.round(cal.calibratedProbability * 1000) / 10;
-    calibrationStatus = cal.calibrationStatus;
+    calibrationStatus = cal.calibrationStatus === 'calibrated' ? 'calibrated' : 'uncalibrated_small_sample';
     calibrationFactor = cal.calibrationFactor;
     penaltiesApplied = cal.penaltiesApplied.map((p) => cleanDisplayText(p));
   }

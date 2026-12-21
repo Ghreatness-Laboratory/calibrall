@@ -32,7 +32,7 @@ export interface DailyBestBacktestSummary {
 export const DAILY_BEST_ALLOWED_NS = [3, 4, 5, 6, 7, 8, 10] as const;
 
 export function getDailyBestBacktestSummary(): DailyBestBacktestSummary {
-  const raw = backtestData as DailyBestBacktestSummary;
+  const raw = backtestData as unknown as DailyBestBacktestSummary;
   const rows: DailyBestBacktestRow[] = (raw.rows || []).map((r) => ({
     ...r,
     hiddenSmallSample: r.settledPicks < 30 || Boolean(r.hiddenSmallSample),

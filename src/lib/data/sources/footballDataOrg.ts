@@ -107,7 +107,7 @@ export class FootballDataOrgService {
           awayTeamId: awayId,
           homeTeamName: homeCanon?.canonicalName || m.homeTeam?.name,
           awayTeamName: awayCanon?.canonicalName || m.awayTeam?.name,
-          status,
+          status: status as CanonicalMatch['status'],
           homeScore: m.score?.fullTime?.home ?? null,
           awayScore: m.score?.fullTime?.away ?? null,
           homeHalfTimeScore: m.score?.halfTime?.home ?? null,

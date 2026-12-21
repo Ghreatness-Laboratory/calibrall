@@ -1,62 +1,59 @@
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export function isValidUuid(value: string | null | undefined): boolean {
-  if (typeof value !== 'string') return false;
-  return UUID_REGEX.test(value.trim());
+export function isValidUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value.trim());
 }
 
-function sha256HexFallback(input: string): string {
-  // Deterministic 64-hex-char digest used only in browser bundles where node:crypto is unavailable
-  const h = [
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-  ];
-  for (let i = 0; i < input.length; i++) {
-    const ch = input.charCodeAt(i);
-    for (let j = 0; j < 8; j++) {
-      h[j] = Math.imul(h[j] ^ (ch + j * 31 + i), 0x01000193) >>> 0;
-      h[j] = ((h[j] << 5) | (h[j] >>> 27)) >>> 0;
+function hashHex32(str: string): string {
+  const seeds = [0x811c9dc5, 0x01000193, 0x9e3779b9, 0x85ebca6b];
+  const out: string[] = [];
+  for (let s = 0; s < seeds.length; s++) {
+    let h = seeds[s] >>> 0;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+      h ^= (h >>> 13) >>> 0;
     }
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+    h = (h ^ (h >>> 16)) >>> 0;
+    out.push(h.toString(16).padStart(8, '0'));
   }
-  return h.map((v) => v.toString(16).padStart(8, '0')).join('');
-}
-
-function hashKeyHex(key: string): string {
-  if (typeof window === 'undefined') {
-    try {
-      const req = eval('require') as NodeRequire;
-      const nodeCrypto = req('node:crypto') as typeof import('node:crypto');
-      return nodeCrypto.createHash('sha256').update(key).digest('hex');
-    } catch {
-      // fall through to deterministic fallback
-    }
-  }
-  return sha256HexFallback(key);
+  return out.join('');
 }
 
 export function buildOddsSnapshotUuid(input: {
-  match_id: string;
-  market_code: string;
-  selection?: string | null;
-  bookmaker?: string | null;
-  source?: string | null;
+  matchId?: string;
+  match_id?: string;
+  fixtureId?: string;
+  bookmaker?: string;
+  marketCode?: string;
+  market_code?: string;
+  selection?: string;
+  source?: string;
+  snapshotType?: string;
+  snapshot_type?: string;
+  observedAt?: string;
+  observed_at?: string;
+  [key: string]: any;
 }): string {
   const key = [
-    String(input.match_id || '').trim().toLowerCase(),
-    String(input.market_code || '').trim().toUpperCase(),
-    String(input.selection || '').trim().toLowerCase(),
-    String(input.bookmaker || '').trim().toLowerCase(),
-    String(input.source || '').trim().toLowerCase(),
+    input.matchId || input.match_id || input.fixtureId || '',
+    input.bookmaker || '',
+    input.marketCode || input.market_code || '',
+    input.selection || '',
+    input.source || '',
+    input.snapshotType || input.snapshot_type || '',
+    input.observedAt || input.observed_at || '',
   ].join('|');
 
-  const hash = hashKeyHex(key);
-  // Deterministic UUID v5-shaped string
-  const timeLow = hash.slice(0, 8);
-  const timeMid = hash.slice(8, 12);
-  const timeHi = '5' + hash.slice(13, 16);
-  const clockSeq = ((parseInt(hash.slice(16, 18), 16) & 0x3f) | 0x80)
-    .toString(16)
-    .padStart(2, '0') + hash.slice(18, 20);
-  const node = hash.slice(20, 32);
-  return `${timeLow}-${timeMid}-${timeHi}-${clockSeq}-${node}`.toLowerCase();
+  const hash = hashHex32(key);
+  const part1 = hash.slice(0, 8);
+  const part2 = hash.slice(8, 12);
+  const part3 = `5${hash.slice(13, 16)}`;
+  const variantNibble = ((parseInt(hash[16], 16) & 0x3) | 0x8).toString(16);
+  const part4 = `${variantNibble}${hash.slice(17, 20)}`;
+  const part5 = hash.slice(20, 32);
+  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
 }

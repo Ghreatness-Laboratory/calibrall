@@ -225,7 +225,7 @@ function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
             marketCode: activeCode,
             selection: activeSelRaw,
             probability: storedCalProb,
-            confidenceTier: storedTier,
+            confidenceTier: storedTier as any,
             period: storedTopPick?.period,
             side: storedTopPick?.side,
             multiGoalsMeta: storedTopPick?.multiGoalsMeta,

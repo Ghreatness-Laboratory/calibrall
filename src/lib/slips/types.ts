@@ -1,231 +1,179 @@
-import type { SlipBuildStyle, SlipRiskLevel } from '@/lib/tiers';
-
-export type SlipDayFilter = 'today' | 'tomorrow' | 'next7' | 'ALL';
-export type SlipSportFilter = 'football' | 'basketball' | 'all';
-export type SlipOddsBasis = 'best_available' | 'single_bookmaker' | 'consensus' | 'real' | 'model_estimate' | string;
-export type SlipMinTierFilter = 'HIGH' | 'MEDIUM' | 'LOW';
-export type SlipSelectionMode = 'auto' | 'builder' | 'fixtures' | 'best' | 'safest' | 'balanced' | 'bold' | 'value';
+export type SlipSportFilter = 'all' | 'football' | 'basketball';
+export type SlipDayFilter = 'ALL' | 'today' | 'tomorrow' | 'weekend' | 'next_7_days' | string;
+export type SlipOddsBasis = 'real' | 'model_fair' | 'blended';
+export type SlipMinTierFilter = 'HIGH' | 'MEDIUM' | 'ALL';
+export type SlipSelectionMode = 'auto' | 'manual' | 'fixtures' | 'fixtures_only' | 'builder';
+export type SlipVariantKey = 'builder' | 'control' | 'safest' | 'balanced' | 'bold' | string;
+export type SlipOddsBandId = 'low' | 'mid' | 'high' | 'extreme' | string;
 export interface SlipLegCountOption {
   legsCount: 1 | 2 | 3 | 4;
-  slip: BuiltSlip | null;
-  isBest: boolean;
-  reasonIfUnavailable?: string | null;
+  slip: BuiltSlip;
+  isBest?: boolean;
   [key: string]: any;
 }
-export type SlipVariantKey = 'closest' | 'safest' | 'balanced' | 'bold' | 'fewer_legs' | 'max_odds' | string;
-export type SlipProbabilitySourceType =
-  | 'calibrated_model'
-  | 'demargined_market'
-  | 'blended'
-  | 'model_estimate';
-
 export type SlipMarketGroupKey =
   | 'goals'
-  | 'total_goals'
-  | 'multi_goals'
-  | 'goal_runs'
   | 'btts'
   | 'results'
-  | 'match_result'
   | 'double_chance'
-  | 'handicap'
+  | 'multi_goals'
   | 'corners'
   | 'cards'
+  | 'handicap'
   | 'halves'
-  | 'game_total'
-  | 'team_total'
-  | 'basketball_totals'
+  | 'basketball'
+  | string;
+export type SlipProbabilitySourceType =
+  | 'market_implied'
+  | 'calibrated_model'
+  | 'blended'
+  | 'historical'
+  | string;
+export type SlipCalibrationStatus = 'calibrated' | 'warming_up' | 'pending' | 'fallback' | string;
+export type SlipAbGateStatus = any;
+export type SlipApiErrorCode =
+  | 'AUTH_REQUIRED'
+  | 'TIER_REQUIRED'
+  | 'LIMIT_REACHED'
+  | 'NO_CANDIDATES'
+  | 'NO_SLIP_FOUND'
+  | 'VALIDATION_ERROR'
+  | 'SERVER_ERROR'
   | string;
 
 export const SLIP_MARKET_OPTIONS: Array<{
   key: SlipMarketGroupKey;
   label: string;
-  sport: 'football' | 'basketball' | 'all';
+  sport: SlipSportFilter;
 }> = [
   { key: 'goals', label: 'Goals O/U', sport: 'football' },
-  { key: 'multi_goals', label: 'Multi Goals', sport: 'football' },
   { key: 'btts', label: 'Both Teams Score', sport: 'football' },
   { key: 'results', label: 'Match Result', sport: 'football' },
   { key: 'double_chance', label: 'Double Chance', sport: 'football' },
-  { key: 'handicap', label: 'Handicap', sport: 'football' },
+  { key: 'multi_goals', label: 'Multi Goals', sport: 'football' },
   { key: 'corners', label: 'Corners', sport: 'football' },
   { key: 'cards', label: 'Cards', sport: 'football' },
-  { key: 'halves', label: 'Half Markets', sport: 'football' },
-  { key: 'game_total', label: 'Game Total', sport: 'basketball' },
-  { key: 'team_total', label: 'Team Total', sport: 'basketball' },
+  { key: 'handicap', label: 'Handicap', sport: 'football' },
+  { key: 'halves', label: 'Halves', sport: 'football' },
+  { key: 'basketball', label: 'Basketball Totals', sport: 'basketball' },
 ];
 
-export type SlipOddsBandId =
-  | '1.5_to_2.5'
-  | '2.5_to_4.5'
-  | '4.5_to_10'
-  | '10_to_50'
-  | '50_plus';
-
-export interface SlipAbGateStatus {
-  bandId?: SlipOddsBandId;
-  bandLabel?: string;
-  sampleSize?: number;
-  passesGate?: boolean;
-  servedVariant?: 'builder' | 'control';
-  statusLabel?: string;
-  [key: string]: any;
-}
-
-export type SlipApiErrorCode =
-  | 'AUTH_REQUIRED'
-  | 'TIER_LOCKED'
-  | 'DAILY_LIMIT_REACHED'
-  | 'NO_CANDIDATES'
-  | 'NO_FRESH_PRICES'
-  | 'INVALID_REQUEST'
-  | 'SERVER_ERROR'
-  | string;
-
-export type SlipCalibrationStatus = 'calibrated' | 'uncalibrated_small_sample';
-
 export interface SlipBookmakerQuote {
-  bookmaker: string;
+  bookmaker?: string;
+  bookmakerName?: string;
   decimalOdds: number;
-  observedAt: string | null;
-  ageMinutes: number | null;
-  ageLabel: string;
+  observedAt?: string | null;
+  ageMinutes?: number | null;
+  source?: string | null;
+  isFresh?: boolean;
   isConsensus?: boolean;
   [key: string]: any;
 }
 
 export interface SlipCandidateLeg {
   id?: string;
-  matchId: string;
   fixtureId?: string;
-  sport: 'football' | 'basketball';
+  matchId: string;
+  sport?: 'football' | 'basketball' | string;
   league?: string;
-  competitionId: string;
-  competitionName: string;
-  homeTeamName: string;
-  awayTeamName: string;
+  competitionId?: string;
+  competitionCode?: string;
+  competitionName?: string;
+  homeTeam?: string;
+  awayTeam?: string;
+  homeTeamId?: string;
+  awayTeamId?: string;
+  homeTeamName?: string;
+  awayTeamName?: string;
   matchLabel: string;
   kickoffTime: string;
   marketCode: string;
-  marketGroup?: SlipMarketGroupKey | string;
-  marketName: string;
+  marketScope?: string;
+  marketName?: string;
+  marketGroup?: SlipMarketGroupKey;
   selection: string;
+  line?: number | null;
   decimalOdds: number;
+  oddsSourceType?: string;
   bookmakerName: string;
-  bookmakerQuotes?: SlipBookmakerQuote[];
   oddsBasis?: SlipOddsBasis;
-  priceObservedAt?: string | null;
-  priceAgeMinutes?: number | null;
-  priceAgeLabel?: string;
+  allQuotes?: SlipBookmakerQuote[];
+  rawProbability?: number;
   calibratedProbability: number;
-  rawModelProbability?: number;
-  demarginedMarketProbability?: number | null;
+  marketProbability?: number | null;
   probabilitySource?: SlipProbabilitySourceType;
   confidenceTier: 'HIGH' | 'MEDIUM' | 'LOW';
+  edge?: number | null;
+  expectedValue?: number | null;
   isUltraShort?: boolean;
-  isBoldCandidate?: boolean;
+  isSpeculative?: boolean;
+  isExperimental?: boolean;
+  passedBacktest?: boolean;
+  isRecommendedByFixtures?: boolean;
+  isTopPick?: boolean;
+  isFixtureHeadline?: boolean;
   reason?: string;
   [key: string]: any;
 }
 
 export interface BuiltSlip {
   slipId: string;
-  variantKey?: SlipVariantKey;
-  label?: string;
-  style: SlipBuildStyle;
-  riskLevel: SlipRiskLevel;
+  style: string;
+  riskLevel?: 'safe' | 'balanced' | 'bold';
+  oddsBasis?: SlipOddsBasis;
   targetOdds: number;
   combinedOdds: number;
-  combinedProbability: number;
   estimatedHitChancePct: number;
-  calibratedHitChancePct?: number | null;
-  calibrationStatus?: SlipCalibrationStatus;
-  oddsBasis?: SlipOddsBasis;
+  combinedProbability: number;
+  rawCombinedProbability?: number;
+  correlationAdjusted?: boolean;
   legs: SlipCandidateLeg[];
+  legCount?: number;
+  legsCount?: number;
   honestNotice: string;
-  withinTolerance?: boolean;
-  [key: string]: any;
-}
-
-export interface SlipBuildRequest {
-  targetOdds: number;
-  day?: SlipDayFilter;
-  sport?: SlipSportFilter;
-  competitionIds?: string[];
-  markets?: SlipMarketGroupKey[];
-  oddsBasis?: SlipOddsBasis;
-  riskLevel?: SlipRiskLevel;
-  style?: SlipBuildStyle;
-  minTier?: SlipMinTierFilter;
-  maxLegs?: number;
-  legCountOption?: SlipLegCountOption;
-  selectionMode?: SlipSelectionMode;
-  bestPriceComparison?: boolean;
-  [key: string]: any;
-}
-
-export interface SlipBuildDiagnostics {
-  totalFixturesEvaluated?: number;
-  totalCandidates?: number;
-  freshPriceCandidates?: number;
-  staleFiltered?: number;
-  filteredByTier?: number;
-  filteredByOdds?: number;
-  filteredByMarket?: number;
-  durationMs?: number;
+  status?: 'PENDING' | 'WON' | 'LOST' | 'VOID' | 'PARTIAL';
+  distanceRatio?: number;
+  score?: number;
   [key: string]: any;
 }
 
 export interface SlipVariantTabEntry {
   key?: SlipVariantKey;
   variant?: SlipVariantKey;
-  label?: string;
-  slip: BuiltSlip | null;
-  [key: string]: any;
-}
-
-export interface SlipModeExpectationSummary {
-  riskLevel?: SlipRiskLevel;
   label: string;
-  description?: string;
-  minLegProbPct?: number;
+  slip: BuiltSlip | null;
+  reason?: string;
+  unavailableReason?: string;
+  [key: string]: any;
+}
+
+export interface SlipBuildRequest {
+  sport?: SlipSportFilter;
+  day?: SlipDayFilter;
+  targetOdds: number;
+  style?: string;
+  riskLevel?: 'safe' | 'balanced' | 'bold';
+  minTier?: SlipMinTierFilter;
   maxLegs?: number;
-  ceilingPct?: number;
-  ceilingText?: string;
-  predictedHitChancePct?: number | null;
-  reachableInBand?: boolean;
-  estimatedHitRateRange?: string;
+  exactLegs?: number;
+  leagueIds?: string[];
+  marketGroups?: SlipMarketGroupKey[];
+  excludedFixtureIds?: string[];
+  oddsBasis?: SlipOddsBasis;
+  selectionMode?: SlipSelectionMode;
+  includeExperimental?: boolean;
   [key: string]: any;
 }
 
-export interface SlipAbBandStats {
-  bandId: SlipOddsBandId;
-  bandLabel: string;
-  minOdds?: number;
-  maxOdds?: number | null;
-  sampleSize: number;
-  builderWins?: number;
-  builderWon?: number;
-  controlWins?: number;
-  controlWon?: number;
-  builderHitRatePct: number | null;
-  controlHitRatePct: number | null;
-  diffPctPoints: number | null;
-  ci90LowerPctPoints: number | null;
-  ci90UpperPctPoints: number | null;
-  passesGate?: boolean;
-  status?: SlipAbGateStatus;
-  statusLabel?: string;
-  [key: string]: any;
-}
-
-export interface SlipAbComparisonSummary {
-  windowDays: number;
-  minSamplePerBand: number;
-  totalSettledPairs?: number;
-  totalSettledComparisons?: number;
-  overallStatus?: SlipAbGateStatus;
-  bands: SlipAbBandStats[];
+export interface SlipBuildDiagnostics {
+  fixturesConsidered?: number;
+  fixturesScanned?: number;
+  candidatesTotal?: number;
+  candidatesWithRealOdds?: number;
+  candidatesRejectedByRiskOrTier?: number;
+  candidatesRejectedByOddsAge?: number;
+  timedOut?: boolean;
+  message?: string;
   [key: string]: any;
 }
 
@@ -233,156 +181,264 @@ export interface SlipBuildResponse {
   ok?: boolean;
   slips: BuiltSlip[];
   variants?: SlipVariantTabEntry[];
+  variantSlips?: SlipVariantTabEntry[];
+  bestByLegCount?: SlipLegCountOption[];
+  fixtureAlternatives?: Record<string, SlipCandidateLeg[]>;
   diagnostics?: SlipBuildDiagnostics;
-  abSummary?: SlipAbComparisonSummary | null;
   error?: string;
   code?: SlipApiErrorCode;
-  remainingToday?: number | null;
-  dailyLimit?: number | null;
+  remainingBuildsToday?: number;
+  dailyLimit?: number;
   [key: string]: any;
 }
 
 export interface DailySlipLegRecord {
-  matchId: string;
   fixtureId?: string;
-  matchLabel?: string;
+  matchId: string;
+  sport?: string;
+  matchLabel: string;
+  league?: string;
+  competitionId?: string;
+  competitionCode?: string;
   competitionName?: string;
+  kickoffTime: string;
   marketCode: string;
+  marketScope?: string;
   marketName?: string;
-  selection?: string;
-  decimalOdds?: number;
-  bookmakerName?: string;
-  calibratedProbability?: number;
-  kickoffTime?: string;
+  selection: string;
+  decimalOdds?: number | null;
+  calibratedProbability: number;
+  bookmakerName?: string | null;
   status?: 'PENDING' | 'WON' | 'LOST' | 'PUSH' | 'VOID' | string;
+  legStatus?: 'PENDING' | 'WON' | 'LOST' | 'PUSH' | 'VOID' | string;
+  actualResult?: string | null;
+  settledScore?: string | null;
   [key: string]: any;
 }
 
 export interface DailySlipRecordRow {
   id: string;
   recordDate: string;
-  sport?: SlipSportFilter;
-  style: SlipBuildStyle | string;
-  riskLevel?: SlipRiskLevel | string;
+  style: string;
+  riskLevel?: string;
   oddsBand?: SlipOddsBandId;
-  targetOdds: number;
+  targetOdds?: number;
   combinedOdds: number;
   combinedProbability: number;
   estimatedHitChancePct?: number;
-  oddsBasis: SlipOddsBasis;
-  legs: DailySlipLegRecord[];
   status: 'PENDING' | 'WON' | 'LOST' | 'VOID';
   settledOdds?: number | null;
+  legs: DailySlipLegRecord[];
   createdAt: string;
   settledAt?: string | null;
   [key: string]: any;
 }
 
-export interface SlipCalibrationOverTimePoint {
-  date?: string;
-  predictedPct?: number;
-  actualPct?: number;
-  sampleSize?: number;
-  totalSlips?: number;
-  [key: string]: any;
-}
-
-export interface SlipRecordSummary {
-  totalSlips: number;
-  settledSlips: number;
-  pendingSlips: number;
-  wonSlips: number;
-  lostSlips: number;
-  voidSlips: number;
-  hitRatePct: number | null;
-  avgPredictedPct?: number | null;
-  calibrationOverTime?: SlipCalibrationOverTimePoint[];
-  [key: string]: any;
-}
-
-export interface SlipCalibrationLegRow {
-  legId?: string;
-  legsCount: number;
-  sampleSlips: number;
-  distinctDates: number;
-  predictedHitRatePct: number;
-  actualHitRatePct: number;
-  diffPctPoints: number;
-  calibrationFactor: number;
-  status: 'calibrated' | 'uncalibrated_small_sample';
-  marketCode?: string;
-  predictedProb?: number;
-  actualOutcome?: number;
-  won?: boolean;
-  dateIso?: string;
-  [key: string]: any;
-}
-
-export interface SlipCalibrationBandRow {
-  bandLabel?: string;
-  legsCount?: number;
-  probBandLabel?: string;
-  sampleSlips?: number;
-  predictedHitRatePct?: number;
-  actualHitRatePct?: number;
-  minProb?: number;
-  maxProb?: number;
-  sampleSize?: number;
-  predictedMean?: number;
-  observedHitRate?: number;
-  adjustmentFactor?: number;
-  [key: string]: any;
-}
-
-export interface SlipCalibrationTable {
-  status?: SlipCalibrationStatus;
-  generatedAt: string;
-  totalSlips?: number;
-  totalDays?: number;
-  bands?: SlipCalibrationBandRow[];
-  byLegCount?: SlipCalibrationLegRow[];
-  byLegAndBand?: SlipCalibrationBandRow[];
-  [key: string]: any;
-}
-
 export interface DailyBestPick {
-  id?: string;
-  matchId?: string;
   fixtureId?: string;
-  sport?: 'football' | 'basketball';
+  matchId?: string;
+  sport?: string;
   matchLabel: string;
+  league?: string;
   competitionId?: string;
   competitionCode?: string;
-  competitionName: string;
+  competitionName?: string;
   kickoffTime: string;
   marketCode: string;
-  marketName: string;
+  marketGroup?: string;
+  marketScope?: string;
+  marketName?: string;
   selection: string;
+  line?: number | null;
   decimalOdds?: number | null;
-  bookmakerName?: string | null;
+  oddsSourceType?: string;
   calibratedProbability: number;
-  confidenceTier: 'HIGH' | 'MEDIUM' | 'LOW';
-  reason?: string;
+  liftOverBaseRate?: number;
+  expectedValue?: number | null;
+  confidenceTier: 'HIGH' | 'MEDIUM' | 'LOW' | string;
+  bookmakerName?: string | null;
+  priceAgeLabel?: string | null;
   oneLineWhy?: string;
+  rank?: number;
+  reason?: string;
   [key: string]: any;
 }
 
 export interface DailyBestBacktestRow {
-  label?: string;
-  sampleSize?: number;
   n?: number;
-  hitRatePct?: number;
-  roiPct?: number | null;
+  date?: string;
+  picks?: number;
+  settledPicks?: number;
+  wins?: number;
+  hitRate?: number;
+  roiPct?: number;
+  avgOdds?: number;
   hiddenSmallSample?: boolean;
   [key: string]: any;
 }
 
 export interface DailyBestResponse {
-  dateIso?: string;
-  recordDate?: string;
-  sport?: SlipSportFilter;
   picks: DailyBestPick[];
-  backtest?: DailyBestBacktestRow[];
+  generatedAt?: string;
+  recordDate?: string;
+  defaultN?: number;
+  selectedN?: number;
+  bestN?: number;
+  totalQualifyingToday?: number;
   backtestRows?: DailyBestBacktestRow[];
+  backtest?: DailyBestBacktestRow | Record<string, any>;
+  [key: string]: any;
+}
+
+export interface SlipCalibrationBandRow {
+  band?: string;
+  probBandLabel?: string;
+  legsCount?: number;
+  sampleSlips?: number;
+  predictedHitRatePct?: number;
+  actualHitRatePct?: number;
+  minProb?: number;
+  maxProb?: number;
+  count?: number;
+  predictedAvg?: number;
+  actualHitRate?: number;
+  gap?: number;
+  multiplier?: number;
+  [key: string]: any;
+}
+
+export interface SlipCalibrationLegRow {
+  legsCount?: number;
+  sampleSlips?: number;
+  distinctDates?: number;
+  predictedHitRatePct?: number;
+  actualHitRatePct?: number;
+  diffPctPoints?: number;
+  calibrationFactor?: number;
+  status?: 'calibrated' | 'uncalibrated_small_sample';
+  predictedProb?: number;
+  won?: boolean;
+  odds?: number;
+  date?: string;
+  [key: string]: any;
+}
+
+export interface SlipCalibrationOverTimePoint {
+  date: string;
+  totalSlips?: number;
+  settledSlips?: number;
+  wonSlips?: number;
+  predictedHitRatePct?: number;
+  realisedHitRatePct?: number | null;
+  cumPredictedHitRatePct?: number;
+  cumRealisedHitRatePct?: number | null;
+  predictedAvg?: number;
+  actualHitRate?: number;
+  count?: number;
+  brier?: number;
+  [key: string]: any;
+}
+
+export interface SlipCalibrationTable {
+  status?: SlipCalibrationStatus;
+  sampleSize?: number;
+  brierScore?: number | null;
+  bands?: SlipCalibrationBandRow[];
+  byLegCount?: SlipCalibrationLegRow[];
+  byLegAndBand?: SlipCalibrationBandRow[];
+  generatedAt?: string;
+  method?: string;
+  minSampleThreshold?: number;
+  minDaysThreshold?: number;
+  totalSettledPicksUsed?: number;
+  totalSimulatedSlips?: number;
+  distinctMatchdays?: number;
+  overTime?: SlipCalibrationOverTimePoint[];
+  updatedAt?: string;
+  [key: string]: any;
+}
+
+export interface SlipAbBandStats {
+  bandId?: string;
+  bandLabel?: string;
+  minOdds?: number;
+  maxOdds?: number;
+  sampleSize?: number;
+  oddsBand?: SlipOddsBandId;
+  count?: number;
+  builderWon?: number;
+  controlWon?: number;
+  builderWins?: number;
+  controlWins?: number;
+  builderHitRate?: number;
+  controlHitRate?: number;
+  builderHitRatePct?: number | null;
+  controlHitRatePct?: number | null;
+  diffPctPoints?: number | null;
+  ci90LowerPctPoints?: number | null;
+  ci90UpperPctPoints?: number | null;
+  passesGate?: boolean;
+  statusLabel?: string;
+  deltaHitRate?: number;
+  [key: string]: any;
+}
+
+export interface SlipAbComparisonSummary {
+  gateStatus?: SlipAbGateStatus;
+  windowDays?: number;
+  minSamplePerBand?: number;
+  totalSettledComparisons?: number;
+  bands?: SlipAbBandStats[];
+  totalPairs?: number;
+  settledPairs?: number;
+  builderHitRate?: number;
+  controlHitRate?: number;
+  builderRoi?: number;
+  controlRoi?: number;
+  byBand?: SlipAbBandStats[];
+  generatedAt?: string;
+  [key: string]: any;
+}
+
+export interface SlipModeExpectationSummary {
+  riskLevel: 'safe' | 'balanced' | 'bold';
+  label: string;
+  minLegProbPct?: number;
+  maxLegs?: number;
+  ceilingPct?: number;
+  ceilingText?: string;
+  predictedHitChancePct?: number;
+  reachableInBand?: boolean;
+  expectedHitRateMin?: number;
+  expectedHitRateMax?: number;
+  avgLegProb?: number;
+  description?: string;
+  [key: string]: any;
+}
+
+export interface SlipRecordSummary {
+  totalSlips: number;
+  builtSlipsCount?: number;
+  dailyPresetCount?: number;
+  settledSlips: number;
+  wonSlips: number;
+  lostSlips: number;
+  voidSlips?: number;
+  pendingSlips: number;
+  hitRate?: number | null;
+  hitRatePct?: number | null;
+  predictedAvgHitRatePct?: number | null;
+  settledPredictedAvgHitRatePct?: number | null;
+  realisedVsPredictedOverTime?: SlipCalibrationOverTimePoint[];
+  smallSampleThreshold?: number;
+  isSmallSample?: boolean;
+  smallSampleCaveat?: string;
+  records?: DailySlipRecordRow[];
+  abComparison?: SlipAbComparisonSummary;
+  roiPct?: number | null;
+  avgCombinedOdds?: number | null;
+  byBand?: Record<string, any>;
+  recentSlips?: DailySlipRecordRow[];
+  generatedAt?: string;
   [key: string]: any;
 }

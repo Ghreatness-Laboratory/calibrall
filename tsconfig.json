@@ -10,10 +10,6 @@
     "skipLibCheck": true,
     "strict": false,
     "noEmit": true,
-    "baseUrl": ".",
-    "paths": {
-      "@/*": ["./src/*"]
-    },
     "incremental": true,
     "module": "esnext",
     "esModuleInterop": true,
@@ -21,6 +17,12 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "preserve",
+    "baseUrl": ".",
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ]
+    },
     "plugins": [
       {
         "name": "next"
@@ -29,12 +31,15 @@
   },
   "include": [
     "next-env.d.ts",
-    ".next_dev/types/**/*.ts",
     "**/*.ts",
-    "**/*.tsx"
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next_dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
-    "scripts"
+    "tmp",
+    "scripts",
+    "src/tests"
   ]
 }
