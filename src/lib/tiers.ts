@@ -1,7 +1,7 @@
 export type AccountTierId = 'free' | 'pro' | 'premium';
 export type MarketFinderTierId = 'free' | 'basic' | 'pro' | 'premium';
-export type SlipRiskLevel = 'low' | 'balanced' | 'risky';
-export type SlipBuildStyle = 'conservative' | 'balanced' | 'bold';
+export type SlipRiskLevel = 'safe' | 'balanced' | 'bold';
+export type SlipBuildStyle = 'safest' | 'safe' | 'balanced' | 'bold';
 
 export const MS_PER_DAY = 24 * 60 * 60 * 1000;
 export const PLAN_PERIOD_DAYS = 30;
@@ -316,30 +316,43 @@ export const SLIP_RISK_RULES: Record<
     label: string;
     description: string;
     minCalibratedProbability: number;
+    maxLegs: number;
+    maxUnder60Legs: number;
   }
 > = {
-  low: {
-    label: 'Lower risk',
+  safe: {
+    label: 'Safe',
     description: 'Higher-probability legs prioritized for steadier hit rate.',
     minCalibratedProbability: 0.62,
+    maxLegs: 6,
+    maxUnder60Legs: 0,
   },
   balanced: {
     label: 'Balanced',
     description: 'Mix of probability and price across independent matches.',
     minCalibratedProbability: 0.54,
+    maxLegs: 8,
+    maxUnder60Legs: 2,
   },
-  risky: {
-    label: 'Risky',
+  bold: {
+    label: 'Bold',
     description: 'Longer-priced selections with lower hit rate and higher variance.',
     minCalibratedProbability: 0.45,
+    maxLegs: 10,
+    maxUnder60Legs: 4,
   },
 };
 
 export function normalizeSlipRiskLevel(raw: unknown): SlipRiskLevel {
-  const s = String(raw || 'balanced').trim().toLowerCase();
-  if (s === 'low' || s === 'conservative' || s === 'safe' || s === 'lower') return 'low';
-  if (s === 'risky' || s === 'bold' || s === 'high' || s === 'aggressive') return 'risky';
-  return 'balanced';
+  const s = String(raw || 'safe').trim().toLowerCase();
+  if (s === 'low' || s === 'conservative' || s === 'safe' || s === 'safest' || s === 'lower') {
+    return 'safe';
+  }
+  if (s === 'risky' || s === 'bold' || s === 'high' || s === 'aggressive') {
+    return 'bold';
+  }
+  if (s === 'balanced') return 'balanced';
+  return 'safe';
 }
 
 export function getSlipBuilderTierPolicy(
@@ -353,7 +366,7 @@ export function getSlipBuilderTierPolicy(
       isAdmin,
       dailyBuildLimit: 50,
       maxTargetOdds: 500,
-      allowedStyles: ['conservative', 'balanced', 'bold'] as SlipBuildStyle[],
+      allowedStyles: ['safe', 'balanced', 'bold'] as SlipBuildStyle[],
       bestPriceComparison: true,
     };
   }
@@ -363,7 +376,7 @@ export function getSlipBuilderTierPolicy(
       isAdmin: false,
       dailyBuildLimit: 15,
       maxTargetOdds: 50,
-      allowedStyles: ['conservative', 'balanced'] as SlipBuildStyle[],
+      allowedStyles: ['safe', 'balanced'] as SlipBuildStyle[],
       bestPriceComparison: true,
     };
   }
@@ -444,7 +457,7 @@ export function getMaxLegsForTargetOdds(
     );
   }
   const safe = Math.max(1.5, Number(targetOdds) || 2);
-  const perLeg = riskLevel === 'low' ? 1.35 : riskLevel === 'risky' ? 1.75 : 1.5;
+  const perLeg = riskLevel === 'safe' ? 1.35 : riskLevel === 'bold' ? 1.75 : 1.5;
   const est = Math.ceil(Math.log(safe) / Math.log(perLeg)) + 1;
   return Math.max(
     SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,

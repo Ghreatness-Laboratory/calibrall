@@ -532,7 +532,8 @@ export default function SlipBuilderView() {
   const dayLabel = day === 'tomorrow' ? 'Tomorrow' : 'Today';
   const sportLabel =
     sport === 'basketball' ? 'Basketball' : sport === 'all' ? 'Both sports' : 'Football';
-  const riskLabel = SLIP_RISK_RULES[riskLevel].label;
+  const activeRiskRule = SLIP_RISK_RULES[riskLevel] ?? SLIP_RISK_RULES.safe;
+  const riskLabel = activeRiskRule.label;
   const summaryLabel = `Target ${formatOddsNumber(
     targetOdds
   )} \u00b7 ${dayLabel} \u00b7 ${sportLabel} \u00b7 ${riskLabel}`;
@@ -886,7 +887,7 @@ export default function SlipBuilderView() {
             >
               {(['safe', 'balanced', 'bold'] as SlipRiskLevel[]).map((rl) => {
                 const allowed = quota.isAdmin || quota.allowedStyles.includes(rl);
-                const rule = SLIP_RISK_RULES[rl];
+                const rule = SLIP_RISK_RULES[rl] ?? SLIP_RISK_RULES.safe;
                 return (
                   <button
                     key={rl}
@@ -942,9 +943,9 @@ export default function SlipBuilderView() {
           <div className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-2.5 space-y-1.5">
             <div className="text-[11px] text-[var(--text-2)] leading-[1.4]">
               <span className="font-semibold text-[var(--text)]">
-                {SLIP_RISK_RULES[riskLevel].label}:
+                {activeRiskRule.label}:
               </span>{' '}
-              {cleanDisplayText(SLIP_RISK_RULES[riskLevel].description)}.{' '}
+              {cleanDisplayText(activeRiskRule.description)}.{' '}
               <span className="text-[var(--text-3)]">
                 Honest ceiling: {cleanDisplayText(formatTargetOddsCeilingText(targetOdds))}.
               </span>

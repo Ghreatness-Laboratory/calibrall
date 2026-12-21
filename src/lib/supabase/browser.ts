@@ -1,7 +1,7 @@
 import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-let cachedBrowserClient: SupabaseClient | null = null;
+const BROWSER_CLIENT_GLOBAL_KEY = '__calibrallSupabaseBrowserClient';
 
 function readBrowserSupabaseConfig(): { url: string; anonKey: string; isConfigured: boolean } {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
@@ -22,10 +22,11 @@ export function getSupabaseBrowserClient(): SupabaseClient | null {
   if (typeof window === 'undefined') return null;
   const { url, anonKey, isConfigured } = readBrowserSupabaseConfig();
   if (!isConfigured) return null;
-  if (!cachedBrowserClient) {
-    cachedBrowserClient = createBrowserClient(url, anonKey);
+  const g = globalThis as unknown as Record<string, SupabaseClient | undefined>;
+  if (!g[BROWSER_CLIENT_GLOBAL_KEY]) {
+    g[BROWSER_CLIENT_GLOBAL_KEY] = createBrowserClient(url, anonKey);
   }
-  return cachedBrowserClient;
+  return g[BROWSER_CLIENT_GLOBAL_KEY]!;
 }
 
 export function clearClientAuthCookiesAndStorage(): void {
