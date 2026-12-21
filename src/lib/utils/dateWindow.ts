@@ -1,31 +1,35 @@
 export type DayFilterType =
   | 'ALL'
+  | 'all'
   | 'today'
   | 'tomorrow'
-  | 'weekend'
-  | 'next_7_days'
   | 'yesterday'
-  | string;
+  | 'next3'
+  | 'next7'
+  | 'weekend'
+  | 'upcoming'
+  | 'past'
+  | (string & {});
 
 function toUtcDateKey(date: Date): string {
-  return date.toISOString().slice(0, 10);
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
-export function computeRequestDateWindow(daysAhead: number = 14): {
+export function computeRequestDateWindow(daysAhead: number = 14, now: Date = new Date()): {
   dateFrom: string;
   dateTo: string;
   datesList: string[];
 } {
-  const now = new Date();
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const totalDays = Math.max(1, Math.floor(daysAhead));
+  const count = Math.max(1, Math.round(daysAhead));
   const datesList: string[] = [];
-
-  for (let i = 0; i <= totalDays; i++) {
+  for (let i = 0; i <= count; i++) {
     const d = new Date(start.getTime() + i * 86_400_000);
     datesList.push(toUtcDateKey(d));
   }
-
   return {
     dateFrom: datesList[0],
     dateTo: datesList[datesList.length - 1],
@@ -34,52 +38,35 @@ export function computeRequestDateWindow(daysAhead: number = 14): {
 }
 
 export function matchesDayFilter(
-  kickoffIso: string | null | undefined,
-  dayFilter: DayFilterType | null | undefined
+  kickoffIso: string | Date | null | undefined,
+  filter: DayFilterType,
+  now: Date = new Date()
 ): boolean {
-  if (!dayFilter) return true;
-  const normalized = String(dayFilter).trim().toLowerCase();
-  if (!normalized || normalized === 'all') return true;
+  const norm = String(filter || 'ALL').trim().toLowerCase();
+  if (!norm || norm === 'all') return true;
   if (!kickoffIso) return false;
 
-  const ts = Date.parse(kickoffIso);
+  const ts = kickoffIso instanceof Date ? kickoffIso.getTime() : Date.parse(String(kickoffIso));
   if (!Number.isFinite(ts)) return false;
 
   const target = new Date(ts);
-  const targetKey = toUtcDateKey(target);
+  const startOfToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const startOfTarget = Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate());
+  const dayDiff = Math.round((startOfTarget - startOfToday) / 86_400_000);
 
-  const now = new Date();
-  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const todayKey = toUtcDateKey(todayUtc);
-
-  if (normalized === 'today') {
-    return targetKey === todayKey;
-  }
-
-  if (normalized === 'tomorrow') {
-    const tomorrowUtc = new Date(todayUtc.getTime() + 86_400_000);
-    return targetKey === toUtcDateKey(tomorrowUtc);
-  }
-
-  if (normalized === 'yesterday') {
-    const yesterdayUtc = new Date(todayUtc.getTime() - 86_400_000);
-    return targetKey === toUtcDateKey(yesterdayUtc);
-  }
-
-  if (normalized === 'weekend') {
+  if (norm === 'today') return dayDiff === 0;
+  if (norm === 'tomorrow') return dayDiff === 1;
+  if (norm === 'yesterday') return dayDiff === -1;
+  if (norm === 'next3') return dayDiff >= 0 && dayDiff <= 2;
+  if (norm === 'next7' || norm === 'week') return dayDiff >= 0 && dayDiff <= 6;
+  if (norm === 'upcoming') return ts >= now.getTime() - 2 * 3_600_000;
+  if (norm === 'past') return ts < startOfToday;
+  if (norm === 'weekend') {
     const dow = target.getUTCDay();
-    const diffDays = Math.floor((Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate()) - todayUtc.getTime()) / 86_400_000);
-    return (dow === 0 || dow === 5 || dow === 6) && diffDays >= -1 && diffDays <= 7;
+    return dayDiff >= 0 && dayDiff <= 6 && (dow === 0 || dow === 5 || dow === 6);
   }
-
-  if (normalized === 'next_7_days' || normalized === 'week' || normalized === '7d') {
-    const diffMs = Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate()) - todayUtc.getTime();
-    return diffMs >= 0 && diffMs <= 7 * 86_400_000;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(norm)) {
+    return toUtcDateKey(target) === norm;
   }
-
-  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
-    return targetKey === normalized;
-  }
-
   return true;
 }

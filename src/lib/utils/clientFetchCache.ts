@@ -1,102 +1,96 @@
-interface CacheEntry<T = any> {
-  data: T;
-  status: number;
-  ok: boolean;
-  expiresAt: number;
-}
-
-const memoryCache = new Map<string, CacheEntry<any>>();
-const inflightRequests = new Map<string, Promise<CacheEntry<any>>>();
-
 export interface CachedFetchResult<T = any> {
   ok: boolean;
   status: number;
   data: T | null;
-  fromCache: boolean;
+  error?: string;
+  fromCache?: boolean;
+}
+
+interface CacheEntry {
+  result: CachedFetchResult<any>;
+  expiresAt: number;
+}
+
+const responseCache = new Map<string, CacheEntry>();
+const inflightRequests = new Map<string, Promise<CachedFetchResult<any>>>();
+
+export function bustClientFetchCache(prefixOrKey?: string): void {
+  if (!prefixOrKey) {
+    responseCache.clear();
+    return;
+  }
+  for (const key of Array.from(responseCache.keys())) {
+    if (key.includes(prefixOrKey)) {
+      responseCache.delete(key);
+    }
+  }
 }
 
 export async function cachedFetchJson<T = any>(
   url: string,
-  options: RequestInit & { ttlMs?: number; bypassCache?: boolean } = {}
+  options?: {
+    ttlMs?: number;
+    bypassCache?: boolean;
+    fetchInit?: RequestInit;
+  }
 ): Promise<CachedFetchResult<T>> {
-  const { ttlMs = 60_000, bypassCache = false, ...fetchInit } = options;
-  const method = String(fetchInit.method || 'GET').toUpperCase();
-  const canCache = method === 'GET' && !bypassCache;
-  const cacheKey = `${method}:${url}`;
+  const ttlMs = options?.ttlMs ?? 30_000;
+  const bypass = Boolean(options?.bypassCache);
+  const now = Date.now();
 
-  if (canCache) {
-    const existing = memoryCache.get(cacheKey);
-    if (existing && existing.expiresAt > Date.now()) {
-      return {
-        ok: existing.ok,
-        status: existing.status,
-        data: existing.data as T,
-        fromCache: true,
-      };
-    }
-
-    const inflight = inflightRequests.get(cacheKey);
-    if (inflight) {
-      const resolved = await inflight;
-      return {
-        ok: resolved.ok,
-        status: resolved.status,
-        data: resolved.data as T,
-        fromCache: true,
-      };
+  if (!bypass && ttlMs > 0) {
+    const cached = responseCache.get(url);
+    if (cached && cached.expiresAt > now) {
+      return { ...cached.result, fromCache: true };
     }
   }
 
-  const run = (async (): Promise<CacheEntry<T | null>> => {
-    const res = await fetch(url, {
-      ...fetchInit,
-      cache: bypassCache ? 'no-store' : fetchInit.cache ?? 'default',
-    });
-    let data: T | null = null;
+  if (!bypass) {
+    const pending = inflightRequests.get(url);
+    if (pending) {
+      return pending as Promise<CachedFetchResult<T>>;
+    }
+  }
+
+  const run = (async (): Promise<CachedFetchResult<T>> => {
     try {
-      data = (await res.json()) as T;
-    } catch {
-      data = null;
+      const res = await fetch(url, {
+        cache: 'no-store',
+        ...(options?.fetchInit || {}),
+      });
+      let data: T | null = null;
+      try {
+        data = (await res.json()) as T;
+      } catch {
+        data = null;
+      }
+      const result: CachedFetchResult<T> = {
+        ok: res.ok,
+        status: res.status,
+        data,
+        ...(res.ok ? {} : { error: (data as any)?.error || `HTTP ${res.status}` }),
+      };
+      if (res.ok && ttlMs > 0) {
+        responseCache.set(url, {
+          result,
+          expiresAt: Date.now() + ttlMs,
+        });
+      }
+      return result;
+    } catch (err: any) {
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        error: err?.message || 'Network request failed',
+      };
+    } finally {
+      inflightRequests.delete(url);
     }
-    const entry: CacheEntry<T | null> = {
-      ok: res.ok,
-      status: res.status,
-      data,
-      expiresAt: Date.now() + Math.max(0, ttlMs),
-    };
-    if (method === 'GET' && res.ok && ttlMs > 0) {
-      memoryCache.set(cacheKey, entry);
-    }
-    return entry;
   })();
 
-  if (canCache) {
-    inflightRequests.set(cacheKey, run);
+  if (!bypass) {
+    inflightRequests.set(url, run);
   }
-
-  try {
-    const entry = await run;
-    return {
-      ok: entry.ok,
-      status: entry.status,
-      data: entry.data,
-      fromCache: false,
-    };
-  } finally {
-    if (canCache) {
-      inflightRequests.delete(cacheKey);
-    }
-  }
-}
-
-export function bustClientFetchCache(prefix?: string): void {
-  if (!prefix) {
-    memoryCache.clear();
-    return;
-  }
-  for (const key of Array.from(memoryCache.keys())) {
-    if (key.includes(prefix)) {
-      memoryCache.delete(key);
-    }
-  }
+  return run;
 }

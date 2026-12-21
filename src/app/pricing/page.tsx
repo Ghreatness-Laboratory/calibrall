@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Check,
   ShieldCheck,
@@ -37,6 +37,7 @@ function formatShortDate(iso: string | null | undefined): string {
 }
 
 function PricingContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const cancelledParam = searchParams.get('cancelled');
   const reference = searchParams.get('reference') || searchParams.get('trxref');
@@ -114,10 +115,16 @@ function PricingContent() {
         }
         await refreshProfile();
         await loadPlanState(true);
-        const planLabel = String(json.plan || 'pro').toLowerCase() === 'premium' ? 'Premium' : 'Pro';
+        const activatedPlan = String(json.plan || 'pro').toLowerCase() === 'premium' ? 'premium' : 'pro';
+        const planLabel = activatedPlan === 'premium' ? 'Premium' : 'Pro';
         setVerifiedSuccess(
-          `${planLabel} plan activated until ${formatShortDate(json.tierExpiresAt) || 'next cycle'}.`
+          `${planLabel} plan activated until ${formatShortDate(json.tierExpiresAt) || 'next cycle'}. Redirecting to your dashboard...`
         );
+        const destParams = new URLSearchParams({ plan_updated: activatedPlan });
+        if (json.tierExpiresAt) {
+          destParams.set('expires', String(json.tierExpiresAt));
+        }
+        router.replace(`/dashboard?${destParams.toString()}`);
       } catch {
         if (!cancelled) {
           let lastPlan: 'pro' | 'premium' = 'pro';
@@ -139,7 +146,7 @@ function PricingContent() {
     return () => {
       cancelled = true;
     };
-  }, [reference, refreshProfile, loadPlanState]);
+  }, [reference, refreshProfile, loadPlanState, router]);
 
   const handleCheckout = async (plan: 'pro' | 'premium') => {
     setCheckoutError(null);

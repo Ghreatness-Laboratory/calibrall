@@ -42,6 +42,25 @@ export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<'today' | 'upcoming' | 'completed'>('upcoming');
   const [apiCompGroups, setApiCompGroups] = useState<CountryCompetitionGroup[] | null>(null);
   const [apiTotalCompFixtures, setApiTotalCompFixtures] = useState<number | null>(null);
+  const [planUpdatedBanner, setPlanUpdatedBanner] = useState<{
+    plan: 'pro' | 'premium';
+    expiresLabel: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const updated = String(params.get('plan_updated') || '').toLowerCase();
+    if (updated === 'pro' || updated === 'premium') {
+      const expiresRaw = params.get('expires');
+      const d = expiresRaw ? new Date(expiresRaw) : null;
+      const expiresLabel =
+        d && !Number.isNaN(d.getTime())
+          ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+          : null;
+      setPlanUpdatedBanner({ plan: updated, expiresLabel });
+    }
+  }, []);
 
   useEffect(() => {
     setSelectedCompIds((prev) => normalizeSelectedCompetitionIds(prev, sport));
@@ -243,6 +262,24 @@ export default function DashboardPage() {
           )}
         </div>
       </div>
+
+      {planUpdatedBanner && (
+        <div className="p-3.5 rounded-[14px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[13px] flex items-center justify-between gap-3">
+          <span>
+            <strong>{planUpdatedBanner.plan === 'premium' ? 'Premium' : 'Pro'} plan active.</strong>{' '}
+            {planUpdatedBanner.expiresLabel
+              ? `Valid until ${planUpdatedBanner.expiresLabel}.`
+              : 'Your upgraded access is now live.'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPlanUpdatedBanner(null)}
+            className="text-[12px] font-semibold underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {(isSavedCopy || error) && (
         <div className="p-3 rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[var(--medium)] text-[12px] flex items-center gap-2">

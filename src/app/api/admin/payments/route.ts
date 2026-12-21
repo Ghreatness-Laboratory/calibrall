@@ -6,6 +6,7 @@ import {
   listAdminPayments,
   recordManualGrant,
 } from '@/lib/admin/adminService';
+import { getLastPaystackWebhook } from '@/lib/payments/paystackService';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -25,16 +26,22 @@ export async function GET(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const data = await listAdminPayments({
-      page: Number(searchParams.get('page') || 1),
-      pageSize: Number(searchParams.get('pageSize') || 25),
-      status: searchParams.get('status') || undefined,
-      manualOnly: searchParams.get('manualOnly') || undefined,
-      search: searchParams.get('search') || undefined,
-    });
-    return NextResponse.json(data, {
-      headers: { 'Cache-Control': 'no-store, max-age=0' },
-    });
+    const [data, lastWebhook] = await Promise.all([
+      listAdminPayments({
+        page: Number(searchParams.get('page') || 1),
+        pageSize: Number(searchParams.get('pageSize') || 25),
+        status: searchParams.get('status') || undefined,
+        manualOnly: searchParams.get('manualOnly') || undefined,
+        search: searchParams.get('search') || undefined,
+      }),
+      getLastPaystackWebhook(),
+    ]);
+    return NextResponse.json(
+      { ...data, lastWebhook },
+      {
+        headers: { 'Cache-Control': 'no-store, max-age=0' },
+      }
+    );
   } catch (err: any) {
     const status = err instanceof AdminServiceError ? err.status : 500;
     return NextResponse.json(

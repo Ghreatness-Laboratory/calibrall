@@ -6,6 +6,7 @@ import {
   createPendingCheckoutRecord,
   getRawProfileSubscriptionState,
   resolvePaystackSecretKey,
+  resolvePublicSiteUrl,
   type PaidPlanId,
 } from '@/lib/payments/paystackService';
 import { PLAN_PERIOD_DAYS } from '@/lib/tiers';
@@ -79,8 +80,7 @@ export async function POST(request: Request) {
 
   const reference = `calibrall_${plan}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
-  const reqOrigin = new URL(request.url).origin;
-  const baseUrl = (process.env.NEXT_PUBLIC_APP_URL?.trim() || reqOrigin).replace(/\/+$/, '');
+  const baseUrl = resolvePublicSiteUrl(request);
   const callbackUrl = `${baseUrl}/pricing`;
 
   try {

@@ -22,6 +22,13 @@ export default function AdminPaymentsSection() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [lastWebhook, setLastWebhook] = useState<{
+    receivedAt: string;
+    event: string;
+    result: string;
+    reference: string | null;
+    httpStatus: number;
+  } | null>(null);
 
   // Manual Grant Form State
   const [showGrantForm, setShowGrantForm] = useState(false);
@@ -51,6 +58,7 @@ export default function AdminPaymentsSection() {
       setPayments(Array.isArray(json.payments) ? json.payments : []);
       setTotal(Number(json.total) || 0);
       setTotalPages(Math.max(1, Number(json.totalPages) || 1));
+      setLastWebhook(json.lastWebhook || null);
     } catch (err: any) {
       setError(err?.message || 'Unable to load payment records.');
     } finally {
@@ -108,6 +116,16 @@ export default function AdminPaymentsSection() {
             </h2>
             <p className="text-[12px] text-[var(--text-2)]">
               Paystack webhook transactions and admin manual tier grants.
+            </p>
+            <p className="text-[11.5px] text-[var(--text-3)] mt-1 tabular-nums">
+              Last webhook received:{' '}
+              {lastWebhook ? (
+                <span className={lastWebhook.httpStatus >= 400 ? 'text-[var(--danger)]' : 'text-[var(--text-2)]'}>
+                  {formatAdminDate(lastWebhook.receivedAt)} · {lastWebhook.event} · {lastWebhook.result}
+                </span>
+              ) : (
+                <span>none received yet</span>
+              )}
             </p>
           </div>
           <button

@@ -118,6 +118,202 @@ export function resolvePaystackSecretKey(): string {
 }
 
 /**
+ * Resolves the canonical public site URL from env (e.g. Render domain), never falling back to a hardcoded Vercel URL.
+ */
+export function resolvePublicSiteUrl(request?: Request): string {
+  const candidates = [
+    process.env.SITE_URL,
+    process.env.NEXT_PUBLIC_SITE_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+  ]
+    .map((v) => (v || '').trim().replace(/\/+$/, ''))
+    .filter((v) => Boolean(v) && /^https?:\/\//i.test(v));
+
+  const nonVercel = candidates.find((v) => !/\.vercel\.app(\/|$)/i.test(v));
+  if (nonVercel) return nonVercel;
+  if (candidates.length > 0) return candidates[0];
+
+  if (request) {
+    const fwdHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+    const fwdProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'https';
+    if (fwdHost) return `${fwdProto}://${fwdHost}`.replace(/\/+$/, '');
+    try {
+      return new URL(request.url).origin.replace(/\/+$/, '');
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return '';
+}
+
+/**
+ * Maps a Paystack plan code, metadata plan label, or exact NGN kobo amount to 'pro' | 'premium'.
+ * Returns null if unrecognized so wrong amounts or unknown plans are never silently granted.
+ */
+export function resolvePlanFromPaystackEvent(input: {
+  planCode?: string | null;
+  planRaw?: string | null;
+  amountKobo?: number | null;
+}): PaidPlanId | null {
+  const code = String(input.planCode || '').trim();
+  const envProCode = (process.env.PAYSTACK_PRO_PLAN_CODE || '').trim();
+  const envPremCode = (process.env.PAYSTACK_PREMIUM_PLAN_CODE || '').trim();
+  if (code) {
+    if (envPremCode && code === envPremCode) return 'premium';
+    if (envProCode && code === envProCode) return 'pro';
+  }
+
+  const raw = String(input.planRaw || '').trim().toLowerCase();
+  if (raw === 'premium' || raw.includes('premium')) return 'premium';
+  if (raw === 'pro' || raw.includes('pro')) return 'pro';
+
+  const amt = Number(input.amountKobo);
+  if (Number.isFinite(amt) && amt > 0) {
+    if (amt >= TIER_RULES.premium.amountKobo) return 'premium';
+    if (amt === TIER_RULES.pro.amountKobo) return 'pro';
+  }
+  return null;
+}
+
+export interface LastPaystackWebhookRecord {
+  receivedAt: string;
+  event: string;
+  result: string;
+  reference: string | null;
+  httpStatus: number;
+}
+
+const LAST_WEBHOOK_ROW_ID = 'webhook:paystack';
+let lastWebhookMemory: LastPaystackWebhookRecord | null = null;
+
+export async function recordLastPaystackWebhook(input: {
+  event: string;
+  result: string;
+  reference?: string | null;
+  httpStatus?: number;
+}): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const safeResult = String(input.result || 'processed').slice(0, 240);
+  const safeEvent = String(input.event || 'unknown').slice(0, 80);
+  const safeRef = input.reference ? String(input.reference).slice(0, 120) : null;
+  const httpStatus = Number.isFinite(input.httpStatus) ? Number(input.httpStatus) : 200;
+
+  lastWebhookMemory = {
+    receivedAt: nowIso,
+    event: safeEvent,
+    result: safeResult,
+    reference: safeRef,
+    httpStatus,
+  };
+
+  try {
+    const storage = getStorageBackend();
+    if (storage.mode === 'supabase') {
+      await storage.serviceClient.from('provider_sync_state').upsert(
+        {
+          id: LAST_WEBHOOK_ROW_ID,
+          sport: 'billing',
+          provider_name: 'paystack',
+          status: httpStatus >= 400 ? 'ERROR' : 'OK',
+          last_attempt_at: nowIso,
+          last_success_at: httpStatus < 400 ? nowIso : null,
+          last_http_status: httpStatus,
+          last_response_body: JSON.stringify(lastWebhookMemory),
+          last_error: httpStatus >= 400 ? safeResult : null,
+          updated_at: nowIso,
+        },
+        { onConflict: 'id' }
+      );
+      return;
+    }
+
+    storage.db
+      .prepare(
+        `INSERT INTO provider_sync_state (
+          id, sport, provider_name, status, last_attempt_at, last_success_at,
+          last_http_status, last_response_body, last_error, updated_at
+        ) VALUES (?, 'billing', 'paystack', ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = excluded.status,
+          last_attempt_at = excluded.last_attempt_at,
+          last_success_at = COALESCE(excluded.last_success_at, provider_sync_state.last_success_at),
+          last_http_status = excluded.last_http_status,
+          last_response_body = excluded.last_response_body,
+          last_error = excluded.last_error,
+          updated_at = excluded.updated_at`
+      )
+      .run(
+        LAST_WEBHOOK_ROW_ID,
+        httpStatus >= 400 ? 'ERROR' : 'OK',
+        nowIso,
+        httpStatus < 400 ? nowIso : null,
+        httpStatus,
+        JSON.stringify(lastWebhookMemory),
+        httpStatus >= 400 ? safeResult : null,
+        nowIso
+      );
+  } catch {
+    // Telemetry must never break webhook acknowledgement
+  }
+}
+
+export async function getLastPaystackWebhook(): Promise<LastPaystackWebhookRecord | null> {
+  try {
+    const storage = getStorageBackend();
+    if (storage.mode === 'supabase') {
+      const { data } = await storage.serviceClient
+        .from('provider_sync_state')
+        .select('last_attempt_at, last_http_status, last_response_body, last_error, status')
+        .eq('id', LAST_WEBHOOK_ROW_ID)
+        .maybeSingle();
+      if (data?.last_response_body) {
+        try {
+          const parsed = JSON.parse(String(data.last_response_body));
+          if (parsed?.receivedAt && parsed?.event) {
+            return {
+              receivedAt: String(parsed.receivedAt),
+              event: String(parsed.event),
+              result: String(parsed.result || data.status || 'ok'),
+              reference: parsed.reference ? String(parsed.reference) : null,
+              httpStatus: Number(parsed.httpStatus || data.last_http_status || 200),
+            };
+          }
+        } catch {
+          // ignore parse error
+        }
+      }
+      return lastWebhookMemory;
+    }
+
+    const row = storage.db
+      .prepare(
+        `SELECT last_attempt_at, last_http_status, last_response_body, last_error, status
+         FROM provider_sync_state WHERE id = ? LIMIT 1`
+      )
+      .get(LAST_WEBHOOK_ROW_ID) as Record<string, any> | undefined;
+    if (row?.last_response_body) {
+      try {
+        const parsed = JSON.parse(String(row.last_response_body));
+        if (parsed?.receivedAt && parsed?.event) {
+          return {
+            receivedAt: String(parsed.receivedAt),
+            event: String(parsed.event),
+            result: String(parsed.result || row.status || 'ok'),
+            reference: parsed.reference ? String(parsed.reference) : null,
+            httpStatus: Number(parsed.httpStatus || row.last_http_status || 200),
+          };
+        }
+      } catch {
+        // ignore parse error
+      }
+    }
+  } catch {
+    // fall through to memory
+  }
+  return lastWebhookMemory;
+}
+
+/**
  * Canonical Paystack plan settings sourced exclusively from src/lib/tiers.ts.
  * Manual monthly payments only (never attaches subscription plan_code for auto-charge).
  */
@@ -296,12 +492,9 @@ function getStorageBackend() {
     }
     return { mode: 'supabase' as const, serviceClient, db: null };
   }
-  if (isProductionRuntime()) {
-    throw new Error(backend.message);
-  }
   const db = getLocalDatabase();
   if (!db) {
-    throw new Error('Local database unavailable.');
+    throw new Error(backend.message || 'Database unavailable.');
   }
   return { mode: 'sqlite' as const, serviceClient: null, db };
 }
@@ -343,7 +536,7 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
     );
 
     if (transition.due && transition.nextTier) {
-      await storage.serviceClient
+      const { error: transErr } = await storage.serviceClient
         .from('profiles')
         .update({
           tier: transition.nextTier,
@@ -351,9 +544,38 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
           pending_tier_effective_at: null,
         })
         .eq('id', userId);
-      data.tier = transition.nextTier;
-      data.pending_tier = null;
-      data.pending_tier_effective_at = null;
+      if (!transErr) {
+        data.tier = transition.nextTier;
+        data.pending_tier = null;
+        data.pending_tier_effective_at = null;
+      }
+    }
+
+    // Automatically downgrade expired paid plans back to Free in DB
+    const expMsSupa = data.tier_expires_at ? Date.parse(String(data.tier_expires_at)) : NaN;
+    if (
+      normalizeRole(data.role) !== 'admin' &&
+      (normalizeTier(data.tier) === 'pro' || normalizeTier(data.tier) === 'premium') &&
+      Number.isFinite(expMsSupa) &&
+      expMsSupa <= nowMs
+    ) {
+      const { error: expErr } = await storage.serviceClient
+        .from('profiles')
+        .update({
+          tier: 'free',
+          tier_expires_at: null,
+          pending_tier: null,
+          pending_tier_effective_at: null,
+          cancel_at_period_end: false,
+        })
+        .eq('id', userId);
+      if (!expErr) {
+        data.tier = 'free';
+        data.tier_expires_at = null;
+        data.pending_tier = null;
+        data.pending_tier_effective_at = null;
+        data.cancel_at_period_end = false;
+      }
     }
 
     return {
@@ -398,6 +620,32 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
     row.tier = transition.nextTier;
     row.pending_tier = null;
     row.pending_tier_effective_at = null;
+  }
+
+  // Automatically downgrade expired paid plans back to Free in SQLite
+  const expMsLite = row.tier_expires_at ? Date.parse(String(row.tier_expires_at)) : NaN;
+  if (
+    normalizeRole(row.role) !== 'admin' &&
+    (normalizeTier(row.tier) === 'pro' || normalizeTier(row.tier) === 'premium') &&
+    Number.isFinite(expMsLite) &&
+    expMsLite <= nowMs
+  ) {
+    storage.db
+      .prepare(
+        `UPDATE profiles
+         SET tier = 'free',
+             tier_expires_at = NULL,
+             pending_tier = NULL,
+             pending_tier_effective_at = NULL,
+             cancel_at_period_end = 0
+         WHERE id = ?`
+      )
+      .run(userId);
+    row.tier = 'free';
+    row.tier_expires_at = null;
+    row.pending_tier = null;
+    row.pending_tier_effective_at = null;
+    row.cancel_at_period_end = 0;
   }
 
   return {
@@ -478,6 +726,7 @@ export async function applyPaystackPaymentRecord(params: {
   reference: string;
   userId?: string | null;
   customerEmail?: string | null;
+  planCode?: string | null;
   planRaw?: string | null;
   amountKobo: number;
   currency?: string;
@@ -485,6 +734,7 @@ export async function applyPaystackPaymentRecord(params: {
   channel?: string | null;
   paidAt?: string | null;
   durationDays?: number;
+  autoDowngradeOnFailure?: boolean;
   metadata?: unknown;
   rawWebhook?: unknown;
   nowMs?: number;
@@ -497,7 +747,6 @@ export async function applyPaystackPaymentRecord(params: {
   tierExpiresAt: string | null;
   errorReason?: string;
 }> {
-  const normalizedPlan: PaidPlanId = normalizeTier(params.planRaw) === 'premium' ? 'premium' : 'pro';
   const durationDays = Math.max(1, Math.round(Number(params.durationDays) || PLAN_PERIOD_DAYS));
   const currency = (params.currency || 'NGN').toUpperCase();
   const rawStatus = String(params.status || 'pending').toLowerCase();
@@ -508,6 +757,13 @@ export async function applyPaystackPaymentRecord(params: {
   const paidAt = params.paidAt || (rawStatus === 'success' ? nowIso : null);
   const amountKobo = Math.max(0, Math.round(Number(params.amountKobo) || 0));
 
+  const resolvedPlan = resolvePlanFromPaystackEvent({
+    planCode: params.planCode,
+    planRaw: params.planRaw,
+    amountKobo,
+  });
+  const normalizedPlan: PaidPlanId = resolvedPlan || 'pro';
+
   const sanitizedMeta = sanitizePaystackPayload(params.metadata) ?? {};
   const sanitizedWebhook = sanitizePaystackPayload(params.rawWebhook ?? params.metadata);
 
@@ -515,11 +771,14 @@ export async function applyPaystackPaymentRecord(params: {
 
   if (storage.mode === 'supabase') {
     const sc = storage.serviceClient;
-    const { data: existingPay } = await sc
+    const { data: existingPay, error: existingErr } = await sc
       .from('paystack_payments')
       .select('id, user_id, plan, amount_kobo, status, metadata')
       .eq('reference', params.reference)
       .maybeSingle();
+    if (existingErr) {
+      throw new Error(`Failed to read payment record: ${existingErr.message}`);
+    }
 
     let userId: string | null = params.userId
       ? String(params.userId)
@@ -553,7 +812,11 @@ export async function applyPaystackPaymentRecord(params: {
       };
     }
 
-    // Validate expected amount & currency when payment claims success
+    const effectivePlan: PaidPlanId =
+      resolvedPlan ||
+      (existingPay?.plan && normalizeTier(existingPay.plan) === 'premium' ? 'premium' : 'pro');
+
+    // Validate expected plan, amount & currency when payment claims success
     let effectiveStatus = rawStatus;
     let errorReason: string | undefined;
     if (rawStatus === 'success') {
@@ -566,24 +829,25 @@ export async function applyPaystackPaymentRecord(params: {
           ? Number(existingPay.amount_kobo)
           : Number(existingMeta.expected_amount_kobo ?? sanitizedMeta?.expected_amount_kobo);
       const minExpectedKobo =
-        Number.isFinite(expectedKoboFromRecord) && expectedKoboFromRecord >= 0
+        Number.isFinite(expectedKoboFromRecord) && expectedKoboFromRecord > 0
           ? expectedKoboFromRecord
-          : normalizedPlan === 'pro'
-          ? TIER_RULES.pro.amountKobo
-          : 200000;
+          : TIER_RULES[effectivePlan].amountKobo;
 
-      if (currency !== 'NGN' || amountKobo < minExpectedKobo) {
+      if (!resolvedPlan && !existingPay?.plan) {
+        effectiveStatus = 'failed';
+        errorReason = `Unable to map Paystack plan code or amount (${currency} ${amountKobo} kobo) to Pro or Premium.`;
+      } else if (currency !== 'NGN' || amountKobo < minExpectedKobo) {
         effectiveStatus = 'failed';
         errorReason = `Amount or currency verification failed (received ${currency} ${amountKobo} kobo, expected at least ${minExpectedKobo} kobo).`;
       }
     }
 
-    await sc.from('paystack_payments').upsert(
+    const { error: payUpsertErr } = await sc.from('paystack_payments').upsert(
       {
         user_id: userId,
         email: customerEmail,
         reference: params.reference,
-        plan: normalizedPlan,
+        plan: effectivePlan,
         amount_kobo: amountKobo,
         currency,
         status: effectiveStatus,
@@ -592,6 +856,7 @@ export async function applyPaystackPaymentRecord(params: {
         paid_at: effectiveStatus === 'success' ? paidAt : null,
         metadata: {
           ...sanitizedMeta,
+          ...(effectiveStatus === 'success' ? { subscription_started_at: paidAt || nowIso } : {}),
           ...(errorReason ? { verification_error: errorReason } : {}),
         },
         raw_webhook: sanitizedWebhook,
@@ -599,6 +864,9 @@ export async function applyPaystackPaymentRecord(params: {
       },
       { onConflict: 'reference' }
     );
+    if (payUpsertErr) {
+      throw new Error(`Failed to persist payment record: ${payUpsertErr.message}`);
+    }
 
     let tierExpiresAt: string | null = null;
     if (effectiveStatus === 'success' && userId) {
@@ -606,17 +874,17 @@ export async function applyPaystackPaymentRecord(params: {
       const currentExpMs = currentProf?.tierExpiresAt ? Date.parse(currentProf.tierExpiresAt) : NaN;
       const isSamePlanActiveRenewal =
         currentProf &&
-        currentProf.tier === normalizedPlan &&
+        currentProf.tier === effectivePlan &&
         Number.isFinite(currentExpMs) &&
         currentExpMs > nowMs;
 
       const baseMs = isSamePlanActiveRenewal ? currentExpMs : nowMs;
       tierExpiresAt = new Date(baseMs + durationDays * MS_PER_DAY).toISOString();
 
-      await sc
+      const { error: profErr } = await sc
         .from('profiles')
         .update({
-          tier: normalizedPlan,
+          tier: effectivePlan,
           tier_expires_at: tierExpiresAt,
           pending_tier: null,
           pending_tier_effective_at: null,
@@ -624,13 +892,31 @@ export async function applyPaystackPaymentRecord(params: {
           renewal_reminder_sent_at: null,
         })
         .eq('id', userId);
+      if (profErr) {
+        throw new Error(`Failed to update user plan: ${profErr.message}`);
+      }
+    } else if (effectiveStatus === 'failed' && params.autoDowngradeOnFailure && userId) {
+      const { error: downErr } = await sc
+        .from('profiles')
+        .update({
+          tier: 'free',
+          tier_expires_at: null,
+          pending_tier: null,
+          pending_tier_effective_at: null,
+          cancel_at_period_end: false,
+        })
+        .eq('id', userId)
+        .neq('role', 'admin');
+      if (downErr) {
+        throw new Error(`Failed to downgrade user after failed renewal: ${downErr.message}`);
+      }
     }
 
     return {
       applied: effectiveStatus === 'success' && Boolean(userId),
       alreadyProcessed: false,
       userId,
-      plan: normalizedPlan,
+      plan: effectivePlan,
       status: effectiveStatus,
       tierExpiresAt,
       ...(errorReason ? { errorReason } : {}),
@@ -710,8 +996,13 @@ export async function applyPaystackPaymentRecord(params: {
     }
   }
 
+  const effectivePlanLite: PaidPlanId =
+    resolvedPlan ||
+    (existingPay?.plan && normalizeTier(existingPay.plan) === 'premium' ? 'premium' : 'pro');
+
   const metaToStore = {
     ...sanitizedMeta,
+    ...(effectiveStatus === 'success' ? { subscription_started_at: paidAt || nowIso } : {}),
     ...(errorReason ? { verification_error: errorReason } : {}),
   };
 
@@ -723,6 +1014,7 @@ export async function applyPaystackPaymentRecord(params: {
     ON CONFLICT(reference) DO UPDATE SET
       user_id = COALESCE(excluded.user_id, paystack_payments.user_id),
       email = COALESCE(excluded.email, paystack_payments.email),
+      plan = excluded.plan,
       status = excluded.status,
       amount_kobo = excluded.amount_kobo,
       currency = excluded.currency,
@@ -735,7 +1027,7 @@ export async function applyPaystackPaymentRecord(params: {
     userId,
     customerEmail,
     params.reference,
-    normalizedPlan,
+    effectivePlanLite,
     amountKobo,
     currency,
     effectiveStatus,
@@ -752,7 +1044,7 @@ export async function applyPaystackPaymentRecord(params: {
     const currentExpMs = currentProf?.tierExpiresAt ? Date.parse(currentProf.tierExpiresAt) : NaN;
     const isSamePlanActiveRenewal =
       currentProf &&
-      currentProf.tier === normalizedPlan &&
+      currentProf.tier === effectivePlanLite &&
       Number.isFinite(currentExpMs) &&
       currentExpMs > nowMs;
 
@@ -768,17 +1060,190 @@ export async function applyPaystackPaymentRecord(params: {
            cancel_at_period_end = 0,
            renewal_reminder_sent_at = NULL
        WHERE id = ?`
-    ).run(normalizedPlan, tierExpiresAt, userId);
+    ).run(effectivePlanLite, tierExpiresAt, userId);
+  } else if (effectiveStatus === 'failed' && params.autoDowngradeOnFailure && userId) {
+    db.prepare(
+      `UPDATE profiles
+       SET tier = 'free',
+           tier_expires_at = NULL,
+           pending_tier = NULL,
+           pending_tier_effective_at = NULL,
+           cancel_at_period_end = 0
+       WHERE id = ? AND LOWER(role) != 'admin'`
+    ).run(userId);
   }
 
   return {
     applied: effectiveStatus === 'success' && Boolean(userId),
     alreadyProcessed: false,
     userId,
-    plan: normalizedPlan,
+    plan: effectivePlanLite,
     status: effectiveStatus,
     tierExpiresAt,
     ...(errorReason ? { errorReason } : {}),
+  };
+}
+
+/**
+ * Handles Paystack subscription & invoice lifecycle events:
+ * subscription.create, subscription.disable, subscription.not_renew,
+ * invoice.create, invoice.update, invoice.payment_failed.
+ */
+export async function handlePaystackSubscriptionEvent(params: {
+  event: string;
+  data: Record<string, any>;
+  rawPayload: unknown;
+}): Promise<{
+  handled: boolean;
+  action: string;
+  userId: string | null;
+  plan: PaidPlanId | 'free' | null;
+  tierExpiresAt: string | null;
+}> {
+  const event = String(params.event || '').toLowerCase();
+  const data = params.data || {};
+  const meta = data?.metadata && typeof data.metadata === 'object' ? data.metadata : {};
+  const customerEmail = data?.customer?.email ? String(data.customer.email).toLowerCase().trim() : null;
+  const subCode = data?.subscription_code || data?.subscription?.subscription_code || null;
+  const planCode = data?.plan?.plan_code || data?.plan_object?.plan_code || null;
+  const amountKobo = Number(data?.amount ?? data?.plan?.amount ?? 0) || 0;
+  const resolvedPlan = resolvePlanFromPaystackEvent({
+    planCode,
+    planRaw: meta?.plan || data?.plan?.name || data?.description,
+    amountKobo,
+  });
+
+  const storage = getStorageBackend();
+  let userId: string | null = meta?.user_id ? String(meta.user_id) : null;
+
+  if (!userId && customerEmail) {
+    if (storage.mode === 'supabase') {
+      const { data: prof } = await storage.serviceClient
+        .from('profiles')
+        .select('id')
+        .eq('email', customerEmail)
+        .maybeSingle();
+      if (prof?.id) userId = String(prof.id);
+    } else {
+      const row = storage.db
+        .prepare(`SELECT id FROM profiles WHERE LOWER(email) = LOWER(?) LIMIT 1`)
+        .get(customerEmail) as { id?: string } | undefined;
+      if (row?.id) userId = String(row.id);
+    }
+  }
+
+  if (!userId) {
+    return { handled: false, action: 'user_not_found', userId: null, plan: resolvedPlan, tierExpiresAt: null };
+  }
+
+  const nowIso = new Date().toISOString();
+  if (event === 'subscription.disable' || event === 'subscription.not_renew') {
+    const prof = await getRawProfileSubscriptionState(userId);
+    if (!prof || prof.role === 'admin') {
+      return { handled: false, action: 'skipped_admin_or_missing', userId, plan: null, tierExpiresAt: null };
+    }
+    const expMs = prof.tierExpiresAt ? Date.parse(prof.tierExpiresAt) : NaN;
+    const stillActive = Number.isFinite(expMs) && expMs > Date.now();
+    if (storage.mode === 'supabase') {
+      const { error } = await storage.serviceClient
+        .from('profiles')
+        .update(
+          event === 'subscription.disable' && !stillActive
+            ? { tier: 'free', tier_expires_at: null, cancel_at_period_end: false, pending_tier: null, pending_tier_effective_at: null }
+            : { cancel_at_period_end: true }
+        )
+        .eq('id', userId);
+      if (error) throw new Error(error.message);
+    } else {
+      if (event === 'subscription.disable' && !stillActive) {
+        storage.db
+          .prepare(
+            `UPDATE profiles SET tier = 'free', tier_expires_at = NULL, cancel_at_period_end = 0, pending_tier = NULL, pending_tier_effective_at = NULL WHERE id = ?`
+          )
+          .run(userId);
+      } else {
+        storage.db.prepare(`UPDATE profiles SET cancel_at_period_end = 1 WHERE id = ?`).run(userId);
+      }
+    }
+    return {
+      handled: true,
+      action: stillActive ? 'cancel_at_period_end' : 'downgraded_to_free',
+      userId,
+      plan: stillActive ? (prof.tier === 'premium' ? 'premium' : 'pro') : 'free',
+      tierExpiresAt: stillActive ? prof.tierExpiresAt : null,
+    };
+  }
+
+  if (event === 'invoice.payment_failed') {
+    const ref = String(
+      data?.transaction?.reference || data?.invoice_code || `inv_fail_${subCode || userId}_${nowIso.slice(0, 10)}`
+    );
+    const res = await applyPaystackPaymentRecord({
+      reference: ref,
+      userId,
+      customerEmail,
+      planCode,
+      planRaw: resolvedPlan || 'pro',
+      amountKobo,
+      currency: String(data?.currency || 'NGN'),
+      status: 'failed',
+      channel: 'paystack_invoice',
+      autoDowngradeOnFailure: true,
+      metadata: { ...meta, event, subscription_code: subCode },
+      rawWebhook: params.rawPayload,
+    });
+    return {
+      handled: true,
+      action: 'downgraded_on_failed_invoice',
+      userId,
+      plan: 'free',
+      tierExpiresAt: res.tierExpiresAt,
+    };
+  }
+
+  if (event === 'subscription.create' || (event === 'invoice.update' && data?.paid === true)) {
+    const ref = String(
+      data?.transaction?.reference ||
+        data?.invoice_code ||
+        (subCode ? `sub_${subCode}` : `sub_${userId}_${nowIso.slice(0, 10)}`)
+    );
+    const nextPayIso = data?.next_payment_date ? String(data.next_payment_date) : null;
+    const nextPayMs = nextPayIso ? Date.parse(nextPayIso) : NaN;
+    const durationDays =
+      Number.isFinite(nextPayMs) && nextPayMs > Date.now()
+        ? Math.max(1, Math.round((nextPayMs - Date.now()) / MS_PER_DAY))
+        : PLAN_PERIOD_DAYS;
+    const res = await applyPaystackPaymentRecord({
+      reference: ref,
+      userId,
+      customerEmail,
+      planCode,
+      planRaw: resolvedPlan,
+      amountKobo,
+      currency: String(data?.currency || 'NGN'),
+      status: event === 'invoice.update' && data?.paid === true ? 'success' : String(data?.status || 'active') === 'active' ? 'success' : 'pending',
+      channel: 'paystack_subscription',
+      paidAt: data?.paid_at ? String(data.paid_at) : nowIso,
+      durationDays,
+      metadata: { ...meta, event, subscription_code: subCode },
+      rawWebhook: params.rawPayload,
+    });
+    return {
+      handled: true,
+      action: res.alreadyProcessed ? 'already_processed' : res.applied ? 'activated' : res.status,
+      userId,
+      plan: res.plan,
+      tierExpiresAt: res.tierExpiresAt,
+    };
+  }
+
+  // invoice.create or unpaid invoice.update: log only, do not grant access yet
+  return {
+    handled: true,
+    action: 'logged_only',
+    userId,
+    plan: resolvedPlan,
+    tierExpiresAt: null,
   };
 }
 
