@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import { resolveMarketFinderPolicyFromSession } from '@/lib/auth/tierAccess';
+import { hasPlanFeature } from '@/lib/tiers';
 import { logApiResponseTime } from '@/lib/data/apiResponseLogger';
 import {
   queryMarketFinder,
@@ -18,6 +19,18 @@ export async function GET(request: Request) {
   const auth = await requireApiUser(request);
   if (!auth.authorized) {
     return auth.errorResponse;
+  }
+
+  if (!hasPlanFeature(auth.session.effectiveTier, 'marketFinder', auth.session.isAdmin)) {
+    return NextResponse.json(
+      {
+        error: 'Market Finder is available on Pro and Premium plans. Upgrade to Pro to unlock draw, correct score, and any team 2+ markets.',
+        code: 'MARKET_FINDER_PRO_REQUIRED',
+        requiredPlan: 'pro',
+        upgradeUrl: '/pricing?feature=market_finder',
+      },
+      { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   }
 
   try {

@@ -3,6 +3,7 @@ import { CALIBRATED_BASKETBALL_PARAMS } from '@/lib/basketball/calibratedParams'
 import { queryBasketballForwardRecords } from '@/lib/basketball/settlementService';
 import { queryFootballForwardRecord } from '@/lib/prediction/footballForwardRecord';
 import { resolveTierFromSession, FREE_DAILY_SUMMARY_LIMIT } from '@/lib/auth/tierAccess';
+import { hasPlanFeature } from '@/lib/tiers';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { serverCache } from '@/lib/cache/serverCache';
@@ -59,9 +60,10 @@ export async function GET(request: Request) {
       await serverCache.set(cacheKey, res, 120);
     }
 
+    const hasFullRecordDetail = hasPlanFeature(userTier, 'fullRecordDetail', auth.session.isAdmin);
     let summaryIdx = 0;
     const forwardPicks = res.items.map((row) => {
-      if (userTier === 'pro' || userTier === 'premium') return row;
+      if (hasFullRecordDetail) return row;
       const hasSummary = Boolean(row.summary);
       const allowed = hasSummary && summaryIdx < FREE_DAILY_SUMMARY_LIMIT;
       if (hasSummary) summaryIdx++;
@@ -70,7 +72,7 @@ export async function GET(request: Request) {
         summary: hasSummary
           ? allowed
             ? firstSentenceSummary(row.summary)
-            : 'Upgrade to see all'
+            : 'Upgrade to Premium for full record detail'
           : undefined,
         reasoning: undefined,
         alternates: undefined,
@@ -81,6 +83,8 @@ export async function GET(request: Request) {
       {
         sport: 'basketball',
         tier: userTier,
+        fullRecordLocked: !hasFullRecordDetail,
+        detailRequiredPlan: hasFullRecordDetail ? null : 'premium',
         walkForward: CALIBRATED_BASKETBALL_PARAMS,
         forwardSummary: res.summary,
         forwardPicks,
@@ -117,12 +121,25 @@ export async function GET(request: Request) {
     await serverCache.set(cacheKey, res, 120);
   }
 
+  const hasFullFootballDetail = hasPlanFeature(userTier, 'fullRecordDetail', auth.session.isAdmin);
+  const footballPicks = hasFullFootballDetail
+    ? res.items
+    : res.items.map((item: any) => ({
+        ...item,
+        reasoning: undefined,
+        alternates: undefined,
+        driverTiles: undefined,
+        detailLocked: true,
+      }));
+
   return NextResponse.json(
     {
       sport: 'football',
       tier: userTier,
+      fullRecordLocked: !hasFullFootballDetail,
+      detailRequiredPlan: hasFullFootballDetail ? null : 'premium',
       summary: res.summary,
-      forwardPicks: res.items,
+      forwardPicks: footballPicks,
       pagination: {
         page: res.page,
         pageSize: res.pageSize,

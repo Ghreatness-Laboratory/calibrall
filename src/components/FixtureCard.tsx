@@ -20,6 +20,8 @@ import {
 import { settleMarketPrediction, extractMatchStats } from '@/lib/prediction/settlementEngine';
 import { getMarketEvidenceFamily } from '@/lib/prediction/explanationValidator';
 import WhyThisPickSheet from '@/components/WhyThisPickSheet';
+import ChangePlanSheet from '@/components/ChangePlanSheet';
+import { UPGRADE_TO_SEE_ALL_LABEL } from '@/lib/tiers';
 
 interface Props {
   fixture: Fixture;
@@ -61,6 +63,7 @@ export default function FixtureCard({
   const [isSaved, setIsSaved] = useState<boolean>(isSavedInitial ?? false);
   const [expandedRationale, setExpandedRationale] = useState<boolean>(false);
   const [whySheetOpen, setWhySheetOpen] = useState<boolean>(false);
+  const [upgradeSheetOpen, setUpgradeSheetOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (isSavedInitial === undefined) {
@@ -355,20 +358,41 @@ export default function FixtureCard({
       {fixture.predictionLocked ? (
         <div
           data-testid="locked-prediction-card"
-          className="bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] rounded-[12px] p-3.5 flex items-center justify-between gap-3"
+          className="relative bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] rounded-[12px] p-3.5 space-y-2.5 overflow-hidden"
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-            <span className="text-[12.5px] font-semibold text-[var(--text)] truncate">
-              {fixture.lockedLabel || 'Upgrade to see all'}
-            </span>
+          {/* Decorative blurred bars only — no real probability or pick values are sent to the browser */}
+          <div aria-hidden="true" className="space-y-2 blur-[5px] opacity-45 select-none pointer-events-none">
+            <div className="flex items-center justify-between gap-2">
+              <span className="h-3.5 w-28 rounded bg-[var(--text-3)]/40" />
+              <span className="h-3.5 w-10 rounded bg-[var(--accent)]/40" />
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+              <div className="h-full w-3/5 rounded-full bg-[var(--accent-fill)]" />
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+              <div className="h-full w-2/5 rounded-full bg-[var(--text-3)]/50" />
+            </div>
           </div>
-          <Link
-            href="/pricing"
-            className="min-h-[34px] px-3 rounded-[9px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold inline-flex items-center shrink-0 hover:opacity-95 transition-opacity touch-press"
-          >
-            View plans
-          </Link>
+
+          <div className="flex items-center justify-between gap-3 pt-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+              <span className="text-[12.5px] font-semibold text-[var(--text)] leading-snug">
+                {fixture.lockedLabel || UPGRADE_TO_SEE_ALL_LABEL}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setUpgradeSheetOpen(true);
+              }}
+              className="min-h-[38px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold inline-flex items-center shrink-0 hover:opacity-95 transition-opacity touch-press"
+            >
+              Upgrade
+            </button>
+          </div>
         </div>
       ) : topPrediction ? (
         <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3 space-y-2.5">
@@ -580,6 +604,11 @@ export default function FixtureCard({
         matchTitle={`${homeName} vs ${awayName}`}
         pickLabel={scopedPickTitle}
         explanation={activeExplanation}
+      />
+      <ChangePlanSheet
+        open={upgradeSheetOpen}
+        onClose={() => setUpgradeSheetOpen(false)}
+        initialFocusPlan="basic"
       />
     </article>
   );

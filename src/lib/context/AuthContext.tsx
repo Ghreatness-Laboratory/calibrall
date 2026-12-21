@@ -42,7 +42,7 @@ export interface AuthUserSummary {
   tier: AccountTier;
   storedTier?: AccountTier;
   tierExpiresAt: string | null;
-  pendingTier?: 'pro' | 'premium' | null;
+  pendingTier?: 'basic' | 'pro' | 'premium' | null;
   pendingTierEffectiveAt?: string | null;
   cancelAtPeriodEnd?: boolean;
   isExpired: boolean;

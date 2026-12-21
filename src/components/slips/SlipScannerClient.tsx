@@ -50,6 +50,7 @@ import {
   Stage2SwapSelectionMap,
 } from '@/lib/slips/scannerTypes';
 import { RESPONSIBLE_GAMBLING_LINE } from '@/lib/slips/slipStage2Summary';
+import ChangePlanSheet from '@/components/ChangePlanSheet';
 
 const SlipStage2Results = dynamic(() => import('./SlipStage2Results'), {
   loading: () => <div className="h-44 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />,
@@ -423,6 +424,7 @@ export default function SlipScannerClient() {
   });
 
   const [inputMode, setInputMode] = useState<'image' | 'text' | 'manual'>('image');
+  const [upgradeSheetOpen, setUpgradeSheetOpen] = useState<boolean>(false);
   const [textInput, setTextInput] = useState<string>('');
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [isRematching, setIsRematching] = useState<boolean>(false);
@@ -1313,26 +1315,30 @@ export default function SlipScannerClient() {
         </p>
       </div>
 
-      {/* Premium Gate */}
+      {/* Pro Gate */}
       {!quota.enabled && (
-        <div className="bg-[var(--surface)] border border-[var(--medium)]/40 rounded-[18px] p-4 sm:p-5 space-y-3 min-w-0">
+        <div
+          data-testid="slip-scan-pro-lock"
+          className="bg-[var(--surface)] border border-[var(--accent)]/40 rounded-[18px] p-4 sm:p-5 space-y-3 min-w-0"
+        >
           <div className="flex items-start gap-3 min-w-0">
-            <Lock className="w-5 h-5 text-[var(--medium)] shrink-0 mt-0.5" />
+            <Lock className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
             <div className="space-y-1.5 min-w-0">
               <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-                Premium access required
+                Pro plan required
               </h2>
               <p className="text-[13px] text-[var(--text-2)] leading-[1.5]">
-                Bet Slip Scanner is available on Premium (5 scans per day; Admin unlimited). Upgrade your plan to upload screenshots or parse slip legs.
+                Scan a slip is available on Pro (5 scans / day) and Premium (25 scans / day). Upgrade to upload screenshots or parse slip legs.
               </p>
               <div className="pt-1">
-                <Link
-                  href="/pricing?feature=slip_scanner"
-                  className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold whitespace-nowrap"
+                <button
+                  type="button"
+                  onClick={() => setUpgradeSheetOpen(true)}
+                  className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold whitespace-nowrap touch-press"
                 >
-                  <span>Upgrade to Premium</span>
+                  <span>Upgrade to Pro</span>
                   <ArrowRight className="w-4 h-4" />
-                </Link>
+                </button>
               </div>
             </div>
           </div>
@@ -2262,6 +2268,12 @@ export default function SlipScannerClient() {
           </div>,
           document.body
         )}
+
+      <ChangePlanSheet
+        open={upgradeSheetOpen}
+        onClose={() => setUpgradeSheetOpen(false)}
+        initialFocusPlan="pro"
+      />
 
       <p className="text-center text-[11.5px] text-[var(--text-3)] pt-1">
         {RESPONSIBLE_GAMBLING_LINE}

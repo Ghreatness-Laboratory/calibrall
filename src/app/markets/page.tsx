@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import TeamCrest from '@/components/TeamCrest';
+import ChangePlanSheet from '@/components/ChangePlanSheet';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
@@ -113,6 +114,8 @@ export default function MarketFinderPage() {
   const [data, setData] = useState<MarketFinderResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [planLocked, setPlanLocked] = useState<boolean>(false);
+  const [upgradeSheetOpen, setUpgradeSheetOpen] = useState<boolean>(false);
   const [showExcluded, setShowExcluded] = useState<boolean>(false);
   const [expandedScorecards, setExpandedScorecards] = useState<Record<string, boolean>>({});
   const [savedFixtureIds, setSavedFixtureIds] = useState<Set<string>>(new Set());
@@ -230,13 +233,22 @@ export default function MarketFinderPage() {
         `/api/v1/markets?${cacheKey}`,
         { ttlMs: CLIENT_CACHE_TTL_MS }
       );
+      if (res.status === 403) {
+        setPlanLocked(true);
+        setData(null);
+        setErrorMessage(null);
+        setIsLoading(false);
+        return;
+      }
       if (!res.ok || !res.data || 'error' in res.data) {
+        setPlanLocked(false);
         setErrorMessage(
           cleanDisplayText((res.data as any)?.error || 'Could not load market finder results.')
         );
         setIsLoading(false);
         return;
       }
+      setPlanLocked(false);
       clientCacheRef.current.set(cacheKey, {
         data: res.data as MarketFinderResponse,
         expiresAt: Date.now() + CLIENT_CACHE_TTL_MS,
@@ -704,8 +716,35 @@ export default function MarketFinderPage() {
         </div>
       </section>
 
+      {/* Pro Plan Required Lock */}
+      {planLocked && (
+        <div
+          data-testid="markets-pro-lock"
+          className="rounded-[18px] p-4 sm:p-5 bg-[var(--surface)] border border-[var(--accent)]/40 space-y-3"
+        >
+          <div className="flex items-start gap-3">
+            <Lock className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
+            <div className="space-y-1.5 min-w-0">
+              <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
+                Pro plan required
+              </h2>
+              <p className="text-[12.5px] text-[var(--text-2)] leading-[1.5]">
+                Market Finder (including draw, correct score, and any team 2+ markets) is available on Pro and Premium plans.
+              </p>
+              <button
+                type="button"
+                onClick={() => setUpgradeSheetOpen(true)}
+                className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold inline-flex items-center gap-2 touch-press"
+              >
+                <span>Upgrade to Pro</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Error State */}
-      {errorMessage && (
+      {errorMessage && !planLocked && (
         <div className="rounded-[16px] p-3.5 bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[12.5px] text-[var(--text)] flex items-center justify-between gap-2">
           <span>{errorMessage}</span>
           <button
@@ -854,7 +893,7 @@ export default function MarketFinderPage() {
               </div>
             ))}
           </div>
-        ) : rows.length === 0 ? (
+        ) : planLocked ? null : rows.length === 0 ? (
           <div className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-6 text-center space-y-3">
             <div className="w-10 h-10 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] mx-auto flex items-center justify-center text-[var(--text-2)]">
               <ShieldCheck className="w-5 h-5" />
@@ -1239,6 +1278,16 @@ export default function MarketFinderPage() {
           </nav>
         )}
       </section>
+
+      <ChangePlanSheet
+        open={upgradeSheetOpen}
+        onClose={() => setUpgradeSheetOpen(false)}
+        initialFocusPlan="pro"
+        onPlanUpdated={() => {
+          clientCacheRef.current.clear();
+          void fetchMarketFinder();
+        }}
+      />
     </div>
   );
 }

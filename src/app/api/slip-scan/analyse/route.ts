@@ -50,8 +50,9 @@ export async function POST(request: Request) {
   if (!policy.enabled) {
     return NextResponse.json(
       {
-        error: 'Bet Slip Scanner is a Premium feature. Upgrade to Premium to analyse bet slips.',
-        code: 'SLIP_SCANNER_PREMIUM_REQUIRED',
+        error: 'Scan a slip is available on Pro and Premium plans. Upgrade to Pro to analyse bet slips.',
+        code: 'SLIP_SCANNER_PRO_REQUIRED',
+        requiredPlan: 'pro',
         upgradeUrl: '/pricing?feature=slip_scanner',
       },
       { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } }

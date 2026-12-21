@@ -3,7 +3,10 @@ import {
   TIER_RULES,
   PLAN_PERIOD_DAYS,
   MS_PER_DAY,
-  calculateProToPremiumUpgradeQuote,
+  calculatePlanUpgradeQuote,
+  getTierRank,
+  isPaidPlanId,
+  type PaidPlanId,
 } from '@/lib/tiers';
 import {
   getLocalDatabase,
@@ -20,7 +23,7 @@ import {
   type AccountTier,
 } from '@/lib/supabase/serverAuth';
 
-export type PaidPlanId = 'pro' | 'premium';
+export type { PaidPlanId };
 
 export type CheckoutQuoteMode = 'new' | 'renewal' | 'upgrade' | 'downgrade_schedule' | 'admin_blocked';
 
@@ -147,7 +150,7 @@ export function resolvePublicSiteUrl(request?: Request): string {
 }
 
 /**
- * Maps a Paystack plan code, metadata plan label, or exact NGN kobo amount to 'pro' | 'premium'.
+ * Maps a Paystack plan code, metadata plan label, or exact NGN kobo amount to 'basic' | 'pro' | 'premium'.
  * Returns null if unrecognized so wrong amounts or unknown plans are never silently granted.
  */
 export function resolvePlanFromPaystackEvent(input: {
@@ -156,21 +159,26 @@ export function resolvePlanFromPaystackEvent(input: {
   amountKobo?: number | null;
 }): PaidPlanId | null {
   const code = String(input.planCode || '').trim();
+  const envBasicCode = (process.env.PAYSTACK_BASIC_PLAN_CODE || '').trim();
   const envProCode = (process.env.PAYSTACK_PRO_PLAN_CODE || '').trim();
   const envPremCode = (process.env.PAYSTACK_PREMIUM_PLAN_CODE || '').trim();
   if (code) {
     if (envPremCode && code === envPremCode) return 'premium';
     if (envProCode && code === envProCode) return 'pro';
+    if (envBasicCode && code === envBasicCode) return 'basic';
   }
 
   const raw = String(input.planRaw || '').trim().toLowerCase();
   if (raw === 'premium' || raw.includes('premium')) return 'premium';
   if (raw === 'pro' || raw.includes('pro')) return 'pro';
+  if (raw === 'basic' || raw.includes('basic')) return 'basic';
 
   const amt = Number(input.amountKobo);
   if (Number.isFinite(amt) && amt > 0) {
-    if (amt >= TIER_RULES.premium.amountKobo) return 'premium';
+    if (amt === TIER_RULES.premium.amountKobo) return 'premium';
     if (amt === TIER_RULES.pro.amountKobo) return 'pro';
+    if (amt === TIER_RULES.basic.amountKobo) return 'basic';
+    if (amt > TIER_RULES.premium.amountKobo) return 'premium';
   }
   return null;
 }
@@ -395,11 +403,10 @@ export function computeCheckoutQuoteForProfile(
   }
 
   const expMs = currentExpiresAt ? Date.parse(currentExpiresAt) : NaN;
-  const isTrialOnly = !currentExpiresAt && Boolean(profile.trialEndsAt);
   const hasFutureExpiry =
-    !isTrialOnly &&
-    (currentTier === 'pro' || currentTier === 'premium') &&
-    (!currentExpiresAt || (Number.isFinite(expMs) && expMs > nowMs));
+    isPaidPlanId(currentTier) &&
+    Number.isFinite(expMs) &&
+    expMs > nowMs;
   const isActivePaid = Boolean(hasFutureExpiry);
 
   const remainingDays =
@@ -408,14 +415,14 @@ export function computeCheckoutQuoteForProfile(
       : 0;
   const remainingWholeDays = Math.ceil(remainingDays);
 
-  if (isActivePaid && currentTier === 'premium' && targetPlan === 'pro') {
+  if (isActivePaid && getTierRank(targetPlan) < getTierRank(currentTier)) {
     return {
       allowed: true,
       mode: 'downgrade_schedule',
-      targetPlan: 'pro',
+      targetPlan,
       currentTier,
       isActivePaid: true,
-      basePriceNgn: TIER_RULES.pro.monthlyPriceNgn,
+      basePriceNgn: TIER_RULES[targetPlan].monthlyPriceNgn,
       amountNgn: 0,
       amountKobo: 0,
       creditNgn: 0,
@@ -426,15 +433,17 @@ export function computeCheckoutQuoteForProfile(
     };
   }
 
-  if (isActivePaid && currentTier === 'pro' && targetPlan === 'premium') {
-    const quote = calculateProToPremiumUpgradeQuote({
+  if (isActivePaid && getTierRank(targetPlan) > getTierRank(currentTier)) {
+    const quote = calculatePlanUpgradeQuote({
+      currentTier,
+      targetTier: targetPlan,
       tierExpiresAt: currentExpiresAt,
       nowMs,
     });
     return {
       allowed: true,
       mode: 'upgrade',
-      targetPlan: 'premium',
+      targetPlan,
       currentTier,
       isActivePaid: true,
       basePriceNgn: quote.basePriceNgn,
@@ -506,7 +515,7 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
   tier: AccountTier;
   tierExpiresAt: string | null;
   trialEndsAt: string | null;
-  pendingTier: 'pro' | 'premium' | null;
+  pendingTier: PaidPlanId | null;
   pendingTierEffectiveAt: string | null;
   cancelAtPeriodEnd: boolean;
 } | null> {
@@ -551,13 +560,11 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
       }
     }
 
-    // Automatically downgrade expired paid plans back to Free in DB
     const expMsSupa = data.tier_expires_at ? Date.parse(String(data.tier_expires_at)) : NaN;
     if (
       normalizeRole(data.role) !== 'admin' &&
-      (normalizeTier(data.tier) === 'pro' || normalizeTier(data.tier) === 'premium') &&
-      Number.isFinite(expMsSupa) &&
-      expMsSupa <= nowMs
+      isPaidPlanId(normalizeTier(data.tier)) &&
+      (!Number.isFinite(expMsSupa) || expMsSupa <= nowMs)
     ) {
       const { error: expErr } = await storage.serviceClient
         .from('profiles')
@@ -622,13 +629,11 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
     row.pending_tier_effective_at = null;
   }
 
-  // Automatically downgrade expired paid plans back to Free in SQLite
   const expMsLite = row.tier_expires_at ? Date.parse(String(row.tier_expires_at)) : NaN;
   if (
     normalizeRole(row.role) !== 'admin' &&
-    (normalizeTier(row.tier) === 'pro' || normalizeTier(row.tier) === 'premium') &&
-    Number.isFinite(expMsLite) &&
-    expMsLite <= nowMs
+    isPaidPlanId(normalizeTier(row.tier)) &&
+    (!Number.isFinite(expMsLite) || expMsLite <= nowMs)
   ) {
     storage.db
       .prepare(
@@ -806,17 +811,19 @@ export async function applyPaystackPaymentRecord(params: {
         applied: false,
         alreadyProcessed: true,
         userId,
-        plan: normalizeTier(existingPay.plan) === 'premium' ? 'premium' : 'pro',
+        plan: isPaidPlanId(normalizeTier(existingPay.plan))
+          ? (normalizeTier(existingPay.plan) as PaidPlanId)
+          : 'basic',
         status: 'success',
         tierExpiresAt: existingExpiresAt,
       };
     }
 
+    const existingTierNorm = existingPay?.plan ? normalizeTier(existingPay.plan) : null;
     const effectivePlan: PaidPlanId =
       resolvedPlan ||
-      (existingPay?.plan && normalizeTier(existingPay.plan) === 'premium' ? 'premium' : 'pro');
+      (existingTierNorm && isPaidPlanId(existingTierNorm) ? existingTierNorm : 'basic');
 
-    // Validate expected plan, amount & currency when payment claims success
     let effectiveStatus = rawStatus;
     let errorReason: string | undefined;
     if (rawStatus === 'success') {
@@ -835,7 +842,7 @@ export async function applyPaystackPaymentRecord(params: {
 
       if (!resolvedPlan && !existingPay?.plan) {
         effectiveStatus = 'failed';
-        errorReason = `Unable to map Paystack plan code or amount (${currency} ${amountKobo} kobo) to Pro or Premium.`;
+        errorReason = `Unable to map Paystack plan code or amount (${currency} ${amountKobo} kobo) to Basic, Pro, or Premium.`;
       } else if (currency !== 'NGN' || amountKobo < minExpectedKobo) {
         effectiveStatus = 'failed';
         errorReason = `Amount or currency verification failed (received ${currency} ${amountKobo} kobo, expected at least ${minExpectedKobo} kobo).`;
@@ -962,11 +969,18 @@ export async function applyPaystackPaymentRecord(params: {
       applied: false,
       alreadyProcessed: true,
       userId,
-      plan: normalizeTier(existingPay.plan) === 'premium' ? 'premium' : 'pro',
+      plan: isPaidPlanId(normalizeTier(existingPay.plan))
+        ? (normalizeTier(existingPay.plan) as PaidPlanId)
+        : 'basic',
       status: 'success',
       tierExpiresAt: existingExpiresAt,
     };
   }
+
+  const existingTierLite = existingPay?.plan ? normalizeTier(existingPay.plan) : null;
+  const effectivePlanLite: PaidPlanId =
+    resolvedPlan ||
+    (existingTierLite && isPaidPlanId(existingTierLite) ? existingTierLite : 'basic');
 
   let effectiveStatus = rawStatus;
   let errorReason: string | undefined;
@@ -984,21 +998,18 @@ export async function applyPaystackPaymentRecord(params: {
         ? Number(existingPay.amount_kobo)
         : Number(existingMeta.expected_amount_kobo ?? sanitizedMeta?.expected_amount_kobo);
     const minExpectedKobo =
-      Number.isFinite(expectedKoboFromRecord) && expectedKoboFromRecord >= 0
+      Number.isFinite(expectedKoboFromRecord) && expectedKoboFromRecord > 0
         ? expectedKoboFromRecord
-        : normalizedPlan === 'pro'
-        ? TIER_RULES.pro.amountKobo
-        : 200000;
+        : TIER_RULES[effectivePlanLite].amountKobo;
 
-    if (currency !== 'NGN' || amountKobo < minExpectedKobo) {
+    if (!resolvedPlan && !existingPay?.plan) {
+      effectiveStatus = 'failed';
+      errorReason = `Unable to map Paystack plan code or amount (${currency} ${amountKobo} kobo) to Basic, Pro, or Premium.`;
+    } else if (currency !== 'NGN' || amountKobo < minExpectedKobo) {
       effectiveStatus = 'failed';
       errorReason = `Amount or currency verification failed (received ${currency} ${amountKobo} kobo, expected at least ${minExpectedKobo} kobo).`;
     }
   }
-
-  const effectivePlanLite: PaidPlanId =
-    resolvedPlan ||
-    (existingPay?.plan && normalizeTier(existingPay.plan) === 'premium' ? 'premium' : 'pro');
 
   const metaToStore = {
     ...sanitizedMeta,
@@ -1169,7 +1180,7 @@ export async function handlePaystackSubscriptionEvent(params: {
       handled: true,
       action: stillActive ? 'cancel_at_period_end' : 'downgraded_to_free',
       userId,
-      plan: stillActive ? (prof.tier === 'premium' ? 'premium' : 'pro') : 'free',
+      plan: stillActive && isPaidPlanId(prof.tier) ? prof.tier : 'free',
       tierExpiresAt: stillActive ? prof.tierExpiresAt : null,
     };
   }
@@ -1249,10 +1260,10 @@ export async function handlePaystackSubscriptionEvent(params: {
 
 export async function scheduleDowngradeForUser(
   userId: string,
-  targetTier: 'pro' = 'pro',
+  targetTier: 'basic' | 'pro' = 'pro',
   nowMs: number = Date.now()
 ): Promise<{
-  pendingTier: 'pro';
+  pendingTier: 'basic' | 'pro';
   pendingTierEffectiveAt: string;
 }> {
   const profile = await getRawProfileSubscriptionState(userId);
@@ -1263,8 +1274,10 @@ export async function scheduleDowngradeForUser(
     throw new Error('Admin accounts do not use paid subscription plans.');
   }
   const expMs = profile.tierExpiresAt ? Date.parse(profile.tierExpiresAt) : NaN;
-  if (profile.tier !== 'premium' || !profile.tierExpiresAt || !Number.isFinite(expMs) || expMs <= nowMs) {
-    throw new Error('Downgrade scheduling is only available on an active Premium plan.');
+  const isLowerPaid =
+    isPaidPlanId(profile.tier) && getTierRank(targetTier) < getTierRank(profile.tier);
+  if (!isLowerPaid || !profile.tierExpiresAt || !Number.isFinite(expMs) || expMs <= nowMs) {
+    throw new Error('Downgrade scheduling is only available from a higher active paid plan.');
   }
 
   const effectiveAt = profile.tierExpiresAt;
@@ -1326,11 +1339,10 @@ export async function setCancelAtPeriodEndForUser(
   }
 
   const expMs = profile.tierExpiresAt ? Date.parse(profile.tierExpiresAt) : NaN;
-  const isTrialOnly = !profile.tierExpiresAt && Boolean(profile.trialEndsAt);
   const hasActivePaid =
-    !isTrialOnly &&
-    (profile.tier === 'pro' || profile.tier === 'premium') &&
-    (!profile.tierExpiresAt || (Number.isFinite(expMs) && expMs > nowMs));
+    isPaidPlanId(profile.tier) &&
+    Number.isFinite(expMs) &&
+    expMs > nowMs;
 
   if (!hasActivePaid) {
     throw new Error('Only active paid plans can change renewal status.');

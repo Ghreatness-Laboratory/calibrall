@@ -67,7 +67,8 @@ function getAccountPlanStatusDisplay(
   }
 
   if (user.entitlementStatus === 'paid') {
-    const planName = (user.storedTier ?? user.tier) === 'premium' ? TIER_RULES.premium.name : TIER_RULES.pro.name;
+    const storedKey = user.storedTier ?? user.tier;
+    const planName = TIER_RULES[storedKey]?.name || TIER_RULES.basic.name;
     const untilDate = formatPlanDate(user.tierExpiresAt);
     return {
       badge: planName,
@@ -80,17 +81,6 @@ function getAccountPlanStatusDisplay(
     };
   }
 
-  if (user.entitlementStatus === 'trial' && user.trialEndsAt) {
-    const endsDate = formatPlanDate(user.trialEndsAt);
-    return {
-      badge: 'Pro (legacy)',
-      detail: endsDate
-        ? `Access until ${endsDate} (switches to Free)`
-        : 'Switches to Free at end of period',
-      isExpired: false,
-    };
-  }
-
   if (user.entitlementStatus === 'free' || user.tier === 'free') {
     return {
       badge: 'Free',
@@ -99,7 +89,7 @@ function getAccountPlanStatusDisplay(
     };
   }
 
-  const endedDate = formatPlanDate(user.tierExpiresAt || user.trialEndsAt);
+  const endedDate = formatPlanDate(user.tierExpiresAt);
   return {
     badge: 'Expired',
     detail: endedDate ? `Expired on ${endedDate}` : 'Expired',

@@ -12,8 +12,8 @@ import { MS_PER_DAY } from '@/lib/tiers';
 import { sanitizeNextRedirect } from '@/lib/auth/redirectUtils';
 
 export type AccountRole = 'user' | 'admin';
-export type AccountTier = 'free' | 'pro' | 'premium';
-export type EntitlementStatus = 'free' | 'active' | 'expired' | 'trial' | 'admin' | 'suspended';
+export type AccountTier = 'free' | 'basic' | 'pro' | 'premium';
+export type EntitlementStatus = 'free' | 'paid' | 'expired' | 'admin' | 'suspended';
 
 export interface ServerProfileRecord {
   id: string;
@@ -64,14 +64,16 @@ export function normalizeTier(raw: unknown): AccountTier {
   const s = String(raw || '').trim().toLowerCase();
   if (s === 'premium') return 'premium';
   if (s === 'pro') return 'pro';
+  if (s === 'basic') return 'basic';
   return 'free';
 }
 
-export function normalizePendingTier(raw: unknown): 'pro' | 'premium' | null {
+export function normalizePendingTier(raw: unknown): 'basic' | 'pro' | 'premium' | null {
   if (raw === null || raw === undefined || String(raw).trim() === '') return null;
   const s = String(raw).trim().toLowerCase();
   if (s === 'premium') return 'premium';
   if (s === 'pro') return 'pro';
+  if (s === 'basic') return 'basic';
   return null;
 }
 
@@ -195,24 +197,21 @@ export function getEntitlements(
   const transition = evaluateDuePendingTierTransition(profile, nowMs);
   const currentTier = transition.due && transition.nextTier ? transition.nextTier : profile.tier;
   const expMs = profile.tierExpiresAt ? Date.parse(profile.tierExpiresAt) : NaN;
-  const isPaidTier = currentTier === 'pro' || currentTier === 'premium';
-  const isExpired = isPaidTier && Number.isFinite(expMs) && expMs <= nowMs;
+  const isPaidTier = currentTier === 'basic' || currentTier === 'pro' || currentTier === 'premium';
+  const hasValidExpiry = Number.isFinite(expMs);
+  const isExpired = isPaidTier && (!hasValidExpiry || expMs <= nowMs);
   const effectiveTier: AccountTier = isExpired ? 'free' : currentTier;
-
-  const trialEndMs = profile.trialEndsAt ? Date.parse(profile.trialEndsAt) : NaN;
-  const trialActive = Number.isFinite(trialEndMs) && trialEndMs > nowMs;
-  const trialDaysRemaining = trialActive ? Math.ceil((trialEndMs - nowMs) / MS_PER_DAY) : 0;
 
   return {
     effectiveTier,
     isExpired,
     isAdmin: false,
     entitlements: {
-      status: isExpired ? 'expired' : effectiveTier !== 'free' ? 'active' : 'free',
+      status: isExpired ? 'expired' : effectiveTier !== 'free' ? 'paid' : 'free',
       hasModelAccess: true,
-      trialStartedAt: profile.trialStartedAt,
-      trialEndsAt: profile.trialEndsAt,
-      trialDaysRemaining,
+      trialStartedAt: null,
+      trialEndsAt: null,
+      trialDaysRemaining: 0,
       emailConfirmed,
     },
   };
@@ -296,21 +295,21 @@ export async function fetchOrProvisionProfile(
       const mapped = mapRowToProfile(existing);
       if (
         mapped.role !== 'admin' &&
-        (mapped.tier === 'pro' || mapped.tier === 'premium') &&
-        mapped.tierExpiresAt
+        (mapped.tier === 'basic' || mapped.tier === 'pro' || mapped.tier === 'premium')
       ) {
-        const expMs = Date.parse(mapped.tierExpiresAt);
-        if (Number.isFinite(expMs) && expMs <= Date.now()) {
-          const transition = evaluateDuePendingTierTransition(mapped);
-          const nextTier = transition.due && transition.nextTier ? transition.nextTier : 'free';
+        const expMs = mapped.tierExpiresAt ? Date.parse(mapped.tierExpiresAt) : NaN;
+        const isExpiredOrTrialOnly = !Number.isFinite(expMs) || expMs <= Date.now();
+        if (isExpiredOrTrialOnly) {
           const { error: downErr } = await service
             .from('profiles')
             .update({
-              tier: nextTier === 'free' ? 'free' : 'free',
+              tier: 'free',
               tier_expires_at: null,
               pending_tier: null,
               pending_tier_effective_at: null,
               cancel_at_period_end: false,
+              trial_started_at: null,
+              trial_ends_at: null,
             })
             .eq('id', user.id);
           if (!downErr) {
@@ -320,6 +319,8 @@ export async function fetchOrProvisionProfile(
             mapped.pendingTier = null;
             mapped.pendingTierEffectiveAt = null;
             mapped.cancelAtPeriodEnd = false;
+            mapped.trialStartedAt = null;
+            mapped.trialEndsAt = null;
           }
         }
       }

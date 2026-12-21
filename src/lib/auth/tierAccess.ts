@@ -9,6 +9,7 @@ import {
   FREE_PREDICTIONS_PER_LEAGUE,
   UPGRADE_TO_SEE_ALL_LABEL,
   getMarketFinderTierPolicy,
+  hasPlanFeature,
   type MarketFinderTierId,
   type MarketFinderTierPolicy,
 } from '@/lib/tiers';
@@ -37,12 +38,7 @@ export function resolveMarketFinderPolicyFromSession(
   if (session.isAdmin) {
     return getMarketFinderTierPolicy('premium', true);
   }
-  const rawStored = String(
-    session.profile?.storedTier || session.profile?.tier || ''
-  ).toLowerCase();
-  const effective: MarketFinderTierId =
-    !session.isExpired && rawStored === 'basic' ? 'basic' : session.effectiveTier;
-  return getMarketFinderTierPolicy(effective, false);
+  return getMarketFinderTierPolicy(session.effectiveTier as MarketFinderTierId, false);
 }
 
 export async function resolveRequestTier(request: Request): Promise<ResolvedUserTier> {
@@ -57,7 +53,7 @@ export function redactExplanationForTier(
 ): WrittenMatchExplanation | undefined {
   if (!explanation) return undefined;
 
-  if (tier === 'pro' || tier === 'premium') {
+  if (hasPlanFeature(tier, 'allFixturesPredictions', false)) {
     return {
       ...explanation,
       tierLocked: false,
@@ -160,7 +156,7 @@ export function applyFreeTierLeagueCapToFixtures<T extends Record<string, any>>(
   tier: ResolvedUserTier,
   precomputedUnlockedIds?: Set<string>
 ): { fixtures: T[]; evaluationsById: Record<string, any>; lockedCount: number } {
-  if (tier === 'pro' || tier === 'premium') {
+  if (hasPlanFeature(tier, 'allFixturesPredictions', false)) {
     return {
       fixtures,
       evaluationsById: evaluationsById || {},
@@ -223,7 +219,7 @@ export function applyFreeTierLeagueCapToRecommendations<T extends Record<string,
   tier: ResolvedUserTier,
   limitPerLeague: number = FREE_PREDICTIONS_PER_LEAGUE
 ): { items: Array<T & { predictionLocked: boolean; lockedLabel?: string }>; lockedCount: number } {
-  if (tier === 'pro' || tier === 'premium') {
+  if (hasPlanFeature(tier, 'allFixturesPredictions', false)) {
     return {
       items: items.map((item) => ({ ...item, predictionLocked: false })),
       lockedCount: 0,

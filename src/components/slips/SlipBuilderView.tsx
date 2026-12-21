@@ -58,6 +58,7 @@ import {
 } from '@/lib/slips/types';
 import SlipCard from './SlipCard';
 import SlipFiltersSheet from './SlipFiltersSheet';
+import ChangePlanSheet from '@/components/ChangePlanSheet';
 
 const TARGET_CHIPS = [1.5, 2, 3, 4, 5, 10, 20, 50, 100, 500, 1000, 10000] as const;
 const MAX_LEGS_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20] as const;
@@ -108,6 +109,7 @@ export default function SlipBuilderView() {
   const [competitionGroups, setCompetitionGroups] = useState<CountryCompetitionGroup[]>([]);
   const [basketballUpcomingCount, setBasketballUpcomingCount] = useState<number>(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [upgradeSheetOpen, setUpgradeSheetOpen] = useState(false);
 
   const customInputRef = useRef<HTMLInputElement | null>(null);
   const resultsRef = useRef<HTMLElement | null>(null);
@@ -648,6 +650,32 @@ export default function SlipBuilderView() {
           <ArrowRight className="w-3.5 h-3.5" />
         </Link>
       </div>
+
+      {!initialPolicy.enabled && (
+        <div
+          data-testid="slips-pro-lock"
+          className="rounded-[18px] p-4 sm:p-5 bg-[var(--surface)] border border-[var(--accent)]/40 space-y-3"
+        >
+          <div className="flex items-start gap-3">
+            <Lock className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
+            <div className="space-y-1.5 min-w-0">
+              <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
+                Pro plan required
+              </h2>
+              <p className="text-[12.5px] text-[var(--text-2)] leading-[1.5]">
+                Slip builder with Daily best is available on Pro and Premium plans.
+              </p>
+              <button
+                type="button"
+                onClick={() => setUpgradeSheetOpen(true)}
+                className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold inline-flex items-center gap-2 touch-press"
+              >
+                <span>Upgrade to Pro</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Manual legs sent from Market finder */}
       {manualLegs.length > 0 && (
@@ -1597,6 +1625,12 @@ export default function SlipBuilderView() {
         onApplyMarkets={setSelectedMarkets}
         minTier={minTier}
         onApplyMinTier={setMinTier}
+      />
+
+      <ChangePlanSheet
+        open={upgradeSheetOpen}
+        onClose={() => setUpgradeSheetOpen(false)}
+        initialFocusPlan="pro"
       />
     </div>
   );

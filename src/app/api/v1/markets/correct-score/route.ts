@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
+import { hasPlanFeature } from '@/lib/tiers';
 import { logApiResponseTime } from '@/lib/data/apiResponseLogger';
 import {
   queryCorrectScoreMarkets,
@@ -14,6 +15,18 @@ export async function GET(request: Request) {
   const auth = await requireApiUser(request);
   if (!auth.authorized) {
     return auth.errorResponse;
+  }
+
+  if (!hasPlanFeature(auth.session.effectiveTier, 'marketFinderSpecials', auth.session.isAdmin)) {
+    return NextResponse.json(
+      {
+        error: 'Correct score Market Finder is available on Pro and Premium plans.',
+        code: 'CORRECT_SCORE_PRO_REQUIRED',
+        requiredPlan: 'pro',
+        upgradeUrl: '/pricing?feature=market_finder',
+      },
+      { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   }
 
   try {

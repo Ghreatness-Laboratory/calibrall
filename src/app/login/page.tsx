@@ -107,29 +107,6 @@ function LoginForm() {
     }
   };
 
-  const handleLocalTrialLogin = async () => {
-    setErrorMsg(null);
-    setOauthLoading(true);
-    try {
-      const res = await fetch('/api/auth/local', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'demo' }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setErrorMsg(json?.error || 'Unable to start local session.');
-        return;
-      }
-      await refreshProfile();
-      router.push(nextTarget);
-      router.refresh();
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to start local session.');
-    } finally {
-      setOauthLoading(false);
-    }
-  };
 
   const handleGoogleLogin = async () => {
     setErrorMsg(null);
@@ -268,25 +245,7 @@ function LoginForm() {
               <span>Continue with Google</span>
             </button>
           </>
-        ) : (
-          <>
-            <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t border-[var(--line)]" />
-              <span className="shrink mx-3 text-[11px] text-[var(--text-3)]">or</span>
-              <div className="flex-grow border-t border-[var(--line)]" />
-            </div>
-
-            <button
-              type="button"
-              onClick={handleLocalTrialLogin}
-              disabled={submitting || oauthLoading}
-              className="w-full min-h-[44px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[13px] font-semibold text-[var(--text)] flex items-center justify-center gap-2 transition-colors disabled:opacity-50 touch-press"
-            >
-              {oauthLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Continue with local account</span>
-            </button>
-          </>
-        )}
+        ) : null}
       </div>
 
       <p className="text-center text-[12.5px] text-[var(--text-2)]">

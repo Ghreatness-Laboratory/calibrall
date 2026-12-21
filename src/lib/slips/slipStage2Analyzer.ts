@@ -73,7 +73,7 @@ export interface AnalyzeConfirmedSlipOptions {
   calibrationTableOverride?: SlipCalibrationTable;
   teamNewsEnabledOverride?: boolean;
   nowMs?: number;
-  userTier?: 'free' | 'pro' | 'premium';
+  userTier?: 'free' | 'basic' | 'pro' | 'premium';
   isAdmin?: boolean;
   flaggedFixtureIdsOverride?: Set<string>;
 }
@@ -97,7 +97,7 @@ const NON_UPCOMING_STATUSES = new Set([
 ]);
 
 function canPlanSeeTier(params: {
-  userTier: 'free' | 'pro' | 'premium';
+  userTier: 'free' | 'basic' | 'pro' | 'premium';
   isAdmin: boolean;
   tier: 'HIGH' | 'MEDIUM' | 'LOW';
 }): boolean {
@@ -401,7 +401,7 @@ function selectBoardAlternatives(params: {
   otherSlipMarketCodesOnSameFixture: string[];
   snapshots: StoredOddsSnapshot[];
   teamNewsPending: boolean;
-  userTier: 'free' | 'pro' | 'premium';
+  userTier: 'free' | 'basic' | 'pro' | 'premium';
   isAdmin: boolean;
   nowMs: number;
 }): Stage2AlternativeSuggestion[] {
@@ -989,7 +989,7 @@ function makeUnanalysableLeg(params: {
 async function buildOtherFixtureCandidatesForDays(params: {
   dayIsos: string[];
   nowMs: number;
-  userTier: 'free' | 'pro' | 'premium';
+  userTier: 'free' | 'basic' | 'pro' | 'premium';
   isAdmin: boolean;
   options: AnalyzeConfirmedSlipOptions;
 }): Promise<Map<string, { candidates: SlipCandidateLeg[]; diagnostics: SlipBuildDiagnostics; upcomingCount: number }>> {
@@ -1131,7 +1131,7 @@ function selectOtherFixtureReplacements(params: {
     | { candidates: SlipCandidateLeg[]; diagnostics: SlipBuildDiagnostics; upcomingCount: number }
     | undefined;
   slipFixtureIds: Set<string>;
-  userTier: 'free' | 'pro' | 'premium';
+  userTier: 'free' | 'basic' | 'pro' | 'premium';
   isAdmin: boolean;
 }): {
   legs: Stage2AlternativeSuggestion[];

@@ -17,11 +17,16 @@ import {
 import { useAuth } from '@/lib/context/AuthContext';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
+  TIER_ORDER,
   TIER_RULES,
   ADMIN_OVERRIDE_RULE,
   formatMonthlyPrice,
   formatNaira,
   getPaidRenewalBannerState,
+  getTierRank,
+  isPaidPlanId,
+  type AccountTierId,
+  type PaidPlanId,
 } from '@/lib/tiers';
 import ChangePlanSheet, { type PlanStateResponse } from '@/components/ChangePlanSheet';
 
@@ -44,16 +49,16 @@ function PricingContent() {
   const { user, isAuthenticated, isAdmin, refreshProfile } = useAuth();
 
   const [planState, setPlanState] = useState<PlanStateResponse | null>(null);
-  const [checkingOutPlan, setCheckingOutPlan] = useState<'pro' | 'premium' | null>(null);
-  const [confirmUpgradeOpen, setConfirmUpgradeOpen] = useState(false);
+  const [checkingOutPlan, setCheckingOutPlan] = useState<PaidPlanId | null>(null);
+  const [confirmUpgradePlan, setConfirmUpgradePlan] = useState<PaidPlanId | null>(null);
   const [mutatingAction, setMutatingAction] = useState<string | null>(null);
   const [verifyingRef, setVerifyingRef] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [retryPlan, setRetryPlan] = useState<'pro' | 'premium' | null>(null);
+  const [retryPlan, setRetryPlan] = useState<PaidPlanId | null>(null);
   const [verifiedSuccess, setVerifiedSuccess] = useState<string | null>(null);
   const [planActionNotice, setPlanActionNotice] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [sheetFocusPlan, setSheetFocusPlan] = useState<'pro' | 'premium' | null>(null);
+  const [sheetFocusPlan, setSheetFocusPlan] = useState<PaidPlanId | null>(null);
 
   const loadPlanState = useCallback(async (bypassCache = false) => {
     if (!isAuthenticated) {
@@ -79,10 +84,10 @@ function PricingContent() {
 
   useEffect(() => {
     if (cancelledParam === '1' && !reference) {
-      let lastPlan: 'pro' | 'premium' = 'pro';
+      let lastPlan: PaidPlanId = 'basic';
       try {
         const stored = sessionStorage.getItem('calibrall_last_checkout_plan');
-        if (stored === 'premium') lastPlan = 'premium';
+        if (isPaidPlanId(stored)) lastPlan = stored;
       } catch {}
       setRetryPlan(lastPlan);
       setCheckoutError('Payment was cancelled before completion. Your current plan has not changed.');
@@ -105,7 +110,7 @@ function PricingContent() {
         const json = await res.json().catch(() => ({}));
         if (cancelled) return;
         if (!res.ok || !json?.verified) {
-          const attempted = String(json?.plan || '').toLowerCase() === 'premium' ? 'premium' : 'pro';
+          const attempted = isPaidPlanId(json?.plan) ? json.plan : 'pro';
           setRetryPlan(attempted);
           setCheckoutError(
             json?.error ||
@@ -115,8 +120,8 @@ function PricingContent() {
         }
         await refreshProfile();
         await loadPlanState(true);
-        const activatedPlan = String(json.plan || 'pro').toLowerCase() === 'premium' ? 'premium' : 'pro';
-        const planLabel = activatedPlan === 'premium' ? 'Premium' : 'Pro';
+        const activatedPlan: PaidPlanId = isPaidPlanId(json?.plan) ? json.plan : 'pro';
+        const planLabel = TIER_RULES[activatedPlan].name;
         setVerifiedSuccess(
           `${planLabel} plan activated until ${formatShortDate(json.tierExpiresAt) || 'next cycle'}. Redirecting to your dashboard...`
         );
@@ -127,10 +132,10 @@ function PricingContent() {
         router.replace(`/dashboard?${destParams.toString()}`);
       } catch {
         if (!cancelled) {
-          let lastPlan: 'pro' | 'premium' = 'pro';
+          let lastPlan: PaidPlanId = 'pro';
           try {
             const stored = sessionStorage.getItem('calibrall_last_checkout_plan');
-            if (stored === 'premium') lastPlan = 'premium';
+            if (isPaidPlanId(stored)) lastPlan = stored;
           } catch {}
           setRetryPlan(lastPlan);
           setCheckoutError(
@@ -148,7 +153,7 @@ function PricingContent() {
     };
   }, [reference, refreshProfile, loadPlanState, router]);
 
-  const handleCheckout = async (plan: 'pro' | 'premium') => {
+  const handleCheckout = async (plan: PaidPlanId) => {
     setCheckoutError(null);
     setPlanActionNotice(null);
     setRetryPlan(null);
@@ -184,9 +189,10 @@ function PricingContent() {
 
   const handlePlanMutation = async (
     action: 'schedule_downgrade' | 'cancel_pending_downgrade' | 'cancel_renewal' | 'resume_renewal',
-    successMessage: string
+    successMessage: string,
+    targetPlan?: 'basic' | 'pro'
   ) => {
-    setMutatingAction(action);
+    setMutatingAction(targetPlan ? `${action}_${targetPlan}` : action);
     setCheckoutError(null);
     setPlanActionNotice(null);
     try {
@@ -195,7 +201,7 @@ function PricingContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action,
-          targetPlan: action === 'schedule_downgrade' ? 'pro' : undefined,
+          targetPlan: action === 'schedule_downgrade' ? targetPlan : undefined,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -217,17 +223,19 @@ function PricingContent() {
   const isExpired =
     !isAdmin && (effectiveEntitlementStatus === 'expired' || user?.isExpired);
   const isPaid = !isAdmin && effectiveEntitlementStatus === 'paid';
-  const storedTier = planState?.storedTier ?? user?.storedTier ?? user?.tier ?? 'free';
+  const storedTier: AccountTierId =
+    (planState?.storedTier ?? user?.storedTier ?? user?.tier ?? 'free') as AccountTierId;
+  const currentRank = isPaid ? getTierRank(storedTier) : 0;
   const tierExpiresAt = planState?.tierExpiresAt ?? user?.tierExpiresAt ?? null;
-  const pendingTier = planState?.pendingTier ?? user?.pendingTier ?? null;
+  const pendingTier = (planState?.pendingTier ?? user?.pendingTier ?? null) as PaidPlanId | null;
   const pendingTierEffectiveAt =
     planState?.pendingTierEffectiveAt ?? user?.pendingTierEffectiveAt ?? tierExpiresAt;
   const cancelAtPeriodEnd = Boolean(planState?.cancelAtPeriodEnd ?? user?.cancelAtPeriodEnd);
 
-  const activeTier = isAdmin ? 'premium' : isPaid ? storedTier : 'free';
-  const allTiers: Array<'free' | 'pro' | 'premium'> = ['free', 'pro', 'premium'];
+  const activeTier: AccountTierId = isAdmin ? 'premium' : isPaid ? storedTier : 'free';
   const expiryLabel = formatShortDate(tierExpiresAt);
   const pendingDateLabel = formatShortDate(pendingTierEffectiveAt || tierExpiresAt);
+  const pendingTierName = pendingTier ? TIER_RULES[pendingTier].name : null;
   const renewalBanner = getPaidRenewalBannerState({
     entitlementStatus: effectiveEntitlementStatus,
     tier: storedTier,
@@ -236,10 +244,8 @@ function PricingContent() {
     isAdmin,
   });
 
-  const premiumQuote = planState?.quotes?.premium;
-
   return (
-    <div className="space-y-4 py-2 max-w-4xl mx-auto">
+    <div className="space-y-4 py-2 max-w-6xl mx-auto">
       <header className="space-y-2.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
@@ -247,12 +253,12 @@ function PricingContent() {
               {isExpired ? 'Choose a plan to continue' : 'Plans & pricing'}
             </h1>
             <p className="text-[12.5px] sm:text-[13px] text-[var(--text-2)] mt-1">
-              30-day manual monthly NGN plans verified server-side via Paystack.
+              Four monthly NGN plans verified server-side via Paystack. Predictions are probabilistic and carry uncertainty.
             </p>
           </div>
         </div>
 
-        {/* Admin banner — "Admin: full access" and zero payment buttons */}
+        {/* Admin banner */}
         {isAdmin && (
           <div className="p-3.5 bg-[var(--accent-soft)] border border-[var(--accent)]/30 rounded-[14px] text-[13px] text-[var(--accent)] font-semibold flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -265,7 +271,7 @@ function PricingContent() {
           </div>
         )}
 
-        {/* Active paid member summary with Change plan & renewal/downgrade/cancel controls */}
+        {/* Active paid member summary */}
         {isAuthenticated && isPaid && (
           <div className="p-4 bg-[var(--surface)] border border-[var(--line)] rounded-[16px] space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -275,7 +281,7 @@ function PricingContent() {
                     Current plan
                   </span>
                   <span className="font-display text-[16px] font-bold text-[var(--text)]">
-                    {storedTier === 'premium' ? TIER_RULES.premium.name : TIER_RULES.pro.name}
+                    {TIER_RULES[storedTier]?.name || 'Free'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-[12.5px] text-[var(--text-2)]">
@@ -291,13 +297,11 @@ function PricingContent() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {renewalBanner.showRenewButton && (
+                {renewalBanner.showRenewButton && isPaidPlanId(storedTier) && (
                   <button
                     type="button"
                     disabled={Boolean(checkingOutPlan) || Boolean(mutatingAction)}
-                    onClick={() =>
-                      handleCheckout(storedTier === 'premium' ? 'premium' : 'pro')
-                    }
+                    onClick={() => handleCheckout(storedTier)}
                     className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 touch-press"
                   >
                     <CreditCard className="w-4 h-4" />
@@ -322,10 +326,10 @@ function PricingContent() {
               </div>
             </div>
 
-            {pendingTier === 'pro' && (
+            {pendingTier && pendingTierName && (
               <div className="pt-2.5 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12.5px]">
                 <span className="text-[var(--medium)] font-medium">
-                  Switches to Pro on {pendingDateLabel || 'period end'}
+                  Switches to {pendingTierName} on {pendingDateLabel || 'period end'}
                 </span>
                 <button
                   type="button"
@@ -333,7 +337,7 @@ function PricingContent() {
                   onClick={() =>
                     handlePlanMutation(
                       'cancel_pending_downgrade',
-                      'Scheduled switch to Pro cancelled.'
+                      `Scheduled switch to ${pendingTierName} cancelled.`
                     )
                   }
                   className="min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[12px] font-semibold text-[var(--text)] touch-press"
@@ -367,7 +371,7 @@ function PricingContent() {
             <div className="flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--accent)]" />
               <span>
-                Your paid period has ended. You are on the Free plan — upgrade anytime for full access.
+                Your paid period has ended. Your account is now on Free — upgrade anytime to restore access.
               </span>
             </div>
             {isAuthenticated && (
@@ -435,9 +439,9 @@ function PricingContent() {
         )}
       </header>
 
-      {/* Plan Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {allTiers.map((tierId) => {
+      {/* Four Plan Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {TIER_ORDER.map((tierId) => {
           const rule = TIER_RULES[tierId];
           const isFreeTier = tierId === 'free';
           const isCurrent = isAdmin
@@ -447,8 +451,10 @@ function PricingContent() {
             : isFreeTier && isAuthenticated;
           const billingLabel = formatMonthlyPrice(tierId);
           const isBusy = checkingOutPlan === tierId;
-          const isUpgradeFromPro = isPaid && storedTier === 'pro' && tierId === 'premium';
-          const isDowngradeFromPremium = isPaid && storedTier === 'premium' && tierId === 'pro';
+          const targetRank = getTierRank(tierId);
+          const isUpgradeCase = isPaid && isPaidPlanId(tierId) && targetRank > currentRank;
+          const isDowngradeCase = isPaid && isPaidPlanId(tierId) && targetRank < currentRank;
+          const quote = isPaidPlanId(tierId) ? planState?.quotes?.[tierId] : null;
 
           return (
             <div
@@ -458,7 +464,7 @@ function PricingContent() {
               }`}
             >
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span
                     className={`text-[11px] uppercase tracking-wide ${
                       tierId === 'pro' ? 'font-semibold text-[var(--accent)]' : 'text-[var(--text-2)]'
@@ -477,7 +483,7 @@ function PricingContent() {
                   <h2 className="font-display text-[18px] font-bold text-[var(--text)]">
                     {rule.name}
                   </h2>
-                  <div className="font-display text-[28px] sm:text-[32px] font-bold tabular-nums text-[var(--text)] tracking-[-0.02em] mt-1">
+                  <div className="font-display text-[28px] font-bold tabular-nums text-[var(--text)] tracking-[-0.02em] mt-1">
                     {billingLabel}
                   </div>
                   <p className="text-[12.5px] text-[var(--text-2)] mt-1.5 leading-[1.5]">
@@ -487,9 +493,9 @@ function PricingContent() {
 
                 <ul className="space-y-2 text-[12.5px] text-[var(--text-2)] pt-1">
                   {rule.features.map((feat) => (
-                    <li key={feat} className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-[var(--accent)] shrink-0" strokeWidth={2} />
-                      <span className="text-[var(--text)]">{feat}</span>
+                    <li key={feat} className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" strokeWidth={2} />
+                      <span className="text-[var(--text)] leading-[1.35]">{feat}</span>
                     </li>
                   ))}
                 </ul>
@@ -503,7 +509,7 @@ function PricingContent() {
                 isAuthenticated ? (
                   <Link
                     href="/fixtures"
-                    className="w-full min-h-[46px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--accent)] text-[var(--text)] font-bold text-[13.5px] flex items-center justify-center gap-2 transition-colors touch-press"
+                    className="w-full min-h-[46px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--accent)] text-[var(--text)] font-bold text-[13px] flex items-center justify-center gap-2 transition-colors touch-press"
                   >
                     <span>{isPaid ? 'Included in your plan' : 'Open fixtures'}</span>
                     <ArrowRight className="w-4 h-4" />
@@ -511,16 +517,16 @@ function PricingContent() {
                 ) : (
                   <Link
                     href="/signup"
-                    className="w-full min-h-[46px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--accent)] text-[var(--text)] font-bold text-[13.5px] flex items-center justify-center gap-2 transition-colors touch-press"
+                    className="w-full min-h-[46px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--accent)] text-[var(--text)] font-bold text-[13px] flex items-center justify-center gap-2 transition-colors touch-press"
                   >
-                    <span>Create free account</span>
+                    <span>Start free account</span>
                     <ArrowRight className="w-4 h-4" />
                   </Link>
                 )
               ) : !isAuthenticated ? (
                 <Link
                   href="/signup"
-                  className={`w-full min-h-[46px] rounded-[12px] font-bold text-[13.5px] flex items-center justify-center gap-2 transition-opacity touch-press ${
+                  className={`w-full min-h-[46px] rounded-[12px] font-bold text-[13px] flex items-center justify-center gap-2 transition-opacity touch-press ${
                     tierId === 'pro'
                       ? 'bg-[var(--accent-fill)] text-[var(--accent-ink)] hover:opacity-95'
                       : 'border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90'
@@ -529,23 +535,22 @@ function PricingContent() {
                   <span>Choose {rule.name}</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
-              ) : isUpgradeFromPro && premiumQuote ? (
-                confirmUpgradeOpen ? (
-                  <div className="p-3.5 rounded-[12px] bg-[var(--surface-2)] border border-[var(--accent)]/40 space-y-2.5">
-                    <div className="text-[12.5px] text-[var(--text)] leading-[1.45]">
+              ) : isUpgradeCase && quote && isPaidPlanId(tierId) ? (
+                confirmUpgradePlan === tierId ? (
+                  <div className="p-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--accent)]/40 space-y-2.5">
+                    <div className="text-[12px] text-[var(--text)] leading-[1.45]">
                       <span className="font-bold text-[var(--accent)]">
-                        Upgrade amount today: {formatNaira(premiumQuote.amountNgn)}
+                        Due today: {formatNaira(quote.amountNgn)}
                       </span>{' '}
-                      ({formatNaira(premiumQuote.creditNgn)} credit applied for{' '}
-                      {premiumQuote.remainingWholeDays} unused Pro days). New expiry:{' '}
-                      {formatShortDate(premiumQuote.newExpiryIso)}.
+                      ({formatNaira(quote.creditNgn)} credit for {quote.remainingWholeDays} unused days). New expiry:{' '}
+                      {formatShortDate(quote.newExpiryIso)}.
                     </div>
-                    <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="flex flex-col gap-2">
                       <button
                         type="button"
                         disabled={Boolean(checkingOutPlan) || verifyingRef}
-                        onClick={() => handleCheckout('premium')}
-                        className="flex-1 min-h-[44px] px-4 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] font-bold text-[13px] flex items-center justify-center gap-2 disabled:opacity-50 touch-press"
+                        onClick={() => handleCheckout(tierId)}
+                        className="w-full min-h-[44px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] font-bold text-[12.5px] flex items-center justify-center gap-2 disabled:opacity-50 touch-press"
                       >
                         {isBusy ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -553,15 +558,13 @@ function PricingContent() {
                           <CreditCard className="w-4 h-4" />
                         )}
                         <span>
-                          {isBusy
-                            ? 'Opening Paystack...'
-                            : `Confirm & pay ${formatNaira(premiumQuote.amountNgn)}`}
+                          {isBusy ? 'Opening Paystack...' : `Pay ${formatNaira(quote.amountNgn)}`}
                         </span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setConfirmUpgradeOpen(false)}
-                        className="min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] text-[12.5px] font-medium text-[var(--text-2)] touch-press"
+                        onClick={() => setConfirmUpgradePlan(null)}
+                        className="w-full min-h-[38px] px-3 rounded-[10px] border border-[var(--line)] text-[12px] font-medium text-[var(--text-2)] touch-press"
                       >
                         Cancel
                       </button>
@@ -571,18 +574,18 @@ function PricingContent() {
                   <button
                     type="button"
                     disabled={Boolean(checkingOutPlan) || verifyingRef}
-                    onClick={() => setConfirmUpgradeOpen(true)}
-                    className="w-full min-h-[46px] rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] font-bold text-[13.5px] flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-50 touch-press"
+                    onClick={() => setConfirmUpgradePlan(tierId)}
+                    className="w-full min-h-[46px] rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] font-bold text-[13px] flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-50 touch-press"
                   >
                     <CreditCard className="w-4 h-4" />
-                    <span>Upgrade to Premium — {formatNaira(premiumQuote.amountNgn)}</span>
+                    <span>Upgrade — {formatNaira(quote.amountNgn)}</span>
                   </button>
                 )
-              ) : isDowngradeFromPremium ? (
-                pendingTier === 'pro' ? (
+              ) : isDowngradeCase && (tierId === 'basic' || tierId === 'pro') ? (
+                pendingTier === tierId ? (
                   <div className="space-y-2">
-                    <div className="text-[12px] font-medium text-[var(--medium)] text-center">
-                      Switches to Pro on {pendingDateLabel || 'period end'}
+                    <div className="text-[11.5px] font-medium text-[var(--medium)] text-center">
+                      Switches to {rule.name} on {pendingDateLabel || 'period end'}
                     </div>
                     <button
                       type="button"
@@ -590,10 +593,10 @@ function PricingContent() {
                       onClick={() =>
                         handlePlanMutation(
                           'cancel_pending_downgrade',
-                          'Scheduled switch to Pro cancelled.'
+                          `Scheduled switch to ${rule.name} cancelled.`
                         )
                       }
-                      className="w-full min-h-[44px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] text-[13px] font-semibold text-[var(--text)] touch-press"
+                      className="w-full min-h-[44px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] text-[12.5px] font-semibold text-[var(--text)] touch-press"
                     >
                       Cancel pending switch
                     </button>
@@ -605,23 +608,24 @@ function PricingContent() {
                     onClick={() =>
                       handlePlanMutation(
                         'schedule_downgrade',
-                        `Switches to Pro on ${expiryLabel || 'period end'}.`
+                        `Switches to ${rule.name} on ${expiryLabel || 'period end'}.`,
+                        tierId
                       )
                     }
-                    className="w-full min-h-[46px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--accent)] text-[var(--text)] font-bold text-[13.5px] flex items-center justify-center gap-2 disabled:opacity-50 touch-press"
+                    className="w-full min-h-[46px] rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--accent)] text-[var(--text)] font-bold text-[12.5px] flex items-center justify-center gap-2 disabled:opacity-50 touch-press"
                   >
-                    {mutatingAction === 'schedule_downgrade' && (
+                    {mutatingAction === `schedule_downgrade_${tierId}` && (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     )}
-                    <span>Switch to Pro on {expiryLabel || 'period end'}</span>
+                    <span>Switch on {expiryLabel || 'period end'}</span>
                   </button>
                 )
-              ) : (
+              ) : isPaidPlanId(tierId) ? (
                 <button
                   type="button"
                   disabled={Boolean(checkingOutPlan) || verifyingRef}
                   onClick={() => handleCheckout(tierId)}
-                  className={`w-full min-h-[46px] rounded-[12px] font-bold text-[13.5px] flex items-center justify-center gap-2 transition-opacity disabled:opacity-50 touch-press ${
+                  className={`w-full min-h-[46px] rounded-[12px] font-bold text-[13px] flex items-center justify-center gap-2 transition-opacity disabled:opacity-50 touch-press ${
                     tierId === 'pro'
                       ? 'bg-[var(--accent-fill)] text-[var(--accent-ink)] hover:opacity-95'
                       : 'border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90'
@@ -642,7 +646,7 @@ function PricingContent() {
                       : `Choose ${rule.name} — ${formatNaira(rule.monthlyPriceNgn)}`}
                   </span>
                 </button>
-              )}
+              ) : null}
             </div>
           );
         })}
@@ -652,7 +656,7 @@ function PricingContent() {
         <div className="p-4 rounded-[16px] bg-[var(--surface)] border border-[var(--line)] text-[12.5px] text-[var(--text-2)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <span className="font-semibold text-[var(--text)]">Public record:</span>{' '}
-            Every pre-kickoff prediction and settled outcome stays visible on the Record page across Free, Pro, and Premium.
+            Pre-kickoff predictions and settled outcomes remain visible across Free, Basic, Pro, and Premium. Predictions are probabilistic and carry uncertainty.
           </div>
           <Link href={isAuthenticated ? '/performance' : '/signup'} className="text-[var(--accent)] font-semibold hover:underline shrink-0">
             View record
@@ -677,7 +681,7 @@ export default function PricingPage() {
   return (
     <Suspense
       fallback={
-        <div className="max-w-4xl mx-auto py-8 text-center text-[13px] text-[var(--text-2)]">
+        <div className="max-w-6xl mx-auto py-8 text-center text-[13px] text-[var(--text-2)]">
           Loading plans...
         </div>
       }

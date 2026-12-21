@@ -9,6 +9,7 @@ import {
   setCancelAtPeriodEndForUser,
   type PaidPlanId,
 } from '@/lib/payments/paystackService';
+import { isPaidPlanId } from '@/lib/tiers';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -36,6 +37,7 @@ export async function GET(request: Request) {
       cancelAtPeriodEnd: Boolean(session.profile.cancelAtPeriodEnd),
     };
 
+    const basicQuote = computeCheckoutQuoteForProfile(baseProfile, 'basic');
     const proQuote = computeCheckoutQuoteForProfile(baseProfile, 'pro');
     const premiumQuote = computeCheckoutQuoteForProfile(baseProfile, 'premium');
     const payments = session.isAdmin ? [] : await listUserPaymentHistory(session.user.id, 50);
@@ -51,6 +53,7 @@ export async function GET(request: Request) {
         pendingTierEffectiveAt: baseProfile.pendingTierEffectiveAt,
         cancelAtPeriodEnd: baseProfile.cancelAtPeriodEnd,
         quotes: {
+          basic: basicQuote,
           pro: proQuote,
           premium: premiumQuote,
         },
@@ -94,10 +97,10 @@ export async function POST(request: Request) {
   try {
     if (action === 'schedule_downgrade') {
       const targetTier = String(body.targetPlan || 'pro').toLowerCase();
-      if (targetTier !== 'pro') {
-        return NextResponse.json({ error: 'Downgrade target must be pro.' }, { status: 400 });
+      if (targetTier !== 'basic' && targetTier !== 'pro') {
+        return NextResponse.json({ error: 'Downgrade target must be basic or pro.' }, { status: 400 });
       }
-      const res = await scheduleDowngradeForUser(session.user.id, 'pro');
+      const res = await scheduleDowngradeForUser(session.user.id, targetTier);
       return NextResponse.json(
         {
           success: true,
@@ -144,9 +147,9 @@ export async function POST(request: Request) {
     }
 
     if (action === 'quote') {
-      const target = String(body.targetPlan || '').toLowerCase() as PaidPlanId;
-      if (target !== 'pro' && target !== 'premium') {
-        return NextResponse.json({ error: 'targetPlan must be pro or premium.' }, { status: 400 });
+      const target = String(body.targetPlan || '').toLowerCase();
+      if (!isPaidPlanId(target)) {
+        return NextResponse.json({ error: 'targetPlan must be basic, pro, or premium.' }, { status: 400 });
       }
       const dbProfile = await getRawProfileSubscriptionState(session.user.id).catch(() => null);
       const quote = computeCheckoutQuoteForProfile(dbProfile || session.profile, target);

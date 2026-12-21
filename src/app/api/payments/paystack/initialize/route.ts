@@ -9,7 +9,7 @@ import {
   resolvePublicSiteUrl,
   type PaidPlanId,
 } from '@/lib/payments/paystackService';
-import { PLAN_PERIOD_DAYS } from '@/lib/tiers';
+import { isPaidPlanId, PLAN_PERIOD_DAYS, TIER_RULES } from '@/lib/tiers';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -49,9 +49,9 @@ export async function POST(request: Request) {
   }
 
   const rawPlan = String(body.plan || '').toLowerCase();
-  if (rawPlan !== 'pro' && rawPlan !== 'premium') {
+  if (!isPaidPlanId(rawPlan)) {
     return NextResponse.json(
-      { error: 'Plan must be either pro or premium.' },
+      { error: 'Plan must be basic, pro, or premium.' },
       { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
   }
@@ -70,8 +70,7 @@ export async function POST(request: Request) {
   if (quote.mode === 'downgrade_schedule') {
     return NextResponse.json(
       {
-        error:
-          'Downgrading from Premium to Pro takes effect at the end of your current paid period with no charge now.',
+        error: `Downgrading to ${TIER_RULES[plan].name} takes effect at the end of your current paid period with no charge now.`,
         code: 'DOWNGRADE_SCHEDULE_ONLY',
       },
       { status: 400, headers: { 'Cache-Control': 'no-store, max-age=0' } }

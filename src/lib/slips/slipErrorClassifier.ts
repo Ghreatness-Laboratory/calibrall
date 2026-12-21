@@ -14,7 +14,7 @@ export const SLIP_SCAN_ERROR_MESSAGES = {
   UNSUPPORTED_TYPE:
     'Unsupported image type. Please upload a PNG, JPG, or WebP screenshot.',
   AUTH_REQUIRED: 'Please sign in again to scan a bet slip.',
-  PREMIUM_REQUIRED: 'Bet Slip Scanner requires Premium access.',
+  PREMIUM_REQUIRED: 'Scan a slip requires a Pro or Premium plan.',
 } as const;
 
 export function classifySlipScanResponseError(params: {
@@ -27,7 +27,11 @@ export function classifySlipScanResponseError(params: {
   if (status === 401) {
     return SLIP_SCAN_ERROR_MESSAGES.AUTH_REQUIRED;
   }
-  if (status === 403 || code === 'SLIP_SCANNER_PREMIUM_REQUIRED') {
+  if (
+    status === 403 ||
+    code === 'SLIP_SCANNER_PREMIUM_REQUIRED' ||
+    code === 'SLIP_SCANNER_PRO_REQUIRED'
+  ) {
     return SLIP_SCAN_ERROR_MESSAGES.PREMIUM_REQUIRED;
   }
   if (

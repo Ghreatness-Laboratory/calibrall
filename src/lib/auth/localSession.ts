@@ -6,7 +6,7 @@ export interface LocalSessionTokenPayload {
   email: string;
   displayName: string | null;
   role: 'user' | 'admin';
-  tier: 'free' | 'pro' | 'premium';
+  tier: 'free' | 'basic' | 'pro' | 'premium';
   tierExpiresAt: string | null;
   trialStartedAt: string | null;
   trialEndsAt: string | null;

@@ -9,15 +9,15 @@ export interface AdminUserItem {
   email: string;
   displayName: string | null;
   role: 'user' | 'admin';
-  tier: 'free' | 'pro' | 'premium';
+  tier: 'free' | 'basic' | 'pro' | 'premium';
   tierExpiresAt: string | null;
-  pendingTier?: 'pro' | 'premium' | null;
+  pendingTier?: 'basic' | 'pro' | 'premium' | null;
   pendingTierEffectiveAt?: string | null;
   cancelAtPeriodEnd?: boolean;
   trialStartedAt: string | null;
   trialEndsAt: string | null;
   trialDaysRemaining: number;
-  accessStatus: 'admin' | 'paid' | 'free' | 'trial' | 'expired';
+  accessStatus: 'admin' | 'paid' | 'free' | 'expired';
   suspended: boolean;
   suspendedAt: string | null;
   suspendedReason: string | null;
@@ -128,9 +128,6 @@ export function getAdminUserStatusDisplay(user: Pick<
   }
   if (user.accessStatus === 'free' || (!user.tierExpiresAt && user.tier === 'free')) {
     return { label: 'Free', tone: 'neutral' };
-  }
-  if (user.accessStatus === 'trial') {
-    return { label: 'Legacy Pro', tone: 'amber' };
   }
   return { label: 'EXPIRED', tone: 'danger' };
 }

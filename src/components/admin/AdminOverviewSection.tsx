@@ -24,15 +24,13 @@ interface OverviewResponse {
     totalUsers: number;
     newUsers7d: number;
     newUsers30d: number;
-    usersByTier: { free: number; pro: number; premium: number };
+    usersByTier: { free: number; basic?: number; pro: number; premium: number };
     activeSubscriptions: number;
     expiringIn7d: number;
     suspendedCount: number;
     adminCount: number;
-    usersInTrial?: number;
     usersPaid?: number;
     usersExpired?: number;
-    trialsEndingIn3d?: number;
   };
   sync: {
     latestSyncTime: string | null;
@@ -959,15 +957,15 @@ export default function AdminOverviewSection() {
           <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
             Users by tier and account status
           </h3>
-          <div className="grid grid-cols-3 gap-2">
-            {(['free', 'pro', 'premium'] as const).map((tierKey) => (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {(['free', 'basic', 'pro', 'premium'] as const).map((tierKey) => (
               <div
                 key={tierKey}
                 className="p-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)]"
               >
                 <div className="text-[11px] uppercase text-[var(--text-3)]">{tierKey}</div>
                 <div className="text-[18px] font-semibold text-[var(--text)] tabular-nums mt-0.5">
-                  {data.users.usersByTier[tierKey]}
+                  {data.users.usersByTier[tierKey] ?? 0}
                 </div>
               </div>
             ))}

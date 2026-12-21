@@ -14,24 +14,30 @@ import {
   Calendar,
 } from 'lucide-react';
 import {
+  TIER_ORDER,
   TIER_RULES,
   formatMonthlyPrice,
   formatNaira,
   getPaidRenewalBannerState,
+  getTierRank,
+  isPaidPlanId,
+  type AccountTierId,
+  type PaidPlanId,
 } from '@/lib/tiers';
 import type { CheckoutQuoteResult } from '@/lib/payments/paystackService';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
 export interface PlanStateResponse {
   isAdmin: boolean;
-  entitlementStatus: 'admin' | 'paid' | 'free' | 'trial' | 'expired';
-  effectiveTier: 'free' | 'pro' | 'premium';
-  storedTier: 'free' | 'pro' | 'premium';
+  entitlementStatus: 'admin' | 'paid' | 'free' | 'expired' | 'suspended';
+  effectiveTier: AccountTierId;
+  storedTier: AccountTierId;
   tierExpiresAt: string | null;
-  pendingTier: 'pro' | 'premium' | null;
+  pendingTier: PaidPlanId | null;
   pendingTierEffectiveAt: string | null;
   cancelAtPeriodEnd: boolean;
   quotes: {
+    basic: CheckoutQuoteResult;
     pro: CheckoutQuoteResult;
     premium: CheckoutQuoteResult;
   };
@@ -40,7 +46,7 @@ export interface PlanStateResponse {
 interface Props {
   open: boolean;
   onClose: () => void;
-  initialFocusPlan?: 'pro' | 'premium' | null;
+  initialFocusPlan?: PaidPlanId | null;
   onPlanUpdated?: () => Promise<void> | void;
 }
 
@@ -64,10 +70,10 @@ export default function ChangePlanSheet({
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [planState, setPlanState] = useState<PlanStateResponse | null>(null);
-  const [confirmUpgrade, setConfirmUpgrade] = useState(false);
+  const [confirmUpgradePlan, setConfirmUpgradePlan] = useState<PaidPlanId | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [lastFailedPlan, setLastFailedPlan] = useState<'pro' | 'premium' | null>(null);
+  const [lastFailedPlan, setLastFailedPlan] = useState<PaidPlanId | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,6 +89,10 @@ export default function ChangePlanSheet({
         bypassCache,
       });
       if (!res.ok) {
+        if (res.status === 401) {
+          setPlanState(null);
+          return;
+        }
         throw new Error(res.data?.error || 'Unable to load current plan details.');
       }
       setPlanState(res.data as PlanStateResponse);
@@ -98,7 +108,7 @@ export default function ChangePlanSheet({
     setErrorMsg(null);
     setSuccessMsg(null);
     setLastFailedPlan(null);
-    setConfirmUpgrade(initialFocusPlan === 'premium');
+    setConfirmUpgradePlan(null);
     void fetchPlanState();
   }, [open, initialFocusPlan, fetchPlanState]);
 
@@ -120,7 +130,7 @@ export default function ChangePlanSheet({
     };
   }, [open, onClose]);
 
-  const startPaystackCheckout = async (plan: 'pro' | 'premium') => {
+  const startPaystackCheckout = async (plan: PaidPlanId) => {
     setBusyAction(`checkout_${plan}`);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -136,6 +146,10 @@ export default function ChangePlanSheet({
         body: JSON.stringify({ plan }),
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        window.location.href = `/login?next=${encodeURIComponent('/pricing')}`;
+        return;
+      }
       if (!res.ok || !json?.authorizationUrl) {
         setLastFailedPlan(plan);
         setErrorMsg(json?.error || 'Payment could not be started. Your plan has not changed.');
@@ -152,16 +166,20 @@ export default function ChangePlanSheet({
 
   const runPlanMutation = async (
     action: 'schedule_downgrade' | 'cancel_pending_downgrade' | 'cancel_renewal' | 'resume_renewal',
-    successText: string
+    successText: string,
+    targetPlan?: 'basic' | 'pro'
   ) => {
-    setBusyAction(action);
+    setBusyAction(targetPlan ? `${action}_${targetPlan}` : action);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
       const res = await fetch('/api/account/plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, targetPlan: action === 'schedule_downgrade' ? 'pro' : undefined }),
+        body: JSON.stringify({
+          action,
+          targetPlan: action === 'schedule_downgrade' ? targetPlan : undefined,
+        }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -181,9 +199,8 @@ export default function ChangePlanSheet({
 
   const isAdmin = Boolean(planState?.isAdmin);
   const isPaidActive = !isAdmin && planState?.entitlementStatus === 'paid';
-  const currentStoredTier = planState?.storedTier ?? 'free';
-  const proQuote = planState?.quotes?.pro;
-  const premiumQuote = planState?.quotes?.premium;
+  const currentStoredTier: AccountTierId = planState?.storedTier ?? 'free';
+  const currentRank = isPaidActive ? getTierRank(currentStoredTier) : 0;
   const renewalState = planState
     ? getPaidRenewalBannerState({
         entitlementStatus: planState.entitlementStatus,
@@ -198,6 +215,7 @@ export default function ChangePlanSheet({
   const pendingDateLabel = formatPlanDate(
     planState?.pendingTierEffectiveAt || planState?.tierExpiresAt
   );
+  const pendingTierName = planState?.pendingTier ? TIER_RULES[planState.pendingTier].name : null;
 
   return createPortal(
     <div
@@ -205,14 +223,14 @@ export default function ChangePlanSheet({
       style={{ zIndex: 120 }}
       role="dialog"
       aria-modal="true"
-      aria-label="Change plan"
+      aria-label="Choose a plan"
       data-testid="change-plan-sheet-backdrop"
       onClick={onClose}
     >
       <div
         data-testid="change-plan-sheet"
         onClick={(e) => e.stopPropagation()}
-        className="w-full md:max-w-2xl bg-[var(--surface)] border-t md:border border-[var(--line)] rounded-t-[22px] md:rounded-[22px] max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl"
+        className="w-full md:max-w-5xl bg-[var(--surface)] border-t md:border border-[var(--line)] rounded-t-[22px] md:rounded-[22px] max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl"
       >
         {/* Header */}
         <div className="px-5 pt-3 pb-3 border-b border-[var(--line)] shrink-0">
@@ -230,8 +248,8 @@ export default function ChangePlanSheet({
                 {isAdmin
                   ? 'Admin: full access'
                   : isPaidActive
-                  ? `Current plan: ${TIER_RULES[currentStoredTier]?.name || 'Pro'} · Expires ${expiryLabel}`
-                  : '30-day manual monthly NGN plans verified securely via Paystack.'}
+                  ? `Current plan: ${TIER_RULES[currentStoredTier]?.name || 'Free'} · Expires ${expiryLabel}`
+                  : 'Monthly NGN plans verified securely via Paystack. Predictions are probabilistic and carry uncertainty.'}
               </p>
             </div>
             <button
@@ -247,7 +265,7 @@ export default function ChangePlanSheet({
 
         {/* Scrollable Body */}
         <div
-          className="flex-1 overflow-y-auto overscroll-y-contain p-5 space-y-4"
+          className="flex-1 overflow-y-auto overscroll-y-contain p-4 sm:p-5 space-y-4"
           style={{ paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))' }}
         >
           {loading && !planState ? (
@@ -268,17 +286,20 @@ export default function ChangePlanSheet({
           ) : (
             <>
               {/* Pending downgrade / cancellation notices */}
-              {isPaidActive && planState?.pendingTier === 'pro' && (
+              {isPaidActive && planState?.pendingTier && pendingTierName && (
                 <div className="p-3.5 rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[12.5px]">
                   <div className="flex items-center gap-2 text-[var(--text)] font-medium">
                     <Calendar className="w-4 h-4 text-[var(--medium)] shrink-0" />
-                    <span>Switches to Pro on {pendingDateLabel}</span>
+                    <span>Switches to {pendingTierName} on {pendingDateLabel}</span>
                   </div>
                   <button
                     type="button"
                     disabled={Boolean(busyAction)}
                     onClick={() =>
-                      runPlanMutation('cancel_pending_downgrade', 'Scheduled switch to Pro cancelled.')
+                      runPlanMutation(
+                        'cancel_pending_downgrade',
+                        `Scheduled switch to ${pendingTierName} cancelled.`
+                      )
                     }
                     className="min-h-[44px] px-3.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent)] shrink-0 touch-press"
                   >
@@ -330,69 +351,89 @@ export default function ChangePlanSheet({
                 </div>
               )}
 
-              {/* Plan Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {(['pro', 'premium'] as const).map((tierId) => {
+              {/* All 4 Plans Side by Side */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {TIER_ORDER.map((tierId) => {
                   const rule = TIER_RULES[tierId];
-                  const isCurrent = isPaidActive && currentStoredTier === tierId;
+                  const isFree = tierId === 'free';
+                  const isCurrent = isPaidActive ? currentStoredTier === tierId : isFree;
+                  const isFocused = initialFocusPlan === tierId && !isCurrent;
+                  const targetRank = getTierRank(tierId);
+                  const isUpgradeCase = isPaidActive && isPaidPlanId(tierId) && targetRank > currentRank;
+                  const isDowngradeCase = isPaidActive && isPaidPlanId(tierId) && targetRank < currentRank;
+                  const isPendingTarget = isDowngradeCase && planState?.pendingTier === tierId;
+                  const quote = isPaidPlanId(tierId) ? planState?.quotes?.[tierId] : null;
                   const priceLabel = formatMonthlyPrice(tierId);
-                  const isUpgradeCase = isPaidActive && currentStoredTier === 'pro' && tierId === 'premium';
-                  const isDowngradeCase = isPaidActive && currentStoredTier === 'premium' && tierId === 'pro';
-                  const isPendingDowngradeTarget = isDowngradeCase && planState?.pendingTier === 'pro';
 
                   return (
                     <div
                       key={tierId}
-                      className={`p-4 rounded-[16px] border flex flex-col justify-between space-y-4 ${
+                      data-testid={`plan-sheet-card-${tierId}`}
+                      className={`p-3.5 rounded-[16px] border flex flex-col justify-between space-y-3.5 ${
                         isCurrent
-                          ? 'bg-[var(--surface-2)] border-[var(--accent)]'
+                          ? 'bg-[var(--accent-soft)]/35 border-[var(--accent)]'
+                          : isFocused
+                          ? 'bg-[var(--surface-2)] border-[var(--accent)]/70'
                           : 'bg-[var(--surface-2)] border-[var(--line)]'
                       }`}
                     >
-                      <div className="space-y-3">
+                      <div className="space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-display text-[17px] font-bold text-[var(--text)]">
+                          <span className="font-display text-[16px] font-bold text-[var(--text)]">
                             {rule.name}
                           </span>
-                          {isCurrent && (
-                            <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[11px] font-semibold text-[var(--accent)]">
+                          {isCurrent ? (
+                            <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[10.5px] font-semibold text-[var(--accent)]">
                               Current
                             </span>
-                          )}
+                          ) : rule.badge ? (
+                            <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[var(--text-2)]">
+                              {rule.badge}
+                            </span>
+                          ) : null}
                         </div>
 
-                        <div className="font-display text-[26px] font-bold text-[var(--text)] tabular-nums leading-none">
-                          {priceLabel}
+                        <div>
+                          <div className="font-display text-[22px] font-bold text-[var(--text)] tabular-nums leading-none">
+                            {priceLabel}
+                          </div>
+                          <p className="text-[11.5px] text-[var(--text-2)] mt-1.5 leading-[1.4]">
+                            {rule.summary}
+                          </p>
                         </div>
 
-                        <ul className="space-y-1.5 text-[12px] text-[var(--text-2)]">
+                        <ul className="space-y-1.5 text-[11.5px] text-[var(--text-2)]">
                           {rule.features.map((feat) => (
-                            <li key={feat} className="flex items-start gap-2">
+                            <li key={feat} className="flex items-start gap-1.5">
                               <Check className="w-3.5 h-3.5 text-[var(--accent)] shrink-0 mt-0.5" />
-                              <span className="text-[var(--text)]">{feat}</span>
+                              <span className="text-[var(--text)] leading-[1.35]">{feat}</span>
                             </li>
                           ))}
                         </ul>
                       </div>
 
                       <div className="space-y-2 pt-1">
-                        {isCurrent ? (
+                        {isFree ? (
+                          <div className="w-full min-h-[42px] px-3 rounded-[11px] border border-[var(--line)] bg-[var(--surface)] flex items-center justify-center text-[12px] font-semibold text-[var(--text-2)]">
+                            {isCurrent ? 'Your current plan' : 'Included baseline'}
+                          </div>
+                        ) : isCurrent && isPaidPlanId(tierId) ? (
                           <>
                             <button
                               type="button"
                               disabled={Boolean(busyAction)}
                               onClick={() => startPaystackCheckout(tierId)}
-                              className="w-full min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold flex items-center justify-center gap-2 disabled:opacity-50 touch-press"
+                              className="w-full min-h-[42px] px-3 rounded-[11px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 touch-press"
                             >
                               {busyAction === `checkout_${tierId}` ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
                               ) : (
-                                <CreditCard className="w-4 h-4" />
+                                <CreditCard className="w-3.5 h-3.5" />
                               )}
                               <span>
                                 {renewalState?.showRenewButton
-                                  ? `Renew now — ${formatNaira(rule.monthlyPriceNgn)}`
-                                  : `Extend +30 days — ${formatNaira(rule.monthlyPriceNgn)}`}
+                                  ? `Renew — ${formatNaira(rule.monthlyPriceNgn)}`
+                                  : `Extend +30d — ${formatNaira(rule.monthlyPriceNgn)}`}
                               </span>
                             </button>
 
@@ -406,9 +447,9 @@ export default function ChangePlanSheet({
                                     `Renewal stopped. Your ${rule.name} plan stays active until ${expiryLabel}.`
                                   )
                                 }
-                                className="w-full min-h-[44px] px-3 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[12px] font-semibold text-[var(--text-2)] hover:text-[var(--text)] touch-press"
+                                className="w-full min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[11.5px] font-semibold text-[var(--text-2)] hover:text-[var(--text)] touch-press"
                               >
-                                {busyAction === 'cancel_renewal' ? 'Updating...' : 'Stop renewing at expiry'}
+                                {busyAction === 'cancel_renewal' ? 'Updating...' : 'Stop renewing'}
                               </button>
                             ) : (
                               <button
@@ -417,77 +458,68 @@ export default function ChangePlanSheet({
                                 onClick={() =>
                                   runPlanMutation('resume_renewal', `${rule.name} plan resumed.`)
                                 }
-                                className="w-full min-h-[44px] px-3 rounded-[12px] border border-[var(--accent)] bg-[var(--accent-soft)] text-[12.5px] font-bold text-[var(--accent)] touch-press"
+                                className="w-full min-h-[38px] px-2.5 rounded-[10px] border border-[var(--accent)] bg-[var(--accent-soft)] text-[11.5px] font-bold text-[var(--accent)] touch-press"
                               >
                                 {busyAction === 'resume_renewal' ? 'Resuming...' : 'Resume'}
                               </button>
                             )}
                           </>
-                        ) : isUpgradeCase && premiumQuote ? (
-                          confirmUpgrade ? (
-                            <div className="p-3 rounded-[12px] bg-[var(--surface)] border border-[var(--accent)]/40 space-y-2.5">
-                              <div className="text-[12px] text-[var(--text)] leading-[1.45]">
+                        ) : isUpgradeCase && quote && isPaidPlanId(tierId) ? (
+                          confirmUpgradePlan === tierId ? (
+                            <div className="p-2.5 rounded-[11px] bg-[var(--surface)] border border-[var(--accent)]/40 space-y-2">
+                              <div className="text-[11px] text-[var(--text)] leading-[1.4]">
                                 <span className="font-bold text-[var(--accent)]">
-                                  Due today: {formatNaira(premiumQuote.amountNgn)}
+                                  Due today: {formatNaira(quote.amountNgn)}
                                 </span>{' '}
-                                (includes {formatNaira(premiumQuote.creditNgn)} credit for{' '}
-                                {premiumQuote.remainingWholeDays} unused Pro days). New expiry:{' '}
-                                {formatPlanDate(premiumQuote.newExpiryIso)}.
+                                ({formatNaira(quote.creditNgn)} credit for {quote.remainingWholeDays} unused days).
                               </div>
-                              <div className="flex flex-col gap-2">
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busyAction)}
-                                  onClick={() => startPaystackCheckout('premium')}
-                                  className="w-full min-h-[44px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 touch-press"
-                                >
-                                  {busyAction === 'checkout_premium' ? (
-                                    <Loader2 className="w-4 h-4 animate-spin" />
-                                  ) : (
-                                    <CreditCard className="w-4 h-4" />
-                                  )}
-                                  <span>Confirm &amp; pay {formatNaira(premiumQuote.amountNgn)}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmUpgrade(false)}
-                                  className="w-full min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] text-[12px] font-medium text-[var(--text-2)] touch-press"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
+                              <button
+                                type="button"
+                                disabled={Boolean(busyAction)}
+                                onClick={() => startPaystackCheckout(tierId)}
+                                className="w-full min-h-[40px] px-3 rounded-[9px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 touch-press"
+                              >
+                                {busyAction === `checkout_${tierId}` ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <CreditCard className="w-3.5 h-3.5" />
+                                )}
+                                <span>Pay {formatNaira(quote.amountNgn)}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmUpgradePlan(null)}
+                                className="w-full min-h-[34px] rounded-[9px] border border-[var(--line)] text-[11px] font-medium text-[var(--text-2)] touch-press"
+                              >
+                                Cancel
+                              </button>
                             </div>
                           ) : (
                             <button
                               type="button"
                               disabled={Boolean(busyAction)}
-                              onClick={() => setConfirmUpgrade(true)}
-                              className="w-full min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold flex items-center justify-center gap-1.5 touch-press"
+                              onClick={() => setConfirmUpgradePlan(tierId)}
+                              className="w-full min-h-[42px] px-3 rounded-[11px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold flex items-center justify-center gap-1.5 touch-press"
                             >
-                              <span>Upgrade to Premium — {formatNaira(premiumQuote.amountNgn)}</span>
-                              <ArrowRight className="w-4 h-4" />
+                              <span>Upgrade — {formatNaira(quote.amountNgn)}</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
                             </button>
                           )
-                        ) : isDowngradeCase ? (
-                          isPendingDowngradeTarget ? (
-                            <div className="space-y-2">
-                              <div className="text-[12px] font-medium text-[var(--medium)] text-center">
-                                Switches to Pro on {pendingDateLabel}
-                              </div>
-                              <button
-                                type="button"
-                                disabled={Boolean(busyAction)}
-                                onClick={() =>
-                                  runPlanMutation(
-                                    'cancel_pending_downgrade',
-                                    'Scheduled downgrade cancelled.'
-                                  )
-                                }
-                                className="w-full min-h-[44px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-[12.5px] font-semibold text-[var(--text)] touch-press"
-                              >
-                                Cancel pending switch
-                              </button>
-                            </div>
+                        ) : isDowngradeCase && (tierId === 'basic' || tierId === 'pro') ? (
+                          isPendingTarget ? (
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() =>
+                                runPlanMutation(
+                                  'cancel_pending_downgrade',
+                                  'Scheduled switch cancelled.'
+                                )
+                              }
+                              className="w-full min-h-[42px] px-3 rounded-[11px] border border-[var(--medium)]/50 bg-[var(--medium-soft)] text-[11.5px] font-semibold text-[var(--text)] touch-press"
+                            >
+                              Cancel switch ({pendingDateLabel})
+                            </button>
                           ) : (
                             <button
                               type="button"
@@ -495,38 +527,39 @@ export default function ChangePlanSheet({
                               onClick={() =>
                                 runPlanMutation(
                                   'schedule_downgrade',
-                                  `Scheduled switch to Pro on ${expiryLabel}.`
+                                  `Scheduled switch to ${rule.name} on ${expiryLabel}.`,
+                                  tierId
                                 )
                               }
-                              className="w-full min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--accent)] text-[13px] font-semibold text-[var(--text)] flex items-center justify-center gap-1.5 touch-press"
+                              className="w-full min-h-[42px] px-3 rounded-[11px] border border-[var(--line)] bg-[var(--surface)] hover:border-[var(--accent)] text-[11.5px] font-semibold text-[var(--text)] flex items-center justify-center gap-1.5 touch-press"
                             >
-                              {busyAction === 'schedule_downgrade' && (
-                                <Loader2 className="w-4 h-4 animate-spin" />
+                              {busyAction === `schedule_downgrade_${tierId}` && (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
                               )}
-                              <span>Switch to Pro on {expiryLabel}</span>
+                              <span>Switch on {expiryLabel}</span>
                             </button>
                           )
-                        ) : (
+                        ) : isPaidPlanId(tierId) ? (
                           <button
                             type="button"
                             disabled={Boolean(busyAction)}
                             onClick={() => startPaystackCheckout(tierId)}
-                            className={`w-full min-h-[44px] px-4 rounded-[12px] text-[13px] font-bold flex items-center justify-center gap-2 disabled:opacity-50 touch-press ${
-                              tierId === 'pro'
+                            className={`w-full min-h-[42px] px-3 rounded-[11px] text-[12px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 touch-press ${
+                              isFocused || tierId === 'pro'
                                 ? 'bg-[var(--accent-fill)] text-[var(--accent-ink)]'
                                 : 'border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                             }`}
                           >
                             {busyAction === `checkout_${tierId}` ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <CreditCard className="w-4 h-4" />
+                              <CreditCard className="w-3.5 h-3.5" />
                             )}
                             <span>
-                              Choose {rule.name} ({formatNaira(proQuote && tierId === 'pro' ? proQuote.amountNgn : rule.monthlyPriceNgn)})
+                              Choose {rule.name} — {formatNaira(quote ? quote.amountNgn : rule.monthlyPriceNgn)}
                             </span>
                           </button>
-                        )}
+                        ) : null}
                       </div>
                     </div>
                   );

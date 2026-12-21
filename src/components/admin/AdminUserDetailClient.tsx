@@ -52,11 +52,11 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
   const [submitting, setSubmitting] = useState(false);
 
   // Mutation Controls
-  const [selectedTier, setSelectedTier] = useState<'free' | 'pro' | 'premium'>('free');
+  const [selectedTier, setSelectedTier] = useState<'free' | 'basic' | 'pro' | 'premium'>('free');
   const [expiryPreset, setExpiryPreset] = useState<string>('30');
   const [customExpiryDate, setCustomExpiryDate] = useState('');
   const [extendFromCurrent, setExtendFromCurrent] = useState(true);
-  const [pendingTierInput, setPendingTierInput] = useState<'' | 'pro' | 'premium'>('');
+  const [pendingTierInput, setPendingTierInput] = useState<'' | 'basic' | 'pro' | 'premium'>('');
   const [pendingEffectiveInput, setPendingEffectiveInput] = useState('');
   const [cancelAtPeriodEndInput, setCancelAtPeriodEndInput] = useState(false);
   const [noteInput, setNoteInput] = useState('');
