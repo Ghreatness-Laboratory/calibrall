@@ -1298,6 +1298,7 @@ export async function readCatchupProgress(): Promise<CatchupJobProgress> {
 export async function runSeasonCatchupBatch(options?: {
   cursor?: number;
   timeBudgetMs?: number;
+  allowExtendedBudget?: boolean;
   reset?: boolean;
   skipStepStateWrite?: boolean;
   databaseSizeBytesBefore?: number | null;

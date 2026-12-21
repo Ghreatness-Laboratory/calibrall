@@ -182,6 +182,217 @@ export async function readSyncStepStates(): Promise<SyncStepStateRecord[]> {
   return ALL_SYNC_STEPS.map((name) => byStep.get(name)!);
 }
 
+export interface CatchupStepStateRecord {
+  status: string;
+  cursor: number;
+  completedSteps: number;
+  totalSteps: number;
+  totalInserted: number;
+  ingestedByLeague: Record<string, number>;
+  lastLabel: string | null;
+  done: boolean;
+  rateLimitedPause: boolean;
+  errors: string[];
+  updatedAt: string;
+}
+
+function defaultCatchupStepState(): CatchupStepStateRecord {
+  return {
+    status: 'IDLE',
+    cursor: 0,
+    completedSteps: 0,
+    totalSteps: 0,
+    totalInserted: 0,
+    ingestedByLeague: {},
+    lastLabel: null,
+    done: false,
+    rateLimitedPause: false,
+    errors: [],
+    updatedAt: '',
+  };
+}
+
+function mapCatchupStepRow(row: any): CatchupStepStateRecord {
+  const details = safeParseJson<Record<string, any>>(row?.details_json, {});
+  const rawCursor = Number(row?.cursor ?? row?.processed_items ?? 0);
+  const cursor = Number.isFinite(rawCursor) ? Math.max(0, Math.floor(rawCursor)) : 0;
+  const status = String(row?.status || 'IDLE');
+  const ingestedByLeague =
+    details.ingestedByLeague && typeof details.ingestedByLeague === 'object'
+      ? (details.ingestedByLeague as Record<string, number>)
+      : {};
+  const errors = Array.isArray(details.errors) ? details.errors.map(String) : [];
+  const totalSteps = Number(row?.total_items ?? details.totalSteps ?? 0) || 0;
+  const completedSteps = Number(row?.processed_items ?? details.completedSteps ?? cursor) || 0;
+  const done =
+    typeof details.done === 'boolean'
+      ? details.done
+      : status === 'COMPLETED' || (totalSteps > 0 && completedSteps >= totalSteps);
+
+  return {
+    status,
+    cursor,
+    completedSteps,
+    totalSteps,
+    totalInserted: Number(details.totalInserted ?? 0) || 0,
+    ingestedByLeague,
+    lastLabel: typeof details.lastLabel === 'string' ? details.lastLabel : null,
+    done,
+    rateLimitedPause: Boolean(details.rateLimitedPause),
+    errors,
+    updatedAt: String(row?.updated_at || ''),
+  };
+}
+
+export async function readCatchupStepState(): Promise<CatchupStepStateRecord> {
+  try {
+    const serviceClient = getSupabaseServiceClient();
+    if (serviceClient) {
+      const { data, error } = await serviceClient
+        .from('sync_step_state')
+        .select('*')
+        .eq('step_name', 'catchup')
+        .limit(1);
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return mapCatchupStepRow(data[0]);
+      }
+      return defaultCatchupStepState();
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        const row = db
+          .prepare(`SELECT * FROM sync_step_state WHERE step_name = 'catchup' LIMIT 1`)
+          .get();
+        if (row) return mapCatchupStepRow(row);
+      }
+    }
+  } catch {
+    // Non-fatal read fallback
+  }
+
+  return defaultCatchupStepState();
+}
+
+export async function saveCatchupStepState(
+  state: Partial<CatchupStepStateRecord>
+): Promise<CatchupStepStateRecord> {
+  const prev = await readCatchupStepState();
+  const nowIso = new Date().toISOString();
+  const merged: CatchupStepStateRecord = {
+    status: state.status ?? prev.status,
+    cursor: typeof state.cursor === 'number' && Number.isFinite(state.cursor) ? Math.max(0, Math.floor(state.cursor)) : prev.cursor,
+    completedSteps:
+      typeof state.completedSteps === 'number' && Number.isFinite(state.completedSteps)
+        ? Math.max(0, Math.floor(state.completedSteps))
+        : prev.completedSteps,
+    totalSteps:
+      typeof state.totalSteps === 'number' && Number.isFinite(state.totalSteps)
+        ? Math.max(0, Math.floor(state.totalSteps))
+        : prev.totalSteps,
+    totalInserted:
+      typeof state.totalInserted === 'number' && Number.isFinite(state.totalInserted)
+        ? Math.max(0, Math.floor(state.totalInserted))
+        : prev.totalInserted,
+    ingestedByLeague: state.ingestedByLeague ?? prev.ingestedByLeague,
+    lastLabel: state.lastLabel !== undefined ? state.lastLabel : prev.lastLabel,
+    done: state.done ?? prev.done,
+    rateLimitedPause: state.rateLimitedPause ?? prev.rateLimitedPause,
+    errors: state.errors ?? prev.errors,
+    updatedAt: nowIso,
+  };
+
+  const details = {
+    totalSteps: merged.totalSteps,
+    completedSteps: merged.completedSteps,
+    totalInserted: merged.totalInserted,
+    ingestedByLeague: merged.ingestedByLeague,
+    lastLabel: merged.lastLabel,
+    done: merged.done,
+    rateLimitedPause: merged.rateLimitedPause,
+    errors: merged.errors,
+  };
+
+  try {
+    const serviceClient = getSupabaseServiceClient();
+    if (serviceClient) {
+      await serviceClient.from('sync_step_state').upsert(
+        {
+          step_name: 'catchup',
+          status: merged.status,
+          sport: 'football',
+          cursor: String(merged.cursor),
+          total_items: merged.totalSteps,
+          processed_items: merged.completedSteps,
+          last_started_at: nowIso,
+          last_finished_at: merged.done ? nowIso : null,
+          duration_ms: null,
+          last_error: merged.errors[0] || null,
+          details_json: details,
+          updated_at: nowIso,
+        },
+        { onConflict: 'step_name' }
+      );
+      return merged;
+    }
+
+    if (!isProductionRuntime()) {
+      const db = getLocalDatabase();
+      if (db) {
+        db.prepare(
+          `INSERT INTO sync_step_state (
+            step_name, status, sport, cursor, total_items, processed_items,
+            last_started_at, last_finished_at, duration_ms, last_error, details_json, updated_at
+          ) VALUES ('catchup', ?, 'football', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(step_name) DO UPDATE SET
+            status = excluded.status,
+            sport = excluded.sport,
+            cursor = excluded.cursor,
+            total_items = excluded.total_items,
+            processed_items = excluded.processed_items,
+            last_started_at = excluded.last_started_at,
+            last_finished_at = excluded.last_finished_at,
+            duration_ms = excluded.duration_ms,
+            last_error = excluded.last_error,
+            details_json = excluded.details_json,
+            updated_at = excluded.updated_at`
+        ).run(
+          merged.status,
+          String(merged.cursor),
+          merged.totalSteps,
+          merged.completedSteps,
+          nowIso,
+          merged.done ? nowIso : null,
+          null,
+          merged.errors[0] || null,
+          JSON.stringify(details),
+          nowIso
+        );
+      }
+    }
+  } catch {
+    // Non-fatal write fallback
+  }
+
+  return merged;
+}
+
+export async function resetCatchupStepState(): Promise<CatchupStepStateRecord> {
+  return saveCatchupStepState({
+    status: 'IDLE',
+    cursor: 0,
+    completedSteps: 0,
+    totalSteps: 0,
+    totalInserted: 0,
+    ingestedByLeague: {},
+    lastLabel: null,
+    done: false,
+    rateLimitedPause: false,
+    errors: [],
+  });
+}
+
 export async function upsertSyncStepState(
   stepName: SyncStepName,
   patch: Partial<{
@@ -800,6 +1011,7 @@ export async function runSyncStep(
     maxCalls?: number;
     resetCursor?: boolean;
     timeBudgetMs?: number;
+    allowExtendedBudget?: boolean;
     persistShadow?: boolean;
   }
 ): Promise<SyncStepRunResult> {
@@ -807,7 +1019,8 @@ export async function runSyncStep(
   const startedIso = new Date(t0).toISOString();
   const sport = options?.sport || 'all';
   const mode: SyncMode = options?.mode || 'full';
-  const budgetMs = Math.max(8_000, Math.min(48_000, options?.timeBudgetMs ?? 42_000));
+  const maxBudgetMs = options?.allowExtendedBudget ? 120_000 : 48_000;
+  const budgetMs = Math.max(8_000, Math.min(maxBudgetMs, options?.timeBudgetMs ?? 42_000));
   const deadlineMs = t0 + budgetMs;
 
   const existingStates = await readSyncStepStates();
