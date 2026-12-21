@@ -9,6 +9,7 @@ import {
 } from '@/lib/auth/localSession';
 import { getLocalProfileRow } from '@/lib/auth/localAuthDb';
 import { MS_PER_DAY } from '@/lib/tiers';
+import { sanitizeNextRedirect } from '@/lib/auth/redirectUtils';
 
 export type AccountRole = 'user' | 'admin';
 export type AccountTier = 'free' | 'pro' | 'premium';
@@ -25,6 +26,7 @@ export interface ServerProfileRecord {
   pendingTier: AccountTier | null;
   pendingTierEffectiveAt: string | null;
   cancelAtPeriodEnd: boolean;
+  renewalReminderSentAt?: string | null;
   trialStartedAt: string | null;
   trialEndsAt: string | null;
   suspended: boolean;
@@ -73,9 +75,11 @@ export function normalizePendingTier(raw: unknown): 'pro' | 'premium' | null {
   return null;
 }
 
-export function isSafeRedirectPath(target: string | null | undefined): boolean {
-  if (!target || typeof target !== 'string') return false;
-  return target.startsWith('/') && !target.startsWith('//') && !target.includes('\\');
+export function isSafeRedirectPath(
+  target: string | null | undefined,
+  defaultPath: string = '/dashboard'
+): string {
+  return sanitizeNextRedirect(target, defaultPath);
 }
 
 export function isSupabaseUserConfirmed(user: any): boolean {
@@ -227,6 +231,7 @@ function mapRowToProfile(row: Record<string, any>): ServerProfileRecord {
     pendingTier: normalizePendingTier(row.pending_tier),
     pendingTierEffectiveAt: row.pending_tier_effective_at ? String(row.pending_tier_effective_at) : null,
     cancelAtPeriodEnd: Boolean(row.cancel_at_period_end),
+    renewalReminderSentAt: row.renewal_reminder_sent_at ? String(row.renewal_reminder_sent_at) : null,
     trialStartedAt: row.trial_started_at ? String(row.trial_started_at) : null,
     trialEndsAt: row.trial_ends_at ? String(row.trial_ends_at) : null,
     suspended: Boolean(row.suspended === true || row.suspended === 1),
@@ -234,16 +239,32 @@ function mapRowToProfile(row: Record<string, any>): ServerProfileRecord {
   };
 }
 
-export async function fetchOrProvisionProfile(user: {
-  id: string;
-  email?: string | null;
-  user_metadata?: Record<string, any>;
-}): Promise<ServerProfileRecord> {
+export async function fetchOrProvisionProfile(
+  userOrId:
+    | {
+        id: string;
+        email?: string | null;
+        user_metadata?: Record<string, any>;
+      }
+    | string,
+  emailArg?: string,
+  fallbackDisplayName?: string | null,
+  _emailConfirmed?: boolean
+): Promise<ServerProfileRecord> {
+  const user =
+    typeof userOrId === 'string'
+      ? {
+          id: userOrId,
+          email: emailArg || '',
+          user_metadata: fallbackDisplayName ? { display_name: fallbackDisplayName } : undefined,
+        }
+      : userOrId;
   const service = getSupabaseServiceClient();
   const fallbackProfile: ServerProfileRecord = {
     id: user.id,
     email: String(user.email || ''),
     displayName:
+      fallbackDisplayName ||
       user.user_metadata?.display_name ||
       user.user_metadata?.full_name ||
       String(user.email || '').split('@')[0] ||
@@ -255,6 +276,7 @@ export async function fetchOrProvisionProfile(user: {
     pendingTier: null,
     pendingTierEffectiveAt: null,
     cancelAtPeriodEnd: false,
+    renewalReminderSentAt: null,
     trialStartedAt: null,
     trialEndsAt: null,
     suspended: false,

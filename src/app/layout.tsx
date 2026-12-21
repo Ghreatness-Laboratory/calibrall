@@ -59,7 +59,12 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await getServerAuthSession();
+  let session = null;
+  try {
+    session = await getServerAuthSession();
+  } catch (err) {
+    console.error('[RootLayout] getServerAuthSession error:', err);
+  }
   const { isAuthConfigured } = getServerSupabaseConfig();
   if (session) {
     void maybeSendPaidRenewalReminderEmail(session).catch(() => {});
