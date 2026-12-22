@@ -5,11 +5,13 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Calendar, BarChart2, Award, Bookmark, User } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
+import { useSport } from '@/lib/context/SportContext';
 import { isPublicPagePath } from '@/lib/auth/routeAccess';
 
 export default function BottomNav() {
   const pathname = usePathname();
   const { isAuthenticated } = useAuth();
+  const { sport } = useSport();
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
 
   useEffect(() => {
@@ -57,32 +59,34 @@ export default function BottomNav() {
     pathname.startsWith('/responsible-use') ||
     pathname.startsWith('/methodology');
 
+  const sportQuery = sport && sport !== 'football' ? `?sport=${encodeURIComponent(sport)}` : '';
+
   const tabs = [
     {
       id: 'fixtures',
       label: 'Fixtures',
-      href: '/fixtures',
+      href: `/fixtures${sportQuery}`,
       icon: Calendar,
       isActive: isFixturesActive,
     },
     {
       id: 'analysis',
       label: 'Analysis',
-      href: '/predictions',
+      href: `/predictions${sportQuery}`,
       icon: BarChart2,
       isActive: isAnalysisActive,
     },
     {
       id: 'record',
       label: 'Record',
-      href: '/performance',
+      href: `/performance${sportQuery}`,
       icon: Award,
       isActive: isRecordActive,
     },
     {
       id: 'saved',
       label: 'Saved',
-      href: '/saved',
+      href: `/saved${sportQuery}`,
       icon: Bookmark,
       isActive: isSavedActive,
     },

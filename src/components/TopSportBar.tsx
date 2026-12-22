@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import SportSwitcher from '@/components/SportSwitcher';
 import { useAuth } from '@/lib/context/AuthContext';
@@ -20,24 +20,51 @@ const SPORT_BAR_PREFIXES = [
 export default function TopSportBar() {
   const pathname = usePathname();
   const { isAuthenticated } = useAuth();
+  const barRef = useRef<HTMLDivElement>(null);
 
-  if (!isAuthenticated) {
-    return null;
-  }
+  const shouldShow =
+    isAuthenticated &&
+    SPORT_BAR_PREFIXES.some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+    ) &&
+    !/^\/matches\/[^/]+$/.test(pathname);
 
-  const shouldShow = SPORT_BAR_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-  );
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (!shouldShow || !barRef.current) {
+      document.documentElement.style.setProperty('--sport-bar-offset', '0px');
+      return;
+    }
 
-  // Skip individual fixture detail page (/matches/[id])
-  const isFixtureDetail = /^\/matches\/[^/]+$/.test(pathname);
+    const updateOffset = () => {
+      const rect = barRef.current?.getBoundingClientRect();
+      if (rect && rect.height > 0) {
+        document.documentElement.style.setProperty('--sport-bar-offset', `${Math.ceil(rect.height)}px`);
+      }
+    };
 
-  if (!shouldShow || isFixtureDetail) {
+    updateOffset();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateOffset) : null;
+    ro?.observe(barRef.current);
+    window.addEventListener('resize', updateOffset);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateOffset);
+      document.documentElement.style.setProperty('--sport-bar-offset', '0px');
+    };
+  }, [shouldShow]);
+
+  if (!shouldShow) {
     return null;
   }
 
   return (
-    <div className="pb-2 pt-0">
+    <div
+      ref={barRef}
+      data-testid="persistent-sport-switcher"
+      className="sticky z-30 -mx-4 px-4 py-1.5 mb-2 bg-[var(--bg)]/95 backdrop-blur-sm border-b border-[var(--line)]/60"
+      style={{ top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))' }}
+    >
       <SportSwitcher />
     </div>
   );

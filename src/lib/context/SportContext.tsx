@@ -8,12 +8,14 @@ interface SportContextType {
   sport: SportFilter;
   setSport: (newSport: SportFilter) => void;
   isSwitching: boolean;
+  isHydrated: boolean;
 }
 
 const SportContext = createContext<SportContextType>({
   sport: 'football',
   setSport: () => {},
   isSwitching: false,
+  isHydrated: false,
 });
 
 const STORAGE_KEY = 'matchmind_selected_sport';
@@ -33,6 +35,7 @@ function SportContextProviderInner({ children }: { children: React.ReactNode }) 
 
   const [sport, setSportState] = useState<SportFilter>('football');
   const [isSwitching, setIsSwitching] = useState<boolean>(false);
+  const [isHydrated, setIsHydrated] = useState<boolean>(false);
 
   // Initialize sport from URL or localStorage
   useEffect(() => {
@@ -60,6 +63,7 @@ function SportContextProviderInner({ children }: { children: React.ReactNode }) 
     }
 
     setSportState(initialSport);
+    setIsHydrated(true);
   }, [searchParams]);
 
   const setSport = useCallback((newSport: SportFilter) => {
@@ -88,7 +92,7 @@ function SportContextProviderInner({ children }: { children: React.ReactNode }) 
   }, [sport, searchParams, pathname, router]);
 
   return (
-    <SportContext.Provider value={{ sport, setSport, isSwitching }}>
+    <SportContext.Provider value={{ sport, setSport, isSwitching, isHydrated }}>
       {children}
     </SportContext.Provider>
   );

@@ -82,7 +82,7 @@ function formatCustomInputDisplay(val: number): string {
 }
 
 export default function SlipBuilderView() {
-  const { sport: globalSport } = useSport();
+  const { sport: globalSport, setSport: setGlobalSport, isHydrated } = useSport();
   const { user, isAdmin } = useAuth();
 
   const initialPolicy = useMemo(
@@ -97,6 +97,7 @@ export default function SlipBuilderView() {
   const [sport, setSport] = useState<SlipSportFilter>(
     globalSport === 'basketball' ? 'basketball' : globalSport === 'all' ? 'all' : 'football'
   );
+  const hasSyncedGlobalSportRef = useRef(false);
   const [selectedCompetitionIds, setSelectedCompetitionIds] = useState<string[]>([]);
   const [selectedMarkets, setSelectedMarkets] = useState<SlipMarketGroupKey[]>([]);
   const [minTier, setMinTier] = useState<SlipMinTierFilter>('MEDIUM');
@@ -108,6 +109,7 @@ export default function SlipBuilderView() {
   const [isFormCollapsed, setIsFormCollapsed] = useState<boolean>(false);
   const [competitionGroups, setCompetitionGroups] = useState<CountryCompetitionGroup[]>([]);
   const [basketballUpcomingCount, setBasketballUpcomingCount] = useState<number>(0);
+  const [basketballNextGameDate, setBasketballNextGameDate] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [upgradeSheetOpen, setUpgradeSheetOpen] = useState(false);
 
@@ -218,8 +220,37 @@ export default function SlipBuilderView() {
   }, [day]);
 
   useEffect(() => {
+    if (!isHydrated || hasSyncedGlobalSportRef.current) return;
+    hasSyncedGlobalSportRef.current = true;
+    const nextSport: SlipSportFilter =
+      globalSport === 'basketball' ? 'basketball' : globalSport === 'all' ? 'all' : 'football';
+    setSport(nextSport);
+  }, [isHydrated, globalSport]);
+
+  useEffect(() => {
     loadInitialContext();
   }, [loadInitialContext]);
+
+  useEffect(() => {
+    if (sport !== 'basketball' || basketballUpcomingCount > 0) {
+      setBasketballNextGameDate(null);
+      return;
+    }
+    let cancelled = false;
+    cachedFetchJson<{ nextGameDate?: string | null }>(
+      `/api/v1/fixtures?sport=basketball&day=${day}&limit=1`,
+      { ttlMs: 120_000 }
+    )
+      .then((res) => {
+        if (!cancelled && res.ok && res.data?.nextGameDate) {
+          setBasketballNextGameDate(res.data.nextGameDate);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sport, day, basketballUpcomingCount]);
 
   const handleSelectChip = (val: number) => {
     setIsCustomTarget(false);
@@ -715,7 +746,7 @@ export default function SlipBuilderView() {
 
             <div className="flex items-center gap-2 shrink-0">
               <Link
-                href="/markets"
+                href={sport !== 'football' ? `/markets?sport=${sport}` : '/markets'}
                 className="min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[11.5px] font-semibold text-[var(--text)] hover:bg-[var(--bg)] inline-flex items-center whitespace-nowrap"
               >
                 Add more
@@ -778,7 +809,7 @@ export default function SlipBuilderView() {
 
       {/* Collapsed Sticky One-Line Summary Bar OR Form */}
       {isFormCollapsed ? (
-        <div className="sticky top-[var(--app-header-offset,calc(56px+env(safe-area-inset-top,0px)))] z-20 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-md">
+        <div className="sticky top-[calc(var(--app-header-offset,calc(56px+env(safe-area-inset-top,0px)))+var(--sport-bar-offset,0px))] z-20 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-md">
           <button
             type="button"
             onClick={() => setIsFormCollapsed(false)}
@@ -952,7 +983,9 @@ export default function SlipBuilderView() {
                   key={sp.id}
                   type="button"
                   onClick={() => {
+                    hasSyncedGlobalSportRef.current = true;
                     setSport(sp.id);
+                    setGlobalSport(sp.id);
                     setSelectedCompetitionIds([]);
                     setSelectedMarkets([]);
                   }}
@@ -1157,6 +1190,27 @@ export default function SlipBuilderView() {
               <span>
                 {basketballUpcomingCount} basketball matchups available under Basketball or Both.
               </span>
+            </div>
+          )}
+
+          {sport === 'basketball' && basketballUpcomingCount === 0 && (
+            <div className="rounded-[12px] px-3 py-2 bg-[var(--medium-soft)] border border-[var(--medium)]/30 text-[11.5px] text-[var(--text)] flex items-center justify-between gap-2 flex-wrap">
+              <span>
+                {day === 'today'
+                  ? basketballNextGameDate
+                    ? `No basketball games today. Next games on ${basketballNextGameDate}.`
+                    : 'No basketball games today.'
+                  : 'No basketball games for this day.'}
+              </span>
+              {day === 'today' && (
+                <button
+                  type="button"
+                  onClick={() => setDay('tomorrow')}
+                  className="font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
+                >
+                  Check tomorrow
+                </button>
+              )}
             </div>
           )}
         </section>

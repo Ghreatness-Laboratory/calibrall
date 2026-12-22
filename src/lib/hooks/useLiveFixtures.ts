@@ -39,6 +39,7 @@ export interface LiveFixturesHookResult {
   evaluations?: Record<string, BasketballGameEvaluation>;
   freeLimitPerLeague?: number | null;
   lockedCount?: number;
+  nextGameDate?: string | null;
   refetch: () => Promise<void>;
   loadMore: () => Promise<void>;
 }
@@ -255,6 +256,7 @@ export function useLiveFixtures(
   const [evaluations, setEvaluations] = useState<Record<string, BasketballGameEvaluation>>({});
   const [freeLimitPerLeague, setFreeLimitPerLeague] = useState<number | null>(null);
   const [lockedCount, setLockedCount] = useState<number>(0);
+  const [nextGameDate, setNextGameDate] = useState<string | null>(null);
   const fixturesRef = useRef<Fixture[]>([]);
   const evaluationsRef = useRef<Record<string, BasketballGameEvaluation>>({});
   const lastUpdatedRef = useRef<string>('');
@@ -431,6 +433,7 @@ export function useLiveFixtures(
         setSkippedLeagues(Array.isArray(json.skippedLeagues) ? json.skippedLeagues : []);
         setFreeLimitPerLeague(typeof json.freeLimitPerLeague === 'number' ? json.freeLimitPerLeague : null);
         setLockedCount(typeof json.lockedCount === 'number' ? json.lockedCount : 0);
+        setNextGameDate(typeof json.nextGameDate === 'string' ? json.nextGameDate : null);
         if (json.lastUpdated) {
           lastUpdatedRef.current = json.lastUpdated;
           setLastUpdated(json.lastUpdated);
@@ -536,6 +539,7 @@ export function useLiveFixtures(
     evaluations,
     freeLimitPerLeague,
     lockedCount,
+    nextGameDate,
     refetch: forceRefetch,
     loadMore,
   };

@@ -228,6 +228,7 @@ function MatchesPageInner() {
     failedProvider,
     quotaHeaders,
     evaluations,
+    nextGameDate,
     refetch,
     loadMore,
   } = useLiveFixtures(
@@ -562,6 +563,21 @@ function MatchesPageInner() {
     { id: 'h1_total', label: '1st half' },
   ];
 
+  const sportQuery = sport && sport !== 'football' ? `?sport=${encodeURIComponent(sport)}` : '';
+
+  const formattedNextBbDate = useMemo(() => {
+    if (!nextGameDate || !/^\d{4}-\d{2}-\d{2}$/.test(nextGameDate)) return null;
+    const [y, m, d] = nextGameDate.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    if (Number.isNaN(dt.getTime())) return nextGameDate;
+    return dt.toLocaleDateString('en-GB', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      timeZone: 'UTC',
+    });
+  }, [nextGameDate]);
+
   const marketFinderHrefForGroup = useMemo(() => {
     const familyMap: Record<Exclude<FootballMarketGroup, 'ALL'>, string> = {
       results: 'results',
@@ -571,9 +587,9 @@ function MatchesPageInner() {
       corners: 'corners',
       cards: 'bookings',
     };
-    if (selectedFootballGroup === 'ALL') return '/markets';
+    if (selectedFootballGroup === 'ALL') return `/markets${sportQuery}`;
     return `/markets?family=${encodeURIComponent(familyMap[selectedFootballGroup])}`;
-  }, [selectedFootballGroup]);
+  }, [selectedFootballGroup, sportQuery]);
 
   if (isSwitching) {
     return (
@@ -622,8 +638,10 @@ function MatchesPageInner() {
     <div className="space-y-4 py-1">
       {/* Sticky 44px Segmented Switch: Fixtures | By market */}
       <div
-        className="sticky z-30 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-sm"
-        style={{ top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))' }}
+        className="sticky z-20 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-sm"
+        style={{
+          top: 'calc(var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px))) + var(--sport-bar-offset, 0px))',
+        }}
       >
         <nav
           aria-label="Fixtures or market view switch"
@@ -631,14 +649,14 @@ function MatchesPageInner() {
           className="grid grid-cols-2 h-[44px] min-h-[44px] p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] gap-1"
         >
           <Link
-            href="/fixtures"
+            href={`/fixtures${sportQuery}`}
             aria-current="page"
             className="h-full rounded-[9px] text-[12.5px] font-semibold flex items-center justify-center whitespace-nowrap bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35 transition-colors touch-press"
           >
             Fixtures
           </Link>
           <Link
-            href="/markets"
+            href={`/markets${sportQuery}`}
             className="h-full rounded-[9px] text-[12.5px] font-semibold flex items-center justify-center whitespace-nowrap text-[var(--text-2)] hover:text-[var(--text)] transition-colors touch-press"
           >
             By market
@@ -678,7 +696,7 @@ function MatchesPageInner() {
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
             <Link
-              href="/markets"
+              href={`/markets${sportQuery}`}
               className="min-h-[44px] px-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent)]/50 hover:text-[var(--accent)] flex items-center gap-1.5 transition-colors touch-press whitespace-nowrap"
             >
               <Search className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={2} />
@@ -686,7 +704,7 @@ function MatchesPageInner() {
             </Link>
 
             <Link
-              href="/slips"
+              href={`/slips${sportQuery}`}
               className="min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]/80 flex items-center gap-1.5 transition-colors touch-press whitespace-nowrap"
             >
               <Layers className="w-3.5 h-3.5" strokeWidth={2} />
@@ -791,11 +809,13 @@ function MatchesPageInner() {
             Browse by market
           </div>
           <p className="text-[12px] text-[var(--text-2)] leading-[1.45]">
-            See every game the model recommends for a market, such as Over 1.5, Both teams to score or Double chance
+            {isBasketball
+              ? 'Check Moneyline, Spread, Game total, Team total, and 1st half availability with gate reasons'
+              : 'See every game the model recommends for a market, such as Over 1.5, Both teams to score or Double chance'}
           </p>
         </div>
         <Link
-          href="/markets"
+          href={`/markets${sportQuery}`}
           className="min-h-[44px] px-4 rounded-[11px] bg-[var(--accent-fill)] hover:opacity-95 text-[var(--accent-ink)] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-opacity touch-press"
         >
           <span>By market</span>
@@ -933,24 +953,34 @@ function MatchesPageInner() {
       )}
 
       {isBasketball && (
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5">
-          {basketballMarketFilters.map((tab) => {
-            const isActive = selectedBbGroup === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setSelectedBbGroup(tab.id)}
-                type="button"
-                className={`min-h-[44px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border ${
-                  isActive
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
-                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5">
+            {basketballMarketFilters.map((tab) => {
+              const isActive = selectedBbGroup === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setSelectedBbGroup(tab.id)}
+                  type="button"
+                  className={`min-h-[44px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border ${
+                    isActive
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
+                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="rounded-[12px] bg-[var(--surface)] border border-[var(--line)] px-3 py-2 text-[11.5px] text-[var(--text-2)] flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong className="text-[var(--text)]">Totals active</strong> · Moneyline &amp; Spread withheld (totals model only).
+            </span>
+            <Link href="/markets?sport=basketball" className="font-semibold text-[var(--accent)] hover:underline whitespace-nowrap">
+              View all markets
+            </Link>
+          </div>
         </div>
       )}
 
@@ -1154,18 +1184,38 @@ function MatchesPageInner() {
             ))}
           </div>
         ) : (
-          <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3">
+          <div
+            data-testid="basketball-empty-state"
+            className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3"
+          >
             <div className="w-[46px] h-[46px] rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] mx-auto">
               <Calendar className="w-5 h-5" strokeWidth={2} />
             </div>
             <div className="font-display text-[15px] font-semibold text-[var(--text)]">
-              {selectedDay === 'today' ? 'No games today' : 'No games scheduled'}
+              {selectedDay === 'today'
+                ? formattedNextBbDate
+                  ? `No basketball games today. Next games on ${formattedNextBbDate}`
+                  : 'No basketball games today.'
+                : 'No games scheduled'}
             </div>
             <p className="text-[12.5px] text-[var(--text-2)] max-w-xs mx-auto leading-[1.5]">
-              No basketball matchups matched the active filters.
+              {selectedCompIds.length === 1 && (selectedCompIds[0] === 'comp_nba' || selectedCompIds[0] === 'comp_euroleague')
+                ? 'No games are stored for this league yet. Switch to All leagues to see upcoming NCAAB games.'
+                : selectedDay === 'today' && formattedNextBbDate
+                ? `Switch to All days to view upcoming matchups starting ${formattedNextBbDate}.`
+                : 'No basketball matchups matched the active filters.'}
             </p>
-            {hasActiveFilters && (
-              <div>
+            <div className="flex items-center justify-center gap-2 flex-wrap">
+              {selectedDay !== 'ALL' && (
+                <button
+                  onClick={() => setSelectedDay('ALL')}
+                  type="button"
+                  className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold transition-opacity touch-press"
+                >
+                  Show all days
+                </button>
+              )}
+              {hasActiveFilters && (
                 <button
                   onClick={handleClearFilters}
                   type="button"
@@ -1173,8 +1223,8 @@ function MatchesPageInner() {
                 >
                   Clear filters
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         )
       ) : filteredFootball.length > 0 ? (

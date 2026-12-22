@@ -455,6 +455,7 @@ export async function GET(request: Request) {
           limit: result.limit,
           totalPages: result.totalPages,
           hasMore: result.hasMore,
+          nextGameDate: result.nextGameDate ?? null,
           liveDataAvailable: result.liveDataAvailable,
           lastUpdated: result.lastUpdated,
           lastSyncTimestamp: result.lastSyncTimestamp,

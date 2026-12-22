@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import TeamCrest from '@/components/TeamCrest';
 import ChangePlanSheet from '@/components/ChangePlanSheet';
+import BasketballMarketsView from '@/components/markets/BasketballMarketsView';
+import { useSport } from '@/lib/context/SportContext';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
@@ -98,6 +100,8 @@ function tierBadgeStyle(tier: 'HIGH' | 'MEDIUM' | 'LOW'): {
 
 export default function MarketFinderPage() {
   const router = useRouter();
+  const { sport, setSport, isSwitching } = useSport();
+  const isBasketball = sport === 'basketball';
   const fallbackCatalog = useMemo(() => getMarketFinderCatalog(), []);
 
   const [viewMode, setViewMode] = useState<MarketFinderViewMode>('top_picks');
@@ -262,8 +266,9 @@ export default function MarketFinderPage() {
   }, [viewMode, familyId, marketCode, day, league, minTier, sort, debouncedSearch, page]);
 
   useEffect(() => {
+    if (isBasketball) return;
     fetchMarketFinder();
-  }, [fetchMarketFinder]);
+  }, [fetchMarketFinder, isBasketball]);
 
   const handleToggleSave = (
     e: React.MouseEvent<HTMLButtonElement>,
@@ -359,12 +364,27 @@ export default function MarketFinderPage() {
   };
   const agreementStats = data?.marketAgreementStats;
 
+  const sportQuery = sport && sport !== 'football' ? `?sport=${encodeURIComponent(sport)}` : '';
+
+  if (isSwitching) {
+    return (
+      <div className="space-y-4 py-2 max-w-4xl mx-auto animate-pulse">
+        <div className="h-11 bg-[var(--surface)] rounded-[12px]" />
+        <div className="h-8 w-44 bg-[var(--surface)] rounded-[8px]" />
+        <div className="h-36 bg-[var(--surface)] rounded-[18px]" />
+        <div className="h-36 bg-[var(--surface)] rounded-[18px]" />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 py-1 max-w-4xl mx-auto">
       {/* Sticky 44px Segmented Switch: Fixtures | By market */}
       <div
-        className="sticky z-30 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-sm"
-        style={{ top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))' }}
+        className="sticky z-20 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-sm"
+        style={{
+          top: 'calc(var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px))) + var(--sport-bar-offset, 0px))',
+        }}
       >
         <nav
           aria-label="Fixtures or market view switch"
@@ -372,13 +392,13 @@ export default function MarketFinderPage() {
           className="grid grid-cols-2 h-[44px] min-h-[44px] p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] gap-1"
         >
           <Link
-            href="/fixtures"
+            href={`/fixtures${sportQuery}`}
             className="h-full rounded-[9px] text-[12.5px] font-semibold flex items-center justify-center whitespace-nowrap text-[var(--text-2)] hover:text-[var(--text)] transition-colors touch-press"
           >
             Fixtures
           </Link>
           <Link
-            href="/markets"
+            href={`/markets${sportQuery}`}
             aria-current="page"
             className="h-full rounded-[9px] text-[12.5px] font-semibold flex items-center justify-center whitespace-nowrap bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35 transition-colors touch-press"
           >
@@ -386,6 +406,30 @@ export default function MarketFinderPage() {
           </Link>
         </nav>
       </div>
+
+      {isBasketball ? (
+        <BasketballMarketsView />
+      ) : (
+        <>
+          {sport === 'all' && (
+            <div className="rounded-[14px] bg-[var(--surface)] border border-[var(--line)] p-3 flex items-center justify-between gap-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-[12.5px] font-bold text-[var(--text)]">
+                  Basketball markets
+                </div>
+                <p className="text-[11.5px] text-[var(--text-2)] leading-[1.4]">
+                  View Moneyline, Spread, Game total, Team total, and 1st half availability.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSport('basketball')}
+                className="min-h-[38px] px-3 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[12px] font-semibold text-[var(--accent)] whitespace-nowrap shrink-0"
+              >
+                Open Basketball
+              </button>
+            </div>
+          )}
 
       {/* Header */}
       <header className="space-y-2 pt-1">
@@ -1288,6 +1332,8 @@ export default function MarketFinderPage() {
           void fetchMarketFinder();
         }}
       />
+        </>
+      )}
     </div>
   );
 }

@@ -1162,6 +1162,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
   limit: number;
   totalPages: number;
   hasMore: boolean;
+  nextGameDate?: string | null;
 }> {
   const leagueFilterList = normalizeLeagueFilterList(options?.competitionId || options?.league);
   const safePage = Math.max(1, Math.floor(Number(options?.page) || 1));
@@ -1182,8 +1183,47 @@ export async function getBasketballFixturesAndEvaluations(options?: {
   const syncState = await getProviderSyncState('basketball');
   const dateRange = resolveBasketballGameDateRange(normDay === 'ALL' ? undefined : normDay);
 
+  const lookupNextGameDate = async (): Promise<string | null> => {
+    if (!isSupabaseConfigured || !supabase) return null;
+    try {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const afterDate = dateRange.mode === 'exact' && dateRange.endDate >= todayIso ? dateRange.endDate : todayIso;
+      let nq = supabase
+        .from('bb_games')
+        .select('game_date')
+        .gt('game_date', afterDate)
+        .in('status', ['SCHEDULED', 'TIMED', 'IN_PLAY', 'PAUSED'])
+        .order('game_date', { ascending: true })
+        .range(0, 0);
+      if (leagueFilterList && leagueFilterList.length > 0) {
+        if (leagueFilterList.length === 1) nq = nq.eq('league', leagueFilterList[0]);
+        else nq = nq.in('league', leagueFilterList);
+      }
+      const { data: nextRows } = (await nq) as { data: Array<{ game_date?: string }> | null };
+      const raw = nextRows?.[0]?.game_date;
+      if (raw && typeof raw === 'string') return raw.slice(0, 10);
+
+      // If a specific league had no upcoming games, fall back to any league's next scheduled game
+      if (leagueFilterList && leagueFilterList.length > 0) {
+        const { data: anyRows } = (await supabase
+          .from('bb_games')
+          .select('game_date')
+          .gt('game_date', afterDate)
+          .in('status', ['SCHEDULED', 'TIMED', 'IN_PLAY', 'PAUSED'])
+          .order('game_date', { ascending: true })
+          .range(0, 0)) as { data: Array<{ game_date?: string }> | null };
+        const anyRaw = anyRows?.[0]?.game_date;
+        if (anyRaw && typeof anyRaw === 'string') return anyRaw.slice(0, 10);
+      }
+    } catch {
+      // non-fatal
+    }
+    return null;
+  };
+
   const emptyResponse = async (msg?: string) => {
     const newestTs = syncState?.lastSuccessAt || new Date().toISOString();
+    const nextGameDate = await lookupNextGameDate();
     return {
       fixtures: [],
       evaluationsById: {},
@@ -1201,6 +1241,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
       limit: safeLimit || 50,
       totalPages: 1,
       hasMore: false,
+      nextGameDate,
     };
   };
 
@@ -1438,6 +1479,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
     !hasAnyStored ||
     (syncState?.lastSuccessAt !== null && ageMinutes !== null && ageMinutes > FIXTURE_STALE_LIMIT_MINUTES);
 
+  const nextGameDate = !hasAnyStored ? await lookupNextGameDate() : null;
   const effLimit = safeLimit > 0 ? safeLimit : Math.max(1, totalCount);
   const out = {
     fixtures,
@@ -1459,6 +1501,7 @@ export async function getBasketballFixturesAndEvaluations(options?: {
     limit: safeLimit > 0 ? safeLimit : effLimit,
     totalPages: Math.max(1, Math.ceil(totalCount / effLimit)),
     hasMore: safeLimit > 0 ? safePage * safeLimit < totalCount : false,
+    nextGameDate,
   };
 
   if (hasAnyStored && !out.error) {

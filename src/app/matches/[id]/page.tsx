@@ -823,6 +823,58 @@ export default function MatchAnalysisPage() {
             </div>
           </>
         ) : null}
+
+        <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
+          <div className="p-3.5 flex items-center justify-between gap-2">
+            <h3 className="font-display text-[14px] font-semibold text-[var(--text)]">
+              Market availability
+            </h3>
+            <span className="text-[11px] text-[var(--text-2)]">Basketball scope</span>
+          </div>
+          <div className="p-3.5 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-[var(--text)]">Moneyline</div>
+              <p className="text-[11.5px] text-[var(--text-2)]">
+                Totals model only — moneyline picks are not enabled or calibrated.
+              </p>
+            </div>
+            <span className="px-2 py-0.5 rounded-[8px] border border-[var(--line)] bg-[var(--surface-2)] text-[10.5px] font-semibold text-[var(--text-2)] shrink-0">
+              Withheld
+            </span>
+          </div>
+          <div className="p-3.5 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-[var(--text)]">Spread</div>
+              <p className="text-[11.5px] text-[var(--text-2)]">
+                Totals model only — point spread picks are not enabled or calibrated.
+              </p>
+            </div>
+            <span className="px-2 py-0.5 rounded-[8px] border border-[var(--line)] bg-[var(--surface-2)] text-[10.5px] font-semibold text-[var(--text-2)] shrink-0">
+              Withheld
+            </span>
+          </div>
+          <div className="p-3.5 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-[var(--text)]">Totals (Game · Team · 1st half)</div>
+              <p className="text-[11.5px] text-[var(--text-2)]">
+                {needsHistory
+                  ? cleanDisplayText(abstentionReason)
+                  : bbPicks.length > 0
+                  ? `${bbPicks.length} qualifying totals ${bbPicks.length === 1 ? 'line' : 'lines'} shown above.`
+                  : 'No totals line cleared confidence gates for this game.'}
+              </p>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-[8px] border text-[10.5px] font-semibold shrink-0 ${
+                !needsHistory && bbPicks.length > 0
+                  ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--medium)]/35 bg-[var(--medium-soft)] text-[var(--medium)]'
+              }`}
+            >
+              {!needsHistory && bbPicks.length > 0 ? 'Active' : 'Gated'}
+            </span>
+          </div>
+        </div>
       </div>
     );
   }
