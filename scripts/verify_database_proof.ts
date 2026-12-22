@@ -352,7 +352,7 @@ async function runDatabaseProof() {
   console.log('-'.repeat(85));
 
   const liveResult = await liveFootballDataProvider.getLiveFixtures({
-    competitionCode: 'ELC',
+    competitionId: 'ELC',
     status: 'ALL',
   });
 

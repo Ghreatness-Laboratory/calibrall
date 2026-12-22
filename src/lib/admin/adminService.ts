@@ -21,6 +21,7 @@ import {
   type ServerAuthSession,
 } from '@/lib/supabase/serverAuth';
 import { sanitizePaystackPayload } from '@/lib/payments/paystackService';
+import { type PaidPlanId } from '@/lib/tiers';
 import { matchesStore } from '@/lib/data/matchesStore';
 import { getBasketballDataStatus } from '@/lib/basketball/store';
 import {
@@ -87,7 +88,7 @@ export interface AdminUserRecord {
   role: AccountRole;
   tier: AccountTier;
   tierExpiresAt: string | null;
-  pendingTier: 'pro' | 'premium' | null;
+  pendingTier: PaidPlanId | null;
   pendingTierEffectiveAt: string | null;
   cancelAtPeriodEnd: boolean;
   trialStartedAt: string | null;

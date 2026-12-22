@@ -20,5 +20,10 @@ Thumbs.db
 
 # Scratch
 tmp/
+.tmp/
 _tmp_*
 
+# Local dev SQLite (never commit or ship to production)
+data/*.db
+data/*.db-wal
+data/*.db-shm

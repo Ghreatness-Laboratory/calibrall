@@ -155,22 +155,27 @@ export default function FactorsAndStatePanel({
             <span>Missing factor penalties (explicitly penalized)</span>
           </div>
           <div className="space-y-1.5">
-            {missingFactors.map((mf, i) => (
-              <div
-                key={i}
-                className="flex items-start justify-between bg-[var(--surface)] p-2.5 rounded-[10px] border border-[var(--line)] text-[11.5px]"
-              >
-                <div>
-                  <span className="font-medium text-[var(--text)]">
-                    {cleanDisplayText(mf.factorName)}
+            {missingFactors.map((mf, i) => {
+              const obj = typeof mf === 'string' ? { factorName: mf, reason: '', uncertaintyPenalty: 0 } : mf;
+              return (
+                <div
+                  key={i}
+                  className="flex items-start justify-between bg-[var(--surface)] p-2.5 rounded-[10px] border border-[var(--line)] text-[11.5px]"
+                >
+                  <div>
+                    <span className="font-medium text-[var(--text)]">
+                      {cleanDisplayText(obj.factorName || '')}
+                    </span>
+                    {obj.reason ? (
+                      <p className="text-[var(--text-2)]">{cleanDisplayText(obj.reason)}</p>
+                    ) : null}
+                  </div>
+                  <span className="text-[var(--danger)] shrink-0 ml-2 font-semibold tabular-nums">
+                    +{((obj.uncertaintyPenalty || 0) * 100).toFixed(0)}% spread
                   </span>
-                  <p className="text-[var(--text-2)]">{cleanDisplayText(mf.reason)}</p>
                 </div>
-                <span className="text-[var(--danger)] shrink-0 ml-2 font-semibold tabular-nums">
-                  +{(mf.uncertaintyPenalty * 100).toFixed(0)}% spread
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -355,9 +360,9 @@ export default function FactorsAndStatePanel({
                       </td>
                       <td className="py-2.5 px-3 text-[var(--text-2)]">
                         <span className="text-[var(--text)] font-medium">H:</span>{' '}
-                        {cleanDisplayText(f.homeValue)} ·{' '}
+                        {cleanDisplayText(String(f.homeValue ?? ''))} ·{' '}
                         <span className="text-[var(--text)] font-medium">A:</span>{' '}
-                        {cleanDisplayText(f.awayValue)}
+                        {cleanDisplayText(String(f.awayValue ?? ''))}
                       </td>
                       <td className="py-2.5 px-3 text-[var(--text)] tabular-nums">
                         {(f.shrinkageApplied * 100).toFixed(0)}%

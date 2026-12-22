@@ -1,0 +1,70 @@
+name: Basketball Historical Backfill (hoopR + ESPN)
+
+on:
+  workflow_dispatch:
+    inputs:
+      league:
+        description: 'Target league (ALL, NBA, NCAAB, EUROLEAGUE)'
+        required: false
+        default: 'NCAAB'
+        type: choice
+        options:
+          - ALL
+          - NCAAB
+          - NBA
+          - EUROLEAGUE
+      resume:
+        description: 'Resume from persisted Supabase checkpoint'
+        required: false
+        default: true
+        type: boolean
+      time_budget_ms:
+        description: 'Soft time budget per run in ms (e.g. 240000)'
+        required: false
+        default: '240000'
+        type: string
+      skip_logos:
+        description: 'Skip downloading team logos during backfill'
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: calibrall-basketball-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Run idempotent resumable basketball backfill
+        env:
+          NODE_ENV: production
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          ARGS="--time-budget-ms=${{ inputs.time_budget_ms }}"
+          if [ "${{ inputs.league }}" != "ALL" ]; then
+            ARGS="$ARGS --league=${{ inputs.league }}"
+          fi
+          if [ "${{ inputs.resume }}" = "true" ]; then
+            ARGS="$ARGS --resume"
+          fi
+          if [ "${{ inputs.skip_logos }}" = "true" ]; then
+            ARGS="$ARGS --skip-logos"
+          fi
+          npx tsx scripts/run_basketball_backfill.ts $ARGS

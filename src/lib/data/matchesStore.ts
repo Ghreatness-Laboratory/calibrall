@@ -5164,10 +5164,10 @@ class MatchesStore {
 
       if (isSupabaseConfigured && supabase) {
         try {
-          const { data: matchData, error: matchErr } = await fetchAllRows<StoredMatch>((from, to) =>
+          const { data: matchData, error: matchErr } = await fetchAllRows<any>((from, to) =>
             supabase
               .from('matches')
-              .select('id, provider_id, competition_code, season, tournament, is_playoff, kickoff_time, kickoff_date, home_team_id, away_team_id, status, home_score, home_half_time_score, away_half_time_score, home_corners, away_corners, home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards, referee')
+              .select('id, provider_id, competition_code, season, tournament, is_playoff, kickoff_time, kickoff_date, home_team_id, away_team_id, status, home_score, away_score, home_half_time_score, away_half_time_score, home_corners, away_corners, home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards, referee')
               .order('id', { ascending: true })
               .range(from, to)
           );

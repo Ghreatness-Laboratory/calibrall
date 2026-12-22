@@ -244,7 +244,15 @@ export async function recordPreTipoffBasketballPicks(params: {
 
   for (const ev of params.evaluations) {
     const pick = ev.topPick;
-    if (!pick || pick.tier === 'ABSTAIN' || ev.needsHistory) continue;
+    if (
+      !pick ||
+      pick.tier === 'ABSTAIN' ||
+      ev.needsHistory ||
+      ev.isEarlySeason ||
+      ev.projection?.isEarlySeason
+    ) {
+      continue;
+    }
 
     const game = params.gamesById.get(ev.gameId);
     if (!game || game.status !== 'SCHEDULED') {

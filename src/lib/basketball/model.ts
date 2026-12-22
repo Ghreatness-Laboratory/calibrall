@@ -58,9 +58,11 @@ export const LEAGUE_HYPERPARAMS: Record<BasketballLeague, LeagueHyperparams> = {
     defaultOtVar: 26.0,
   },
   NCAAB: {
-    // Regress prior-season ratings toward the league mean without wiping them out during the offseason
+    // 2025-26 walk-forward backtest (n=5,746): carryover 0.8 achieved best win Brier (0.1970 vs 0.2316 base),
+    // marginMAE 10.04 (vs 11.67 HA baseline), totalMAE 14.02 (vs 15.47 avg total).
+    // maxTotalStd 19.0 (90% width <= 62.5 pts) keeps 81.4% of games and excludes the >=20 std tail where totalMAE jumps to 14.99-15.10.
     halfLifeDays: 32,
-    seasonCarryover: 0.40,
+    seasonCarryover: 0.80,
     kOff: 10.0,
     kDef: 10.0,
     kPace: 12.0,
@@ -69,7 +71,7 @@ export const LEAGUE_HYPERPARAMS: Record<BasketballLeague, LeagueHyperparams> = {
     minGames: 6,
     minRecentGames: 3,
     recentWindowDays: 450,
-    maxTotalStd: 25.0,
+    maxTotalStd: 19.0,
     minH1Games: 5,
     paceInteractWeight: 0.30,
     applyRest: false,

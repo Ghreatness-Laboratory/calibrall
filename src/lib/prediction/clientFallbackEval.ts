@@ -2,6 +2,7 @@
 // Zero server, database, Supabase, or model parameter JSON imports.
 
 import type {
+  ConfidenceTier,
   Fixture,
   FixtureLineupState,
   MarketPrediction,
@@ -176,7 +177,7 @@ export function synthesizeClientFallbackFootballEval(
         isValidated: true,
         validationStatus: 'validated',
         riskTier: tier === 'HIGH' ? 'SAFE' : tier === 'MEDIUM' ? 'MODERATE' : 'RISKY',
-        confidenceTier: tier,
+        confidenceTier: tier as ConfidenceTier,
         confidenceScore: Math.round(prob * 100),
         plainEnglishReason: cleanDisplayText(expl.oneLineSummary),
         isTopPick: true,

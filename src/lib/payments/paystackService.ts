@@ -433,7 +433,7 @@ export function computeCheckoutQuoteForProfile(
     };
   }
 
-  if (isActivePaid && getTierRank(targetPlan) > getTierRank(currentTier)) {
+  if (isActivePaid && currentTier !== 'free' && getTierRank(targetPlan) > getTierRank(currentTier)) {
     const quote = calculatePlanUpgradeQuote({
       currentTier,
       targetTier: targetPlan,

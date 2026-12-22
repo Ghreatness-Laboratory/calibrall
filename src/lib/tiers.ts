@@ -1,7 +1,7 @@
 export type AccountTierId = 'free' | 'basic' | 'pro' | 'premium';
 export type PaidPlanId = 'basic' | 'pro' | 'premium';
 export type MarketFinderTierId = AccountTierId;
-export type SlipRiskLevel = 'safe' | 'balanced' | 'bold';
+export type SlipRiskLevel = 'safe' | 'safest' | 'balanced' | 'bold';
 export type SlipBuildStyle = SlipRiskLevel;
 
 export const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -27,6 +27,11 @@ export interface TierRuleConfig {
   marketFinderDailyViews: number | null;
   allFixturesPredictions: boolean;
   allMarkets: boolean;
+  billingLabel?: string;
+  dailySummaryLimit?: number | null;
+  alternatePicksVisible?: number;
+  modelDriversVisible?: boolean;
+  apiWorkflowAccess?: boolean;
 }
 
 export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
@@ -119,6 +124,8 @@ export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
 export const ADMIN_OVERRIDE_RULE = {
   role: 'admin' as const,
   name: 'Admin',
+  effectiveTier: 'premium' as const,
+  neverExpires: true,
   description: 'Admin accounts receive unrestricted full access to all tiers and diagnostics without billing.',
 };
 
@@ -153,12 +160,24 @@ export function formatMonthlyPrice(tierId: AccountTierId | string): string {
 
 export function hasPlanFeature(
   tier: AccountTierId | string | null | undefined,
-  feature: 'allFixturesPredictions' | 'allMarkets' | 'marketFinderEnabled',
+  feature:
+    | 'allFixturesPredictions'
+    | 'allMarkets'
+    | 'marketFinderEnabled'
+    | 'marketFinder'
+    | 'marketFinderSpecials'
+    | 'fullRecordDetail',
   isAdmin: boolean = false
 ): boolean {
   if (isAdmin) return true;
   const key = String(tier || 'free').toLowerCase() as AccountTierId;
   const rule = TIER_RULES[key] || TIER_RULES.free;
+  if (feature === 'fullRecordDetail') {
+    return rule.id === 'pro' || rule.id === 'premium' || Boolean((rule as any).fullRecordDetail);
+  }
+  if (feature === 'marketFinder' || feature === 'marketFinderSpecials') {
+    return Boolean(rule.marketFinderEnabled);
+  }
   return Boolean(rule[feature]);
 }
 
@@ -167,8 +186,14 @@ export interface MarketFinderTierPolicy {
   isAdmin: boolean;
   enabled: boolean;
   maxResults: number | null;
+  maxPerLeague?: number | null;
   canFilterTier: boolean;
   canSortByLift: boolean;
+  showPrices?: boolean;
+  showBestOdds?: boolean;
+  showOneLineWhy?: boolean;
+  showScorecard?: boolean;
+  showAlternatives?: boolean;
   locked: boolean;
 }
 
@@ -206,6 +231,9 @@ export interface SlipBuilderTierPolicy {
   isAdmin: boolean;
   enabled: boolean;
   dailyBuildLimit: number | null;
+  maxTargetOdds?: number | null;
+  allowedStyles?: SlipRiskLevel[];
+  bestPriceComparison?: boolean;
   canSaveSlips: boolean;
   canUseBoldLegs: boolean;
 }
@@ -313,6 +341,14 @@ export const SLIP_RISK_RULES: Record<
     maxUnder60Legs: number;
   }
 > = {
+  safest: {
+    id: 'safest',
+    label: 'Safest',
+    description: 'Highest probability selections with tightest leg cap.',
+    maxLegs: 4,
+    minCalibratedProbability: 0.68,
+    maxUnder60Legs: 0,
+  },
   safe: {
     id: 'safe',
     label: 'Lower risk',
@@ -401,6 +437,7 @@ export function calculatePlanUpgradeQuote(input: {
 }
 
 export function getPaidRenewalBannerState(input: {
+  entitlementStatus?: string | null;
   tier?: AccountTierId | string | null;
   storedTier?: AccountTierId | string | null;
   tierExpiresAt?: string | null;
@@ -410,54 +447,114 @@ export function getPaidRenewalBannerState(input: {
   nowMs?: number;
 }): {
   showBanner: boolean;
+  showRenewalBanner?: boolean;
+  showRenewButton?: boolean;
+  tone?: 'red' | 'amber' | 'neutral';
+  label?: string;
   kind: 'none' | 'expiring_soon' | 'expired' | 'cancelled' | 'downgrade_scheduled';
   daysRemaining: number | null;
   message: string;
 } {
   if (input.isAdmin) {
-    return { showBanner: false, kind: 'none', daysRemaining: null, message: '' };
+    return {
+      showBanner: false,
+      showRenewalBanner: false,
+      showRenewButton: false,
+      tone: 'neutral',
+      label: '',
+      kind: 'none',
+      daysRemaining: null,
+      message: '',
+    };
   }
   const stored = String(input.storedTier ?? input.tier ?? 'free').toLowerCase();
   if (!isPaidPlanId(stored)) {
-    return { showBanner: false, kind: 'none', daysRemaining: null, message: '' };
+    return {
+      showBanner: false,
+      showRenewalBanner: false,
+      showRenewButton: false,
+      tone: 'neutral',
+      label: '',
+      kind: 'none',
+      daysRemaining: null,
+      message: '',
+    };
   }
   const nowMs = input.nowMs ?? Date.now();
   const expMs = input.tierExpiresAt ? Date.parse(input.tierExpiresAt) : NaN;
   if (!Number.isFinite(expMs)) {
-    return { showBanner: false, kind: 'none', daysRemaining: null, message: '' };
+    return {
+      showBanner: false,
+      showRenewalBanner: false,
+      showRenewButton: false,
+      tone: 'neutral',
+      label: '',
+      kind: 'none',
+      daysRemaining: null,
+      message: '',
+    };
   }
   const daysRemaining = Math.ceil((expMs - nowMs) / MS_PER_DAY);
   if (expMs <= nowMs) {
+    const message = `Your ${TIER_RULES[stored].name} plan has expired.`;
     return {
       showBanner: true,
+      showRenewalBanner: true,
+      showRenewButton: true,
+      tone: 'red',
+      label: message,
       kind: 'expired',
       daysRemaining: 0,
-      message: `Your ${TIER_RULES[stored].name} plan has expired.`,
+      message,
     };
   }
   if (input.pendingTier && isPaidPlanId(input.pendingTier)) {
+    const message = `Switches to ${TIER_RULES[input.pendingTier].name} in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}.`;
     return {
       showBanner: true,
+      showRenewalBanner: true,
+      showRenewButton: false,
+      tone: 'amber',
+      label: message,
       kind: 'downgrade_scheduled',
       daysRemaining,
-      message: `Switches to ${TIER_RULES[input.pendingTier].name} in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}.`,
+      message,
     };
   }
   if (input.cancelAtPeriodEnd) {
+    const message = `Your ${TIER_RULES[stored].name} plan ends in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}.`;
     return {
       showBanner: true,
+      showRenewalBanner: true,
+      showRenewButton: true,
+      tone: 'amber',
+      label: message,
       kind: 'cancelled',
       daysRemaining,
-      message: `Your ${TIER_RULES[stored].name} plan ends in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}.`,
+      message,
     };
   }
   if (daysRemaining <= 5) {
+    const message = `Your ${TIER_RULES[stored].name} plan renews manually in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}.`;
     return {
       showBanner: true,
+      showRenewalBanner: true,
+      showRenewButton: true,
+      tone: 'amber',
+      label: message,
       kind: 'expiring_soon',
       daysRemaining,
-      message: `Your ${TIER_RULES[stored].name} plan renews manually in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}.`,
+      message,
     };
   }
-  return { showBanner: false, kind: 'none', daysRemaining, message: '' };
+  return {
+    showBanner: false,
+    showRenewalBanner: false,
+    showRenewButton: false,
+    tone: 'neutral',
+    label: '',
+    kind: 'none',
+    daysRemaining,
+    message: '',
+  };
 }

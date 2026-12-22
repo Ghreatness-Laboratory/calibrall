@@ -113,7 +113,7 @@ async function runAcceptanceTest() {
       : 'NO (—)';
 
     // Kickoff in WAT (Africa/Lagos is UTC+1)
-    const kickoffWAT = formatMatchTime(f.kickoffTime, 'Africa/Lagos') + ' WAT';
+    const kickoffWAT = formatMatchTime(f.kickoffTime) + ' WAT';
 
     tableRows.push({
       'Provider ID': f.providerId,

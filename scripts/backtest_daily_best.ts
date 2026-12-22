@@ -365,7 +365,7 @@ async function runSingleLeague(compCode: string, targetSeasons?: Set<string>): P
           if (pred.optionType === 'goal_runs' || pred.marketCategory === 'goal_runs') continue;
 
           const fam = getMarketFamily(pred.optionType, pred.marketCode, pred.marketCategory);
-          const gate = checkMarketGating(fam, compCode, 30, pred.multiGoalsMeta?.scope);
+          const gate = checkMarketGating(fam, compCode, 30, pred.multiGoalsMeta?.scope as any);
           if (!gate.isAllowed || gate.tierMode === 'DISABLED' || gate.tierMode === 'SPECULATIVE_ONLY') {
             continue;
           }
@@ -430,7 +430,7 @@ async function runSingleLeague(compCode: string, targetSeasons?: Set<string>): P
           season: m.season,
           calibratedProbability: best.prob,
           liftOverBaseRate: best.lift,
-          status: settled.legStatus,
+          status: settled.legStatus as 'WON' | 'LOST' | 'PUSH' | 'VOID',
         });
       }
     }

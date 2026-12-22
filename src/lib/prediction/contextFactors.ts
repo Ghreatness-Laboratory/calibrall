@@ -683,7 +683,9 @@ export function evaluateContextFactors(params: {
 
   // Penalty for missing factors
   missingFactors.forEach(mf => {
-    compositeMultiplier += mf.uncertaintyPenalty;
+    if (typeof mf !== 'string' && typeof mf.uncertaintyPenalty === 'number') {
+      compositeMultiplier += mf.uncertaintyPenalty;
+    }
   });
 
   // 4. Compute Top 3 Factor Contributions by Market Category

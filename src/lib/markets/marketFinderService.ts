@@ -210,9 +210,12 @@ const NON_UPCOMING_STATUSES = new Set([
 ]);
 
 const TIER_WEIGHT: Record<ConfidenceTier, number> = {
+  VERY_HIGH: 4,
   HIGH: 3,
   MEDIUM: 2,
+  MODERATE: 2,
   LOW: 1,
+  SPECULATIVE: 0,
 };
 
 function tierMeetsMinimum(tier: ConfidenceTier, minTier: MarketFinderMinTier): boolean {

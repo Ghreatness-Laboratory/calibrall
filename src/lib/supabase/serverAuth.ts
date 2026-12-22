@@ -15,7 +15,7 @@ import { isPaidPlanId, MS_PER_DAY, type AccountTierId, type PaidPlanId } from '@
 
 export type AccountRole = 'user' | 'admin';
 export type AccountTier = AccountTierId;
-export type EntitlementStatus = 'active' | 'free' | 'expired' | 'suspended' | 'admin' | 'trial';
+export type EntitlementStatus = 'active' | 'paid' | 'free' | 'expired' | 'suspended' | 'admin' | 'trial';
 
 export interface ServerProfileRecord {
   id: string;
@@ -28,6 +28,7 @@ export interface ServerProfileRecord {
   pendingTier: PaidPlanId | null;
   pendingTierEffectiveAt: string | null;
   cancelAtPeriodEnd: boolean;
+  renewalReminderSentAt?: string | null;
   trialStartedAt: string | null;
   trialEndsAt: string | null;
   suspended: boolean;
@@ -415,7 +416,7 @@ export async function getServerAuthSession(
     // Fallback: verify local signed session cookie
     const localCookie = cookieList.find((c) => c.name === LOCAL_SESSION_COOKIE_NAME)?.value;
     if (!localCookie) return null;
-    const payload = verifyLocalSessionToken(localCookie);
+    const payload = await verifyLocalSessionToken(localCookie);
     if (!payload) return null;
 
     const dbRow = getLocalProfileRow(payload.userId);
@@ -462,10 +463,13 @@ export async function getServerAuthSession(
   }
 }
 
-export async function requireApiUser(request: Request): Promise<
-  | { authorized: true; session: ServerAuthSession }
-  | { authorized: false; errorResponse: NextResponse }
-> {
+export interface ApiAuthResult {
+  authorized: boolean;
+  session?: ServerAuthSession;
+  errorResponse?: NextResponse;
+}
+
+export async function requireApiUser(request: Request): Promise<ApiAuthResult> {
   const session = await getServerAuthSession(request);
   if (!session) {
     return {
@@ -488,10 +492,7 @@ export async function requireApiUser(request: Request): Promise<
   return { authorized: true, session };
 }
 
-export async function requireAdminApiUser(request: Request): Promise<
-  | { authorized: true; session: ServerAuthSession }
-  | { authorized: false; errorResponse: NextResponse }
-> {
+export async function requireAdminApiUser(request: Request): Promise<ApiAuthResult> {
   const auth = await requireApiUser(request);
   if (!auth.authorized) return auth;
   if (!auth.session.isAdmin || auth.session.profile.role !== 'admin') {

@@ -11,7 +11,7 @@ const e2Teams = allTeams.filter(t => t.competitionCode === 'E2');
 const e3Teams = allTeams.filter(t => t.competitionCode === 'E3').slice(0, 24);
 const clubs92 = [...plTeams, ...elcTeams, ...e2Teams, ...e3Teams];
 
-const allStored = Array.from(matchesStore.inMemoryMatches.values());
+const allStored: any[] = Array.from((matchesStore as any).inMemoryMatches.values());
 const fdcMatches = allStored.filter(m => (m.source || '').includes('football-data.co.uk'));
 
 console.log('AUDITING ALL 92 ENGLISH LEAGUE CLUBS:');

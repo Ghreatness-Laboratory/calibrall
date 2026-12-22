@@ -13,11 +13,11 @@ export type MatchStatus =
   | 'CANCELED'
   | (string & {});
 
-export type ConfidenceTier = 'HIGH' | 'MEDIUM' | 'LOW' | 'SPECULATIVE';
+export type ConfidenceTier = 'VERY_HIGH' | 'HIGH' | 'MEDIUM' | 'MODERATE' | 'LOW' | 'SPECULATIVE';
 export type ModelConfidence = ConfidenceTier;
 export type RiskTier = 'HIGH' | 'MEDIUM' | 'LOW' | 'SPECULATIVE' | 'SAFE' | 'BALANCED' | 'BOLD' | (string & {});
 export type QualificationStatus = 'QUALIFIED' | 'PENDING' | 'REJECTED' | 'ABSTAINED' | 'BLOCKED' | (string & {});
-export type SettlementStatus = 'PENDING' | 'WON' | 'HALF_WON' | 'LOST' | 'HALF_LOST' | 'PUSH' | 'VOID';
+export type SettlementStatus = 'PENDING' | 'WON' | 'HALF_WON' | 'LOST' | 'HALF_LOST' | 'PUSH' | 'VOID' | 'AWAITING_GOAL_DATA';
 
 export type MarketCategory =
   | 'RESULT'
@@ -103,7 +103,7 @@ export interface Fixture {
   id: string;
   providerId?: string;
   sport?: Sport;
-  competition: Competition;
+  competition?: Competition;
   competitionId?: string;
   homeTeam: Team;
   awayTeam: Team;
@@ -129,8 +129,8 @@ export interface Fixture {
   season?: string;
   minute?: number | null;
   odds?: VerifiedMatchOdds | null;
-  verifiedOdds?: VerifiedMatchOdds[] | null;
-  serverStats?: FixtureServerStats;
+  verifiedOdds?: VerifiedMatchOdds | any | null;
+  serverStats?: FixtureServerStats | any;
   writtenExplanation?: WrittenMatchExplanation;
   topPick?: MarketPrediction | null;
   predictions?: MarketPrediction[];
@@ -139,6 +139,7 @@ export interface Fixture {
   predictionLocked?: boolean;
   lockedLabel?: string;
   isStale?: boolean;
+  basketballStats?: any;
   [key: string]: any;
 }
 
@@ -165,20 +166,34 @@ export interface MultiGoalsMeta {
   min?: number;
   max?: number;
   bandLabel?: string;
-  scope?: string;
+  scope?: 'home' | 'away' | 'first_half' | 'full_match';
   [key: string]: any;
 }
 
 export interface GoalRunsMeta {
   side?: string;
   threshold?: number;
+  homeXg?: number;
+  awayXg?: number;
+  totalXg?: number;
+  streakLength?: number;
+  streakProb?: number;
+  outcome?: string;
   [key: string]: any;
 }
 
 export interface MarketPrediction {
+  id?: string;
   marketCode: string;
   marketName?: string;
+  marketScope?: string;
   category?: MarketCategory;
+  marketCategory?: MarketCategory;
+  optionType?: string;
+  handicapLine?: number | null;
+  marketOdds?: number | null;
+  priceSource?: string;
+  uncertaintySpread?: number | null;
   period?: MarketPeriod;
   selection: string;
   line?: number;
@@ -197,8 +212,13 @@ export interface MarketPrediction {
   settlementStatus?: SettlementStatus;
   actualStatValue?: number | string | null;
   lineComparisonText?: string | null;
-  evidence?: PickEvidence[];
+  evidence?: PickEvidence | any;
   reasoning?: string;
+  headlineSelectionReason?: string;
+  rawModelProbability?: number;
+  isSpeculative?: boolean;
+  experimentalLabel?: string;
+  plainEnglishReason?: string;
   isHeadline?: boolean;
   isMarketPrimary?: boolean;
   bookmakerName?: string | null;
@@ -288,13 +308,26 @@ export interface PredictionExplanation {
 }
 
 export type FactorCode = string;
-export type MissingFactorFlag = string;
+export type MissingFactorFlag =
+  | string
+  | {
+      factorCode?: string;
+      factorName?: string;
+      reason?: string;
+      uncertaintyPenalty?: number;
+      [key: string]: any;
+    };
 export type StateTag = string;
-export type LiveStateStatus = string;
+export type LiveStateStatus = string | Record<string, any>;
 
 export interface FactorContribution {
-  code: FactorCode;
-  label: string;
+  code?: FactorCode;
+  label?: string;
+  factorCode?: string;
+  factorName?: string;
+  direction?: string;
+  impactDescription?: string;
+  magnitude?: number;
   weight?: number;
   value?: number;
   impact?: number;
@@ -303,15 +336,23 @@ export interface FactorContribution {
 }
 
 export interface ContextFactorMeasurement {
-  code: FactorCode;
-  label: string;
-  homeValue?: number | null;
-  awayValue?: number | null;
+  code?: FactorCode;
+  label?: string;
+  factorCode?: string;
+  factorName?: string;
+  category?: string;
+  homeValue?: number | string | null;
+  awayValue?: number | string | null;
   delta?: number | null;
   score?: number | null;
   reliability?: number | null;
   sampleSize?: number | null;
   summary?: string;
+  description?: string;
+  marketWeights?: Partial<Record<MarketCategory, number>>;
+  isMeasured?: boolean;
+  isMissing?: boolean;
+  shrinkageApplied?: number;
   missing?: boolean;
   [key: string]: any;
 }
@@ -326,14 +367,18 @@ export interface FixtureStateTagInfo {
 
 export interface SituationalPatternInsight {
   code?: string;
-  label: string;
-  description: string;
+  name?: string;
+  category?: string;
+  label?: string;
+  description?: string;
   impact?: number;
   [key: string]: any;
 }
 
 export interface SimilarFixturesComparison {
-  sampleSize: number;
+  sampleSize?: number;
+  similarMatchesCount?: number;
+  similarMatches?: Array<Record<string, any>>;
   homeWinRate?: number;
   drawRate?: number;
   awayWinRate?: number;
@@ -361,13 +406,15 @@ export interface AttackingDefendingMatchup {
   [key: string]: any;
 }
 
-export interface FixtureProfile {
-  label?: string;
-  tempo?: string;
-  goalExpectation?: string;
-  volatility?: string;
-  [key: string]: any;
-}
+export type FixtureProfile =
+  | string
+  | {
+      label?: string;
+      tempo?: string;
+      goalExpectation?: string;
+      volatility?: string;
+      [key: string]: any;
+    };
 
 export interface H2HPanelData {
   matchesCount?: number;
@@ -394,29 +441,37 @@ export interface FixtureContext {
   homeMatchesCount?: number;
   awayMatchesCount?: number;
   dataCoverage?: number;
-  factors?: ContextFactorMeasurement[];
+  factors?: any;
   missingFactors?: MissingFactorFlag[];
-  stateTags?: FixtureStateTagInfo[];
+  stateTags?: any[];
   h2h?: H2HPanelData;
   odds?: VerifiedMatchOdds | null;
-  verifiedOdds?: VerifiedMatchOdds[] | null;
+  verifiedOdds?: VerifiedMatchOdds | any | null;
   [key: string]: any;
 }
 
 export interface LineupPlayer {
   id?: string | number;
-  name: string;
+  playerId?: string;
+  name?: string;
+  playerName?: string;
   number?: number | null;
   position?: string | null;
   grid?: string | null;
   rating?: number | null;
   isCaptain?: boolean;
+  isStarter?: boolean;
+  isKeyPlayer?: boolean;
+  minutesPlayed?: number;
+  goals?: number;
+  assists?: number;
   [key: string]: any;
 }
 
 export interface SubstituteOption {
   id?: string | number;
-  name: string;
+  name?: string;
+  playerName?: string;
   position?: string | null;
   impactScore?: number | null;
   [key: string]: any;
@@ -424,8 +479,17 @@ export interface SubstituteOption {
 
 export interface PlayerContribution {
   playerId?: string | number;
-  name: string;
+  name?: string;
+  playerName?: string;
+  team?: string;
   position?: string | null;
+  minutesPlayed?: number;
+  goals?: number;
+  assists?: number;
+  xG?: number;
+  goalShare?: number;
+  isPenaltyTaker?: boolean;
+  isCornerTaker?: boolean;
   contribution?: number;
   rating?: number | null;
   status?: string;
@@ -437,8 +501,10 @@ export interface TeamLineup {
   teamName?: string;
   formation?: string | null;
   coach?: string | null;
-  startingXI: LineupPlayer[];
-  substitutes: LineupPlayer[];
+  startingXI?: LineupPlayer[];
+  substitutes?: LineupPlayer[];
+  starters?: LineupPlayer[];
+  bench?: LineupPlayer[];
   confirmed?: boolean;
   [key: string]: any;
 }
@@ -453,7 +519,8 @@ export interface LineupComparison {
 
 export interface PickRevisionRecord {
   id?: string;
-  timestamp: string;
+  timestamp?: string;
+  recordedAt?: string;
   previousPick?: string | null;
   newPick?: string | null;
   reason?: string;
@@ -473,9 +540,13 @@ export interface FixtureLineupState {
 
 export interface CalibrationBucket {
   binRange: string;
-  predictedAvg: number;
-  actualRate: number;
-  count: number;
+  binCenter?: number;
+  predictedAvg?: number;
+  predictedProbMean?: number;
+  actualRate?: number;
+  observedFrequency?: number;
+  count?: number;
+  sampleCount?: number;
   [key: string]: any;
 }
 

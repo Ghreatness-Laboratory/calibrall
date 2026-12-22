@@ -803,9 +803,12 @@ export default function PredictionsPage() {
   };
   const dayLabelMap: Record<DayFilterType, string> = {
     ALL: 'All days',
+    yesterday: 'Yesterday',
     today: 'Today',
     tomorrow: 'Tomorrow',
     weekend: 'Weekend',
+    next7: 'Next 7 days',
+    upcoming: 'Upcoming',
   };
 
   const oddsBannerAccent = isBasketball

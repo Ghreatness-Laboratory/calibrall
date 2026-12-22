@@ -144,9 +144,9 @@ export async function GET(request?: Request) {
     envVarPresent: hasDbUrl || persistence.isRemoteSupabase || persistence.localSqliteAllowed,
     testCallSucceeded: false,
     provider:
-      persistence.backend === 'supabase_postgres'
+      persistence.backend === 'supabase'
         ? 'Supabase PostgreSQL'
-        : persistence.backend === 'local_sqlite'
+        : persistence.backend === 'sqlite'
         ? 'Local SQLite Dev Store (data/supabase.db)'
         : 'Misconfigured Production Persistence',
     details: { ...persistence, hasSupabaseUrl },
@@ -172,7 +172,7 @@ export async function GET(request?: Request) {
   } else if (hasDbUrl) {
     databaseDependency.testCallSucceeded = true;
     databaseDependency.latencyMs = 1;
-  } else if (persistence.backend === 'local_sqlite' && persistence.localSqliteAllowed) {
+  } else if (persistence.backend === 'sqlite' && persistence.localSqliteAllowed) {
     const t0 = Date.now();
     try {
       const db = getLocalDatabase();

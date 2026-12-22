@@ -12,6 +12,7 @@ import {
 import { matchesStore } from '../src/lib/data/matchesStore';
 import { getFootballDataProvider } from '../src/lib/data/provider';
 import { serverCache } from '../src/lib/cache/serverCache';
+import { syncBasketballFixturesOnly } from '../src/lib/basketball/liveSync';
 
 function getGithubWorkflowMeta() {
   const workflowName = process.env.GITHUB_WORKFLOW?.trim() || 'Season Catch-Up Results';
@@ -144,6 +145,15 @@ async function runDirectInRunner(reset: boolean): Promise<void> {
         );
         if (!rec.ok || rec.status !== 'PARTIAL') break;
       }
+    }
+
+    try {
+      const bbSync = await syncBasketballFixturesOnly('full');
+      console.log(
+        `[catchup-results:basketball] status=${bbSync.status} upserted=${bbSync.totalGamesUpserted} errors=${bbSync.errors.length}`
+      );
+    } catch (bbErr: any) {
+      console.warn(`[catchup-results:basketball] warning: ${bbErr?.message || bbErr}`);
     }
 
     await recordCatchupJobState('ONLINE', { successAt: new Date().toISOString() });

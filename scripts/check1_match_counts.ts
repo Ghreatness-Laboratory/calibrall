@@ -12,7 +12,7 @@ const clubs = [
 
 const refTime = new Date('2026-10-31T15:00:00Z').getTime();
 const window120Start = refTime - 120 * 24 * 60 * 60 * 1000;
-const allStored = Array.from(matchesStore.inMemoryMatches.values());
+const allStored: any[] = Array.from((matchesStore as any).inMemoryMatches.values());
 
 console.log('EVALUATION REFERENCE DATE: 2026-10-31T15:00:00Z');
 console.log('120-DAY ROLLING WINDOW: ' + new Date(window120Start).toISOString().slice(0, 10) + ' to 2026-10-31');

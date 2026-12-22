@@ -24,7 +24,7 @@ import {
 } from '../src/lib/basketball/sources/espnScoreboardSource';
 import { fetchEuroLeagueSeason } from '../src/lib/basketball/sources/euroleagueSource';
 import { syncBasketballTeamLogosFromMap } from '../src/lib/data/teamLogosService';
-import { getLocalDatabase } from '../src/lib/supabase/client';
+import { getLocalDatabase, persistenceBackendInfo, supabase } from '../src/lib/supabase/client';
 import { chunkArray } from '../src/lib/supabase/pagination';
 
 interface BackfillCheckpoint {
@@ -67,7 +67,53 @@ function saveCheckpoint(filePath: string, checkpoint: BackfillCheckpoint): void 
   fs.writeFileSync(filePath, JSON.stringify(checkpoint, null, 2), 'utf8');
 }
 
+const CHECKPOINT_STEP_KEY = 'basketball_backfill';
+
+async function loadCheckpointAsync(filePath: string): Promise<BackfillCheckpoint> {
+  const backend = persistenceBackendInfo();
+  if (backend.isRemoteSupabase && supabase) {
+    try {
+      const { data } = await supabase
+        .from('sync_step_state')
+        .select('metadata, updated_at')
+        .eq('step_key', CHECKPOINT_STEP_KEY)
+        .maybeSingle();
+      const steps = (data?.metadata as any)?.completedSteps;
+      if (Array.isArray(steps)) {
+        return { completedSteps: steps.map(String), updatedAt: String(data?.updated_at || '') };
+      }
+    } catch {
+      // fall through to file checkpoint
+    }
+  }
+  return loadCheckpoint(filePath);
+}
+
+async function saveCheckpointAsync(filePath: string, checkpoint: BackfillCheckpoint): Promise<void> {
+  checkpoint.updatedAt = new Date().toISOString();
+  const backend = persistenceBackendInfo();
+  if (backend.isRemoteSupabase && supabase) {
+    try {
+      await supabase.from('sync_step_state').upsert(
+        {
+          step_key: CHECKPOINT_STEP_KEY,
+          status: 'PARTIAL',
+          sport: 'basketball',
+          metadata: { completedSteps: checkpoint.completedSteps },
+          updated_at: checkpoint.updatedAt,
+        },
+        { onConflict: 'step_key' }
+      );
+      return;
+    } catch (err: any) {
+      console.warn(`Supabase checkpoint write warning: ${err?.message || err}`);
+    }
+  }
+  saveCheckpoint(filePath, checkpoint);
+}
+
 function compactLocalSqlite(): void {
+  if (!persistenceBackendInfo().isLocalSqlite) return;
   const db = getLocalDatabase();
   if (!db) return;
   try {
@@ -80,11 +126,16 @@ function compactLocalSqlite(): void {
 }
 
 async function main() {
+  const tStart = Date.now();
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
   const fillHalfScores = args.includes('--fill-half-scores');
   const resume = args.includes('--resume');
   const skipLogos = args.includes('--skip-logos');
+  const budgetArg = args.find((a) => a.startsWith('--time-budget-ms='))?.split('=')[1];
+  const timeBudgetMs = budgetArg && Number.isFinite(Number(budgetArg)) ? Math.max(10_000, Number(budgetArg)) : 0;
+  const isBudgetExceeded = () => timeBudgetMs > 0 && Date.now() - tStart >= timeBudgetMs;
+
   const halfFillSeasonsArg = args.find((a) => a.startsWith('--half-seasons='))?.split('=')[1];
   const halfFillSeasonsFilter = halfFillSeasonsArg
     ? new Set(halfFillSeasonsArg.split(',').map((s) => s.trim()))
@@ -93,34 +144,44 @@ async function main() {
     | BasketballLeague
     | undefined;
 
+  const backend = persistenceBackendInfo();
+  if (!dryRun && !backend.isConfigured) {
+    throw new Error(backend.message);
+  }
+
   const targetLeagues: BasketballLeague[] = leagueArg
     ? [leagueArg]
     : ['NBA', 'NCAAB', 'EUROLEAGUE'];
 
   const checkpointPath = path.join(process.cwd(), '.tmp', 'bb_backfill_checkpoint.json');
   const checkpoint: BackfillCheckpoint = resume
-    ? loadCheckpoint(checkpointPath)
+    ? await loadCheckpointAsync(checkpointPath)
     : { completedSteps: [], updatedAt: new Date().toISOString() };
   const doneSet = new Set(checkpoint.completedSteps);
 
-  const markStepDone = (key: string) => {
+  const markStepDone = async (key: string) => {
     if (dryRun) return;
     if (!doneSet.has(key)) {
       doneSet.add(key);
       checkpoint.completedSteps.push(key);
-      saveCheckpoint(checkpointPath, checkpoint);
+      await saveCheckpointAsync(checkpointPath, checkpoint);
     }
   };
 
-  const sizeBefore = getDbFileStats();
+  let pausedForBudget = false;
+  const sizeBefore = backend.isLocalSqlite ? getDbFileStats() : null;
 
   console.log('=== CALIBRALL BASKETBALL BACKFILL RUNNER ===');
-  console.log(`Mode: ${dryRun ? 'DRY RUN (no DB writes)' : 'LIVE WRITE'} | Resume: ${resume ? 'ON' : 'OFF'}`);
+  console.log(
+    `Backend: ${backend.backend} | Mode: ${dryRun ? 'DRY RUN (no DB writes)' : 'LIVE WRITE'} | Resume: ${resume ? 'ON' : 'OFF'}${timeBudgetMs > 0 ? ` | Budget: ${timeBudgetMs}ms` : ''}`
+  );
   console.log(`Leagues: ${targetLeagues.join(', ')}`);
   console.log(`ESPN historical half-score gap-fill: ${fillHalfScores ? 'ENABLED' : 'OFF'}`);
-  console.log(
-    `SQLite size BEFORE: db=${formatBytes(sizeBefore.dbBytes)} wal=${formatBytes(sizeBefore.walBytes)} shm=${formatBytes(sizeBefore.shmBytes)} total=${formatBytes(sizeBefore.totalBytes)}\n`
-  );
+  if (sizeBefore) {
+    console.log(
+      `SQLite size BEFORE: db=${formatBytes(sizeBefore.dbBytes)} wal=${formatBytes(sizeBefore.walBytes)} shm=${formatBytes(sizeBefore.shmBytes)} total=${formatBytes(sizeBefore.totalBytes)}\n`
+    );
+  }
 
   const allEspnLogoUrls: Record<string, string> = {};
 
@@ -145,8 +206,13 @@ async function main() {
         console.log(
           `  [EUROLEAGUE ${season}] read=${res.rowsRead} valid=${res.games.length} skipped=${res.rowsSkipped} half=${pct}% unresolved=${res.unresolvedTeams.length} written=${dryRun ? 0 : upsert.inserted}`
         );
-        markStepDone(stepKey);
+        await markStepDone(stepKey);
+        if (isBudgetExceeded()) {
+          pausedForBudget = true;
+          break;
+        }
       }
+      if (pausedForBudget) break;
       continue;
     }
 
@@ -167,8 +233,13 @@ async function main() {
       console.log(
         `  [${league} ${season} hoopR] read=${res.rowsRead} valid=${res.games.length} skipped=${res.rowsSkipped} (type=${res.skippedReasons.nonTargetSeasonType}, nonD1/AllStar=${res.skippedReasons.exhibitionOrNonD1}, unres=${res.skippedReasons.unresolvedTeam}) half=${pct}% written=${dryRun ? 0 : upsert.inserted}`
       );
-      markStepDone(stepKey);
+      await markStepDone(stepKey);
+      if (isBudgetExceeded()) {
+        pausedForBudget = true;
+        break;
+      }
     }
+    if (pausedForBudget) break;
 
     // 2) Current season ESPN scoreboard gap-fill in resumable 20-date batches
     const currentDates = getCurrentSeasonDateWindow(CURRENT_BASKETBALL_SEASON);
@@ -203,11 +274,16 @@ async function main() {
       currGamesTotal += espnCurr.games.length;
       currWrittenTotal += dryRun ? 0 : upsertCurr.inserted;
       currSkippedTotal += espnCurr.rowsSkipped;
-      markStepDone(stepKey);
+      await markStepDone(stepKey);
+      if (isBudgetExceeded()) {
+        pausedForBudget = true;
+        break;
+      }
     }
     console.log(
-      `  [${league} ${CURRENT_BASKETBALL_SEASON} ESPN gap-fill] dates=${currentDates.length} batches=${dateBatches.length} games=${currGamesTotal} skipped=${currSkippedTotal} written=${currWrittenTotal}`
+      `  [${league} ${CURRENT_BASKETBALL_SEASON} ESPN gap-fill] dates=${currentDates.length} batches=${dateBatches.length} games=${currGamesTotal} skipped=${currSkippedTotal} written=${currWrittenTotal}${pausedForBudget ? ' (paused: time budget)' : ''}`
     );
+    if (pausedForBudget) break;
 
     // 3) ESPN Team Catalog Logos (all NBA & NCAAB D1 teams)
     if (!skipLogos && !dryRun) {
@@ -255,11 +331,21 @@ async function main() {
           }
           filledTotal += espnHist.games.filter((g) => g.h1_home !== null && g.h1_away !== null).length;
           updatedTotal += upsertHist.inserted;
-          markStepDone(stepKey);
+          await markStepDone(stepKey);
+          if (isBudgetExceeded()) {
+            pausedForBudget = true;
+            break;
+          }
         }
         console.log(`    -> half-scores recovered=${filledTotal} rows updated=${updatedTotal}`);
+        if (pausedForBudget) break;
       }
+      if (pausedForBudget) break;
     }
+  }
+
+  if (pausedForBudget) {
+    console.log(`\nTime budget (${timeBudgetMs}ms) reached — checkpoint saved (${checkpoint.completedSteps.length} steps). Re-run with --resume to continue.`);
   }
 
   if (!dryRun && !skipLogos && Object.keys(allEspnLogoUrls).length > 0) {
@@ -301,13 +387,15 @@ async function main() {
     }
   }
 
-  const sizeAfter = getDbFileStats();
-  console.log(
-    `\nSQLite size BEFORE: db=${formatBytes(sizeBefore.dbBytes)} wal=${formatBytes(sizeBefore.walBytes)} shm=${formatBytes(sizeBefore.shmBytes)} total=${formatBytes(sizeBefore.totalBytes)}`
-  );
-  console.log(
-    `SQLite size AFTER:  db=${formatBytes(sizeAfter.dbBytes)} wal=${formatBytes(sizeAfter.walBytes)} shm=${formatBytes(sizeAfter.shmBytes)} total=${formatBytes(sizeAfter.totalBytes)}`
-  );
+  if (sizeBefore) {
+    const sizeAfter = getDbFileStats();
+    console.log(
+      `\nSQLite size BEFORE: db=${formatBytes(sizeBefore.dbBytes)} wal=${formatBytes(sizeBefore.walBytes)} shm=${formatBytes(sizeBefore.shmBytes)} total=${formatBytes(sizeBefore.totalBytes)}`
+    );
+    console.log(
+      `SQLite size AFTER:  db=${formatBytes(sizeAfter.dbBytes)} wal=${formatBytes(sizeAfter.walBytes)} shm=${formatBytes(sizeAfter.shmBytes)} total=${formatBytes(sizeAfter.totalBytes)}`
+    );
+  }
 }
 
 main().catch((err) => {

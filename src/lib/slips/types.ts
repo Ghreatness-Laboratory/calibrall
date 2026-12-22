@@ -1,3 +1,4 @@
+import type { SlipRiskLevel } from '@/lib/tiers';
 export type SlipSportFilter = 'all' | 'football' | 'basketball';
 export type SlipDayFilter = 'ALL' | 'today' | 'tomorrow' | 'weekend' | 'next_7_days' | string;
 export type SlipOddsBasis = 'real' | 'model_fair' | 'blended';
@@ -118,8 +119,8 @@ export interface SlipCandidateLeg {
 
 export interface BuiltSlip {
   slipId: string;
-  style: string;
-  riskLevel?: 'safe' | 'balanced' | 'bold';
+  style: SlipRiskLevel;
+  riskLevel?: SlipRiskLevel;
   oddsBasis?: SlipOddsBasis;
   targetOdds: number;
   combinedOdds: number;
@@ -152,7 +153,7 @@ export interface SlipBuildRequest {
   day?: SlipDayFilter;
   targetOdds: number;
   style?: string;
-  riskLevel?: 'safe' | 'balanced' | 'bold';
+  riskLevel?: SlipRiskLevel;
   minTier?: SlipMinTierFilter;
   maxLegs?: number;
   exactLegs?: number;
@@ -401,7 +402,7 @@ export interface SlipAbComparisonSummary {
 }
 
 export interface SlipModeExpectationSummary {
-  riskLevel: 'safe' | 'balanced' | 'bold';
+  riskLevel: SlipRiskLevel;
   label: string;
   minLegProbPct?: number;
   maxLegs?: number;

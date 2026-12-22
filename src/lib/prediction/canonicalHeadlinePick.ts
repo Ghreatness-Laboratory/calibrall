@@ -1,4 +1,5 @@
 import {
+  ConfidenceTier,
   Fixture,
   FixtureContext,
   MarketPrediction,
@@ -109,7 +110,7 @@ function buildFallbackPredictionFromExplanation(
     isValidated: true,
     validationStatus: 'validated',
     riskTier: tier === 'HIGH' ? 'SAFE' : tier === 'MEDIUM' ? 'MODERATE' : 'RISKY',
-    confidenceTier: tier,
+    confidenceTier: tier as ConfidenceTier,
     confidenceScore: Math.round(prob * 100),
     plainEnglishReason: cleanDisplayText(expl.oneLineSummary),
     isTopPick: true,
@@ -208,7 +209,7 @@ export function applyCanonicalTopPick<T extends CanonicalPickContainer>(
           : scoped?.selection || matched.selection,
         calibratedProbability: canonicalProb,
         confidenceTier:
-          writtenExplanation?.activePickTier || matched.confidenceTier,
+          (writtenExplanation?.activePickTier as ConfidenceTier) || matched.confidenceTier,
         headlineSelectionReason:
           writtenExplanation?.headlineSelectionReason || matched.headlineSelectionReason,
         isTopPick: true,

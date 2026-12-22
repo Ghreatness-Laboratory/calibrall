@@ -1090,6 +1090,8 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
 
       if (
         evaluation.needsHistory ||
+        evaluation.isEarlySeason ||
+        evaluation.projection?.isEarlySeason ||
         evaluation.topPick === null ||
         Boolean(evaluation.abstentionReason)
       ) {

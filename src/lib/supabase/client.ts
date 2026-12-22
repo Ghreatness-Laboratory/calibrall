@@ -6,6 +6,7 @@ export interface PersistenceBackendInfo {
   backend: PersistenceBackendKind;
   isRemoteSupabase: boolean;
   isLocalSqlite: boolean;
+  localSqliteAllowed?: boolean;
   isConfigured: boolean;
   message: string;
 }
@@ -44,7 +45,7 @@ const globalForSqlite = globalThis as unknown as {
 };
 
 export function getLocalDatabase(): any | null {
-  if (typeof window !== 'undefined') return null;
+  if (typeof window !== 'undefined' || isProductionRuntime() || hasRemoteSupabaseEnv) return null;
   if (globalForSqlite.__calibrall_local_sqlite_db) {
     return globalForSqlite.__calibrall_local_sqlite_db;
   }
@@ -479,7 +480,10 @@ function createLocalSqliteClient(db: any): SupabaseClient {
   } as unknown as SupabaseClient;
 }
 
-const _localDb = !hasRemoteSupabaseEnv && typeof window === 'undefined' ? getLocalDatabase() : null;
+const _localDb =
+  !hasRemoteSupabaseEnv && !isProductionRuntime() && typeof window === 'undefined'
+    ? getLocalDatabase()
+    : null;
 
 export const isSupabaseConfigured: boolean = hasRemoteSupabaseEnv || Boolean(_localDb);
 
@@ -500,8 +504,19 @@ export function persistenceBackendInfo(): PersistenceBackendInfo {
       backend: 'supabase',
       isRemoteSupabase: true,
       isLocalSqlite: false,
+      localSqliteAllowed: false,
       isConfigured: true,
       message: 'Connected to Supabase PostgreSQL.',
+    };
+  }
+  if (isProductionRuntime()) {
+    return {
+      backend: 'misconfigured',
+      isRemoteSupabase: false,
+      isLocalSqlite: false,
+      localSqliteAllowed: false,
+      isConfigured: false,
+      message: 'Supabase environment variables are required in production (SQLite is dev-only).',
     };
   }
   const db = getLocalDatabase();
@@ -510,6 +525,7 @@ export function persistenceBackendInfo(): PersistenceBackendInfo {
       backend: 'sqlite',
       isRemoteSupabase: false,
       isLocalSqlite: true,
+      localSqliteAllowed: true,
       isConfigured: true,
       message: 'Using local SQLite database (data/supabase.db).',
     };
@@ -518,6 +534,7 @@ export function persistenceBackendInfo(): PersistenceBackendInfo {
     backend: 'memory',
     isRemoteSupabase: false,
     isLocalSqlite: false,
+    localSqliteAllowed: true,
     isConfigured: true,
     message: 'Using in-memory fallback store (no external database configured).',
   };

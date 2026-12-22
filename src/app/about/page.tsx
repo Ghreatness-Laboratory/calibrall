@@ -50,10 +50,13 @@ export default function AboutPage() {
       <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 sm:p-5 space-y-2">
         <h2 className="font-display text-[15px] font-semibold text-[var(--text)] flex items-center gap-2">
           <Database className="w-4 h-4 text-[var(--accent)]" />
-          <span>Independent statistical workspace</span>
+          <span>Data sources &amp; independent workspace</span>
         </h2>
         <p>
           Calibrall is an informational and statistical research platform. It does not accept bets, process wagers, or act as a bookmaker. Start on the Free plan (top 5 predictions per league and full public record) and confirm that you are 18 or older.
+        </p>
+        <p className="pt-1 border-t border-[var(--line)] text-[12px]">
+          <strong className="text-[var(--text)]">Basketball data:</strong> hoopR / sportsdataverse (CC BY 4.0), ESPN. Historical college schedules and results are sourced from hoopR; live fixtures and current-season results update from ESPN public scoreboards (unofficial endpoint, subject to change or rate limits).
         </p>
       </section>
 

@@ -67,14 +67,20 @@ export default function Footer() {
           </Link>
         </nav>
 
-        {/* Legal line */}
-        <div className="pt-4 border-t border-[var(--line)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11.5px] text-[var(--text-3)] leading-relaxed">
-          <p className="font-medium text-[var(--text-2)]">
-            18+ only. Predictions are probabilities, not guarantees. Gamble responsibly.
+        {/* Data sources & legal line */}
+        <div className="pt-4 border-t border-[var(--line)] space-y-2 text-[11.5px] text-[var(--text-3)] leading-relaxed">
+          <p>
+            <span className="font-semibold text-[var(--text-2)]">Data sources:</span>{' '}
+            Basketball data: hoopR / sportsdataverse (CC BY 4.0), ESPN.
           </p>
-          <p className="text-[11px] text-[var(--text-3)] whitespace-nowrap">
-            © 2026 Ghreatness Labs
-          </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="font-medium text-[var(--text-2)]">
+              18+ only. Predictions are probabilities, not guarantees. Gamble responsibly.
+            </p>
+            <p className="text-[11px] text-[var(--text-3)] whitespace-nowrap">
+              © 2026 Ghreatness Labs
+            </p>
+          </div>
         </div>
       </div>
     </footer>

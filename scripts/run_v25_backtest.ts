@@ -66,7 +66,7 @@ export function runV25WalkForwardBacktest(): V25BacktestReport {
   let totalLogLossV24 = 0;
   let totalLogLossV25 = 0;
 
-  const tierBuckets: Record<ConfidenceTier, { picks: number; hits: number; probSum: number }> = {
+  const tierBuckets: Record<string, { picks: number; hits: number; probSum: number }> = {
     HIGH: { picks: 0, hits: 0, probSum: 0 },
     MEDIUM: { picks: 0, hits: 0, probSum: 0 },
     LOW: { picks: 0, hits: 0, probSum: 0 },

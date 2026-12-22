@@ -76,13 +76,13 @@ function formatKickoffDisplay(iso: string): string {
   return cleanDisplayText(`${dayStr}, ${timeStr}`);
 }
 
-function tierBadgeStyle(tier: 'HIGH' | 'MEDIUM' | 'LOW'): {
+function tierBadgeStyle(tier: string): {
   label: string;
   classes: string;
 } {
-  if (tier === 'HIGH') {
+  if (tier === 'VERY_HIGH' || tier === 'HIGH') {
     return {
-      label: 'High',
+      label: tier === 'VERY_HIGH' ? 'Very High' : 'High',
       classes: 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40',
     };
   }
