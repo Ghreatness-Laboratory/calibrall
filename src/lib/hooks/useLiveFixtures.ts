@@ -142,9 +142,10 @@ function getSavedFixturesKey(
   competitionId?: string,
   status?: string,
   day?: string,
-  view?: 'main' | 'results'
+  view?: 'main' | 'results',
+  timeZone?: string
 ): string {
-  return `${SAVED_FIXTURES_PREFIX}${sport}:${competitionId || 'ALL'}:${status || 'ALL'}:${day || 'ALL'}:${view || 'ALL'}`;
+  return `${SAVED_FIXTURES_PREFIX}${sport}:${competitionId || 'ALL'}:${status || 'ALL'}:${day || 'ALL'}:${view || 'ALL'}:${timeZone || 'UTC'}`;
 }
 
 function readSavedFixturesFromStorage(key: string): SavedFixturesPayload | null {
@@ -226,7 +227,8 @@ export function useLiveFixtures(
   sport: Sport | 'all' = 'football',
   day?: string,
   limit = 25,
-  view?: 'main' | 'results'
+  view?: 'main' | 'results',
+  timeZone?: string
 ): LiveFixturesHookResult {
   const normalizedCompId = normalizeCompParam(competitionId);
   const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 25)));
@@ -311,7 +313,7 @@ export function useLiveFixtures(
 
   const fetchPage = useCallback(
     async (targetPage: number, append: boolean, force = false) => {
-      const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day, view);
+      const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day, view, timeZone);
       const browserOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
 
       try {
@@ -328,6 +330,7 @@ export function useLiveFixtures(
         if (status && status !== 'ALL') query.set('status', status);
         if (day && day !== 'ALL') query.set('day', day);
         if (view) query.set('view', view);
+        if (timeZone) query.set('tz', timeZone);
 
         const res = await fetchFixturesDeduplicated(
           `/api/v1/fixtures?${query.toString()}`,
@@ -473,7 +476,7 @@ export function useLiveFixtures(
         setIsLoadingMore(false);
       }
     },
-    [normalizedCompId, status, sport, day, view, safeLimit, applySavedFallback]
+    [normalizedCompId, status, sport, day, view, timeZone, safeLimit, applySavedFallback]
   );
 
   const load = useCallback(async () => {
@@ -490,7 +493,7 @@ export function useLiveFixtures(
   }, [fetchPage, hasMore, isLoadingMore]);
 
   useEffect(() => {
-    const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day, view);
+    const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day, view, timeZone);
     const stored = readSavedFixturesFromStorage(storageKey);
     pageRef.current = 1;
     setPage(1);
@@ -510,7 +513,7 @@ export function useLiveFixtures(
       setEvaluations({});
     }
     load();
-  }, [normalizedCompId, status, sport, day, view, load]);
+  }, [normalizedCompId, status, sport, day, view, timeZone, load]);
 
   return {
     fixtures,

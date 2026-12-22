@@ -10,7 +10,15 @@ import {
   formatUtcTimeStamp,
 } from '@/lib/data/providerCallLogger';
 import { FIXTURE_STALE_LIMIT_MINUTES } from '@/lib/data/providerBudget';
-import { matchesDayFilter } from '@/lib/utils/dateWindow';
+import {
+  addDaysToIsoDate,
+  formatDateInTimeZone,
+  sanitizeTimeZone,
+} from '@/lib/utils/dateWindow';
+import {
+  matchesBasketballFilters,
+  normalizeBasketballLeagueToCompId,
+} from './fixtureFilter';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { Competition, Fixture, MatchStatus, Team, WrittenMatchAlternate, WrittenMatchExplanation } from '@/types';
 import { generateBasketballExplanation } from '@/lib/prediction/explanationGenerator';
@@ -1106,35 +1114,67 @@ function buildStoredBasketballEvaluation(params: {
   return { fixture, evaluation: evaluated };
 }
 
-function resolveBasketballGameDateRange(day?: string): {
+function resolveBasketballGameDateRange(
+  day?: string,
+  timeZone?: string,
+  now: Date = new Date()
+): {
   mode: 'exact' | 'weekend' | 'window';
   startDate: string;
   endDate: string;
+  paddedStartDate: string;
+  paddedEndDate: string;
+  todayIso: string;
+  tomorrowIso: string;
+  timeZone: string;
 } {
-  const now = new Date();
-  const baseMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const todayIso = new Date(baseMs).toISOString().slice(0, 10);
-  const tomorrowIso = new Date(baseMs + 86_400_000).toISOString().slice(0, 10);
-  const windowStartIso = new Date(baseMs - 10 * 86_400_000).toISOString().slice(0, 10);
-  const windowEndIso = new Date(baseMs + 14 * 86_400_000).toISOString().slice(0, 10);
+  const tz = sanitizeTimeZone(timeZone);
+  const todayIso = formatDateInTimeZone(now, tz);
+  const tomorrowIso = addDaysToIsoDate(todayIso, 1);
+  const windowStartIso = addDaysToIsoDate(todayIso, -10);
+  const windowEndIso = addDaysToIsoDate(todayIso, 14);
+
+  const build = (mode: 'exact' | 'weekend' | 'window', startDate: string, endDate: string) => ({
+    mode,
+    startDate,
+    endDate,
+    // Pad SQL game_date bounds by ±2 days so timezone shifts between kickoff_utc and game_date are never dropped before matchesBasketballFilters runs
+    paddedStartDate: addDaysToIsoDate(startDate, -2),
+    paddedEndDate: addDaysToIsoDate(endDate, 2),
+    todayIso,
+    tomorrowIso,
+    timeZone: tz,
+  });
 
   if (!day || day.trim().toUpperCase() === 'ALL') {
-    return { mode: 'window', startDate: windowStartIso, endDate: windowEndIso };
+    return build('window', windowStartIso, windowEndIso);
   }
   const lower = day.trim().toLowerCase();
   if (lower === 'today') {
-    return { mode: 'exact', startDate: todayIso, endDate: todayIso };
+    return build('exact', todayIso, todayIso);
   }
   if (lower === 'tomorrow') {
-    return { mode: 'exact', startDate: tomorrowIso, endDate: tomorrowIso };
+    return build('exact', tomorrowIso, tomorrowIso);
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(lower)) {
-    return { mode: 'exact', startDate: lower, endDate: lower };
+    return build('exact', lower, lower);
   }
   if (lower === 'weekend') {
-    return { mode: 'weekend', startDate: windowStartIso, endDate: windowEndIso };
+    return build('weekend', windowStartIso, windowEndIso);
   }
-  return { mode: 'window', startDate: windowStartIso, endDate: windowEndIso };
+  return build('window', windowStartIso, windowEndIso);
+}
+
+function buildBbGameSearchTerms(
+  league: string,
+  homeId: string,
+  awayId: string
+): string[] {
+  const homeName = resolveBasketballTeamDisplayName(homeId);
+  const awayName = resolveBasketballTeamDisplayName(awayId);
+  const lgKey = String(league || '').trim().toUpperCase() as BasketballLeague;
+  const compName = BASKETBALL_COMPETITIONS[lgKey]?.name || lgKey;
+  return [homeName, awayName, homeId, awayId, lgKey, compName];
 }
 
 export async function getBasketballFixturesAndEvaluations(options?: {
@@ -1145,6 +1185,8 @@ export async function getBasketballFixturesAndEvaluations(options?: {
   view?: 'main' | 'results';
   page?: number;
   limit?: number;
+  timeZone?: string;
+  searchQuery?: string;
 }): Promise<{
   fixtures: Fixture[];
   evaluationsById: Record<string, BasketballGameEvaluation>;
@@ -1173,47 +1215,75 @@ export async function getBasketballFixturesAndEvaluations(options?: {
   const normStatus = options?.status && options.status !== 'ALL' ? options.status.trim().toUpperCase() : 'ALL';
   const normDay = options?.day && options.day !== 'ALL' ? options.day.trim().toLowerCase() : 'ALL';
   const normView = options?.view === 'main' || options?.view === 'results' ? options.view : 'all';
-  const cacheKey = `bb:fixtures:${normLeagues}:${normStatus}:${normDay}:${normView}:p${safePage}:l${safeLimit}`;
+  const tz = sanitizeTimeZone(options?.timeZone);
+  const normSearch = String(options?.searchQuery || '').trim().toLowerCase();
+  const cacheKey = `bb:fixtures:${normLeagues}:${normStatus}:${normDay}:${normView}:${tz}:${normSearch}:p${safePage}:l${safeLimit}`;
 
   const cachedOut = await serverCache.get<any>(cacheKey);
   if (cachedOut) {
     return cachedOut;
   }
 
+  const now = new Date();
   const syncState = await getProviderSyncState('basketball');
-  const dateRange = resolveBasketballGameDateRange(normDay === 'ALL' ? undefined : normDay);
+  const dateRange = resolveBasketballGameDateRange(normDay === 'ALL' ? undefined : normDay, tz, now);
 
   const lookupNextGameDate = async (): Promise<string | null> => {
     if (!isSupabaseConfigured || !supabase) return null;
     try {
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const afterDate = dateRange.mode === 'exact' && dateRange.endDate >= todayIso ? dateRange.endDate : todayIso;
-      let nq = supabase
-        .from('bb_games')
-        .select('game_date')
-        .gt('game_date', afterDate)
-        .in('status', ['SCHEDULED', 'TIMED', 'IN_PLAY', 'PAUSED'])
-        .order('game_date', { ascending: true })
-        .range(0, 0);
-      if (leagueFilterList && leagueFilterList.length > 0) {
-        if (leagueFilterList.length === 1) nq = nq.eq('league', leagueFilterList[0]);
-        else nq = nq.in('league', leagueFilterList);
-      }
-      const { data: nextRows } = (await nq) as { data: Array<{ game_date?: string }> | null };
-      const raw = nextRows?.[0]?.game_date;
-      if (raw && typeof raw === 'string') return raw.slice(0, 10);
+      const afterDate =
+        dateRange.mode === 'exact' && dateRange.endDate >= dateRange.todayIso
+          ? dateRange.endDate
+          : dateRange.todayIso;
+
+      const findNextForLeagues = async (leagues: string[] | null): Promise<string | null> => {
+        const queryBatch = async (strictlyAfter: boolean): Promise<string | null> => {
+          let nq = supabase!
+            .from('bb_games')
+            .select('game_date, kickoff_utc')
+            .in('status', ['SCHEDULED', 'TIMED', 'IN_PLAY', 'PAUSED'])
+            .order('game_date', { ascending: true })
+            .order('kickoff_utc', { ascending: true })
+            .range(0, strictlyAfter ? 49 : 299);
+          nq = strictlyAfter ? nq.gt('game_date', afterDate) : nq.gte('game_date', afterDate);
+          if (leagues && leagues.length > 0) {
+            if (leagues.length === 1) nq = nq.eq('league', leagues[0]);
+            else nq = nq.in('league', leagues);
+          }
+          const { data: nextRows } = (await nq) as {
+            data: Array<{ game_date?: string; kickoff_utc?: string }> | null;
+          };
+          const candidates: string[] = [];
+          for (const row of nextRows || []) {
+            const kickoffRaw = row.kickoff_utc
+              ? String(row.kickoff_utc)
+              : row.game_date
+              ? `${String(row.game_date).slice(0, 10)}T19:00:00Z`
+              : '';
+            const ts = Date.parse(kickoffRaw);
+            if (!Number.isFinite(ts)) continue;
+            const localDate = formatDateInTimeZone(new Date(ts), tz);
+            if (localDate > afterDate) {
+              candidates.push(localDate);
+            }
+          }
+          if (candidates.length > 0) {
+            candidates.sort();
+            return candidates[0];
+          }
+          return null;
+        };
+
+        // First scan game_date >= afterDate to catch timezone-rollover games, then fall back to strictly > afterDate
+        return (await queryBatch(false)) || (await queryBatch(true));
+      };
+
+      const directNext = await findNextForLeagues(leagueFilterList);
+      if (directNext) return directNext;
 
       // If a specific league had no upcoming games, fall back to any league's next scheduled game
       if (leagueFilterList && leagueFilterList.length > 0) {
-        const { data: anyRows } = (await supabase
-          .from('bb_games')
-          .select('game_date')
-          .gt('game_date', afterDate)
-          .in('status', ['SCHEDULED', 'TIMED', 'IN_PLAY', 'PAUSED'])
-          .order('game_date', { ascending: true })
-          .range(0, 0)) as { data: Array<{ game_date?: string }> | null };
-        const anyRaw = anyRows?.[0]?.game_date;
-        if (anyRaw && typeof anyRaw === 'string') return anyRaw.slice(0, 10);
+        return await findNextForLeagues(null);
       }
     } catch {
       // non-fatal
@@ -1249,75 +1319,88 @@ export async function getBasketballFixturesAndEvaluations(options?: {
     return emptyResponse(leagueFilterList !== null && leagueFilterList.length === 0 ? undefined : 'Database unconfigured');
   }
 
-  const cutoff24hIso = new Date(Date.now() - 86_400_000).toISOString();
-  const applyBbFilters = (q: any, useWindowBounds = true) => {
+  const cutoff24hIso = new Date(now.getTime() - 86_400_000).toISOString();
+  const competitionIdsForFilter =
+    leagueFilterList && leagueFilterList.length > 0
+      ? leagueFilterList.map((lg) => normalizeBasketballLeagueToCompId(lg))
+      : null;
+
+  const sortAsc = normView !== 'results';
+  const { data: fetchedRows, error } = await fetchAllRows<any>((from, to) => {
+    let q = supabase!
+      .from('bb_games')
+      .select('*')
+      .order('game_date', { ascending: sortAsc })
+      .order('kickoff_utc', { ascending: sortAsc })
+      .order('id', { ascending: sortAsc })
+      .range(from, to);
+
     if (leagueFilterList && leagueFilterList.length > 0) {
       if (leagueFilterList.length === 1) q = q.eq('league', leagueFilterList[0]);
       else q = q.in('league', leagueFilterList);
     }
-    if (normStatus !== 'ALL') {
-      if (normStatus === 'FINISHED') {
-        q = q.eq('status', 'FINISHED');
-      } else if (normStatus === 'TIMED' || normStatus === 'SCHEDULED') {
-        q = q.in('status', ['SCHEDULED', 'IN_PLAY', 'PAUSED']);
-      } else {
-        q = q.eq('status', normStatus);
-      }
-    }
-    if (useWindowBounds && normView !== 'results') {
-      q = q.gte('game_date', dateRange.startDate).lte('game_date', dateRange.endDate);
-    }
-    if (normView === 'main') {
-      q = q.gte('kickoff_utc', cutoff24hIso);
-    } else if (normView === 'results') {
+    if (normView !== 'results') {
+      q = q.gte('game_date', dateRange.paddedStartDate).lte('game_date', dateRange.paddedEndDate);
+    } else {
       q = q.lt('kickoff_utc', cutoff24hIso);
     }
     return q;
-  };
+  });
 
-  let rawGames: any[] = [];
-  let totalCount = 0;
-  const sortAsc = normView !== 'results';
+  const filteredRows =
+    !error && Array.isArray(fetchedRows)
+      ? fetchedRows.filter((r: any) => {
+          const compId = normalizeBasketballLeagueToCompId(r.league);
+          if (!compId) return false;
+          const kickoff = r.kickoff_utc
+            ? String(r.kickoff_utc)
+            : r.game_date
+            ? `${String(r.game_date).slice(0, 10)}T19:00:00Z`
+            : null;
+          return matchesBasketballFilters(
+            {
+              id: String(r.id),
+              competitionId: compId,
+              kickoffTime: kickoff,
+              status: r.status,
+              searchTerms: normSearch
+                ? buildBbGameSearchTerms(r.league, r.home_id, r.away_id)
+                : undefined,
+            },
+            {
+              competitionIds: competitionIdsForFilter,
+              day: normDay === 'ALL' ? 'ALL' : normDay,
+              status: normStatus,
+              view: normView,
+              searchQuery: normSearch,
+              timeZone: tz,
+              now,
+            }
+          );
+        })
+      : [];
 
-  if (hasLimit && dateRange.mode !== 'weekend') {
-    const offset = (safePage - 1) * safeLimit;
-    let q = supabase
-      .from('bb_games')
-      .select('*', { count: 'exact' })
-      .order('game_date', { ascending: sortAsc })
-      .order('kickoff_utc', { ascending: sortAsc })
-      .order('id', { ascending: sortAsc })
-      .range(offset, offset + safeLimit - 1);
-    q = applyBbFilters(q, true);
-    const { data, count, error } = (await q) as { data: any[] | null; count: number | null; error: any };
-    if (!error && Array.isArray(data)) {
-      rawGames = data;
-      totalCount = typeof count === 'number' ? count : data.length;
-    }
-  } else {
-    const { data, error } = await fetchAllRows<any>((from, to) => {
-      let q = supabase
-        .from('bb_games')
-        .select('*')
-        .order('game_date', { ascending: sortAsc })
-        .order('kickoff_utc', { ascending: sortAsc })
-        .order('id', { ascending: sortAsc })
-        .range(from, to);
-      return applyBbFilters(q, true);
-    });
-    if (!error && Array.isArray(data)) {
-      const filteredByWeekend =
-        dateRange.mode === 'weekend'
-          ? data.filter((r: any) =>
-              matchesDayFilter(r.kickoff_utc || `${String(r.game_date).slice(0, 10)}T19:00:00Z`, 'weekend')
-            )
-          : data;
-      totalCount = filteredByWeekend.length;
-      rawGames = hasLimit
-        ? filteredByWeekend.slice((safePage - 1) * safeLimit, safePage * safeLimit)
-        : filteredByWeekend.slice(0, 150);
-    }
-  }
+  // Sort consistently before pagination: live -> upcoming (asc) -> finished (desc)
+  filteredRows.sort((a: any, b: any) => {
+    const aStatus = String(a.status || 'SCHEDULED').toUpperCase();
+    const bStatus = String(b.status || 'SCHEDULED').toUpperCase();
+    const aLive = aStatus === 'IN_PLAY' || aStatus === 'PAUSED' ? 0 : 1;
+    const bLive = bStatus === 'IN_PLAY' || bStatus === 'PAUSED' ? 0 : 1;
+    if (aLive !== bLive) return aLive - bLive;
+
+    const aFin = aStatus === 'FINISHED' ? 1 : 0;
+    const bFin = bStatus === 'FINISHED' ? 1 : 0;
+    if (aFin !== bFin) return aFin - bFin;
+
+    const aMs = Date.parse(a.kickoff_utc || `${String(a.game_date).slice(0, 10)}T19:00:00Z`) || 0;
+    const bMs = Date.parse(b.kickoff_utc || `${String(b.game_date).slice(0, 10)}T19:00:00Z`) || 0;
+    return aFin === 1 ? bMs - aMs : aMs - bMs;
+  });
+
+  let totalCount = filteredRows.length;
+  let rawGames: any[] = hasLimit
+    ? filteredRows.slice((safePage - 1) * safeLimit, safePage * safeLimit)
+    : filteredRows.slice(0, 150);
 
   // Offseason / quiet window fallback when ALL day filter yields 0 games in [-10d..+14d]
   if (rawGames.length === 0 && totalCount === 0 && normDay === 'ALL' && normView !== 'main') {
@@ -1581,7 +1664,13 @@ export async function getBasketballFixtureByIdFromDb(gameId: string): Promise<{
 
 export async function getBasketballCompetitionsSummary(
   day?: string,
-  options?: { includeEmpty?: boolean }
+  options?: {
+    includeEmpty?: boolean;
+    status?: string;
+    view?: 'main' | 'results' | 'all';
+    timeZone?: string;
+    searchQuery?: string;
+  }
 ) {
   const { getCanonicalCompetition, loadCanonicalCompetitionCatalog } = await import('@/lib/data/canonicalCompetitions');
   const canonicalCatalog = await loadCanonicalCompetitionCatalog('basketball');
@@ -1608,22 +1697,32 @@ export async function getBasketballCompetitionsSummary(
     EUROLEAGUE: 0,
   };
 
+  const now = new Date();
+  const tz = sanitizeTimeZone(options?.timeZone);
+  const normDay = day && day.trim().toUpperCase() !== 'ALL' ? day.trim().toLowerCase() : 'ALL';
+  const normStatus = options?.status && options.status !== 'ALL' ? options.status.trim().toUpperCase() : 'ALL';
+  const normView: 'main' | 'results' | 'all' =
+    options?.view === 'main' || options?.view === 'results' ? options.view : 'all';
+  const normSearch = String(options?.searchQuery || '').trim().toLowerCase();
+  const dateRange = resolveBasketballGameDateRange(normDay === 'ALL' ? undefined : normDay, tz, now);
+  const cutoff24hIso = new Date(now.getTime() - 86_400_000).toISOString();
+
   if (isSupabaseConfigured && supabase) {
     try {
-      const now = new Date();
-      const startDt = new Date(now.getTime() - 10 * 86_400_000).toISOString().slice(0, 10);
-      const endDt = new Date(now.getTime() + 14 * 86_400_000).toISOString().slice(0, 10);
-
       const [{ data: rawBb }, rpcRes] = await Promise.all([
-        fetchAllRows<any>((from, to) =>
-          supabase!
+        fetchAllRows<any>((from, to) => {
+          let q = supabase!
             .from('bb_games')
-            .select('id, league, game_date, kickoff_utc, home_id, away_id, source')
-            .gte('game_date', startDt)
-            .lte('game_date', endDt)
+            .select('id, league, game_date, kickoff_utc, status, home_id, away_id, source')
             .order('id', { ascending: true })
-            .range(from, to)
-        ),
+            .range(from, to);
+          if (normView !== 'results') {
+            q = q.gte('game_date', dateRange.paddedStartDate).lte('game_date', dateRange.paddedEndDate);
+          } else {
+            q = q.lt('kickoff_utc', cutoff24hIso);
+          }
+          return q;
+        }),
         Promise.resolve(supabase.rpc('get_bb_data_status_aggregates')).catch(() => ({ data: null })),
       ]);
 
@@ -1656,8 +1755,34 @@ export async function getBasketballCompetitionsSummary(
         }
         const lg = mapped.code as BasketballLeague;
         if (!(lg in windowCountByLeague)) continue;
-        const kickoff = r.kickoff_utc ? String(r.kickoff_utc) : `${String(r.game_date).slice(0, 10)}T19:00:00Z`;
-        if (day && day.trim().toUpperCase() !== 'ALL' && !matchesDayFilter(kickoff, day)) {
+        const compId = normalizeBasketballLeagueToCompId(lg);
+        const kickoff = r.kickoff_utc
+          ? String(r.kickoff_utc)
+          : r.game_date
+          ? `${String(r.game_date).slice(0, 10)}T19:00:00Z`
+          : null;
+        if (
+          !matchesBasketballFilters(
+            {
+              id: String(r.id),
+              competitionId: compId,
+              kickoffTime: kickoff,
+              status: r.status,
+              searchTerms: normSearch
+                ? buildBbGameSearchTerms(lg, r.home_id, r.away_id)
+                : undefined,
+            },
+            {
+              competitionIds: null,
+              day: normDay === 'ALL' ? 'ALL' : normDay,
+              status: normStatus,
+              view: normView,
+              searchQuery: normSearch,
+              timeZone: tz,
+              now,
+            }
+          )
+        ) {
           continue;
         }
         windowCountByLeague[lg]++;

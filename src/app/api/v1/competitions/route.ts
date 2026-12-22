@@ -23,10 +23,16 @@ export async function GET(request: NextRequest) {
   const sport: Sport | 'all' =
     rawSport === 'basketball' ? 'basketball' : rawSport === 'all' ? 'all' : 'football';
   const day = searchParams.get('day') || undefined;
+  const tz = searchParams.get('tz') || undefined;
+  const status = searchParams.get('status') || undefined;
+  const rawView = (searchParams.get('view') || '').toLowerCase();
+  const view: 'main' | 'results' | 'all' =
+    rawView === 'main' || rawView === 'results' ? rawView : 'all';
+  const searchQuery = searchParams.get('q') || undefined;
   const includeEmptyParam = searchParams.get('include_empty');
   const includeEmpty = includeEmptyParam === null ? true : includeEmptyParam === 'true';
 
-  const cacheKey = `competitions:${sport}:${day || 'ALL'}:${includeEmpty}`;
+  const cacheKey = `competitions:${sport}:${day || 'ALL'}:${status || 'ALL'}:${view}:${tz || 'UTC'}:${searchQuery || ''}:${includeEmpty}`;
   const cached = await serverCache.get<Record<string, any>>(cacheKey);
   if (cached) {
     return NextResponse.json(cached, {
@@ -37,7 +43,13 @@ export async function GET(request: NextRequest) {
   }
 
   if (sport === 'basketball') {
-    const bb = await getBasketballCompetitionsSummary(day, { includeEmpty });
+    const bb = await getBasketballCompetitionsSummary(day, {
+      includeEmpty,
+      status,
+      view,
+      timeZone: tz,
+      searchQuery,
+    });
     const payload = {
       data: bb.competitions,
       groupedByCountry: bb.groupedByCountry,
@@ -46,6 +58,7 @@ export async function GET(request: NextRequest) {
       unmappedFixtures: bb.unmappedFixtures,
       sport: 'basketball',
       day: day || 'ALL',
+      timeZone: tz || 'UTC',
       source: 'database:bb_games',
       timestamp: new Date().toISOString(),
     };

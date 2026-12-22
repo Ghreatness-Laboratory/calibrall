@@ -23,7 +23,13 @@ import {
   getFixtureCanonicalCompetitionId,
   normalizeSelectedCompetitionIds,
 } from '@/lib/data/competitionSearch';
-import { matchesDayFilter, DayFilterType } from '@/lib/utils/dateWindow';
+import { matchesDayFilter, getClientTimeZone, DayFilterType } from '@/lib/utils/dateWindow';
+import {
+  countBasketballByLeague,
+  matchesBasketballFilters,
+  normalizeBasketballLeagueToCompId,
+} from '@/lib/basketball/fixtureFilter';
+import { resolveBasketballTeamDisplayName } from '@/lib/basketball/teamDisplay';
 import { Fixture, MarketPrediction } from '@/types';
 import Link from 'next/link';
 import { RotateCw, Info, Search, Calendar, X, AlertCircle, AlertTriangle, Layers, ChevronRight } from 'lucide-react';
@@ -58,6 +64,16 @@ function MatchesPageInner() {
   const [unmappedFixtures, setUnmappedFixtures] = useState<UnmappedFixtureEntry[]>([]);
   const [showUnmappedDetails, setShowUnmappedDetails] = useState<boolean>(false);
   const [utcTime, setUtcTime] = useState<string>('');
+  const [clientTz, setClientTz] = useState<string>('UTC');
+  const [tzHydrated, setTzHydrated] = useState<boolean>(false);
+  const [nextGames, setNextGames] = useState<Fixture[]>([]);
+  const [nextGamesEvals, setNextGamesEvals] = useState<Record<string, any>>({});
+  const [isLoadingNextGames, setIsLoadingNextGames] = useState<boolean>(false);
+
+  useEffect(() => {
+    setClientTz(getClientTimeZone());
+    setTzHydrated(true);
+  }, []);
 
   useEffect(() => {
     const updateClock = () => {
@@ -172,12 +188,24 @@ function MatchesPageInner() {
   );
 
   const loadCompetitions = useCallback(async () => {
+    if (!tzHydrated && isBasketball) return;
     try {
+      const effectiveDay = activeTab === 'results' ? 'ALL' : selectedDay;
       const params = new URLSearchParams();
       params.set('sport', sport);
       params.set('include_empty', 'true');
-      if (selectedDay && selectedDay !== 'ALL') {
-        params.set('day', selectedDay);
+      if (effectiveDay && effectiveDay !== 'ALL') {
+        params.set('day', effectiveDay);
+      }
+      if (isBasketball) {
+        params.set('tz', clientTz);
+        params.set('view', activeTab);
+        if (selectedStatus && selectedStatus !== 'ALL') {
+          params.set('status', selectedStatus);
+        }
+        if (debouncedSearchQuery.trim()) {
+          params.set('q', debouncedSearchQuery.trim());
+        }
       }
 
       const res = await cachedFetchJson<any>(`/api/v1/competitions?${params.toString()}`, {
@@ -203,7 +231,7 @@ function MatchesPageInner() {
       setApiCompGroups(null);
       setApiTotalFixtures(null);
     }
-  }, [sport, selectedDay]);
+  }, [sport, selectedDay, activeTab, selectedStatus, debouncedSearchQuery, clientTz, tzHydrated, isBasketball]);
 
   useEffect(() => {
     loadCompetitions();
@@ -237,14 +265,71 @@ function MatchesPageInner() {
     sport,
     activeTab === 'results' ? 'ALL' : selectedDay,
     50,
-    activeTab
+    activeTab,
+    isBasketball ? clientTz : undefined
   );
 
-  // Build canonical competition groups: prefer authoritative day-scoped DB API counts,
-  // and cleanly fall back or hydrate from loaded fixtures when API is unavailable or returning empty while cached fixtures exist.
+  const buildFilterableBbItem = useCallback((f: Fixture) => {
+    const compId = normalizeBasketballLeagueToCompId(getFixtureCanonicalCompetitionId(f) || f.competition?.code || '');
+    const homeName = resolveBasketballTeamDisplayName(f.homeTeam);
+    const awayName = resolveBasketballTeamDisplayName(f.awayTeam);
+    return {
+      id: f.id,
+      competitionId: compId,
+      kickoffTime: f.kickoffTime,
+      status: f.status,
+      searchTerms: [
+        homeName,
+        awayName,
+        f.homeTeam?.id || '',
+        f.awayTeam?.id || '',
+        f.homeTeam?.name || '',
+        f.awayTeam?.name || '',
+        f.competition?.name || '',
+        f.competition?.code || '',
+      ],
+    };
+  }, []);
+
+  // Build canonical competition groups:
+  // For basketball, compute counts via the single shared countBasketballByLeague helper when all matching rows are loaded,
+  // and always match /api/v1/competitions (which uses the exact same matchesBasketballFilters helper) when paginated.
   const { compGroups, totalCompetitionsFixtures } = useMemo(() => {
     const apiHasGroups = Array.isArray(apiCompGroups) && apiCompGroups.length > 0;
     const apiCount = typeof apiTotalFixtures === 'number' ? apiTotalFixtures : 0;
+
+    if (isBasketball && !hasMore && selectedCompIds.length === 0 && !isLoading) {
+      const counts = countBasketballByLeague(fixtures.map(buildFilterableBbItem), {
+        day: activeTab === 'results' ? 'ALL' : selectedDay,
+        status: selectedStatus,
+        view: activeTab,
+        searchQuery: debouncedSearchQuery,
+        timeZone: clientTz,
+      });
+      const baseGroups: CountryCompetitionGroup[] = apiHasGroups
+        ? apiCompGroups
+        : buildCompetitionGroupsFromFixtures({
+            fixtures,
+            sport,
+            day: activeTab === 'results' ? 'ALL' : selectedDay,
+            hideZeroFixtures: false,
+          }).groupedByCountry;
+      const updatedGroups = baseGroups.map((grp) => ({
+        ...grp,
+        competitions: grp.competitions.map((c) => {
+          const cid = normalizeBasketballLeagueToCompId(c.id);
+          return {
+            ...c,
+            fixtureCount: counts[cid] ?? 0,
+          };
+        }),
+      }));
+      const totalDerived = Object.values(counts).reduce((sum, n) => sum + n, 0);
+      return {
+        compGroups: updatedGroups,
+        totalCompetitionsFixtures: totalDerived,
+      };
+    }
 
     if (apiHasGroups && (apiCount > 0 || fixtures.length === 0 || selectedCompIds.length > 0)) {
       return {
@@ -271,7 +356,22 @@ function MatchesPageInner() {
       compGroups: derived.groupedByCountry,
       totalCompetitionsFixtures: derived.totalFixtures,
     };
-  }, [apiCompGroups, apiTotalFixtures, fixtures, sport, selectedDay, selectedCompIds.length]);
+  }, [
+    apiCompGroups,
+    apiTotalFixtures,
+    fixtures,
+    sport,
+    selectedDay,
+    selectedCompIds.length,
+    isBasketball,
+    hasMore,
+    isLoading,
+    buildFilterableBbItem,
+    activeTab,
+    selectedStatus,
+    debouncedSearchQuery,
+    clientTz,
+  ]);
 
   const compMetaById = useMemo(() => {
     const map = new Map<string, { name: string; count: number }>();
@@ -457,53 +557,78 @@ function MatchesPageInner() {
 
   const filteredBasketball = useMemo(() => {
     if (!isBasketball) return [];
-    return fixtures.filter((f) => {
-      if (selectedCompSet.size > 0) {
-        const fixtureCompId = getFixtureCanonicalCompetitionId(f);
-        if (!selectedCompSet.has(fixtureCompId)) return false;
-      }
-      if (selectedDay !== 'ALL' && !matchesDayFilter(f.kickoffTime, selectedDay)) {
-        return false;
-      }
-      if (!matchesStatusFilter(f, selectedStatus)) {
-        return false;
-      }
-      if (debouncedSearchQuery.trim() && !fixtureMatchesSearchQuery(f, debouncedSearchQuery)) {
-        return false;
-      }
-      if (selectedBbGroup !== 'ALL') {
-        const ev = evaluations?.[f.id];
-        if (!ev || ev.needsHistory) {
-          return false;
-        }
-        if (selectedBbGroup === 'game_total') {
-          return ev.picks.some((p) => p.marketCategory === 'game_total');
-        }
-        if (selectedBbGroup === 'team_total') {
-          return ev.picks.some(
-            (p) => p.marketCategory === 'home_total' || p.marketCategory === 'away_total'
-          );
-        }
-        if (selectedBbGroup === 'h1_total') {
-          return (
-            ev.picks.some(
-              (p) => p.marketCategory === 'h1_game_total' || p.marketCategory === 'h1_team_total'
-            ) || Boolean(f.basketballStats?.needsH1History)
-          );
-        }
-      }
-      return true;
-    });
+    // Never hide basketball games based on whether they have a pick or passed evidence gates.
+    // Market focus chips highlight/focus that market inside NBAGameCard and display the reason when absent.
+    return fixtures.filter((f) =>
+      matchesBasketballFilters(buildFilterableBbItem(f), {
+        competitionIds: selectedCompIds.length > 0 ? selectedCompIds : null,
+        day: activeTab === 'results' ? 'ALL' : selectedDay,
+        status: selectedStatus,
+        view: activeTab,
+        searchQuery: debouncedSearchQuery,
+        timeZone: clientTz,
+      })
+    );
   }, [
     fixtures,
     debouncedSearchQuery,
     isBasketball,
-    selectedCompSet,
+    selectedCompIds,
     selectedDay,
     selectedStatus,
-    selectedBbGroup,
-    evaluations,
+    activeTab,
+    clientTz,
+    buildFilterableBbItem,
   ]);
+
+  // Fetch up to 6 real upcoming basketball games when "Today" has 0 games so we can show a "Next games" section
+  useEffect(() => {
+    if (
+      !isBasketball ||
+      !tzHydrated ||
+      activeTab !== 'main' ||
+      selectedDay !== 'today' ||
+      isLoading ||
+      filteredBasketball.length > 0 ||
+      !nextGameDate
+    ) {
+      setNextGames([]);
+      setNextGamesEvals({});
+      setIsLoadingNextGames(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingNextGames(true);
+    const params = new URLSearchParams();
+    params.set('sport', 'basketball');
+    params.set('day', nextGameDate);
+    params.set('tz', clientTz);
+    params.set('view', 'main');
+    params.set('limit', '6');
+
+    fetch(`/api/v1/fixtures?${params.toString()}`, { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled) return;
+        const rows: Fixture[] = Array.isArray(json?.data) ? json.data : [];
+        setNextGames(rows);
+        setNextGamesEvals(json?.evaluations && typeof json.evaluations === 'object' ? json.evaluations : {});
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setNextGames([]);
+          setNextGamesEvals({});
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingNextGames(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isBasketball, tzHydrated, activeTab, selectedDay, isLoading, filteredBasketball.length, nextGameDate, clientTz]);
 
   const filteredAllSports = useMemo(() => {
     if (!isMultiSport) return [];
@@ -1184,47 +1309,129 @@ function MatchesPageInner() {
             ))}
           </div>
         ) : (
-          <div
-            data-testid="basketball-empty-state"
-            className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3"
-          >
-            <div className="w-[46px] h-[46px] rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] mx-auto">
-              <Calendar className="w-5 h-5" strokeWidth={2} />
+          <div className="space-y-4">
+            <div
+              data-testid="basketball-empty-state"
+              className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3"
+            >
+              <div className="w-[46px] h-[46px] rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] mx-auto">
+                <Calendar className="w-5 h-5" strokeWidth={2} />
+              </div>
+              <div className="font-display text-[15px] font-semibold text-[var(--text)]">
+                {selectedDay === 'today'
+                  ? formattedNextBbDate
+                    ? `No basketball games today. Next games on ${formattedNextBbDate}`
+                    : 'No basketball games today.'
+                  : 'No games matched these filters'}
+              </div>
+              <p className="text-[12.5px] text-[var(--text-2)] max-w-sm mx-auto leading-[1.5]">
+                {(() => {
+                  const causes: string[] = [];
+                  if (activeTab === 'results') {
+                    causes.push('View: Results');
+                  } else if (selectedDay !== 'ALL') {
+                    const dayLabel =
+                      selectedDay === 'today'
+                        ? `Today (${clientTz})`
+                        : selectedDay === 'tomorrow'
+                        ? `Tomorrow (${clientTz})`
+                        : selectedDay === 'weekend'
+                        ? `Weekend (${clientTz})`
+                        : selectedDay;
+                    causes.push(`Date: ${dayLabel}`);
+                  }
+                  if (selectedCompIds.length > 0) {
+                    const names = selectedCompIds.map(
+                      (id) =>
+                        compMetaById.get(id)?.name ||
+                        CANONICAL_COMPETITIONS_CATALOG[id]?.name ||
+                        id
+                    );
+                    causes.push(`League: ${names.join(', ')}`);
+                  }
+                  if (selectedStatus !== 'ALL') {
+                    const statusLabel =
+                      selectedStatus === 'TIMED'
+                        ? 'Upcoming'
+                        : selectedStatus === 'IN_PLAY'
+                        ? 'Live now'
+                        : selectedStatus === 'FINISHED'
+                        ? 'Completed'
+                        : selectedStatus;
+                    causes.push(`Status: ${statusLabel}`);
+                  }
+                  if (debouncedSearchQuery.trim()) {
+                    causes.push(`Search: "${debouncedSearchQuery.trim()}"`);
+                  }
+                  if (causes.length === 0) {
+                    return 'No basketball games are currently available in this window.';
+                  }
+                  return `Active filters: ${causes.join(' · ')}`;
+                })()}
+              </p>
+              <div className="flex items-center justify-center gap-2 flex-wrap">
+                {selectedDay !== 'ALL' && (
+                  <button
+                    onClick={() => setSelectedDay('ALL')}
+                    type="button"
+                    className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold transition-opacity touch-press"
+                  >
+                    Show all days
+                  </button>
+                )}
+                {hasActiveFilters && (
+                  <button
+                    onClick={handleClearFilters}
+                    type="button"
+                    className="min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--surface)] text-[12.5px] font-medium text-[var(--text)] transition-colors touch-press"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="font-display text-[15px] font-semibold text-[var(--text)]">
-              {selectedDay === 'today'
-                ? formattedNextBbDate
-                  ? `No basketball games today. Next games on ${formattedNextBbDate}`
-                  : 'No basketball games today.'
-                : 'No games scheduled'}
-            </div>
-            <p className="text-[12.5px] text-[var(--text-2)] max-w-xs mx-auto leading-[1.5]">
-              {selectedCompIds.length === 1 && (selectedCompIds[0] === 'comp_nba' || selectedCompIds[0] === 'comp_euroleague')
-                ? 'No games are stored for this league yet. Switch to All leagues to see upcoming NCAAB games.'
-                : selectedDay === 'today' && formattedNextBbDate
-                ? `Switch to All days to view upcoming matchups starting ${formattedNextBbDate}.`
-                : 'No basketball matchups matched the active filters.'}
-            </p>
-            <div className="flex items-center justify-center gap-2 flex-wrap">
-              {selectedDay !== 'ALL' && (
-                <button
-                  onClick={() => setSelectedDay('ALL')}
-                  type="button"
-                  className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold transition-opacity touch-press"
-                >
-                  Show all days
-                </button>
-              )}
-              {hasActiveFilters && (
-                <button
-                  onClick={handleClearFilters}
-                  type="button"
-                  className="min-h-[44px] px-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--surface)] text-[12.5px] font-medium text-[var(--text)] transition-colors touch-press"
-                >
-                  Clear filters
-                </button>
-              )}
-            </div>
+
+            {selectedDay === 'today' && formattedNextBbDate && (
+              <section
+                aria-label={`Next games on ${formattedNextBbDate}`}
+                data-testid="basketball-next-games"
+                className="space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <h2 className="font-display text-[15px] font-bold text-[var(--text)]">
+                    Next games · {formattedNextBbDate}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectedCompIds.length > 0) applyCompetitionIds([]);
+                      setSelectedDay('ALL');
+                    }}
+                    className="text-[12px] font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
+                  >
+                    View all
+                  </button>
+                </div>
+                {isLoadingNextGames ? (
+                  <div className="space-y-2.5 animate-pulse">
+                    {[1, 2].map((i) => (
+                      <div key={i} className="h-32 rounded-[18px] bg-[var(--surface)] border border-[var(--line)]" />
+                    ))}
+                  </div>
+                ) : nextGames.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {nextGames.map((f) => (
+                      <NBAGameCard
+                        key={f.id}
+                        fixture={f}
+                        evaluation={nextGamesEvals[f.id]}
+                        marketGroupFilter={selectedBbGroup}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            )}
           </div>
         )
       ) : filteredFootball.length > 0 ? (

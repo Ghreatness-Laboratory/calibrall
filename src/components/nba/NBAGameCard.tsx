@@ -578,7 +578,15 @@ export default function NBAGameCard({
         </div>
       ) : (
         <div className="bg-[var(--surface-2)] rounded-[12px] p-3 flex items-center justify-between text-[11.5px] text-[var(--text-2)] gap-2 border border-[var(--line)]">
-          <span>Awaiting lines · no qualified totals call</span>
+          <span>
+            {marketGroupFilter === 'h1_total'
+              ? 'No 1st half pick cleared gates'
+              : marketGroupFilter === 'team_total'
+              ? 'No team total pick cleared gates'
+              : marketGroupFilter === 'game_total'
+              ? 'No game total pick cleared gates'
+              : 'Awaiting lines · no qualified totals call'}
+          </span>
           <span className="tabular-nums shrink-0 text-[var(--text)]">
             Proj {projTotalStr} · 1H {h1ProjStr}
           </span>

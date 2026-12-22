@@ -29,6 +29,7 @@ export async function GET(request: Request) {
     rawSport === 'basketball' ? 'basketball' : rawSport === 'all' ? 'all' : 'football';
   const rawCompetitionId = searchParams.get('competition_id') || searchParams.get('league') || undefined;
   const day = searchParams.get('day') || undefined;
+  const tz = searchParams.get('tz') || undefined;
   const status = searchParams.get('status') || undefined;
   const rawView = (searchParams.get('view') || '').toLowerCase();
   const view: 'main' | 'results' | undefined =
@@ -416,6 +417,7 @@ export async function GET(request: Request) {
         status,
         day,
         view,
+        timeZone: tz,
         page,
         limit,
       });
