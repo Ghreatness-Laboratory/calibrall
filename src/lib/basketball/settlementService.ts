@@ -89,6 +89,8 @@ export interface BasketballForwardPickRow {
   kickoffUtc: string | null;
   recordedAt: string;
   modelVersion: string;
+  calibratorVersion?: string | null;
+  calibratorType?: string | null;
   marketCode: BasketballMarketCode;
   marketCategory: BasketballMarketCategory;
   marketLabel: string;
@@ -397,6 +399,8 @@ export async function recordPreTipoffBasketballPicks(params: {
         evidenceLine: pick.evidenceLine,
         side: pick.side,
         passedBaselineGate: pick.passedBaselineGate,
+        calibratorVersion: pick.calibratorVersion || null,
+        calibratorType: pick.calibratorType || null,
       },
       summary: expl.fullSummary,
       reasoning_json: JSON.stringify({
@@ -406,6 +410,8 @@ export async function recordPreTipoffBasketballPicks(params: {
           marketBoard: expl.marketBoard || [],
           headlineSelectionReason: expl.headlineSelectionReason || undefined,
           activePickMarketScope: expl.activePickMarketScope || undefined,
+          calibratorVersion: pick.calibratorVersion || null,
+          calibratorType: pick.calibratorType || null,
         },
       }),
       alternates_json: JSON.stringify(expl.alternates || []),
@@ -843,6 +849,14 @@ function hydrateBasketballPickRows(
         kickoffUtc: p.kickoff_utc ? String(p.kickoff_utc) : null,
         recordedAt,
         modelVersion,
+        calibratorVersion:
+          (typeof evObj.calibratorVersion === 'string' && evObj.calibratorVersion) ||
+          (typeof reasoningObj?._meta?.calibratorVersion === 'string' && reasoningObj._meta.calibratorVersion) ||
+          null,
+        calibratorType:
+          (typeof evObj.calibratorType === 'string' && evObj.calibratorType) ||
+          (typeof reasoningObj?._meta?.calibratorType === 'string' && reasoningObj._meta.calibratorType) ||
+          null,
         marketCode: p.market_code as BasketballMarketCode,
         marketCategory: p.market_category as BasketballMarketCategory,
         marketLabel: buildBbCategoryLabel(p.market_category),

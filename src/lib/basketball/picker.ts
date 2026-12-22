@@ -50,6 +50,8 @@ export interface BasketballPickCandidate {
   projectedStd: number;
   rawProbability: number;
   calibratedProbability: number;
+  calibratorType?: string;
+  calibratorVersion?: string;
   marketOdds: number | null;
   impliedProbability: number | null;
   expectedValue: number | null; // Strictly null when isModelLine === true
@@ -326,6 +328,8 @@ export function evaluateBasketballGameMarkets(params: {
         isOver: boolean;
         rawProb: number;
         calProb: number;
+        calibratorType: string;
+        calibratorVersion: string;
         odds: number | null;
         ev: number | null;
         impliedProb: number | null;
@@ -342,6 +346,8 @@ export function evaluateBasketballGameMarkets(params: {
         isOver: true,
         rawProb: ou.pOverCond,
         calProb: calOver.calibratedProbability,
+        calibratorType: calOver.calibratorType,
+        calibratorVersion: calOver.calibratorVersion,
         odds: bestQuote.over_odds,
         ev: buildEV(calOver.calibratedProbability, ou.pPush, bestQuote.over_odds),
         impliedProb: bestQuote.over_odds && bestQuote.over_odds > 1.01 ? Math.round((1 / bestQuote.over_odds) * 10000) / 10000 : null,
@@ -352,6 +358,8 @@ export function evaluateBasketballGameMarkets(params: {
         isOver: false,
         rawProb: ou.pUnderCond,
         calProb: calUnder.calibratedProbability,
+        calibratorType: calUnder.calibratorType,
+        calibratorVersion: calUnder.calibratorVersion,
         odds: bestQuote.under_odds,
         ev: buildEV(calUnder.calibratedProbability, ou.pPush, bestQuote.under_odds),
         impliedProb: bestQuote.under_odds && bestQuote.under_odds > 1.01 ? Math.round((1 / bestQuote.under_odds) * 10000) / 10000 : null,
@@ -399,6 +407,8 @@ export function evaluateBasketballGameMarkets(params: {
         projectedStd: Math.round(dist.std * 100) / 100,
         rawProbability: Math.round(chosen.rawProb * 10000) / 10000,
         calibratedProbability: chosen.calProb,
+        calibratorType: chosen.calibratorType,
+        calibratorVersion: chosen.calibratorVersion,
         marketOdds: hasPrice ? chosen.odds : null,
         impliedProbability: hasPrice ? chosen.impliedProb : null,
         expectedValue: hasPrice ? chosen.ev : null,
@@ -434,6 +444,8 @@ export function evaluateBasketballGameMarkets(params: {
         isOver: boolean;
         rawProb: number;
         calProb: number;
+        calibratorType: string;
+        calibratorVersion: string;
         passedBaseline: boolean;
         score: number;
       }> = [];
@@ -460,6 +472,8 @@ export function evaluateBasketballGameMarkets(params: {
             isOver,
             rawProb: rawP,
             calProb: cal.calibratedProbability,
+            calibratorType: cal.calibratorType,
+            calibratorVersion: cal.calibratorVersion,
             passedBaseline: cal.passedBaseline,
             score,
           });
@@ -478,6 +492,8 @@ export function evaluateBasketballGameMarkets(params: {
           isOver,
           rawProb: rawP,
           calProb: cal.calibratedProbability,
+          calibratorType: cal.calibratorType,
+          calibratorVersion: cal.calibratorVersion,
           passedBaseline: cal.passedBaseline,
           score: cal.calibratedProbability,
         });
@@ -516,6 +532,8 @@ export function evaluateBasketballGameMarkets(params: {
         projectedStd: Math.round(dist.std * 100) / 100,
         rawProbability: Math.round(best.rawProb * 10000) / 10000,
         calibratedProbability: best.calProb,
+        calibratorType: best.calibratorType,
+        calibratorVersion: best.calibratorVersion,
         marketOdds: null,
         impliedProbability: null,
         expectedValue: null, // Strictly NEVER compute EV without a real bookmaker price

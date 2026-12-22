@@ -2,21 +2,81 @@
 import calibratedData from './calibratedParams.json';
 import { BasketballLeague, BasketballMarketCategory } from './markets';
 import {
+  BasketballCalibratorType,
+  BasketballExtendedMarket,
   CalibratedBasketballParamsFile,
   FamilyBacktestReport,
-  applyPlattCalibrator,
-  applyIsotonicCalibrator,
+  applyCalibratorByType,
 } from './calibration';
 
 export const CALIBRATED_BASKETBALL_PARAMS = calibratedData as CalibratedBasketballParamsFile;
 
 export function getFamilyBacktestReport(
   league: BasketballLeague,
-  category: BasketballMarketCategory
-): FamilyBacktestReport | null {
+  category: BasketballExtendedMarket
+): FamilyBacktestReport<BasketballExtendedMarket> | null {
   const leagueSummary = CALIBRATED_BASKETBALL_PARAMS.leagues?.[league];
   if (!leagueSummary) return null;
-  return leagueSummary.families.find((f) => f.marketCategory === category) || null;
+  const fromPrimary = leagueSummary.families?.find((f) => f.marketCategory === category);
+  if (fromPrimary) return fromPrimary;
+  return leagueSummary.extendedFamilies?.find((f) => f.marketCategory === category) || null;
+}
+
+export function getBasketballCalibratorVersion(
+  league?: BasketballLeague,
+  market?: BasketballExtendedMarket
+): string {
+  if (league && market) {
+    const report = getFamilyBacktestReport(league, market);
+    if (report?.calibratorVersion) return report.calibratorVersion;
+  }
+  if (league) {
+    const leagueSummary = CALIBRATED_BASKETBALL_PARAMS.leagues?.[league];
+    if (leagueSummary?.calibratorVersion) return leagueSummary.calibratorVersion;
+  }
+  return (
+    CALIBRATED_BASKETBALL_PARAMS.calibratorVersion ||
+    `bb_cal_v1_${String(CALIBRATED_BASKETBALL_PARAMS.generatedAt || 'unknown').slice(0, 10).replace(/-/g, '')}`
+  );
+}
+
+export function calibrateBasketballExtendedProbability(
+  league: BasketballLeague,
+  market: BasketballExtendedMarket,
+  rawProbability: number
+): {
+  calibratedProbability: number;
+  calibratorType: BasketballCalibratorType;
+  calibratorVersion: string;
+  passedBaseline: boolean;
+  familyReport: FamilyBacktestReport<BasketballExtendedMarket> | null;
+} {
+  const report = getFamilyBacktestReport(league, market);
+  const calibratorVersion = getBasketballCalibratorVersion(league, market);
+
+  if (!report || report.sampleSize < 100) {
+    return {
+      calibratedProbability: Math.max(0.01, Math.min(0.99, rawProbability)),
+      calibratorType: 'raw',
+      calibratorVersion,
+      passedBaseline: false,
+      familyReport: report,
+    };
+  }
+
+  const cal = applyCalibratorByType(rawProbability, report.calibratorType, {
+    platt: report.platt,
+    beta: report.beta,
+    isotonicCurve: report.isotonicCurve,
+  });
+
+  return {
+    calibratedProbability: Math.round(Math.max(0.01, Math.min(0.99, cal)) * 10000) / 10000,
+    calibratorType: report.calibratorType,
+    calibratorVersion,
+    passedBaseline: report.passedBaseline,
+    familyReport: report,
+  };
 }
 
 export function calibrateBasketballProbability(
@@ -25,31 +85,10 @@ export function calibrateBasketballProbability(
   rawProbability: number
 ): {
   calibratedProbability: number;
-  calibratorType: 'platt' | 'isotonic' | 'raw';
+  calibratorType: BasketballCalibratorType;
+  calibratorVersion: string;
   passedBaseline: boolean;
-  familyReport: FamilyBacktestReport | null;
+  familyReport: FamilyBacktestReport<BasketballExtendedMarket> | null;
 } {
-  const report = getFamilyBacktestReport(league, category);
-  if (!report || report.sampleSize < 100) {
-    return {
-      calibratedProbability: Math.max(0.01, Math.min(0.99, rawProbability)),
-      calibratorType: 'raw',
-      passedBaseline: false,
-      familyReport: report,
-    };
-  }
-
-  let cal = rawProbability;
-  if (report.calibratorType === 'platt') {
-    cal = applyPlattCalibrator(rawProbability, report.platt);
-  } else if (report.calibratorType === 'isotonic' && report.isotonicCurve.length >= 2) {
-    cal = applyIsotonicCalibrator(rawProbability, report.isotonicCurve);
-  }
-
-  return {
-    calibratedProbability: Math.round(Math.max(0.01, Math.min(0.99, cal)) * 10000) / 10000,
-    calibratorType: report.calibratorType,
-    passedBaseline: report.passedBaseline,
-    familyReport: report,
-  };
+  return calibrateBasketballExtendedProbability(league, category, rawProbability);
 }

@@ -13,6 +13,10 @@ import {
   projectBasketballGame,
   updateLeagueStateWithGame,
 } from '../src/lib/basketball/model';
+import {
+  buildCalibrationBuckets,
+  evaluateCalibratorsTimeOrdered,
+} from '../src/lib/basketball/calibration';
 import type { StoredBbGame } from '../src/lib/basketball/store';
 
 function loadNcaabGames(): StoredBbGame[] {
@@ -312,6 +316,48 @@ function main() {
   console.log('EARLY: ', JSON.stringify(best.early));
   console.log('STEADY:', JSON.stringify(best.steady));
   console.log('ALL:   ', JSON.stringify(best.all));
+
+  // Time-ordered fold post-hoc calibration evaluation on 2025-26 win probabilities (carry=0.80)
+  const calCarry = LEAGUE_HYPERPARAMS.NCAAB.seasonCarryover;
+  const calRes = runForCarryover(games, calCarry);
+  const winPairs = calRes.evalSet.map((r) => ({
+    p: r.predHomeWin,
+    y: (r.actualHomeWin >= 0.5 ? 1 : 0) as 0 | 1,
+  }));
+  const foldEval = evaluateCalibratorsTimeOrdered(winPairs, { minTrain: 250, numFolds: 6 });
+  const chosen = foldEval.chosenType;
+  const rawOof = foldEval.oofSamples.raw;
+  const calOof = foldEval.oofSamples[chosen];
+  const rawBins = buildCalibrationBuckets(rawOof);
+  const calBins = buildCalibrationBuckets(calOof);
+
+  console.log(
+    `\n=== 2025-26 NCAAB WIN PROB POST-HOC CALIBRATION (carry=${calCarry.toFixed(2)}, time-ordered OOF n=${calOof.length}) ===`
+  );
+  for (const t of ['raw', 'platt', 'beta', 'isotonic'] as const) {
+    const s = foldEval.candidateScores[t];
+    console.log(
+      `  ${t.padEnd(8)} | logLoss=${s.logLoss.toFixed(4)} | Brier=${s.brier.toFixed(4)} | ECE=${s.ece.toFixed(4)}`
+    );
+  }
+  console.log(`SELECTED BY OOF LOG LOSS: ${chosen}`);
+  console.log(
+    `FINAL PARAMS | platt=(a=${foldEval.finalPlatt.a}, b=${foldEval.finalPlatt.b}) | beta=(a=${foldEval.finalBeta.a}, b=${foldEval.finalBeta.b}, c=${foldEval.finalBeta.c}) | isoPts=${foldEval.finalIsotonic.length}`
+  );
+  console.log(
+    `BEFORE (raw OOF)     | ECE=${rawBins.ece.toFixed(4)} | Brier=${foldEval.candidateScores.raw.brier.toFixed(4)} | logLoss=${foldEval.candidateScores.raw.logLoss.toFixed(4)}`
+  );
+  console.log(
+    `AFTER  (${chosen.padEnd(8)} OOF)| ECE=${calBins.ece.toFixed(4)} | Brier=${foldEval.candidateScores[chosen].brier.toFixed(4)} | logLoss=${foldEval.candidateScores[chosen].logLoss.toFixed(4)}`
+  );
+  console.log('\n10-BIN RELIABILITY TABLE (2025-26 OOF, bin | raw pred->obs (n) | cal pred->obs (n)):');
+  for (let i = 0; i < 10; i++) {
+    const rb = rawBins.buckets[i];
+    const cb = calBins.buckets[i];
+    const rStr = rb.sampleCount > 0 ? `${rb.predictedProbMean.toFixed(3)}->${rb.observedFrequency.toFixed(3)} (${rb.sampleCount})` : `- (0)`;
+    const cStr = cb.sampleCount > 0 ? `${cb.predictedProbMean.toFixed(3)}->${cb.observedFrequency.toFixed(3)} (${cb.sampleCount})` : `- (0)`;
+    console.log(`  ${rb.binRange.padEnd(10)} | raw: ${rStr.padEnd(22)} | cal: ${cStr}`);
+  }
 }
 
 main();
