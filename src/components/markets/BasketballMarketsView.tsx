@@ -11,35 +11,65 @@ import {
   Lock,
   Plus,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import TeamCrest from '@/components/TeamCrest';
+import ChangePlanSheet from '@/components/ChangePlanSheet';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import {
   resolveBasketballTeamDisplayName,
   resolveBasketballTeamShortName,
 } from '@/lib/basketball/teamDisplay';
-import type { BasketballMarketCategory } from '@/lib/basketball/markets';
-import type { BasketballPickCandidate } from '@/lib/basketball/picker';
+import {
+  BASKETBALL_ALL_CATEGORIES,
+  BASKETBALL_CATEGORY_LABELS,
+  isHalfScoreBasketballCategory,
+  type BasketballMarketCategory,
+} from '@/lib/basketball/markets';
+import type {
+  BasketballLineLadderOption,
+  BasketballPickCandidate,
+} from '@/lib/basketball/picker';
 import {
   addManualSlipLeg,
   getStoredManualSlipLegs,
   getStoredSavedFixtures,
   toggleStoredSavedFixture,
 } from '@/lib/storage/userStorage';
+import { UPGRADE_TO_SEE_ALL_LABEL } from '@/lib/tiers';
 import type { Fixture } from '@/types';
 
-type BbMarketTab = 'ALL' | 'moneyline' | 'spread' | 'game_total' | 'team_total' | 'h1_total';
+type ViewMode = 'top' | 'by_market';
+type SelectedFamily = 'ALL' | BasketballMarketCategory;
 
-interface MarketOverviewRow {
-  id: BbMarketTab;
+interface MarketFamilyMeta {
+  id: BasketballMarketCategory;
   label: string;
   subtitle: string;
-  status: 'active' | 'withheld' | 'gated';
+}
+
+const FAMILY_META: Record<BasketballMarketCategory, MarketFamilyMeta> = {
+  moneyline: { id: 'moneyline', label: 'Moneyline', subtitle: 'Full-game winner' },
+  spread: { id: 'spread', label: 'Spread', subtitle: 'Point handicap ladder' },
+  game_total: { id: 'game_total', label: 'Game total', subtitle: 'Full-game Over / Under ladder' },
+  home_total: { id: 'home_total', label: 'Home team total', subtitle: 'Home points Over / Under ladder' },
+  away_total: { id: 'away_total', label: 'Away team total', subtitle: 'Away points Over / Under ladder' },
+  h1_moneyline: { id: 'h1_moneyline', label: '1st half moneyline', subtitle: '1H winner (requires half scores)' },
+  h1_spread: { id: 'h1_spread', label: '1st half spread', subtitle: '1H handicap (requires half scores)' },
+  h1_game_total: { id: 'h1_game_total', label: '1st half game total', subtitle: '1H Over / Under (requires half scores)' },
+  h1_team_total: { id: 'h1_team_total', label: '1st half team total', subtitle: '1H team points (requires half scores)' },
+};
+
+interface MarketOverviewRow {
+  id: BasketballMarketCategory;
+  label: string;
+  subtitle: string;
+  status: 'active' | 'experimental' | 'gated';
   badge: string;
   reason: string;
-  count?: number;
+  count: number;
 }
 
 function formatShortDate(isoDate: string | null | undefined): string | null {
@@ -70,29 +100,25 @@ function formatKickoff(iso: string): string {
   });
   if (isToday) return `Today ${timeStr}`;
   if (isTomorrow) return `Tomorrow ${timeStr}`;
-  const dayStr = d.toLocaleDateString('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  });
+  const dayStr = d.toDateString() === now.toDateString()
+    ? 'Today'
+    : d.toLocaleDateString('en-GB', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+      });
   return `${dayStr}, ${timeStr}`;
 }
 
-function pickMatchesTab(cat: BasketballMarketCategory, tab: BbMarketTab): boolean {
-  if (tab === 'ALL') return true;
-  if (tab === 'game_total') return cat === 'game_total';
-  if (tab === 'team_total') return cat === 'home_total' || cat === 'away_total';
-  if (tab === 'h1_total') return cat === 'h1_game_total' || cat === 'h1_team_total';
-  return false;
-}
-
-function tierBadgeClass(tier: BasketballPickCandidate['tier']): string {
+function tierBadgeClass(tier: BasketballPickCandidate['tier'], isExperimental?: boolean): string {
+  if (isExperimental) return 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35';
   if (tier === 'HIGH') return 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40';
   if (tier === 'MEDIUM') return 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/40';
   return 'bg-[var(--surface-2)] text-[var(--text-2)] border-[var(--line)]';
 }
 
-function tierLabel(tier: BasketballPickCandidate['tier']): string {
+function tierLabel(tier: BasketballPickCandidate['tier'], isExperimental?: boolean): string {
+  if (isExperimental) return 'Experimental';
   if (tier === 'HIGH') return 'High';
   if (tier === 'MEDIUM') return 'Medium';
   if (tier === 'SPECULATIVE') return 'Low';
@@ -102,10 +128,13 @@ function tierLabel(tier: BasketballPickCandidate['tier']): string {
 export default function BasketballMarketsView() {
   const [day, setDay] = useState<'today' | 'tomorrow' | 'ALL'>('today');
   const [league, setLeague] = useState<'ALL' | 'comp_nba' | 'comp_ncaab' | 'comp_euroleague'>('ALL');
-  const [activeTab, setActiveTab] = useState<BbMarketTab>('ALL');
+  const [viewMode, setViewMode] = useState<ViewMode>('top');
+  const [activeFamily, setActiveFamily] = useState<SelectedFamily>('ALL');
+  const [selectedLadderByCard, setSelectedLadderByCard] = useState<Record<string, string>>({});
   const [searchInput, setSearchInput] = useState('');
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [addedSlipKeys, setAddedSlipKeys] = useState<Set<string>>(new Set());
+  const [upgradeSheetOpen, setUpgradeSheetOpen] = useState(false);
 
   useEffect(() => {
     setSavedIds(new Set(getStoredSavedFixtures()));
@@ -150,38 +179,49 @@ export default function BasketballMarketsView() {
     });
   }, [fixtures, qLower]);
 
-  // Summarize picks & exact gate reasons per totals category
-  const categoryStats = useMemo(() => {
-    const counts = {
+  const familyStats = useMemo(() => {
+    const counts: Record<BasketballMarketCategory, number> = {
+      moneyline: 0,
+      spread: 0,
       game_total: 0,
-      team_total: 0,
-      h1_total: 0,
+      home_total: 0,
+      away_total: 0,
+      h1_moneyline: 0,
+      h1_spread: 0,
+      h1_game_total: 0,
+      h1_team_total: 0,
     };
-    let historyBlocked = 0;
+    const experimentalCounts: Record<BasketballMarketCategory, number> = { ...counts };
+    const dropReasons: Partial<Record<BasketballMarketCategory, string>> = {};
     let h1Blocked = 0;
-    let firstGateReason: string | null = null;
 
     for (const f of matchingFixtures) {
       const ev = evaluations?.[f.id];
-      if (!ev || ev.needsHistory) {
-        historyBlocked += 1;
-        if (!firstGateReason && (ev?.abstentionReason || f.basketballStats?.abstentionReason)) {
-          firstGateReason = ev?.abstentionReason || f.basketballStats?.abstentionReason || null;
-        }
-        continue;
-      }
+      if (!ev || ev.predictionLocked) continue;
+
       if (f.basketballStats?.needsH1History || ev.projection?.needsH1History) {
         h1Blocked += 1;
       }
-      if (ev.picks.some((p) => p.marketCategory === 'game_total')) counts.game_total += 1;
-      if (ev.picks.some((p) => p.marketCategory === 'home_total' || p.marketCategory === 'away_total')) {
-        counts.team_total += 1;
+
+      if (ev.checkedMarkets) {
+        for (const cm of ev.checkedMarkets) {
+          if (cm.status === 'DROPPED' && !dropReasons[cm.marketCategory]) {
+            dropReasons[cm.marketCategory] = cm.reason;
+          }
+        }
       }
-      if (ev.picks.some((p) => p.marketCategory === 'h1_game_total' || p.marketCategory === 'h1_team_total')) {
-        counts.h1_total += 1;
+
+      const seenCats = new Set<BasketballMarketCategory>();
+      for (const p of ev.picks || []) {
+        if (!seenCats.has(p.marketCategory)) {
+          seenCats.add(p.marketCategory);
+          counts[p.marketCategory] += 1;
+          if (p.isExperimental) experimentalCounts[p.marketCategory] += 1;
+        }
       }
     }
-    return { counts, historyBlocked, h1Blocked, firstGateReason };
+
+    return { counts, experimentalCounts, dropReasons, h1Blocked };
   }, [matchingFixtures, evaluations]);
 
   const formattedNextDate = formatShortDate(nextGameDate);
@@ -194,91 +234,68 @@ export default function BasketballMarketsView() {
           : 'No basketball games today.'
         : 'No basketball games match this date and league filter.';
 
-    const totalsReason = (
-      count: number,
-      extraGate?: string
-    ): { status: 'active' | 'gated'; badge: string; reason: string } => {
+    return BASKETBALL_ALL_CATEGORIES.map((cat) => {
+      const meta = FAMILY_META[cat];
+      const count = familyStats.counts[cat];
+      const expCount = familyStats.experimentalCounts[cat];
+
       if (matchingFixtures.length === 0) {
         return {
-          status: 'gated',
+          id: cat,
+          label: meta.label,
+          subtitle: meta.subtitle,
+          status: 'gated' as const,
           badge: 'No games',
           reason: noGamesReason,
+          count: 0,
         };
       }
+
+      if (count > 0 && expCount === count) {
+        return {
+          id: cat,
+          label: meta.label,
+          subtitle: meta.subtitle,
+          status: 'experimental' as const,
+          badge: `Experimental · ${count}`,
+          reason: 'Did not beat baseline in walk-forward check; hidden from Daily best and Slip builder.',
+          count,
+        };
+      }
+
       if (count > 0) {
         return {
-          status: 'active',
+          id: cat,
+          label: meta.label,
+          subtitle: meta.subtitle,
+          status: 'active' as const,
           badge: `${count} ${count === 1 ? 'game' : 'games'}`,
-          reason: extraGate || 'Model totals active (probabilities from prior-season + current-season ratings).',
+          reason: 'Calibrated from joint bivariate normal (H, A) model.',
+          count,
         };
       }
+
+      const h1Extra =
+        isHalfScoreBasketballCategory(cat) && familyStats.h1Blocked > 0
+          ? `1st half box score history unavailable for ${familyStats.h1Blocked} ${
+              familyStats.h1Blocked === 1 ? 'game' : 'games'
+            }.`
+          : null;
+
       return {
-        status: 'gated',
+        id: cat,
+        label: meta.label,
+        subtitle: meta.subtitle,
+        status: 'gated' as const,
         badge: 'Gated',
         reason:
-          extraGate ||
-          categoryStats.firstGateReason ||
-          'Evidence gate withheld picks for this market on the current slate.',
+          familyStats.dropReasons[cat] ||
+          h1Extra ||
+          'Evidence gate withheld picks for this family on the current slate.',
+        count: 0,
       };
-    };
-
-    const gt = totalsReason(categoryStats.counts.game_total);
-    const tt = totalsReason(categoryStats.counts.team_total);
-    const h1 = totalsReason(
-      categoryStats.counts.h1_total,
-      categoryStats.h1Blocked > 0
-        ? `1st half box score history unavailable for ${categoryStats.h1Blocked} ${
-            categoryStats.h1Blocked === 1 ? 'game' : 'games'
-          }.`
-        : undefined
-    );
-
-    return [
-      {
-        id: 'moneyline',
-        label: 'Moneyline',
-        subtitle: 'Full-game winner',
-        status: 'withheld',
-        badge: 'Withheld',
-        reason: 'Totals model only — moneyline picks are not enabled or calibrated.',
-      },
-      {
-        id: 'spread',
-        label: 'Spread',
-        subtitle: 'Point handicap',
-        status: 'withheld',
-        badge: 'Withheld',
-        reason: 'Totals model only — point spread picks are not enabled or calibrated.',
-      },
-      {
-        id: 'game_total',
-        label: 'Game totals',
-        subtitle: 'Full-game Over / Under',
-        status: gt.status,
-        badge: gt.badge,
-        reason: gt.reason,
-        count: categoryStats.counts.game_total,
-      },
-      {
-        id: 'team_total',
-        label: 'Team totals',
-        subtitle: 'Home & away Over / Under',
-        status: tt.status,
-        badge: tt.badge,
-        reason: tt.reason,
-        count: categoryStats.counts.team_total,
-      },
-      {
-        id: 'h1_total',
-        label: '1st half totals',
-        subtitle: '1H game & team Over / Under',
-        status: h1.status,
-        badge: h1.badge,
-        reason: h1.reason,
-        count: categoryStats.counts.h1_total,
-      },
-    ];
-  }, [day, formattedNextDate, matchingFixtures.length, categoryStats]);
+    });
+  }, [day, formattedNextDate, matchingFixtures.length, familyStats]);
 
   const handleToggleSave = (fixtureId: string) => {
     const isNowSaved = toggleStoredSavedFixture(fixtureId);
@@ -290,7 +307,16 @@ export default function BasketballMarketsView() {
     });
   };
 
-  const handleAddToSlip = (fixture: Fixture, pick: BasketballPickCandidate) => {
+  const handleAddToSlip = (
+    fixture: Fixture,
+    pick: BasketballPickCandidate,
+    activeOption?: BasketballLineLadderOption | null
+  ) => {
+    if (pick.isExperimental || fixture.basketballStats?.isEarlySeason) return;
+    const marketCode = activeOption?.marketCode || pick.marketCode;
+    const selection = activeOption?.selection || pick.selection;
+    const calibratedProbability = activeOption?.calibratedProbability ?? pick.calibratedProbability;
+    const tier = activeOption?.tier || pick.tier;
     const homeName = resolveBasketballTeamDisplayName(fixture.homeTeam);
     const awayName = resolveBasketballTeamDisplayName(fixture.awayTeam);
     addManualSlipLeg({
@@ -301,47 +327,69 @@ export default function BasketballMarketsView() {
       matchLabel: `${homeName} vs ${awayName}`,
       competitionName: fixture.competition?.name || fixture.basketballStats?.league || 'Basketball',
       kickoffTime: fixture.kickoffTime,
-      marketCode: pick.marketCode,
-      marketName: pick.marketScope || 'Basketball Total',
-      selection: pick.selection,
-      calibratedProbability: pick.calibratedProbability,
-      confidenceTier:
-        pick.tier === 'HIGH' ? 'HIGH' : pick.tier === 'MEDIUM' ? 'MEDIUM' : 'LOW',
-      decimalOdds: pick.marketOdds ?? null,
-      bookmakerName: pick.bookmakerName ?? null,
-      priceAgeLabel: pick.isModelLine ? 'model line' : null,
+      marketCode,
+      marketName: pick.marketScope || BASKETBALL_CATEGORY_LABELS[pick.marketCategory],
+      selection,
+      calibratedProbability,
+      confidenceTier: tier === 'HIGH' ? 'HIGH' : tier === 'MEDIUM' ? 'MEDIUM' : 'LOW',
+      decimalOdds: activeOption ? null : pick.marketOdds ?? null,
+      bookmakerName: activeOption ? null : pick.bookmakerName ?? null,
+      priceAgeLabel: activeOption || pick.isModelLine ? 'Fair odds (no live price)' : null,
       oneLineWhy: pick.evidenceLine,
       addedAt: new Date().toISOString(),
     });
     setAddedSlipKeys((prev) => {
       const next = new Set(prev);
-      next.add(`${fixture.id}::${pick.marketCode}`);
+      next.add(`${fixture.id}::${marketCode}`);
       return next;
     });
   };
 
   const manualLegCount = addedSlipKeys.size;
-  const isWithheldTab = activeTab === 'moneyline' || activeTab === 'spread';
 
   const marketCards = useMemo(() => {
-    if (isWithheldTab) return [];
     const cards: Array<{
       fixture: Fixture;
+      locked: boolean;
+      lockedLabel?: string;
       pick: BasketballPickCandidate | null;
+      alternatives: BasketballPickCandidate[];
+      droppedReasons: Array<{ label: string; reason: string }>;
       reason: string | null;
       isEarlySeason: boolean;
     }> = [];
 
     for (const fixture of matchingFixtures) {
       const ev = evaluations?.[fixture.id];
+      const locked = Boolean(fixture.predictionLocked || ev?.predictionLocked);
+      if (locked) {
+        cards.push({
+          fixture,
+          locked: true,
+          lockedLabel: fixture.lockedLabel || ev?.lockedLabel || UPGRADE_TO_SEE_ALL_LABEL,
+          pick: null,
+          alternatives: [],
+          droppedReasons: [],
+          reason: null,
+          isEarlySeason: false,
+        });
+        continue;
+      }
+
       const isEarlySeason = Boolean(
         !ev?.needsHistory && (ev?.isEarlySeason ?? fixture.basketballStats?.isEarlySeason)
       );
+      const droppedReasons = (ev?.checkedMarkets || [])
+        .filter((c) => c.status === 'DROPPED')
+        .map((c) => ({ label: c.label, reason: c.reason }));
 
       if (!ev || ev.needsHistory) {
         cards.push({
           fixture,
+          locked: false,
           pick: null,
+          alternatives: [],
+          droppedReasons,
           reason:
             ev?.abstentionReason ||
             fixture.basketballStats?.abstentionReason ||
@@ -351,37 +399,73 @@ export default function BasketballMarketsView() {
         continue;
       }
 
-      if (activeTab === 'h1_total' && (fixture.basketballStats?.needsH1History || ev.projection?.needsH1History)) {
+      if (
+        activeFamily !== 'ALL' &&
+        isHalfScoreBasketballCategory(activeFamily) &&
+        (fixture.basketballStats?.needsH1History || ev.projection?.needsH1History)
+      ) {
         cards.push({
           fixture,
+          locked: false,
           pick: null,
+          alternatives: [],
+          droppedReasons,
           reason: '1st half box score history unavailable for this matchup.',
           isEarlySeason: false,
         });
         continue;
       }
 
-      const matching = ev.picks.filter((p) => pickMatchesTab(p.marketCategory, activeTab));
-      const best =
-        (ev.topPick && matching.some((p) => p.marketCode === ev.topPick?.marketCode)
-          ? ev.topPick
-          : matching[0]) || null;
+      const matching =
+        activeFamily === 'ALL'
+          ? ev.picks
+          : ev.picks.filter((p) => p.marketCategory === activeFamily);
 
-      if (best) {
-        cards.push({ fixture, pick: best, reason: null, isEarlySeason });
-      } else {
-        cards.push({
-          fixture,
-          pick: null,
-          reason:
+      const best =
+        activeFamily === 'ALL'
+          ? ev.topPick || matching[0] || null
+          : matching.slice().sort((a, b) => b.calibratedProbability - a.calibratedProbability)[0] ||
+            null;
+
+      const alternatives =
+        activeFamily === 'ALL'
+          ? (ev.recommendedAlternatives || [])
+              .filter((p) => !best || p.marketCode !== best.marketCode || p.line !== best.line)
+              .slice(0, 3)
+          : matching
+              .filter((p) => !best || p.marketCode !== best.marketCode || p.line !== best.line)
+              .slice(0, 3);
+
+      cards.push({
+        fixture,
+        locked: false,
+        pick: best,
+        alternatives,
+        droppedReasons,
+        reason: best
+          ? null
+          : ev.checkedMarkets?.find((c) => c.marketCategory === activeFamily)?.reason ||
             ev.abstentionReason ||
             'No line in this market cleared confidence gates.',
-          isEarlySeason,
-        });
-      }
+        isEarlySeason,
+      });
+    }
+
+    if (viewMode === 'top') {
+      return cards.sort((a, b) => {
+        if (a.locked !== b.locked) return a.locked ? 1 : -1;
+        const pa = a.pick && !a.pick.isExperimental ? a.pick.calibratedProbability : -1;
+        const pb = b.pick && !b.pick.isExperimental ? b.pick.calibratedProbability : -1;
+        return pb - pa;
+      });
     }
     return cards;
-  }, [isWithheldTab, matchingFixtures, evaluations, activeTab]);
+  }, [matchingFixtures, evaluations, activeFamily, viewMode]);
+
+  const handleSelectFamily = (cat: SelectedFamily) => {
+    setActiveFamily(cat);
+    if (cat !== 'ALL') setViewMode('by_market');
+  };
 
   return (
     <div className="space-y-4">
@@ -393,7 +477,7 @@ export default function BasketballMarketsView() {
               <span>Basketball markets</span>
             </h1>
             <p className="text-[12.5px] text-[var(--text-2)] leading-[1.45]">
-              Moneyline, spread, and totals availability. Picks are shown only when the totals model is enabled and clears evidence gates.
+              9 calibrated families derived from the joint (H, A) score distribution — Moneyline, Spread, Totals &amp; 1st half. No quarter markets.
             </p>
           </div>
           <Link
@@ -406,11 +490,40 @@ export default function BasketballMarketsView() {
         </div>
       </header>
 
-      {/* Date, League & Search Filters */}
+      {/* Date, League, View Switch & Search */}
       <section
         aria-label="Basketball market filters"
         className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 space-y-3"
       >
+        <div className="grid grid-cols-2 gap-1.5 bg-[var(--surface-2)] p-1 rounded-[12px] border border-[var(--line)]">
+          <button
+            type="button"
+            onClick={() => {
+              setViewMode('top');
+              setActiveFamily('ALL');
+            }}
+            className={`min-h-[38px] rounded-[9px] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+              viewMode === 'top'
+                ? 'bg-[var(--surface)] text-[var(--accent)] border border-[var(--accent)]/40'
+                : 'text-[var(--text-2)] hover:text-[var(--text)]'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Top picks</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('by_market')}
+            className={`min-h-[38px] rounded-[9px] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+              viewMode === 'by_market'
+                ? 'bg-[var(--surface)] text-[var(--accent)] border border-[var(--accent)]/40'
+                : 'text-[var(--text-2)] hover:text-[var(--text)]'
+            }`}
+          >
+            <span>By market</span>
+          </button>
+        </div>
+
         <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
           {([
             { id: 'today', label: 'Today' },
@@ -478,93 +591,96 @@ export default function BasketballMarketsView() {
         </div>
       </section>
 
-      {/* Complete Basketball Market Directory (always lists Moneyline, Spread, Totals with reasons) */}
-      <section aria-label="Basketball market availability" className="space-y-2">
-        <div className="flex items-center justify-between px-0.5">
-          <h2 className="font-display text-[15px] font-bold text-[var(--text)]">
-            All basketball markets
-          </h2>
-          {activeTab !== 'ALL' && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('ALL')}
-              className="text-[12px] font-semibold text-[var(--accent)] hover:underline"
-            >
-              Show all
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {marketCatalogRows.map((row) => {
-            const isSelected = activeTab === row.id;
-            const badgeStyle =
-              row.status === 'active'
-                ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40'
-                : row.status === 'withheld'
-                ? 'bg-[var(--surface-2)] text-[var(--text-2)] border-[var(--line)]'
-                : 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35';
-
-            return (
+      {/* Market Family Grid (shown in By market mode or compact chips in Top picks) */}
+      {viewMode === 'by_market' ? (
+        <section aria-label="Basketball market families" className="space-y-2">
+          <div className="flex items-center justify-between px-0.5">
+            <h2 className="font-display text-[15px] font-bold text-[var(--text)]">
+              All 9 basketball markets
+            </h2>
+            {activeFamily !== 'ALL' && (
               <button
-                key={row.id}
                 type="button"
-                onClick={() => setActiveTab(isSelected ? 'ALL' : row.id)}
-                className={`text-left rounded-[16px] p-3.5 border transition-colors space-y-1.5 ${
-                  isSelected
-                    ? 'bg-[var(--accent-soft)]/40 border-[var(--accent)]/50'
-                    : 'bg-[var(--surface)] border-[var(--line)] hover:border-[var(--accent)]/40'
-                }`}
+                onClick={() => setActiveFamily('ALL')}
+                className="text-[12px] font-semibold text-[var(--accent)] hover:underline"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-bold text-[var(--text)] flex items-center gap-1.5">
-                      {row.status === 'withheld' && (
-                        <Lock className="w-3.5 h-3.5 text-[var(--text-3)] shrink-0" />
-                      )}
-                      <span>{row.label}</span>
-                    </div>
-                    <div className="text-[11px] text-[var(--text-3)]">{row.subtitle}</div>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-[8px] border text-[11px] font-semibold shrink-0 whitespace-nowrap ${badgeStyle}`}
-                  >
-                    {row.badge}
-                  </span>
-                </div>
-                <p className="text-[11.5px] text-[var(--text-2)] leading-[1.4]">
-                  {cleanDisplayText(row.reason)}
-                </p>
+                Show all
               </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Withheld Market Explanation Banner */}
-      {isWithheldTab ? (
-        <section className="rounded-[18px] bg-[var(--surface)] border border-[var(--line)] p-5 space-y-2.5">
-          <div className="inline-flex items-center gap-2 text-[13.5px] font-bold text-[var(--text)]">
-            <Lock className="w-4 h-4 text-[var(--text-2)] shrink-0" />
-            <span>
-              {activeTab === 'moneyline' ? 'Moneyline picks withheld' : 'Spread picks withheld'}
-            </span>
+            )}
           </div>
-          <p className="text-[12.5px] text-[var(--text-2)] leading-[1.5]">
-            {activeTab === 'moneyline'
-              ? 'The basketball engine is calibrated strictly for points totals (game total, team totals, and 1st half totals). Moneyline probabilities and picks are intentionally withheld rather than shown without calibration.'
-              : 'The basketball engine is calibrated strictly for points totals (game total, team totals, and 1st half totals). Point spread probabilities and picks are intentionally withheld rather than shown without calibration.'}
-          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {marketCatalogRows.map((row) => {
+              const isSelected = activeFamily === row.id;
+              const badgeStyle =
+                row.status === 'active'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40'
+                  : 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35';
+
+              return (
+                <button
+                  key={row.id}
+                  type="button"
+                  onClick={() => handleSelectFamily(isSelected ? 'ALL' : row.id)}
+                  className={`text-left rounded-[16px] p-3.5 border transition-colors space-y-1.5 ${
+                    isSelected
+                      ? 'bg-[var(--accent-soft)]/40 border-[var(--accent)]/50'
+                      : 'bg-[var(--surface)] border-[var(--line)] hover:border-[var(--accent)]/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-bold text-[var(--text)] truncate">
+                        {row.label}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-3)] truncate">{row.subtitle}</div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-[8px] border text-[10.5px] font-semibold shrink-0 whitespace-nowrap ${badgeStyle}`}
+                    >
+                      {row.badge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-2)] leading-[1.35]">
+                    {cleanDisplayText(row.reason)}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : (
+        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
           <button
             type="button"
-            onClick={() => setActiveTab('game_total')}
-            className="min-h-[42px] px-4 rounded-[11px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold inline-flex items-center gap-1.5"
+            onClick={() => setActiveFamily('ALL')}
+            className={`min-h-[36px] px-3 rounded-full text-[11.5px] font-semibold border whitespace-nowrap shrink-0 ${
+              activeFamily === 'ALL'
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)]'
+                : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)]'
+            }`}
           >
-            <span>View active totals markets</span>
-            <ChevronRight className="w-4 h-4" />
+            All ({matchingFixtures.length})
           </button>
-        </section>
-      ) : isLoading ? (
+          {marketCatalogRows.map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              onClick={() => handleSelectFamily(row.id)}
+              className={`min-h-[36px] px-3 rounded-full text-[11.5px] font-medium border whitespace-nowrap shrink-0 ${
+                activeFamily === row.id
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                  : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+              }`}
+            >
+              {row.label} {row.count > 0 ? row.count : ''}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Results List */}
+      {isLoading ? (
         <div className="space-y-2.5 animate-pulse" aria-busy="true">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-32 rounded-[18px] bg-[var(--surface)] border border-[var(--line)]" />
@@ -616,23 +732,43 @@ export default function BasketballMarketsView() {
           </div>
         </div>
       ) : (
-        <section aria-label="Basketball games and totals markets" className="space-y-3">
+        <section aria-label="Basketball games and market lines" className="space-y-3">
           <div className="flex items-center justify-between text-[12px] text-[var(--text-2)] px-0.5">
             <span>
               Showing {marketCards.length} {marketCards.length === 1 ? 'game' : 'games'}
-              {activeTab !== 'ALL' ? ` · ${marketCatalogRows.find((r) => r.id === activeTab)?.label || activeTab}` : ''}
+              {activeFamily !== 'ALL' ? ` · ${BASKETBALL_CATEGORY_LABELS[activeFamily]}` : ''}
             </span>
             <Link href="/fixtures?sport=basketball" className="font-semibold text-[var(--accent)] hover:underline">
               Open fixtures
             </Link>
           </div>
 
-          {marketCards.map(({ fixture, pick, reason, isEarlySeason }) => {
+          {marketCards.map(({ fixture, locked, lockedLabel, pick, alternatives, droppedReasons, reason, isEarlySeason }) => {
             const homeName = resolveBasketballTeamDisplayName(fixture.homeTeam);
             const awayName = resolveBasketballTeamDisplayName(fixture.awayTeam);
             const isSaved = savedIds.has(fixture.id);
-            const slipKey = pick ? `${fixture.id}::${pick.marketCode}` : '';
-            const isAdded = Boolean(pick && addedSlipKeys.has(slipKey));
+
+            const cardKey = `${fixture.id}::${pick?.marketCode || 'none'}`;
+            const ladder = pick?.lineLadder || [];
+            const selectedKey = selectedLadderByCard[cardKey];
+            const activeLadderOption =
+              ladder.length > 0 && selectedKey
+                ? ladder.find((o) => `${o.marketCode}_${o.line}` === selectedKey) || null
+                : null;
+
+            const shownCode = activeLadderOption?.marketCode || pick?.marketCode || '';
+            const shownSelection = activeLadderOption?.selection || pick?.selection || '';
+            const shownProb = activeLadderOption?.calibratedProbability ?? pick?.calibratedProbability ?? 0;
+            const shownInterval = activeLadderOption?.probIntervalPct ?? pick?.probIntervalPct;
+            const shownFairOdds =
+              activeLadderOption?.fairOdds ??
+              pick?.fairOdds ??
+              (shownProb > 0 ? 1 / Math.max(0.01, Math.min(0.99, shownProb)) : 0);
+            const shownExperimental = Boolean(activeLadderOption?.isExperimental ?? pick?.isExperimental);
+            const shownTier = activeLadderOption?.tier || pick?.tier || 'SPECULATIVE';
+            const slipKey = shownCode ? `${fixture.id}::${shownCode}` : '';
+            const isAdded = Boolean(shownCode && addedSlipKeys.has(slipKey));
+            const canAddToSlip = Boolean(pick && !shownExperimental && !isEarlySeason && !locked);
 
             return (
               <article
@@ -646,15 +782,15 @@ export default function BasketballMarketsView() {
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums whitespace-nowrap">{formatKickoff(fixture.kickoffTime)}</span>
-                    {isEarlySeason && (
+                    {isEarlySeason && !locked && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] border border-[var(--medium)]/30">
                         Early season
                       </span>
                     )}
                   </div>
-                  {pick && (
-                    <span className={`px-2 py-0.5 rounded-[8px] border text-[10.5px] font-bold ${tierBadgeClass(pick.tier)}`}>
-                      {tierLabel(pick.tier)}
+                  {pick && !locked && (
+                    <span className={`px-2 py-0.5 rounded-[8px] border text-[10.5px] font-bold ${tierBadgeClass(shownTier, shownExperimental)}`}>
+                      {tierLabel(shownTier, shownExperimental)}
                     </span>
                   )}
                 </div>
@@ -689,24 +825,134 @@ export default function BasketballMarketsView() {
                   <ChevronRight className="w-4 h-4 text-[var(--text-3)] group-hover:text-[var(--accent)] shrink-0" />
                 </Link>
 
-                {pick ? (
-                  <div className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-3 space-y-1.5">
-                    <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                      <span className="text-[13.5px] font-bold text-[var(--text)]">
-                        {cleanDisplayText(pick.selection)}
-                      </span>
-                      <span className="text-[13px] font-bold text-[var(--accent)] tabular-nums">
-                        {(pick.calibratedProbability * 100).toFixed(1)}%
-                      </span>
+                {locked ? (
+                  <div
+                    data-testid="locked-market-card"
+                    className="relative bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] rounded-[12px] p-3.5 space-y-2.5 overflow-hidden"
+                  >
+                    <div aria-hidden="true" className="space-y-2 blur-[5px] opacity-45 select-none pointer-events-none">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="h-3.5 w-28 rounded bg-[var(--text-3)]/40" />
+                        <span className="h-3.5 w-10 rounded bg-[var(--accent)]/40" />
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+                        <div className="h-full w-3/5 rounded-full bg-[var(--accent-fill)]" />
+                      </div>
                     </div>
-                    <div className="text-[11px] text-[var(--text-2)]">
-                      {cleanDisplayText(pick.priceSource || 'model line - no market price')} · Proj {pick.projectedMean.toFixed(1)} (±{pick.projectedStd.toFixed(1)})
+                    <div className="flex items-center justify-between gap-3 pt-0.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <span className="text-[12px] font-semibold text-[var(--text)] leading-snug">
+                          {lockedLabel || UPGRADE_TO_SEE_ALL_LABEL}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setUpgradeSheetOpen(true)}
+                        className="min-h-[38px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold shrink-0"
+                      >
+                        Upgrade
+                      </button>
                     </div>
                   </div>
+                ) : pick ? (
+                  <div className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] p-3 space-y-2">
+                    <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                      <div className="min-w-0">
+                        <div className="text-[10.5px] text-[var(--text-3)]">
+                          {cleanDisplayText(pick.marketScope || BASKETBALL_CATEGORY_LABELS[pick.marketCategory])}
+                        </div>
+                        <span className="text-[13.5px] font-bold text-[var(--text)]">
+                          {cleanDisplayText(shownSelection)}
+                        </span>
+                      </div>
+                      <span className="text-[13.5px] font-bold text-[var(--accent)] tabular-nums shrink-0">
+                        {(shownProb * 100).toFixed(1)}%
+                        {typeof shownInterval === 'number' ? (
+                          <span className="text-[10.5px] font-normal text-[var(--text-3)] ml-1">
+                            ±{shownInterval.toFixed(1)}%
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+
+                    <div className="text-[11px] text-[var(--text-2)] tabular-nums">
+                      {!activeLadderOption && !pick.isModelLine && pick.marketOdds != null
+                        ? `${cleanDisplayText(pick.priceSource)} @${pick.marketOdds.toFixed(2)}`
+                        : `Fair odds ${shownFairOdds.toFixed(2)} (no live price)`}
+                      {' · '}
+                      Proj {pick.projectedMean.toFixed(1)} (±{pick.projectedStd.toFixed(1)})
+                    </div>
+
+                    {pick.evidenceLine && (
+                      <p className="text-[11px] text-[var(--text-2)] leading-[1.4]">
+                        {cleanDisplayText(pick.evidenceLine)}
+                      </p>
+                    )}
+
+                    {/* Variant / Line ladder selector */}
+                    {ladder.length > 1 && (
+                      <div className="pt-1.5 border-t border-[var(--line)] space-y-1">
+                        <div className="text-[10.5px] font-semibold text-[var(--text-2)]">Line ladder</div>
+                        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+                          {ladder.slice(0, 7).map((opt) => {
+                            const optKey = `${opt.marketCode}_${opt.line}`;
+                            const isOptActive = activeLadderOption
+                              ? `${activeLadderOption.marketCode}_${activeLadderOption.line}` === optKey
+                              : opt.marketCode === pick.marketCode && opt.line === pick.line;
+                            return (
+                              <button
+                                key={optKey}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedLadderByCard((prev) => ({ ...prev, [cardKey]: optKey }))
+                                }
+                                className={`min-h-[30px] px-2.5 rounded-[8px] border text-[10.5px] whitespace-nowrap shrink-0 tabular-nums transition-colors ${
+                                  isOptActive
+                                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)] font-semibold'
+                                    : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                                }`}
+                              >
+                                {cleanDisplayText(opt.selection)} · {(opt.calibratedProbability * 100).toFixed(0)}%
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {alternatives.length > 0 && (
+                      <div className="pt-1.5 border-t border-[var(--line)] space-y-1">
+                        <div className="text-[10.5px] font-semibold text-[var(--text-2)]">Also strong:</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {alternatives.map((alt) => (
+                            <span
+                              key={`${alt.marketCode}_${alt.line}`}
+                              className="px-2 py-0.5 rounded-[8px] bg-[var(--surface)] border border-[var(--line)] text-[10.5px] text-[var(--text)] tabular-nums"
+                            >
+                              {cleanDisplayText(alt.selection)} · {(alt.calibratedProbability * 100).toFixed(1)}%
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 ) : (
-                  <div className="rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 p-3 flex items-start gap-2 text-[12px] text-[var(--text)]">
-                    <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
-                    <span>{cleanDisplayText(reason || 'Pick withheld by evidence gate.')}</span>
+                  <div className="rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 p-3 space-y-1 text-[12px] text-[var(--text)]">
+                    <div className="flex items-start gap-2">
+                      <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+                      <span>{cleanDisplayText(reason || 'Pick withheld by evidence gate.')}</span>
+                    </div>
+                    {droppedReasons.length > 0 && (
+                      <div className="pl-6 space-y-0.5 text-[10.5px] text-[var(--text-2)]">
+                        {droppedReasons.slice(0, 3).map((d) => (
+                          <div key={d.label} className="truncate">
+                            <span className="font-semibold text-[var(--text)]">{cleanDisplayText(d.label)}:</span>{' '}
+                            {cleanDisplayText(d.reason)}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -724,10 +970,10 @@ export default function BasketballMarketsView() {
                     <span>{isSaved ? 'Saved' : 'Save'}</span>
                   </button>
 
-                  {pick ? (
+                  {canAddToSlip && pick ? (
                     <button
                       type="button"
-                      onClick={() => handleAddToSlip(fixture, pick)}
+                      onClick={() => handleAddToSlip(fixture, pick, activeLadderOption)}
                       className={`flex-1 min-h-[42px] px-3.5 rounded-[11px] border text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 ${
                         isAdded
                           ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
@@ -751,7 +997,13 @@ export default function BasketballMarketsView() {
                       href={`/matches/${fixture.id}`}
                       className="flex-1 min-h-[42px] px-3.5 rounded-[11px] border border-[var(--line)] bg-[var(--surface-2)] text-[12px] font-semibold text-[var(--text)] inline-flex items-center justify-center"
                     >
-                      View details
+                      {locked
+                        ? 'Upgrade to unlock'
+                        : shownExperimental
+                        ? 'Experimental (hidden from slips)'
+                        : isEarlySeason
+                        ? 'Early season (hidden from slips)'
+                        : 'View details'}
                     </Link>
                   )}
                 </div>
@@ -760,6 +1012,12 @@ export default function BasketballMarketsView() {
           })}
         </section>
       )}
+
+      <ChangePlanSheet
+        open={upgradeSheetOpen}
+        onClose={() => setUpgradeSheetOpen(false)}
+        initialFocusPlan="basic"
+      />
     </div>
   );
 }

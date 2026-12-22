@@ -257,7 +257,7 @@ function parseStoredBasketballExplanation(
   const storedTop = reasoning?.topPick;
   const code = storedTop?.marketCode || row.market_code || undefined;
   const rawSel = storedTop?.selection || row.selection || undefined;
-  const cat = (row.market_category || (code?.includes('HOME_TOTAL') ? 'home_total' : code?.includes('AWAY_TOTAL') ? 'away_total' : code?.includes('H1_GAME') ? 'h1_game_total' : code?.includes('H1_TEAM') ? 'h1_team_total' : 'game_total')) as BasketballMarketCategory;
+  const cat = (row.market_category || (code?.startsWith('H1_ML_') ? 'h1_moneyline' : code?.startsWith('H1_SPREAD_') ? 'h1_spread' : code?.startsWith('ML_') ? 'moneyline' : code?.startsWith('SPREAD_') ? 'spread' : code?.includes('HOME_TOTAL') ? 'home_total' : code?.includes('AWAY_TOTAL') ? 'away_total' : code?.includes('H1_GAME') ? 'h1_game_total' : code?.includes('H1_TEAM') ? 'h1_team_total' : 'game_total')) as BasketballMarketCategory;
   const side =
     cat === 'home_total' || /HOME/i.test(String(code || ''))
       ? 'home'
@@ -997,6 +997,9 @@ function buildStoredBasketballEvaluation(params: {
         homeTeam: uiHome.name,
         awayTeam: uiAway.name,
       });
+      const calProbNum = Number(pr.model_probability ?? 0.5);
+      const projStdNum = Number(pr.projected_std ?? projection.gameTotalStd);
+      const passedGate = Boolean(prEv?.passedBaselineGate ?? true);
       const tier = String(pr.confidence_tier || 'MODERATE') as any;
       candidates.push({
         gameId: game.id,
@@ -1010,18 +1013,31 @@ function buildStoredBasketballEvaluation(params: {
         selection: resolved.selection || String(pr.selection || ''),
         line: Number(pr.line ?? 0),
         projectedMean: Number(pr.projected_mean ?? projection.gameTotalMean),
-        projectedStd: Number(pr.projected_std ?? projection.gameTotalStd),
-        rawProbability: Number(pr.raw_probability ?? pr.model_probability ?? 0.5),
-        calibratedProbability: Number(pr.model_probability ?? 0.5),
+        projectedStd: projStdNum,
+        intervalPts:
+          typeof prEv?.intervalPts === 'number'
+            ? prEv.intervalPts
+            : Math.round(1.6449 * projStdNum * 10) / 10,
+        probIntervalPct:
+          typeof prEv?.probIntervalPct === 'number' ? prEv.probIntervalPct : 4.5,
+        rawProbability: Number(pr.raw_probability ?? calProbNum),
+        calibratedProbability: calProbNum,
+        calibratorType: typeof prEv?.calibratorType === 'string' ? prEv.calibratorType : undefined,
+        calibratorVersion: typeof prEv?.calibratorVersion === 'string' ? prEv.calibratorVersion : undefined,
+        fairOdds:
+          typeof prEv?.fairOdds === 'number'
+            ? prEv.fairOdds
+            : Math.round((1 / Math.max(0.01, Math.min(0.99, calProbNum))) * 100) / 100,
         marketOdds: pr.market_odds !== null && pr.market_odds !== undefined ? Number(pr.market_odds) : null,
         impliedProbability: pr.implied_probability !== null && pr.implied_probability !== undefined ? Number(pr.implied_probability) : null,
         expectedValue: pr.expected_value !== null && pr.expected_value !== undefined ? Number(pr.expected_value) : null,
         isModelLine: Boolean(pr.is_model_line === 1 || pr.is_model_line === true || pr.market_odds === null),
-        priceSource: String(pr.price_source || 'model line - no market price'),
+        priceSource: String(pr.price_source || 'Fair odds (no live price)'),
         tier,
         modelConfidence: String(pr.model_confidence || 'MODERATE') as any,
         qualificationStatus: String(pr.qualification_status || 'QUALIFIED_PROBABILITY') as any,
-        passedBaselineGate: Boolean(prEv?.passedBaselineGate ?? true),
+        passedBaselineGate: passedGate,
+        isExperimental: !passedGate,
         isTopPick: Boolean(pr === topRow),
         evidenceLine: String(prEv?.evidenceLine || pr.summary || ''),
         abstainReason: null,

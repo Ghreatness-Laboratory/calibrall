@@ -29,7 +29,10 @@ import { toggleStoredSavedFixture, getStoredSavedFixtures } from '@/lib/storage/
 import { Fixture, MarketPrediction, WrittenMatchExplanation } from '@/types';
 import { formatSelectionName, getRiskTierBadge, formatOdds } from '@/lib/prediction/marketCatalog';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
-import type { BasketballMarketCategory } from '@/lib/basketball/markets';
+import {
+  BASKETBALL_CATEGORY_LABELS,
+  type BasketballMarketCategory,
+} from '@/lib/basketball/markets';
 import { evaluateLiveMatchState } from '@/lib/prediction/liveMatchState';
 import { extractMatchStats, settleMarketPrediction } from '@/lib/prediction/settlementEngine';
 import LineupChip from '@/components/LineupChip';
@@ -64,13 +67,7 @@ import {
 import { formatMonthlyPrice } from '@/lib/tiers';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
-const BB_CAT_TITLES: Record<BasketballMarketCategory, string> = {
-  game_total: 'Game Total Over/Under',
-  home_total: 'Home Team Total Over/Under',
-  away_total: 'Away Team Total Over/Under',
-  h1_game_total: '1st Half Game Total Over/Under',
-  h1_team_total: '1st Half Team Total Over/Under',
-};
+const BB_CAT_TITLES: Record<BasketballMarketCategory, string> = BASKETBALL_CATEGORY_LABELS;
 
 function getClientBbSettlement(
   pick: BasketballPickCandidate,
@@ -89,6 +86,36 @@ function getClientBbSettlement(
   const a = fixture.awayScore ?? null;
   const h1h = fixture.homeHalfTimeScore ?? null;
   const h1a = fixture.awayHalfTimeScore ?? null;
+
+  if (pick.marketCategory === 'moneyline') {
+    if (h === null || a === null) return { status: 'PENDING', actualLabel: 'Missing final score' };
+    if (h === a) return { status: 'PUSH', actualLabel: `Tie (${h} - ${a})` };
+    const won = pick.marketCode === 'ML_HOME' ? h > a : a > h;
+    return { status: won ? 'WON' : 'LOST', actualLabel: `${h} - ${a}` };
+  }
+  if (pick.marketCategory === 'spread') {
+    if (h === null || a === null) return { status: 'PENDING', actualLabel: 'Missing final score' };
+    const margin = h - a;
+    const isHome = pick.marketCode === 'SPREAD_HOME';
+    const adj = isHome ? margin + pick.line : -margin + pick.line;
+    if (Math.abs(adj) < 1e-6) return { status: 'PUSH', actualLabel: `Margin ${margin} (${h} - ${a})` };
+    return { status: adj > 0 ? 'WON' : 'LOST', actualLabel: `Margin ${margin} (${h} - ${a})` };
+  }
+  if (pick.marketCategory === 'h1_moneyline') {
+    if (h1h === null || h1a === null) return { status: 'PENDING', actualLabel: 'Missing official 1st half breakdown' };
+    if (h1h === h1a) return { status: 'PUSH', actualLabel: `1H Tie (${h1h} - ${h1a})` };
+    const won = pick.marketCode === 'H1_ML_HOME' ? h1h > h1a : h1a > h1h;
+    return { status: won ? 'WON' : 'LOST', actualLabel: `1H ${h1h} - ${h1a}` };
+  }
+  if (pick.marketCategory === 'h1_spread') {
+    if (h1h === null || h1a === null) return { status: 'PENDING', actualLabel: 'Missing official 1st half breakdown' };
+    const margin = h1h - h1a;
+    const isHome = pick.marketCode === 'H1_SPREAD_HOME';
+    const adj = isHome ? margin + pick.line : -margin + pick.line;
+    if (Math.abs(adj) < 1e-6) return { status: 'PUSH', actualLabel: `1H Margin ${margin} (${h1h} - ${h1a})` };
+    return { status: adj > 0 ? 'WON' : 'LOST', actualLabel: `1H Margin ${margin} (${h1h} - ${h1a})` };
+  }
+
   let actual: number | null = null;
   let label: string | null = h !== null && a !== null ? `${h} - ${a}` : null;
 
@@ -627,13 +654,42 @@ export default function MatchAnalysisPage() {
                   <h3 className="font-display text-[18px] font-bold text-[var(--text)]">
                     {cleanDisplayText(bbTopPick.selection)}
                   </h3>
-                  <span className="font-display text-[30px] font-bold text-[var(--accent)] tabular-nums leading-none">
-                    {(bbTopPick.calibratedProbability * 100).toFixed(1)}%
-                  </span>
+                  <div className="text-right shrink-0">
+                    <span className="font-display text-[28px] font-bold text-[var(--accent)] tabular-nums leading-none">
+                      {(bbTopPick.calibratedProbability * 100).toFixed(1)}%
+                    </span>
+                    {typeof bbTopPick.probIntervalPct === 'number' && (
+                      <span className="block text-[10.5px] text-[var(--text-3)] tabular-nums mt-0.5">
+                        ±{bbTopPick.probIntervalPct.toFixed(1)}%
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="text-[11.5px] text-[var(--text-2)] tabular-nums">
+                  {!bbTopPick.isModelLine && bbTopPick.marketOdds != null
+                    ? `${cleanDisplayText(bbTopPick.priceSource)} @${bbTopPick.marketOdds.toFixed(2)}`
+                    : `Fair odds ${(bbTopPick.fairOdds ?? 1 / Math.max(0.01, bbTopPick.calibratedProbability)).toFixed(2)} (no live price)`}
                 </div>
                 <p className="text-[12.5px] text-[var(--text-2)] leading-[1.5]">
                   {cleanDisplayText(bbTopPick.evidenceLine)}
                 </p>
+                {bbEvaluation?.recommendedAlternatives && bbEvaluation.recommendedAlternatives.length > 0 && (
+                  <div className="pt-2 border-t border-[var(--line)] space-y-1">
+                    <div className="text-[11px] font-semibold text-[var(--text-2)]">Also strong:</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {bbEvaluation.recommendedAlternatives.slice(0, 3).map((alt) => (
+                        <button
+                          key={`${alt.marketCode}_${alt.line}`}
+                          type="button"
+                          onClick={() => setSelectedBbPickKey(`${alt.marketCode}_${alt.line}`)}
+                          className="px-2.5 py-1 rounded-[8px] bg-[var(--surface-2)] border border-[var(--line)] text-[11px] text-[var(--text)] hover:border-[var(--accent)]/40 tabular-nums"
+                        >
+                          {cleanDisplayText(alt.selection)} · {(alt.calibratedProbability * 100).toFixed(1)}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -748,8 +804,8 @@ export default function MatchAnalysisPage() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
               <div className="lg:col-span-7 bg-[var(--surface)] border border-[var(--line)] rounded-[18px] overflow-hidden divide-y divide-[var(--line)]">
                 <div className="p-3.5 flex items-center justify-between">
-                  <h3 className="font-display text-[14px] font-semibold text-[var(--text)]">Totals markets</h3>
-                  <span className="text-[11px] text-[var(--text-2)]">Game · Team · 1st half</span>
+                  <h3 className="font-display text-[14px] font-semibold text-[var(--text)]">All basketball markets</h3>
+                  <span className="text-[11px] text-[var(--text-2)]">ML · Spread · Totals · 1H</span>
                 </div>
                 {bbPicks.length > 0 ? (
                   bbPicks.map((p) => {
@@ -770,6 +826,8 @@ export default function MatchAnalysisPage() {
                           <span>
                             {isFinished
                               ? formatOutcomeText(sett.status)
+                              : p.isExperimental
+                              ? 'Experimental'
                               : p.tier === 'HIGH'
                               ? 'High'
                               : p.tier === 'MEDIUM'
@@ -781,21 +839,30 @@ export default function MatchAnalysisPage() {
                           <span className="font-display text-[14px] font-semibold text-[var(--text)]">
                             {cleanDisplayText(p.selection)}
                           </span>
-                          <span className="font-display text-[14px] font-bold text-[var(--accent)] tabular-nums">
+                          <span className="font-display text-[14px] font-bold text-[var(--accent)] tabular-nums shrink-0">
                             {(p.calibratedProbability * 100).toFixed(1)}%
+                            {typeof p.probIntervalPct === 'number' ? (
+                              <span className="text-[10.5px] font-normal text-[var(--text-3)] ml-1">
+                                ±{p.probIntervalPct.toFixed(1)}%
+                              </span>
+                            ) : null}
                           </span>
                         </div>
                         <div className="text-[11px] text-[var(--text-2)] tabular-nums">
                           Proj {p.projectedMean.toFixed(1)} (±{p.projectedStd.toFixed(1)})
                           {totalStd && p.marketCategory === 'game_total' ? ` · ${totalStd.toFixed(1)} std` : ''}
                           {h1TotalStd && p.marketCategory === 'h1_game_total' ? ` · ${h1TotalStd.toFixed(1)} std` : ''}
+                          {' · '}
+                          {!p.isModelLine && p.marketOdds != null
+                            ? `${cleanDisplayText(p.priceSource)} @${p.marketOdds.toFixed(2)}`
+                            : `Fair odds ${(p.fairOdds ?? 1 / Math.max(0.01, p.calibratedProbability)).toFixed(2)} (no live price)`}
                         </div>
                       </button>
                     );
                   })
                 ) : (
                   <div className="p-4 text-[12.5px] text-[var(--text-2)]">
-                    No totals markets cleared evaluation gates for this matchup.
+                    No basketball markets cleared evaluation gates for this matchup.
                   </div>
                 )}
               </div>
@@ -815,9 +882,27 @@ export default function MatchAnalysisPage() {
                     <div className="bg-[var(--surface-2)] rounded-[12px] p-3 text-[12px] text-[var(--text-2)] leading-[1.5]">
                       {cleanDisplayText(activeBbPick.evidenceLine)}
                     </div>
+                    {activeBbPick.lineLadder && activeBbPick.lineLadder.length > 1 && (
+                      <div className="bg-[var(--surface-2)] rounded-[12px] p-3 space-y-1.5">
+                        <div className="text-[11px] font-semibold text-[var(--text)]">Line ladder</div>
+                        <div className="space-y-1">
+                          {activeBbPick.lineLadder.slice(0, 6).map((opt) => (
+                            <div
+                              key={`${opt.marketCode}_${opt.line}`}
+                              className="flex items-center justify-between gap-2 text-[11px] tabular-nums"
+                            >
+                              <span className="text-[var(--text-2)] truncate">{cleanDisplayText(opt.selection)}</span>
+                              <span className="font-semibold text-[var(--text)] shrink-0">
+                                {(opt.calibratedProbability * 100).toFixed(1)}% · Fair {opt.fairOdds.toFixed(2)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
-                  <p className="text-[12.5px] text-[var(--text-2)]">Select a totals line to inspect evidence.</p>
+                  <p className="text-[12.5px] text-[var(--text-2)]">Select a line to inspect evidence.</p>
                 )}
               </div>
             </div>
@@ -829,51 +914,49 @@ export default function MatchAnalysisPage() {
             <h3 className="font-display text-[14px] font-semibold text-[var(--text)]">
               Market availability
             </h3>
-            <span className="text-[11px] text-[var(--text-2)]">Basketball scope</span>
+            <span className="text-[11px] text-[var(--text-2)]">No quarter markets</span>
           </div>
-          <div className="p-3.5 flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[13px] font-semibold text-[var(--text)]">Moneyline</div>
-              <p className="text-[11.5px] text-[var(--text-2)]">
-                Totals model only — moneyline picks are not enabled or calibrated.
-              </p>
+          {bbEvaluation?.checkedMarkets && bbEvaluation.checkedMarkets.length > 0 ? (
+            bbEvaluation.checkedMarkets.map((cm) => (
+              <div key={cm.marketCategory} className="p-3.5 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[var(--text)]">{cleanDisplayText(cm.label)}</div>
+                  <p className="text-[11.5px] text-[var(--text-2)]">{cleanDisplayText(cm.reason)}</p>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-[8px] border text-[10.5px] font-semibold shrink-0 ${
+                    cm.status === 'PASSED'
+                      ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--medium)]/35 bg-[var(--medium-soft)] text-[var(--medium)]'
+                  }`}
+                >
+                  {cm.status === 'PASSED' ? 'Active' : 'Dropped'}
+                </span>
+              </div>
+            ))
+          ) : (
+            <div className="p-3.5 flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold text-[var(--text)]">Moneyline · Spread · Totals · 1st half</div>
+                <p className="text-[11.5px] text-[var(--text-2)]">
+                  {needsHistory
+                    ? cleanDisplayText(abstentionReason)
+                    : bbPicks.length > 0
+                    ? `${bbPicks.length} qualifying ${bbPicks.length === 1 ? 'line' : 'lines'} shown above.`
+                    : 'No market cleared confidence gates for this game.'}
+                </p>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-[8px] border text-[10.5px] font-semibold shrink-0 ${
+                  !needsHistory && bbPicks.length > 0
+                    ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--medium)]/35 bg-[var(--medium-soft)] text-[var(--medium)]'
+                }`}
+              >
+                {!needsHistory && bbPicks.length > 0 ? 'Active' : 'Gated'}
+              </span>
             </div>
-            <span className="px-2 py-0.5 rounded-[8px] border border-[var(--line)] bg-[var(--surface-2)] text-[10.5px] font-semibold text-[var(--text-2)] shrink-0">
-              Withheld
-            </span>
-          </div>
-          <div className="p-3.5 flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[13px] font-semibold text-[var(--text)]">Spread</div>
-              <p className="text-[11.5px] text-[var(--text-2)]">
-                Totals model only — point spread picks are not enabled or calibrated.
-              </p>
-            </div>
-            <span className="px-2 py-0.5 rounded-[8px] border border-[var(--line)] bg-[var(--surface-2)] text-[10.5px] font-semibold text-[var(--text-2)] shrink-0">
-              Withheld
-            </span>
-          </div>
-          <div className="p-3.5 flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[13px] font-semibold text-[var(--text)]">Totals (Game · Team · 1st half)</div>
-              <p className="text-[11.5px] text-[var(--text-2)]">
-                {needsHistory
-                  ? cleanDisplayText(abstentionReason)
-                  : bbPicks.length > 0
-                  ? `${bbPicks.length} qualifying totals ${bbPicks.length === 1 ? 'line' : 'lines'} shown above.`
-                  : 'No totals line cleared confidence gates for this game.'}
-              </p>
-            </div>
-            <span
-              className={`px-2 py-0.5 rounded-[8px] border text-[10.5px] font-semibold shrink-0 ${
-                !needsHistory && bbPicks.length > 0
-                  ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'border-[var(--medium)]/35 bg-[var(--medium-soft)] text-[var(--medium)]'
-              }`}
-            >
-              {!needsHistory && bbPicks.length > 0 ? 'Active' : 'Gated'}
-            </span>
-          </div>
+          )}
         </div>
       </div>
     );

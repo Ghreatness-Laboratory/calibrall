@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Fixture } from '@/types';
-import { Bookmark, ChevronRight, Lock } from 'lucide-react';
+import { Bookmark, ChevronDown, ChevronRight, Lock } from 'lucide-react';
 import { toggleStoredSavedFixture, getStoredSavedFixtures } from '@/lib/storage/userStorage';
 import TeamCrest from '../TeamCrest';
 import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
@@ -12,13 +12,18 @@ import {
   resolveBasketballTeamShortName,
 } from '@/lib/basketball/teamDisplay';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
-import type { BasketballMarketCategory } from '@/lib/basketball/markets';
+import {
+  BASKETBALL_CATEGORY_LABELS,
+  basketballCategoryMatchesFilter,
+  type BasketballMarketCategory,
+  type BasketballMarketFilterGroup,
+} from '@/lib/basketball/markets';
 import { generateBasketballExplanationForPick } from '@/lib/prediction/explanationGenerator';
 import WhyThisPickSheet from '../WhyThisPickSheet';
 import ChangePlanSheet from '../ChangePlanSheet';
 import { UPGRADE_TO_SEE_ALL_LABEL } from '@/lib/tiers';
 
-export type BasketballMarketGroupFilter = 'ALL' | 'game_total' | 'team_total' | 'h1_total';
+export type BasketballMarketGroupFilter = BasketballMarketFilterGroup;
 
 interface NBAGameCardProps {
   fixture: Fixture;
@@ -27,16 +32,21 @@ interface NBAGameCardProps {
   isSavedInitial?: boolean;
 }
 
-const CATEGORY_SHORT_LABEL: Record<BasketballMarketCategory, string> = {
-  game_total: 'Game total',
-  home_total: 'Team total',
-  away_total: 'Team total',
-  h1_game_total: '1st half',
-  h1_team_total: '1st half',
-};
+const CATEGORY_SHORT_LABEL: Record<BasketballMarketCategory, string> = BASKETBALL_CATEGORY_LABELS;
 
-function formatBbSelection(sel: string): string {
+function formatBbSelection(sel: string, category?: BasketballMarketCategory): string {
   const cleaned = cleanDisplayText(sel);
+  if (
+    category === 'moneyline' ||
+    category === 'spread' ||
+    category === 'h1_moneyline' ||
+    category === 'h1_spread'
+  ) {
+    return cleaned;
+  }
+  if (/win|moneyline|spread|[+-]\d/i.test(cleaned) && !/\b(over|under)\b/i.test(cleaned)) {
+    return cleaned;
+  }
   return /\bpts\b/i.test(cleaned) ? cleaned : `${cleaned} pts`;
 }
 
@@ -52,17 +62,17 @@ function selectPickForFilter(
     return evaluation.topPick || evaluation.picks[0] || null;
   }
 
-  const matching = evaluation.picks.filter((p) => {
-    if (filter === 'game_total') return p.marketCategory === 'game_total';
-    if (filter === 'team_total')
-      return p.marketCategory === 'home_total' || p.marketCategory === 'away_total';
-    if (filter === 'h1_total')
-      return p.marketCategory === 'h1_game_total' || p.marketCategory === 'h1_team_total';
-    return true;
-  });
+  const matching = evaluation.picks.filter((p) =>
+    basketballCategoryMatchesFilter(p.marketCategory, filter)
+  );
 
   if (matching.length === 0) return null;
-  if (evaluation.topPick && matching.some((p) => p.marketCode === evaluation.topPick?.marketCode)) {
+  if (
+    evaluation.topPick &&
+    matching.some(
+      (p) => p.marketCode === evaluation.topPick?.marketCode && p.line === evaluation.topPick?.line
+    )
+  ) {
     return evaluation.topPick;
   }
   return matching[0];
@@ -77,6 +87,7 @@ export default function NBAGameCard({
   const [isSaved, setIsSaved] = useState<boolean>(isSavedInitial ?? false);
   const [whySheetOpen, setWhySheetOpen] = useState<boolean>(false);
   const [upgradeSheetOpen, setUpgradeSheetOpen] = useState<boolean>(false);
+  const [marketsExpanded, setMarketsExpanded] = useState<boolean>(false);
   const baseWrittenExplanation = fixture.writtenExplanation || evaluation?.writtenExplanation;
 
   useEffect(() => {
@@ -244,6 +255,15 @@ export default function NBAGameCard({
   const footerProjText = (() => {
     if (baseNeedsHistory) return 'Proj — · 1H —';
     if (!displayPick) return `Proj ${projTotalStr} · 1H ${h1ProjStr}`;
+    if (displayPick.marketCategory === 'moneyline' || displayPick.marketCategory === 'spread') {
+      const margin = stats?.homeProjected != null && stats?.awayProjected != null
+        ? (stats.homeProjected - stats.awayProjected)
+        : displayPick.projectedMean;
+      return `Proj margin ${margin >= 0 ? '+' : ''}${margin.toFixed(1)}`;
+    }
+    if (displayPick.marketCategory === 'h1_moneyline' || displayPick.marketCategory === 'h1_spread') {
+      return `1H proj margin ${displayPick.projectedMean >= 0 ? '+' : ''}${displayPick.projectedMean.toFixed(1)}`;
+    }
     if (displayPick.marketCategory === 'home_total') {
       const val = stats?.homeProjected != null ? stats.homeProjected.toFixed(1) : displayPick.projectedMean.toFixed(1);
       return `Proj ${cleanDisplayText(homeName)} ${val}`;
@@ -276,15 +296,26 @@ export default function NBAGameCard({
       ? 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35'
       : 'bg-[var(--muted-soft)] text-[var(--muted)] border-[var(--line)]';
 
-  const tierLabel =
-    displayPick?.tier === 'HIGH'
-      ? 'High'
-      : displayPick?.tier === 'MEDIUM'
-      ? 'Medium'
-      : 'Low';
+  const tierLabel = displayPick?.isExperimental
+    ? 'Experimental'
+    : displayPick?.tier === 'HIGH'
+    ? 'High'
+    : displayPick?.tier === 'MEDIUM'
+    ? 'Medium'
+    : 'Low';
 
   const probPct = displayPick ? (displayPick.calibratedProbability * 100).toFixed(1) : null;
   const probProgress = probPct ? Math.min(100, Math.max(0, parseFloat(probPct))) : 0;
+  const fairOddsValue = displayPick
+    ? displayPick.fairOdds ?? 1 / Math.max(0.01, Math.min(0.99, displayPick.calibratedProbability))
+    : null;
+  const otherMarkets = (evaluation?.picks || []).filter(
+    (p) => !displayPick || p.marketCode !== displayPick.marketCode || p.line !== displayPick.line
+  );
+  const alsoStrong = (evaluation?.recommendedAlternatives || [])
+    .filter((p) => !displayPick || p.marketCode !== displayPick.marketCode || p.line !== displayPick.line)
+    .slice(0, 3);
+  const droppedMarkets = (evaluation?.checkedMarkets || []).filter((c) => c.status === 'DROPPED');
 
   return (
     <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
@@ -522,23 +553,32 @@ export default function NBAGameCard({
                 {cleanDisplayText(displayPick.marketScope || CATEGORY_SHORT_LABEL[displayPick.marketCategory])}
               </span>
               <span
-                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border leading-tight ${tierBadgeClass}`}
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border leading-tight ${
+                  displayPick.isExperimental
+                    ? 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35'
+                    : tierBadgeClass
+                }`}
               >
                 {tierLabel}
               </span>
             </div>
             <span className="text-[10.5px] text-[var(--text-2)] shrink-0">
-              {hasRealPrice ? 'Priced' : 'Calibrated'}
+              {hasRealPrice ? 'Live price' : 'Fair odds'}
             </span>
           </div>
 
           <div className="flex items-center justify-between gap-2">
             <span className="font-display text-[15px] font-bold text-[var(--text)] truncate">
-              {formatBbSelection(displayPick.selection)}
+              {formatBbSelection(displayPick.selection, displayPick.marketCategory)}
             </span>
             {probPct && (
               <span className="font-display text-[15px] font-bold text-[var(--accent)] tabular-nums shrink-0">
                 {probPct}%
+                {typeof displayPick.probIntervalPct === 'number' ? (
+                  <span className="text-[10.5px] font-normal text-[var(--text-3)] ml-1">
+                    ±{displayPick.probIntervalPct.toFixed(1)}%
+                  </span>
+                ) : null}
               </span>
             )}
           </div>
@@ -552,44 +592,124 @@ export default function NBAGameCard({
 
           <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
             {hasRealPrice ? (
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-[var(--text)] truncate">
-                  {displayPick.priceSource} @{displayPick.marketOdds?.toFixed(2)}
-                </span>
-                {displayPick.expectedValue !== null && (
-                  <span
-                    className={`font-semibold shrink-0 ${
-                      displayPick.expectedValue >= 0 ? 'text-[var(--accent)]' : 'text-[var(--text-2)]'
-                    }`}
-                  >
-                    EV {displayPick.expectedValue >= 0 ? '+' : ''}
-                    {(displayPick.expectedValue * 100).toFixed(1)}%
-                  </span>
-                )}
-              </div>
+              <span className="text-[var(--text)] truncate">
+                {displayPick.priceSource} @{displayPick.marketOdds?.toFixed(2)}
+              </span>
             ) : (
-              <span className="text-[var(--text-2)] truncate">Model line, no market price</span>
+              <span className="text-[var(--text-2)] truncate">
+                Fair odds {fairOddsValue ? fairOddsValue.toFixed(2) : '—'} (no live price)
+              </span>
             )}
 
             <span className="text-[var(--text-3)] shrink-0">
               {footerProjText}
             </span>
           </div>
+
+          {displayPick.evidenceLine && (
+            <p className="text-[11px] text-[var(--text-2)] leading-[1.4]">
+              {cleanDisplayText(displayPick.evidenceLine)}
+            </p>
+          )}
+
+          {alsoStrong.length > 0 && (
+            <div className="pt-1.5 border-t border-[var(--line)] space-y-1">
+              <div className="text-[10.5px] font-semibold text-[var(--text-2)]">Also strong:</div>
+              <div className="flex flex-wrap gap-1.5">
+                {alsoStrong.map((alt) => (
+                  <span
+                    key={`${alt.marketCode}_${alt.line}`}
+                    className="px-2 py-0.5 rounded-[8px] bg-[var(--surface)] border border-[var(--line)] text-[10.5px] text-[var(--text)] tabular-nums"
+                  >
+                    {formatBbSelection(alt.selection, alt.marketCategory)} · {(alt.calibratedProbability * 100).toFixed(1)}%
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {otherMarkets.length > 0 && (
+            <div className="pt-1 border-t border-[var(--line)]">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMarketsExpanded((prev) => !prev);
+                }}
+                className="w-full min-h-[34px] flex items-center justify-between text-[11px] font-semibold text-[var(--accent)] hover:underline"
+              >
+                <span>
+                  {marketsExpanded
+                    ? 'Hide other markets & lines'
+                    : `Other markets & lines (${otherMarkets.length})`}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${marketsExpanded ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {marketsExpanded && (
+                <div className="mt-1.5 space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                  {otherMarkets.map((om) => (
+                    <div
+                      key={`${om.marketCode}_${om.line}`}
+                      className="rounded-[10px] bg-[var(--surface)] border border-[var(--line)] px-2.5 py-2 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-[var(--text-2)] truncate">
+                          {cleanDisplayText(om.marketScope || CATEGORY_SHORT_LABEL[om.marketCategory])}
+                          {om.isExperimental ? ' · Experimental' : ''}
+                        </span>
+                        <span className="font-bold text-[var(--text)] tabular-nums shrink-0">
+                          {(om.calibratedProbability * 100).toFixed(1)}%
+                          {typeof om.probIntervalPct === 'number' ? ` ±${om.probIntervalPct.toFixed(1)}%` : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11.5px] tabular-nums">
+                        <span className="font-semibold text-[var(--text)] truncate">
+                          {formatBbSelection(om.selection, om.marketCategory)}
+                        </span>
+                        <span className="text-[10.5px] text-[var(--text-3)] shrink-0">
+                          Fair {(om.fairOdds ?? 1 / Math.max(0.01, om.calibratedProbability)).toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       ) : (
-        <div className="bg-[var(--surface-2)] rounded-[12px] p-3 flex items-center justify-between text-[11.5px] text-[var(--text-2)] gap-2 border border-[var(--line)]">
-          <span>
-            {marketGroupFilter === 'h1_total'
-              ? 'No 1st half pick cleared gates'
-              : marketGroupFilter === 'team_total'
-              ? 'No team total pick cleared gates'
-              : marketGroupFilter === 'game_total'
-              ? 'No game total pick cleared gates'
-              : 'Awaiting lines · no qualified totals call'}
-          </span>
-          <span className="tabular-nums shrink-0 text-[var(--text)]">
-            Proj {projTotalStr} · 1H {h1ProjStr}
-          </span>
+        <div className="bg-[var(--surface-2)] rounded-[12px] p-3 space-y-1.5 text-[11.5px] text-[var(--text-2)] border border-[var(--line)]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-[var(--text)]">
+              {marketGroupFilter === 'moneyline'
+                ? 'No moneyline pick cleared gates'
+                : marketGroupFilter === 'spread'
+                ? 'No spread pick cleared gates'
+                : marketGroupFilter === 'h1_total'
+                ? 'No 1st half pick cleared gates'
+                : marketGroupFilter === 'team_total'
+                ? 'No team total pick cleared gates'
+                : marketGroupFilter === 'game_total'
+                ? 'No game total pick cleared gates'
+                : 'No market passed gates'}
+            </span>
+            <span className="tabular-nums shrink-0 text-[var(--text)]">
+              Proj {projTotalStr} · 1H {h1ProjStr}
+            </span>
+          </div>
+          {droppedMarkets.length > 0 && (
+            <div className="space-y-0.5 text-[10.5px] text-[var(--text-2)]">
+              {droppedMarkets.slice(0, 4).map((cm) => (
+                <div key={cm.marketCategory} className="truncate">
+                  <span className="font-semibold text-[var(--text)]">{cleanDisplayText(cm.label)}:</span>{' '}
+                  {cleanDisplayText(cm.reason)}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -620,7 +740,7 @@ export default function NBAGameCard({
         open={whySheetOpen}
         onClose={() => setWhySheetOpen(false)}
         matchTitle={`${homeName} vs ${awayName}`}
-        pickLabel={displayPick ? formatBbSelection(displayPick.selection) : undefined}
+        pickLabel={displayPick ? formatBbSelection(displayPick.selection, displayPick.marketCategory) : undefined}
         explanation={writtenExplanation}
       />
       <ChangePlanSheet

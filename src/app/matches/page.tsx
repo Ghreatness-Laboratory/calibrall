@@ -683,6 +683,8 @@ function MatchesPageInner() {
 
   const basketballMarketFilters: { id: BasketballMarketFilter; label: string }[] = [
     { id: 'ALL', label: 'All' },
+    { id: 'moneyline', label: 'Moneyline' },
+    { id: 'spread', label: 'Spread' },
     { id: 'game_total', label: 'Game total' },
     { id: 'team_total', label: 'Team total' },
     { id: 'h1_total', label: '1st half' },
@@ -1100,10 +1102,10 @@ function MatchesPageInner() {
           </div>
           <div className="rounded-[12px] bg-[var(--surface)] border border-[var(--line)] px-3 py-2 text-[11.5px] text-[var(--text-2)] flex flex-wrap items-center justify-between gap-2">
             <span>
-              <strong className="text-[var(--text)]">Totals active</strong> · Moneyline &amp; Spread withheld (totals model only).
+              <strong className="text-[var(--text)]">9 market families active</strong> · Joint distribution, calibrated per family (no quarter markets).
             </span>
             <Link href="/markets?sport=basketball" className="font-semibold text-[var(--accent)] hover:underline whitespace-nowrap">
-              View all markets
+              Market finder
             </Link>
           </div>
         </div>

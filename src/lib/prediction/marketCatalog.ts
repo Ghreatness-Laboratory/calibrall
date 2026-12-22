@@ -1193,6 +1193,37 @@ export function resolveBasketballMarketLabelAndScope(params: {
   const lineClause = lineVal !== undefined && Number.isFinite(lineVal) ? ` ${lineVal.toFixed(1)}` : '';
   const dir = inferredOver ? 'Over' : 'Under';
 
+  if (cat === 'moneyline' || cat === 'h1_moneyline') {
+    const isH1 = cat === 'h1_moneyline';
+    const isAway =
+      params.side === 'away' ||
+      String(params.marketCode || '').includes('AWAY') ||
+      (away && away !== 'Away' && rawSel.toLowerCase().includes(away.toLowerCase()) && !rawSel.toLowerCase().includes(home.toLowerCase()));
+    const team = isAway ? away : home;
+    const prefix = isH1 ? '1st half moneyline' : 'Moneyline';
+    return {
+      marketScope: isH1 ? '1st half moneyline' : 'Moneyline',
+      marketName: prefix,
+      selection: cleanDisplayText(`${prefix}: ${team} to win`),
+    };
+  }
+  if (cat === 'spread' || cat === 'h1_spread') {
+    const isH1 = cat === 'h1_spread';
+    const isAway =
+      params.side === 'away' ||
+      String(params.marketCode || '').includes('AWAY');
+    const team = isAway ? away : home;
+    const signedLine =
+      lineVal !== undefined && Number.isFinite(lineVal)
+        ? `${lineVal > 0 ? '+' : ''}${lineVal.toFixed(1)}`
+        : '';
+    const prefix = isH1 ? '1st half spread' : 'Spread';
+    return {
+      marketScope: prefix,
+      marketName: prefix,
+      selection: cleanDisplayText(`${prefix}: ${team}${signedLine ? ` ${signedLine}` : ''}`),
+    };
+  }
   if (cat === 'home_total') {
     return {
       marketScope: cleanDisplayText(`${home} points`),

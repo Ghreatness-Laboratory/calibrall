@@ -151,13 +151,13 @@ async function main() {
     const version = summary.calibratorVersion || buildCalibratorVersion(league, generatedAt, String(games.length));
     updatedVersions.push(`${league}:${version}`);
 
-    const allFamilies = [...summary.families, ...(summary.extendedFamilies || [])];
+    const allFamilies = summary.families;
     console.log(
       `\n[bb-cal] ${league}: refit on ${games.length} finished games (eval=${summary.evaluatedGames}, version=${version})`
     );
     const familySummaries = allFamilies.map((f) => {
       console.log(
-        `  ${f.marketCategory.padEnd(14)} | n=${String(f.sampleSize).padStart(5)} | cal=${f.calibratorType.padEnd(8)} | LL ${f.rawLogLoss.toFixed(4)}->${f.calibratedLogLoss.toFixed(4)} | Brier ${f.rawBrier.toFixed(4)}->${f.calibratedBrier.toFixed(4)} | ECE ${(f.rawEce ?? 0).toFixed(4)}->${f.ece.toFixed(4)}`
+        `  ${f.marketCategory.padEnd(14)} | n=${String(f.sampleSize).padStart(5)} | cal=${f.calibratorType.padEnd(8)} | LL ${f.rawLogLoss.toFixed(4)}->${f.calibratedLogLoss.toFixed(4)} | Brier ${f.rawBrier.toFixed(4)}->${f.calibratedBrier.toFixed(4)} (base ${f.baselineBrier.toFixed(4)}) | ECE ${(f.rawEce ?? 0).toFixed(4)}->${f.ece.toFixed(4)} | ${f.gateAction}`
       );
       return {
         market: f.marketCategory,
@@ -168,6 +168,8 @@ async function main() {
         calLogLoss: f.calibratedLogLoss,
         rawBrier: f.rawBrier,
         calBrier: f.calibratedBrier,
+        baseBrier: f.baselineBrier,
+        gateAction: f.gateAction,
         n: f.sampleSize,
       };
     });
@@ -192,7 +194,7 @@ async function main() {
     calibratorVersion: fileVersion,
     selectionMetric: 'time_ordered_oof_log_loss',
     minGamesPerLeague: MIN_CALIBRATION_GAMES,
-    totalsOnly: true,
+    totalsOnly: false,
     leagues: updatedLeagues,
   };
 

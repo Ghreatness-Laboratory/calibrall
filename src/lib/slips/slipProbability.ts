@@ -108,11 +108,39 @@ function computeHitChanceRangePct(
   return [lowPct, highPct];
 }
 
+export function getBasketballSameGamePairMultiplier(
+  codeA: string,
+  codeB: string
+): { factor: number; label: string } {
+  const a = String(codeA || '').toUpperCase();
+  const b = String(codeB || '').toUpperCase();
+  const isSide = (c: string) => c.includes('ML_') || c.includes('SPREAD_');
+  const isMl = (c: string) => c.includes('ML_');
+  const isSpread = (c: string) => c.includes('SPREAD_');
+  const isTotal = (c: string) => c.includes('TOTAL_');
+  const isH1 = (c: string) => c.startsWith('H1_');
+
+  if ((isMl(a) && isSpread(b)) || (isSpread(a) && isMl(b))) {
+    return { factor: 0.84, label: 'same-game moneyline + spread' };
+  }
+  if ((isH1(a) && !isH1(b)) || (!isH1(a) && isH1(b))) {
+    return { factor: 0.88, label: 'same-game 1st half + full game' };
+  }
+  if ((isSide(a) && isTotal(b)) || (isTotal(a) && isSide(b))) {
+    return { factor: 0.90, label: 'same-game side + total' };
+  }
+  if (isTotal(a) && isTotal(b)) {
+    return { factor: 0.88, label: 'same-game correlated totals' };
+  }
+  return { factor: 0.92, label: 'same-game basketball legs' };
+}
+
 export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
   correlationMultiplier: number;
   extraSameLeagueSameDayPairs: number;
   extraHeavyFavoritePairs: number;
   extraTotalOverPairs: number;
+  sameGameBasketballPairs: number;
 } {
   const corrCfg = SLIP_MODEL_CONFIG.sameLeagueSameDayCorrelation;
   const pairMult = corrCfg?.perPairDiscountMultiplier ?? 0.985;
@@ -121,10 +149,13 @@ export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
   const leagueDayAll = new Map<string, number>();
   const leagueDayFav = new Map<string, number>();
   const leagueDayOver = new Map<string, number>();
+  const bbByMatch = new Map<string, SlipCandidateLeg[]>();
 
   let extraSameLeagueSameDayPairs = 0;
   let extraHeavyFavoritePairs = 0;
   let extraTotalOverPairs = 0;
+  let sameGameBasketballPairs = 0;
+  let mult = 1.0;
 
   for (const l of legs) {
     const dayKey = String(l.kickoffTime || '').slice(0, 10) || 'unknown';
@@ -148,14 +179,34 @@ export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
       leagueDayOver.set(key, overCount);
       if (overCount >= 2) extraTotalOverPairs++;
     }
+
+    if (l.sport === 'basketball') {
+      const arr = bbByMatch.get(l.matchId) || [];
+      arr.push(l);
+      bbByMatch.set(l.matchId, arr);
+    }
   }
 
-  let mult = 1.0;
+  // Apply explicit same-game correlation penalty for basketball legs
+  for (const group of bbByMatch.values()) {
+    if (group.length >= 2) {
+      for (let i = 0; i < group.length; i++) {
+        for (let j = i + 1; j < group.length; j++) {
+          sameGameBasketballPairs++;
+          const pen = getBasketballSameGamePairMultiplier(
+            group[i].marketCode,
+            group[j].marketCode
+          );
+          mult *= pen.factor;
+        }
+      }
+    }
+  }
+
   if (extraSameLeagueSameDayPairs > 0) {
     mult *= Math.pow(pairMult, extraSameLeagueSameDayPairs);
   }
   if (extraHeavyFavoritePairs > 0) {
-    // Additional penalty specifically when stacking heavy favorites in the same league & slate
     mult *= Math.pow(favMult, Math.max(0, extraHeavyFavoritePairs - 0) * 0.5);
   }
   if (extraTotalOverPairs > 0) {
@@ -163,10 +214,11 @@ export function computeCorrelationAdjustment(legs: SlipCandidateLeg[]): {
   }
 
   return {
-    correlationMultiplier: roundProb(Math.max(0.75, Math.min(1.0, mult))),
+    correlationMultiplier: roundProb(Math.max(0.65, Math.min(1.0, mult))),
     extraSameLeagueSameDayPairs,
     extraHeavyFavoritePairs,
     extraTotalOverPairs,
+    sameGameBasketballPairs,
   };
 }
 
@@ -232,7 +284,13 @@ export function computeCalibratedSlipProbabilityFromRows(
     penaltiesApplied.push(`Leg count calibration factor ${calibrationFactor.toFixed(2)}`);
   }
 
-  if (corrInfo.extraSameLeagueSameDayPairs > 0) {
+  if (corrInfo.sameGameBasketballPairs > 0) {
+    penaltiesApplied.push(
+      `Same-game basketball correlation penalty (${corrInfo.sameGameBasketballPairs} ${
+        corrInfo.sameGameBasketballPairs === 1 ? 'pair' : 'pairs'
+      }, x${correlationMultiplier.toFixed(3)})`
+    );
+  } else if (corrInfo.extraSameLeagueSameDayPairs > 0) {
     penaltiesApplied.push(
       `Same league and day correlation adjustment x${correlationMultiplier.toFixed(3)} (${
         corrInfo.extraSameLeagueSameDayPairs
@@ -566,17 +624,23 @@ export function validateSlipAgainstFilters(
   const marketSet =
     request.markets && request.markets.length > 0 ? new Set(request.markets) : null;
 
-  const seenMatches = new Set<string>();
+  const matchLegCounts = new Map<string, number>();
   let under60Count = 0;
 
   for (const leg of slip.legs) {
     if (isDisabledRecommendationMarket(leg)) {
       reasons.push(`Disabled market ${leg.marketCode}`);
     }
-    if (seenMatches.has(leg.matchId)) {
-      reasons.push(`Duplicate match ${leg.matchId}`);
+    const prevCount = matchLegCounts.get(leg.matchId) || 0;
+    const maxPerGame = leg.sport === 'basketball' ? 2 : 1;
+    if (prevCount >= maxPerGame) {
+      reasons.push(
+        leg.sport === 'basketball'
+          ? `Max 2 correlated basketball legs per game exceeded (${leg.matchId})`
+          : `Duplicate match ${leg.matchId}`
+      );
     }
-    seenMatches.add(leg.matchId);
+    matchLegCounts.set(leg.matchId, prevCount + 1);
 
     const kickoffMs = Date.parse(leg.kickoffTime);
     if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs) {

@@ -1053,12 +1053,93 @@ export function updateLeagueStateWithGame(
   }
 }
 
+export function computeMarginDistribution(
+  proj: GameProjection,
+  isFirstHalf = false
+): { mean: number; std: number; abstained: boolean; abstainReason: string | null } {
+  if (isFirstHalf) {
+    const varM = Math.max(
+      9,
+      proj.h1HomeStd * proj.h1HomeStd + proj.h1AwayStd * proj.h1AwayStd - 2 * proj.h1Covariance
+    );
+    return {
+      mean: proj.h1HomeMean - proj.h1AwayMean,
+      std: Math.sqrt(varM),
+      abstained: proj.needsH1History,
+      abstainReason: proj.h1AbstentionReason,
+    };
+  }
+  const varM = Math.max(
+    25,
+    proj.homeStd * proj.homeStd + proj.awayStd * proj.awayStd - 2 * proj.teamCovariance
+  );
+  return {
+    mean: proj.homeMean - proj.awayMean,
+    std: Math.sqrt(varM),
+    abstained: proj.needsHistory,
+    abstainReason: proj.abstentionReason,
+  };
+}
+
+/**
+ * Computes home/away cover/push probabilities for a signed home spread handicap line.
+ * Example: homeSpreadLine = -4.5 means home must win by > 4.5 (margin > 4.5).
+ *          homeSpreadLine = +4.5 means home must lose by < 4.5 or win (margin > -4.5).
+ */
+export function computeSpreadHomeCover(
+  marginMean: number,
+  marginStd: number,
+  homeSpreadLine: number
+): {
+  homeSpreadLine: number;
+  isIntegerLine: boolean;
+  pHomeCover: number;
+  pAwayCover: number;
+  pPush: number;
+  pHomeCoverCond: number;
+  pAwayCoverCond: number;
+} {
+  const threshold = -homeSpreadLine;
+  const ou = computeNormalOverUnder(marginMean, marginStd, threshold);
+  return {
+    homeSpreadLine,
+    isIntegerLine: ou.isIntegerLine,
+    pHomeCover: ou.pOver,
+    pAwayCover: ou.pUnder,
+    pPush: ou.pPush,
+    pHomeCoverCond: ou.pOverCond,
+    pAwayCoverCond: ou.pUnderCond,
+  };
+}
+
 export function getDistributionForCategory(
   proj: GameProjection,
   category: BasketballMarketCategory,
   side: 'game' | 'home' | 'away' = 'game'
 ): { mean: number; std: number; requiresHalfScores: boolean; abstained: boolean; abstainReason: string | null } {
   switch (category) {
+    case 'moneyline':
+    case 'spread': {
+      const m = computeMarginDistribution(proj, false);
+      return {
+        mean: m.mean,
+        std: m.std,
+        requiresHalfScores: false,
+        abstained: m.abstained,
+        abstainReason: m.abstainReason,
+      };
+    }
+    case 'h1_moneyline':
+    case 'h1_spread': {
+      const m = computeMarginDistribution(proj, true);
+      return {
+        mean: m.mean,
+        std: m.std,
+        requiresHalfScores: true,
+        abstained: m.abstained,
+        abstainReason: m.abstainReason,
+      };
+    }
     case 'game_total':
       return {
         mean: proj.gameTotalMean,

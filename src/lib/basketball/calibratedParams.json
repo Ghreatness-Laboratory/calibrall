@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-22T09:41:29.237Z",
+  "generatedAt": "2026-12-22T09:49:26.759Z",
   "modelVersion": "bb_totals_v1.0",
-  "calibratorVersion": "bb_cal_v2_all_20261222_42dbe277",
+  "calibratorVersion": "bb_cal_v2_all_20261222_74e5880a",
   "selectionMetric": "time_ordered_oof_log_loss",
   "minGamesPerLeague": 1000,
-  "totalsOnly": true,
+  "totalsOnly": false,
   "leagues": {
     "NBA": {
       "league": "NBA",
@@ -1106,7 +1106,7 @@
       "evaluatedGames": 11081,
       "abstainedNeedsHistoryGames": 2549,
       "h1EvaluatedGames": 11081,
-      "calibratorVersion": "bb_cal_v2_ncaab_20261222_f0eb5602",
+      "calibratorVersion": "bb_cal_v2_ncaab_20261222_15738986",
       "empiricalLeagueStats": {
         "regTeamMean": 73.43,
         "homeAdv": 6.1,
@@ -1118,6 +1118,635 @@
         "h1CovHA": 1.6
       },
       "families": [
+        {
+          "league": "NCAAB",
+          "marketCategory": "moneyline",
+          "sampleSize": 11081,
+          "rawBrier": 0.1989,
+          "calibratedBrier": 0.1936,
+          "baselineBrier": 0.2357,
+          "brierDiffVsBaseline": -0.0421,
+          "rawLogLoss": 0.5828,
+          "calibratedLogLoss": 0.5641,
+          "baselineLogLoss": 0.6644,
+          "logLossDiffVsBaseline": -0.1003,
+          "rawEce": 0.0618,
+          "ece": 0.0172,
+          "hitRateAt60": 0.7478,
+          "sampleAt60": 6543,
+          "passedBaseline": true,
+          "calibratorType": "isotonic",
+          "calibratorVersion": "bb_cal_v2_ncaab_20261222_ddf0613d",
+          "platt": {
+            "a": 1.9553,
+            "b": -0.3068
+          },
+          "beta": {
+            "a": 0.8557,
+            "b": 2.7149,
+            "c": -1.6075
+          },
+          "isotonicCurve": [
+            {
+              "pRaw": 0.1567,
+              "pCal": 0.075,
+              "count": 6
+            },
+            {
+              "pRaw": 0.2568,
+              "pCal": 0.075,
+              "count": 83
+            },
+            {
+              "pRaw": 0.3137,
+              "pCal": 0.1292,
+              "count": 57
+            },
+            {
+              "pRaw": 0.353,
+              "pCal": 0.1752,
+              "count": 200
+            },
+            {
+              "pRaw": 0.3884,
+              "pCal": 0.1955,
+              "count": 181
+            },
+            {
+              "pRaw": 0.4127,
+              "pCal": 0.2911,
+              "count": 231
+            },
+            {
+              "pRaw": 0.4521,
+              "pCal": 0.3637,
+              "count": 792
+            },
+            {
+              "pRaw": 0.5009,
+              "pCal": 0.4541,
+              "count": 1143
+            },
+            {
+              "pRaw": 0.5378,
+              "pCal": 0.4762,
+              "count": 708
+            },
+            {
+              "pRaw": 0.5624,
+              "pCal": 0.5669,
+              "count": 799
+            },
+            {
+              "pRaw": 0.5877,
+              "pCal": 0.6002,
+              "count": 793
+            },
+            {
+              "pRaw": 0.6123,
+              "pCal": 0.6369,
+              "count": 876
+            },
+            {
+              "pRaw": 0.6379,
+              "pCal": 0.6494,
+              "count": 870
+            },
+            {
+              "pRaw": 0.6624,
+              "pCal": 0.7136,
+              "count": 807
+            },
+            {
+              "pRaw": 0.6871,
+              "pCal": 0.7445,
+              "count": 787
+            },
+            {
+              "pRaw": 0.7127,
+              "pCal": 0.767,
+              "count": 670
+            },
+            {
+              "pRaw": 0.7369,
+              "pCal": 0.8867,
+              "count": 585
+            },
+            {
+              "pRaw": 0.7623,
+              "pCal": 0.8909,
+              "count": 479
+            },
+            {
+              "pRaw": 0.7871,
+              "pCal": 0.9145,
+              "count": 342
+            },
+            {
+              "pRaw": 0.823,
+              "pCal": 0.979,
+              "count": 461
+            },
+            {
+              "pRaw": 0.8727,
+              "pCal": 0.9864,
+              "count": 182
+            },
+            {
+              "pRaw": 0.919,
+              "pCal": 0.99,
+              "count": 51
+            }
+          ],
+          "calibrationTable": [
+            {
+              "binRange": "0.0 to 0.1",
+              "binCenter": 0.05,
+              "predictedProbMean": 0.0793,
+              "observedFrequency": 0.0769,
+              "sampleCount": 39
+            },
+            {
+              "binRange": "0.1 to 0.2",
+              "binCenter": 0.15,
+              "predictedProbMean": 0.1666,
+              "observedFrequency": 0.2093,
+              "sampleCount": 387
+            },
+            {
+              "binRange": "0.2 to 0.3",
+              "binCenter": 0.25,
+              "predictedProbMean": 0.2545,
+              "observedFrequency": 0.2776,
+              "sampleCount": 425
+            },
+            {
+              "binRange": "0.3 to 0.4",
+              "binCenter": 0.35,
+              "predictedProbMean": 0.3561,
+              "observedFrequency": 0.4315,
+              "sampleCount": 679
+            },
+            {
+              "binRange": "0.4 to 0.5",
+              "binCenter": 0.45,
+              "predictedProbMean": 0.445,
+              "observedFrequency": 0.4562,
+              "sampleCount": 1221
+            },
+            {
+              "binRange": "0.5 to 0.6",
+              "binCenter": 0.55,
+              "predictedProbMean": 0.561,
+              "observedFrequency": 0.5904,
+              "sampleCount": 1101
+            },
+            {
+              "binRange": "0.6 to 0.7",
+              "binCenter": 0.65,
+              "predictedProbMean": 0.6467,
+              "observedFrequency": 0.6491,
+              "sampleCount": 1704
+            },
+            {
+              "binRange": "0.7 to 0.8",
+              "binCenter": 0.75,
+              "predictedProbMean": 0.746,
+              "observedFrequency": 0.7381,
+              "sampleCount": 1474
+            },
+            {
+              "binRange": "0.8 to 0.9",
+              "binCenter": 0.85,
+              "predictedProbMean": 0.8609,
+              "observedFrequency": 0.8559,
+              "sampleCount": 923
+            },
+            {
+              "binRange": "0.9 to 1.0",
+              "binCenter": 0.95,
+              "predictedProbMean": 0.9489,
+              "observedFrequency": 0.9583,
+              "sampleCount": 912
+            }
+          ],
+          "rawCalibrationTable": [
+            {
+              "binRange": "0.0 to 0.1",
+              "binCenter": 0.05,
+              "predictedProbMean": 0.05,
+              "observedFrequency": 0.05,
+              "sampleCount": 0
+            },
+            {
+              "binRange": "0.1 to 0.2",
+              "binCenter": 0.15,
+              "predictedProbMean": 0.1794,
+              "observedFrequency": 0.1,
+              "sampleCount": 10
+            },
+            {
+              "binRange": "0.2 to 0.3",
+              "binCenter": 0.25,
+              "predictedProbMean": 0.2656,
+              "observedFrequency": 0.0462,
+              "sampleCount": 65
+            },
+            {
+              "binRange": "0.3 to 0.4",
+              "binCenter": 0.35,
+              "predictedProbMean": 0.3624,
+              "observedFrequency": 0.1796,
+              "sampleCount": 373
+            },
+            {
+              "binRange": "0.4 to 0.5",
+              "binCenter": 0.45,
+              "predictedProbMean": 0.4584,
+              "observedFrequency": 0.4071,
+              "sampleCount": 1329
+            },
+            {
+              "binRange": "0.5 to 0.6",
+              "binCenter": 0.55,
+              "predictedProbMean": 0.5525,
+              "observedFrequency": 0.5363,
+              "sampleCount": 2353
+            },
+            {
+              "binRange": "0.6 to 0.7",
+              "binCenter": 0.65,
+              "predictedProbMean": 0.6486,
+              "observedFrequency": 0.6887,
+              "sampleCount": 2592
+            },
+            {
+              "binRange": "0.7 to 0.8",
+              "binCenter": 0.75,
+              "predictedProbMean": 0.7433,
+              "observedFrequency": 0.8538,
+              "sampleCount": 1600
+            },
+            {
+              "binRange": "0.8 to 0.9",
+              "binCenter": 0.85,
+              "predictedProbMean": 0.8371,
+              "observedFrequency": 0.9843,
+              "sampleCount": 508
+            },
+            {
+              "binRange": "0.9 to 1.0",
+              "binCenter": 0.95,
+              "predictedProbMean": 0.9213,
+              "observedFrequency": 1,
+              "sampleCount": 35
+            }
+          ],
+          "candidateScores": {
+            "raw": {
+              "logLoss": 0.5828,
+              "brier": 0.1989,
+              "ece": 0.0618,
+              "sampleSize": 8865
+            },
+            "platt": {
+              "logLoss": 0.5656,
+              "brier": 0.1941,
+              "ece": 0.0257,
+              "sampleSize": 8865
+            },
+            "beta": {
+              "logLoss": 0.5652,
+              "brier": 0.194,
+              "ece": 0.0268,
+              "sampleSize": 8865
+            },
+            "isotonic": {
+              "logLoss": 0.5641,
+              "brier": 0.1936,
+              "ece": 0.0172,
+              "sampleSize": 8865
+            }
+          },
+          "gateAction": "ALLOW_TIERS"
+        },
+        {
+          "league": "NCAAB",
+          "marketCategory": "spread",
+          "sampleSize": 11081,
+          "rawBrier": 0.2114,
+          "calibratedBrier": 0.1998,
+          "baselineBrier": 0.2505,
+          "brierDiffVsBaseline": -0.0507,
+          "rawLogLoss": 0.6125,
+          "calibratedLogLoss": 0.5823,
+          "baselineLogLoss": 0.6941,
+          "logLossDiffVsBaseline": -0.1118,
+          "rawEce": 0.0847,
+          "ece": 0.0101,
+          "hitRateAt60": 0.7423,
+          "sampleAt60": 6363,
+          "passedBaseline": true,
+          "calibratorType": "platt",
+          "calibratorVersion": "bb_cal_v2_ncaab_20261222_837c1e99",
+          "platt": {
+            "a": 2.2709,
+            "b": 0.2108
+          },
+          "beta": {
+            "a": 2.1025,
+            "b": 2.4539,
+            "c": -0.0393
+          },
+          "isotonicCurve": [
+            {
+              "pRaw": 0.1652,
+              "pCal": 0.0482,
+              "count": 68
+            },
+            {
+              "pRaw": 0.2144,
+              "pCal": 0.0552,
+              "count": 60
+            },
+            {
+              "pRaw": 0.2381,
+              "pCal": 0.0758,
+              "count": 123
+            },
+            {
+              "pRaw": 0.2631,
+              "pCal": 0.1115,
+              "count": 182
+            },
+            {
+              "pRaw": 0.2872,
+              "pCal": 0.1244,
+              "count": 284
+            },
+            {
+              "pRaw": 0.313,
+              "pCal": 0.17,
+              "count": 384
+            },
+            {
+              "pRaw": 0.3378,
+              "pCal": 0.1946,
+              "count": 505
+            },
+            {
+              "pRaw": 0.3629,
+              "pCal": 0.2784,
+              "count": 604
+            },
+            {
+              "pRaw": 0.3873,
+              "pCal": 0.3168,
+              "count": 717
+            },
+            {
+              "pRaw": 0.4127,
+              "pCal": 0.367,
+              "count": 834
+            },
+            {
+              "pRaw": 0.4375,
+              "pCal": 0.4042,
+              "count": 881
+            },
+            {
+              "pRaw": 0.4626,
+              "pCal": 0.4645,
+              "count": 958
+            },
+            {
+              "pRaw": 0.4878,
+              "pCal": 0.5335,
+              "count": 907
+            },
+            {
+              "pRaw": 0.5123,
+              "pCal": 0.5682,
+              "count": 834
+            },
+            {
+              "pRaw": 0.537,
+              "pCal": 0.6227,
+              "count": 777
+            },
+            {
+              "pRaw": 0.5625,
+              "pCal": 0.6738,
+              "count": 715
+            },
+            {
+              "pRaw": 0.5871,
+              "pCal": 0.7525,
+              "count": 563
+            },
+            {
+              "pRaw": 0.612,
+              "pCal": 0.7775,
+              "count": 469
+            },
+            {
+              "pRaw": 0.6486,
+              "pCal": 0.8111,
+              "count": 662
+            },
+            {
+              "pRaw": 0.6866,
+              "pCal": 0.8967,
+              "count": 188
+            },
+            {
+              "pRaw": 0.711,
+              "pCal": 0.9089,
+              "count": 147
+            },
+            {
+              "pRaw": 0.7549,
+              "pCal": 0.9617,
+              "count": 192
+            },
+            {
+              "pRaw": 0.8335,
+              "pCal": 0.973,
+              "count": 49
+            }
+          ],
+          "calibrationTable": [
+            {
+              "binRange": "0.0 to 0.1",
+              "binCenter": 0.05,
+              "predictedProbMean": 0.067,
+              "observedFrequency": 0.0805,
+              "sampleCount": 236
+            },
+            {
+              "binRange": "0.1 to 0.2",
+              "binCenter": 0.15,
+              "predictedProbMean": 0.1544,
+              "observedFrequency": 0.1514,
+              "sampleCount": 720
+            },
+            {
+              "binRange": "0.2 to 0.3",
+              "binCenter": 0.25,
+              "predictedProbMean": 0.2525,
+              "observedFrequency": 0.2692,
+              "sampleCount": 988
+            },
+            {
+              "binRange": "0.3 to 0.4",
+              "binCenter": 0.35,
+              "predictedProbMean": 0.3517,
+              "observedFrequency": 0.3714,
+              "sampleCount": 1131
+            },
+            {
+              "binRange": "0.4 to 0.5",
+              "binCenter": 0.45,
+              "predictedProbMean": 0.4507,
+              "observedFrequency": 0.4596,
+              "sampleCount": 1262
+            },
+            {
+              "binRange": "0.5 to 0.6",
+              "binCenter": 0.55,
+              "predictedProbMean": 0.5497,
+              "observedFrequency": 0.5355,
+              "sampleCount": 1240
+            },
+            {
+              "binRange": "0.6 to 0.7",
+              "binCenter": 0.65,
+              "predictedProbMean": 0.6498,
+              "observedFrequency": 0.6507,
+              "sampleCount": 1214
+            },
+            {
+              "binRange": "0.7 to 0.8",
+              "binCenter": 0.75,
+              "predictedProbMean": 0.747,
+              "observedFrequency": 0.7433,
+              "sampleCount": 1005
+            },
+            {
+              "binRange": "0.8 to 0.9",
+              "binCenter": 0.85,
+              "predictedProbMean": 0.8458,
+              "observedFrequency": 0.834,
+              "sampleCount": 765
+            },
+            {
+              "binRange": "0.9 to 1.0",
+              "binCenter": 0.95,
+              "predictedProbMean": 0.9357,
+              "observedFrequency": 0.9441,
+              "sampleCount": 304
+            }
+          ],
+          "rawCalibrationTable": [
+            {
+              "binRange": "0.0 to 0.1",
+              "binCenter": 0.05,
+              "predictedProbMean": 0.0995,
+              "observedFrequency": 0,
+              "sampleCount": 1
+            },
+            {
+              "binRange": "0.1 to 0.2",
+              "binCenter": 0.15,
+              "predictedProbMean": 0.1705,
+              "observedFrequency": 0.0364,
+              "sampleCount": 55
+            },
+            {
+              "binRange": "0.2 to 0.3",
+              "binCenter": 0.25,
+              "predictedProbMean": 0.2649,
+              "observedFrequency": 0.1066,
+              "sampleCount": 497
+            },
+            {
+              "binRange": "0.3 to 0.4",
+              "binCenter": 0.35,
+              "predictedProbMean": 0.356,
+              "observedFrequency": 0.2606,
+              "sampleCount": 1658
+            },
+            {
+              "binRange": "0.4 to 0.5",
+              "binCenter": 0.45,
+              "predictedProbMean": 0.4513,
+              "observedFrequency": 0.4478,
+              "sampleCount": 2767
+            },
+            {
+              "binRange": "0.5 to 0.6",
+              "binCenter": 0.55,
+              "predictedProbMean": 0.5464,
+              "observedFrequency": 0.6441,
+              "sampleCount": 2422
+            },
+            {
+              "binRange": "0.6 to 0.7",
+              "binCenter": 0.65,
+              "predictedProbMean": 0.6411,
+              "observedFrequency": 0.8122,
+              "sampleCount": 1134
+            },
+            {
+              "binRange": "0.7 to 0.8",
+              "binCenter": 0.75,
+              "predictedProbMean": 0.7358,
+              "observedFrequency": 0.9381,
+              "sampleCount": 291
+            },
+            {
+              "binRange": "0.8 to 0.9",
+              "binCenter": 0.85,
+              "predictedProbMean": 0.8248,
+              "observedFrequency": 1,
+              "sampleCount": 39
+            },
+            {
+              "binRange": "0.9 to 1.0",
+              "binCenter": 0.95,
+              "predictedProbMean": 0.9135,
+              "observedFrequency": 1,
+              "sampleCount": 1
+            }
+          ],
+          "candidateScores": {
+            "raw": {
+              "logLoss": 0.6125,
+              "brier": 0.2114,
+              "ece": 0.0847,
+              "sampleSize": 8865
+            },
+            "platt": {
+              "logLoss": 0.5823,
+              "brier": 0.1998,
+              "ece": 0.0101,
+              "sampleSize": 8865
+            },
+            "beta": {
+              "logLoss": 0.5824,
+              "brier": 0.1998,
+              "ece": 0.0115,
+              "sampleSize": 8865
+            },
+            "isotonic": {
+              "logLoss": 0.5834,
+              "brier": 0.2002,
+              "ece": 0.0089,
+              "sampleSize": 8865
+            }
+          },
+          "gateAction": "ALLOW_TIERS"
+        },
         {
           "league": "NCAAB",
           "marketCategory": "game_total",
@@ -2091,6 +2720,600 @@
         },
         {
           "league": "NCAAB",
+          "marketCategory": "h1_moneyline",
+          "sampleSize": 10632,
+          "rawBrier": 0.2193,
+          "calibratedBrier": 0.2144,
+          "baselineBrier": 0.242,
+          "brierDiffVsBaseline": -0.0276,
+          "rawLogLoss": 0.6289,
+          "calibratedLogLoss": 0.6155,
+          "baselineLogLoss": 0.6771,
+          "logLossDiffVsBaseline": -0.0616,
+          "rawEce": 0.0544,
+          "ece": 0.0108,
+          "hitRateAt60": 0.7201,
+          "sampleAt60": 4977,
+          "passedBaseline": true,
+          "calibratorType": "isotonic",
+          "calibratorVersion": "bb_cal_v2_ncaab_20261222_0251dbcf",
+          "platt": {
+            "a": 1.9595,
+            "b": -0.1765
+          },
+          "beta": {
+            "a": 0.6227,
+            "b": 2.9661,
+            "c": -1.8103
+          },
+          "isotonicCurve": [
+            {
+              "pRaw": 0.2307,
+              "pCal": 0.1286,
+              "count": 5
+            },
+            {
+              "pRaw": 0.3195,
+              "pCal": 0.1632,
+              "count": 74
+            },
+            {
+              "pRaw": 0.3632,
+              "pCal": 0.2323,
+              "count": 70
+            },
+            {
+              "pRaw": 0.3891,
+              "pCal": 0.2465,
+              "count": 135
+            },
+            {
+              "pRaw": 0.4137,
+              "pCal": 0.3188,
+              "count": 217
+            },
+            {
+              "pRaw": 0.4383,
+              "pCal": 0.3574,
+              "count": 353
+            },
+            {
+              "pRaw": 0.4638,
+              "pCal": 0.3929,
+              "count": 545
+            },
+            {
+              "pRaw": 0.4877,
+              "pCal": 0.4379,
+              "count": 715
+            },
+            {
+              "pRaw": 0.5128,
+              "pCal": 0.4963,
+              "count": 931
+            },
+            {
+              "pRaw": 0.5377,
+              "pCal": 0.5435,
+              "count": 1034
+            },
+            {
+              "pRaw": 0.5623,
+              "pCal": 0.5693,
+              "count": 1147
+            },
+            {
+              "pRaw": 0.5875,
+              "pCal": 0.5958,
+              "count": 1111
+            },
+            {
+              "pRaw": 0.6124,
+              "pCal": 0.6492,
+              "count": 1112
+            },
+            {
+              "pRaw": 0.6367,
+              "pCal": 0.6961,
+              "count": 892
+            },
+            {
+              "pRaw": 0.6615,
+              "pCal": 0.7802,
+              "count": 729
+            },
+            {
+              "pRaw": 0.6864,
+              "pCal": 0.8129,
+              "count": 584
+            },
+            {
+              "pRaw": 0.7219,
+              "pCal": 0.8543,
+              "count": 630
+            },
+            {
+              "pRaw": 0.7613,
+              "pCal": 0.89,
+              "count": 166
+            },
+            {
+              "pRaw": 0.7856,
+              "pCal": 0.9446,
+              "count": 96
+            },
+            {
+              "pRaw": 0.8268,
+              "pCal": 0.9885,
+              "count": 102
+            }
+          ],
+          "calibrationTable": [
+            {
+              "binRange": "0.0 to 0.1",
+              "binCenter": 0.05,
+              "predictedProbMean": 0.05,
+              "observedFrequency": 0.05,
+              "sampleCount": 0
+            },
+            {
+              "binRange": "0.1 to 0.2",
+              "binCenter": 0.15,
+              "predictedProbMean": 0.1653,
+              "observedFrequency": 0.1667,
+              "sampleCount": 42
+            },
+            {
+              "binRange": "0.2 to 0.3",
+              "binCenter": 0.25,
+              "predictedProbMean": 0.2582,
+              "observedFrequency": 0.2574,
+              "sampleCount": 303
+            },
+            {
+              "binRange": "0.3 to 0.4",
+              "binCenter": 0.35,
+              "predictedProbMean": 0.3521,
+              "observedFrequency": 0.3731,
+              "sampleCount": 788
+            },
+            {
+              "binRange": "0.4 to 0.5",
+              "binCenter": 0.45,
+              "predictedProbMean": 0.4547,
+              "observedFrequency": 0.4788,
+              "sampleCount": 1295
+            },
+            {
+              "binRange": "0.5 to 0.6",
+              "binCenter": 0.55,
+              "predictedProbMean": 0.5603,
+              "observedFrequency": 0.5649,
+              "sampleCount": 2234
+            },
+            {
+              "binRange": "0.6 to 0.7",
+              "binCenter": 0.65,
+              "predictedProbMean": 0.6407,
+              "observedFrequency": 0.6404,
+              "sampleCount": 1724
+            },
+            {
+              "binRange": "0.7 to 0.8",
+              "binCenter": 0.75,
+              "predictedProbMean": 0.7598,
+              "observedFrequency": 0.7507,
+              "sampleCount": 1003
+            },
+            {
+              "binRange": "0.8 to 0.9",
+              "binCenter": 0.85,
+              "predictedProbMean": 0.8346,
+              "observedFrequency": 0.8531,
+              "sampleCount": 953
+            },
+            {
+              "binRange": "0.9 to 1.0",
+              "binCenter": 0.95,
+              "predictedProbMean": 0.9379,
+              "observedFrequency": 0.9756,
+              "sampleCount": 164
+            }
+          ],
+          "rawCalibrationTable": [
+            {
+              "binRange": "0.0 to 0.1",
+              "binCenter": 0.05,
+              "predictedProbMean": 0.05,
+              "observedFrequency": 0.05,
+              "sampleCount": 0
+            },
+            {
+              "binRange": "0.1 to 0.2",
+              "binCenter": 0.15,
+              "predictedProbMean": 0.15,
+              "observedFrequency": 0.15,
+              "sampleCount": 0
+            },
+            {
+              "binRange": "0.2 to 0.3",
+              "binCenter": 0.25,
+              "predictedProbMean": 0.2721,
+              "observedFrequency": 0.25,
+              "sampleCount": 16
+            },
+            {
+              "binRange": "0.3 to 0.4",
+              "binCenter": 0.35,
+              "predictedProbMean": 0.369,
+              "observedFrequency": 0.207,
+              "sampleCount": 227
+            },
+            {
+              "binRange": "0.4 to 0.5",
+              "binCenter": 0.45,
+              "predictedProbMean": 0.4617,
+              "observedFrequency": 0.4009,
+              "sampleCount": 1544
+            },
+            {
+              "binRange": "0.5 to 0.6",
+              "binCenter": 0.55,
+              "predictedProbMean": 0.5511,
+              "observedFrequency": 0.5559,
+              "sampleCount": 3375
+            },
+            {
+              "binRange": "0.6 to 0.7",
+              "binCenter": 0.65,
+              "predictedProbMean": 0.643,
+              "observedFrequency": 0.7224,
+              "sampleCount": 2572
+            },
+            {
+              "binRange": "0.7 to 0.8",
+              "binCenter": 0.75,
+              "predictedProbMean": 0.7366,
+              "observedFrequency": 0.878,
+              "sampleCount": 697
+            },
+            {
+              "binRange": "0.8 to 0.9",
+              "binCenter": 0.85,
+              "predictedProbMean": 0.8252,
+              "observedFrequency": 1,
+              "sampleCount": 75
+            },
+            {
+              "binRange": "0.9 to 1.0",
+              "binCenter": 0.95,
+              "predictedProbMean": 0.95,
+              "observedFrequency": 0.95,
+              "sampleCount": 0
+            }
+          ],
+          "candidateScores": {
+            "raw": {
+              "logLoss": 0.6289,
+              "brier": 0.2193,
+              "ece": 0.0544,
+              "sampleSize": 8506
+            },
+            "platt": {
+              "logLoss": 0.6158,
+              "brier": 0.2145,
+              "ece": 0.0197,
+              "sampleSize": 8506
+            },
+            "beta": {
+              "logLoss": 0.6155,
+              "brier": 0.2144,
+              "ece": 0.0183,
+              "sampleSize": 8506
+            },
+            "isotonic": {
+              "logLoss": 0.6155,
+              "brier": 0.2144,
+              "ece": 0.0108,
+              "sampleSize": 8506
+            }
+          },
+          "gateAction": "ALLOW_TIERS"
+        },
+        {
+          "league": "NCAAB",
+          "marketCategory": "h1_spread",
+          "sampleSize": 11081,
+          "rawBrier": 0.2305,
+          "calibratedBrier": 0.2262,
+          "baselineBrier": 0.2505,
+          "brierDiffVsBaseline": -0.0243,
+          "rawLogLoss": 0.653,
+          "calibratedLogLoss": 0.6434,
+          "baselineLogLoss": 0.6941,
+          "logLossDiffVsBaseline": -0.0507,
+          "rawEce": 0.0556,
+          "ece": 0.0094,
+          "hitRateAt60": 0.6864,
+          "sampleAt60": 4994,
+          "passedBaseline": true,
+          "calibratorType": "platt",
+          "calibratorVersion": "bb_cal_v2_ncaab_20261222_8b784d45",
+          "platt": {
+            "a": 1.8768,
+            "b": 0.2027
+          },
+          "beta": {
+            "a": 1.8259,
+            "b": 1.9332,
+            "c": 0.127
+          },
+          "isotonicCurve": [
+            {
+              "pRaw": 0.2479,
+              "pCal": 0.16,
+              "count": 128
+            },
+            {
+              "pRaw": 0.2885,
+              "pCal": 0.1611,
+              "count": 163
+            },
+            {
+              "pRaw": 0.3132,
+              "pCal": 0.2047,
+              "count": 304
+            },
+            {
+              "pRaw": 0.3384,
+              "pCal": 0.2779,
+              "count": 443
+            },
+            {
+              "pRaw": 0.3631,
+              "pCal": 0.2838,
+              "count": 649
+            },
+            {
+              "pRaw": 0.388,
+              "pCal": 0.3268,
+              "count": 851
+            },
+            {
+              "pRaw": 0.4129,
+              "pCal": 0.4024,
+              "count": 1086
+            },
+            {
+              "pRaw": 0.4382,
+              "pCal": 0.4362,
+              "count": 1183
+            },
+            {
+              "pRaw": 0.4624,
+              "pCal": 0.4888,
+              "count": 1209
+            },
+            {
+              "pRaw": 0.4874,
+              "pCal": 0.5257,
+              "count": 1240
+            },
+            {
+              "pRaw": 0.5241,
+              "pCal": 0.5856,
+              "count": 1863
+            },
+            {
+              "pRaw": 0.5714,
+              "pCal": 0.6878,
+              "count": 1166
+            },
+            {
+              "pRaw": 0.6114,
+              "pCal": 0.7145,
+              "count": 351
+            },
+            {
+              "pRaw": 0.645,
+              "pCal": 0.797,
+              "count": 330
+            },
+            {
+              "pRaw": 0.6863,
+              "pCal": 0.8605,
+              "count": 67
+            },
+            {
+              "pRaw": 0.7109,
+              "pCal": 0.8729,
+              "count": 34
+            },
+            {
+              "pRaw": 0.7357,
+              "pCal": 0.9103,
+              "count": 15
+            },
+            {
+              "pRaw": 0.7811,
+              "pCal": 0.9279,
+              "count": 15
+            }
+          ],
+          "calibrationTable": [
+            {
+              "binRange": "0.0 to 0.1",
+              "binCenter": 0.05,
+              "predictedProbMean": 0.0829,
+              "observedFrequency": 0.2,
+              "sampleCount": 10
+            },
+            {
+              "binRange": "0.1 to 0.2",
+              "binCenter": 0.15,
+              "predictedProbMean": 0.167,
+              "observedFrequency": 0.1645,
+              "sampleCount": 231
+            },
+            {
+              "binRange": "0.2 to 0.3",
+              "binCenter": 0.25,
+              "predictedProbMean": 0.2565,
+              "observedFrequency": 0.2695,
+              "sampleCount": 809
+            },
+            {
+              "binRange": "0.3 to 0.4",
+              "binCenter": 0.35,
+              "predictedProbMean": 0.3534,
+              "observedFrequency": 0.3451,
+              "sampleCount": 1504
+            },
+            {
+              "binRange": "0.4 to 0.5",
+              "binCenter": 0.45,
+              "predictedProbMean": 0.4517,
+              "observedFrequency": 0.457,
+              "sampleCount": 1952
+            },
+            {
+              "binRange": "0.5 to 0.6",
+              "binCenter": 0.55,
+              "predictedProbMean": 0.5483,
+              "observedFrequency": 0.5503,
+              "sampleCount": 1919
+            },
+            {
+              "binRange": "0.6 to 0.7",
+              "binCenter": 0.65,
+              "predictedProbMean": 0.6452,
+              "observedFrequency": 0.6225,
+              "sampleCount": 1441
+            },
+            {
+              "binRange": "0.7 to 0.8",
+              "binCenter": 0.75,
+              "predictedProbMean": 0.7423,
+              "observedFrequency": 0.7282,
+              "sampleCount": 769
+            },
+            {
+              "binRange": "0.8 to 0.9",
+              "binCenter": 0.85,
+              "predictedProbMean": 0.8388,
+              "observedFrequency": 0.8364,
+              "sampleCount": 214
+            },
+            {
+              "binRange": "0.9 to 1.0",
+              "binCenter": 0.95,
+              "predictedProbMean": 0.9217,
+              "observedFrequency": 0.9375,
+              "sampleCount": 16
+            }
+          ],
+          "rawCalibrationTable": [
+            {
+              "binRange": "0.0 to 0.1",
+              "binCenter": 0.05,
+              "predictedProbMean": 0.05,
+              "observedFrequency": 0.05,
+              "sampleCount": 0
+            },
+            {
+              "binRange": "0.1 to 0.2",
+              "binCenter": 0.15,
+              "predictedProbMean": 0.1903,
+              "observedFrequency": 0.25,
+              "sampleCount": 4
+            },
+            {
+              "binRange": "0.2 to 0.3",
+              "binCenter": 0.25,
+              "predictedProbMean": 0.2725,
+              "observedFrequency": 0.15,
+              "sampleCount": 220
+            },
+            {
+              "binRange": "0.3 to 0.4",
+              "binCenter": 0.35,
+              "predictedProbMean": 0.3609,
+              "observedFrequency": 0.2872,
+              "sampleCount": 1685
+            },
+            {
+              "binRange": "0.4 to 0.5",
+              "binCenter": 0.45,
+              "predictedProbMean": 0.4527,
+              "observedFrequency": 0.4635,
+              "sampleCount": 3655
+            },
+            {
+              "binRange": "0.5 to 0.6",
+              "binCenter": 0.55,
+              "predictedProbMean": 0.5429,
+              "observedFrequency": 0.6243,
+              "sampleCount": 2582
+            },
+            {
+              "binRange": "0.6 to 0.7",
+              "binCenter": 0.65,
+              "predictedProbMean": 0.6328,
+              "observedFrequency": 0.7549,
+              "sampleCount": 661
+            },
+            {
+              "binRange": "0.7 to 0.8",
+              "binCenter": 0.75,
+              "predictedProbMean": 0.727,
+              "observedFrequency": 0.9123,
+              "sampleCount": 57
+            },
+            {
+              "binRange": "0.8 to 0.9",
+              "binCenter": 0.85,
+              "predictedProbMean": 0.8413,
+              "observedFrequency": 1,
+              "sampleCount": 1
+            },
+            {
+              "binRange": "0.9 to 1.0",
+              "binCenter": 0.95,
+              "predictedProbMean": 0.95,
+              "observedFrequency": 0.95,
+              "sampleCount": 0
+            }
+          ],
+          "candidateScores": {
+            "raw": {
+              "logLoss": 0.653,
+              "brier": 0.2305,
+              "ece": 0.0556,
+              "sampleSize": 8865
+            },
+            "platt": {
+              "logLoss": 0.6434,
+              "brier": 0.2262,
+              "ece": 0.0094,
+              "sampleSize": 8865
+            },
+            "beta": {
+              "logLoss": 0.6435,
+              "brier": 0.2262,
+              "ece": 0.0099,
+              "sampleSize": 8865
+            },
+            "isotonic": {
+              "logLoss": 0.6436,
+              "brier": 0.2263,
+              "ece": 0.0111,
+              "sampleSize": 8865
+            }
+          },
+          "gateAction": "ALLOW_TIERS"
+        },
+        {
+          "league": "NCAAB",
           "marketCategory": "h1_game_total",
           "sampleSize": 11081,
           "rawBrier": 0.2273,
@@ -2714,637 +3937,6 @@
               "brier": 0.2206,
               "ece": 0.007,
               "sampleSize": 17730
-            }
-          },
-          "gateAction": "ALLOW_TIERS"
-        }
-      ],
-      "extendedFamilies": [
-        {
-          "league": "NCAAB",
-          "marketCategory": "moneyline",
-          "sampleSize": 11081,
-          "rawBrier": 0.1989,
-          "calibratedBrier": 0.1936,
-          "baselineBrier": 0.2357,
-          "brierDiffVsBaseline": -0.0421,
-          "rawLogLoss": 0.5828,
-          "calibratedLogLoss": 0.5641,
-          "baselineLogLoss": 0.6644,
-          "logLossDiffVsBaseline": -0.1003,
-          "rawEce": 0.0618,
-          "ece": 0.0172,
-          "hitRateAt60": 0.7478,
-          "sampleAt60": 6543,
-          "passedBaseline": true,
-          "calibratorType": "isotonic",
-          "calibratorVersion": "bb_cal_v2_ncaab_20261222_ddf0613d",
-          "platt": {
-            "a": 1.9553,
-            "b": -0.3068
-          },
-          "beta": {
-            "a": 0.8557,
-            "b": 2.7149,
-            "c": -1.6075
-          },
-          "isotonicCurve": [
-            {
-              "pRaw": 0.1567,
-              "pCal": 0.075,
-              "count": 6
-            },
-            {
-              "pRaw": 0.2568,
-              "pCal": 0.075,
-              "count": 83
-            },
-            {
-              "pRaw": 0.3137,
-              "pCal": 0.1292,
-              "count": 57
-            },
-            {
-              "pRaw": 0.353,
-              "pCal": 0.1752,
-              "count": 200
-            },
-            {
-              "pRaw": 0.3884,
-              "pCal": 0.1955,
-              "count": 181
-            },
-            {
-              "pRaw": 0.4127,
-              "pCal": 0.2911,
-              "count": 231
-            },
-            {
-              "pRaw": 0.4521,
-              "pCal": 0.3637,
-              "count": 792
-            },
-            {
-              "pRaw": 0.5009,
-              "pCal": 0.4541,
-              "count": 1143
-            },
-            {
-              "pRaw": 0.5378,
-              "pCal": 0.4762,
-              "count": 708
-            },
-            {
-              "pRaw": 0.5624,
-              "pCal": 0.5669,
-              "count": 799
-            },
-            {
-              "pRaw": 0.5877,
-              "pCal": 0.6002,
-              "count": 793
-            },
-            {
-              "pRaw": 0.6123,
-              "pCal": 0.6369,
-              "count": 876
-            },
-            {
-              "pRaw": 0.6379,
-              "pCal": 0.6494,
-              "count": 870
-            },
-            {
-              "pRaw": 0.6624,
-              "pCal": 0.7136,
-              "count": 807
-            },
-            {
-              "pRaw": 0.6871,
-              "pCal": 0.7445,
-              "count": 787
-            },
-            {
-              "pRaw": 0.7127,
-              "pCal": 0.767,
-              "count": 670
-            },
-            {
-              "pRaw": 0.7369,
-              "pCal": 0.8867,
-              "count": 585
-            },
-            {
-              "pRaw": 0.7623,
-              "pCal": 0.8909,
-              "count": 479
-            },
-            {
-              "pRaw": 0.7871,
-              "pCal": 0.9145,
-              "count": 342
-            },
-            {
-              "pRaw": 0.823,
-              "pCal": 0.979,
-              "count": 461
-            },
-            {
-              "pRaw": 0.8727,
-              "pCal": 0.9864,
-              "count": 182
-            },
-            {
-              "pRaw": 0.919,
-              "pCal": 0.99,
-              "count": 51
-            }
-          ],
-          "calibrationTable": [
-            {
-              "binRange": "0.0 to 0.1",
-              "binCenter": 0.05,
-              "predictedProbMean": 0.0793,
-              "observedFrequency": 0.0769,
-              "sampleCount": 39
-            },
-            {
-              "binRange": "0.1 to 0.2",
-              "binCenter": 0.15,
-              "predictedProbMean": 0.1666,
-              "observedFrequency": 0.2093,
-              "sampleCount": 387
-            },
-            {
-              "binRange": "0.2 to 0.3",
-              "binCenter": 0.25,
-              "predictedProbMean": 0.2545,
-              "observedFrequency": 0.2776,
-              "sampleCount": 425
-            },
-            {
-              "binRange": "0.3 to 0.4",
-              "binCenter": 0.35,
-              "predictedProbMean": 0.3561,
-              "observedFrequency": 0.4315,
-              "sampleCount": 679
-            },
-            {
-              "binRange": "0.4 to 0.5",
-              "binCenter": 0.45,
-              "predictedProbMean": 0.445,
-              "observedFrequency": 0.4562,
-              "sampleCount": 1221
-            },
-            {
-              "binRange": "0.5 to 0.6",
-              "binCenter": 0.55,
-              "predictedProbMean": 0.561,
-              "observedFrequency": 0.5904,
-              "sampleCount": 1101
-            },
-            {
-              "binRange": "0.6 to 0.7",
-              "binCenter": 0.65,
-              "predictedProbMean": 0.6467,
-              "observedFrequency": 0.6491,
-              "sampleCount": 1704
-            },
-            {
-              "binRange": "0.7 to 0.8",
-              "binCenter": 0.75,
-              "predictedProbMean": 0.746,
-              "observedFrequency": 0.7381,
-              "sampleCount": 1474
-            },
-            {
-              "binRange": "0.8 to 0.9",
-              "binCenter": 0.85,
-              "predictedProbMean": 0.8609,
-              "observedFrequency": 0.8559,
-              "sampleCount": 923
-            },
-            {
-              "binRange": "0.9 to 1.0",
-              "binCenter": 0.95,
-              "predictedProbMean": 0.9489,
-              "observedFrequency": 0.9583,
-              "sampleCount": 912
-            }
-          ],
-          "rawCalibrationTable": [
-            {
-              "binRange": "0.0 to 0.1",
-              "binCenter": 0.05,
-              "predictedProbMean": 0.05,
-              "observedFrequency": 0.05,
-              "sampleCount": 0
-            },
-            {
-              "binRange": "0.1 to 0.2",
-              "binCenter": 0.15,
-              "predictedProbMean": 0.1794,
-              "observedFrequency": 0.1,
-              "sampleCount": 10
-            },
-            {
-              "binRange": "0.2 to 0.3",
-              "binCenter": 0.25,
-              "predictedProbMean": 0.2656,
-              "observedFrequency": 0.0462,
-              "sampleCount": 65
-            },
-            {
-              "binRange": "0.3 to 0.4",
-              "binCenter": 0.35,
-              "predictedProbMean": 0.3624,
-              "observedFrequency": 0.1796,
-              "sampleCount": 373
-            },
-            {
-              "binRange": "0.4 to 0.5",
-              "binCenter": 0.45,
-              "predictedProbMean": 0.4584,
-              "observedFrequency": 0.4071,
-              "sampleCount": 1329
-            },
-            {
-              "binRange": "0.5 to 0.6",
-              "binCenter": 0.55,
-              "predictedProbMean": 0.5525,
-              "observedFrequency": 0.5363,
-              "sampleCount": 2353
-            },
-            {
-              "binRange": "0.6 to 0.7",
-              "binCenter": 0.65,
-              "predictedProbMean": 0.6486,
-              "observedFrequency": 0.6887,
-              "sampleCount": 2592
-            },
-            {
-              "binRange": "0.7 to 0.8",
-              "binCenter": 0.75,
-              "predictedProbMean": 0.7433,
-              "observedFrequency": 0.8538,
-              "sampleCount": 1600
-            },
-            {
-              "binRange": "0.8 to 0.9",
-              "binCenter": 0.85,
-              "predictedProbMean": 0.8371,
-              "observedFrequency": 0.9843,
-              "sampleCount": 508
-            },
-            {
-              "binRange": "0.9 to 1.0",
-              "binCenter": 0.95,
-              "predictedProbMean": 0.9213,
-              "observedFrequency": 1,
-              "sampleCount": 35
-            }
-          ],
-          "candidateScores": {
-            "raw": {
-              "logLoss": 0.5828,
-              "brier": 0.1989,
-              "ece": 0.0618,
-              "sampleSize": 8865
-            },
-            "platt": {
-              "logLoss": 0.5656,
-              "brier": 0.1941,
-              "ece": 0.0257,
-              "sampleSize": 8865
-            },
-            "beta": {
-              "logLoss": 0.5652,
-              "brier": 0.194,
-              "ece": 0.0268,
-              "sampleSize": 8865
-            },
-            "isotonic": {
-              "logLoss": 0.5641,
-              "brier": 0.1936,
-              "ece": 0.0172,
-              "sampleSize": 8865
-            }
-          },
-          "gateAction": "ALLOW_TIERS"
-        },
-        {
-          "league": "NCAAB",
-          "marketCategory": "spread",
-          "sampleSize": 11081,
-          "rawBrier": 0.2114,
-          "calibratedBrier": 0.1998,
-          "baselineBrier": 0.2505,
-          "brierDiffVsBaseline": -0.0507,
-          "rawLogLoss": 0.6125,
-          "calibratedLogLoss": 0.5823,
-          "baselineLogLoss": 0.6941,
-          "logLossDiffVsBaseline": -0.1118,
-          "rawEce": 0.0847,
-          "ece": 0.0101,
-          "hitRateAt60": 0.7423,
-          "sampleAt60": 6363,
-          "passedBaseline": true,
-          "calibratorType": "platt",
-          "calibratorVersion": "bb_cal_v2_ncaab_20261222_837c1e99",
-          "platt": {
-            "a": 2.2709,
-            "b": 0.2108
-          },
-          "beta": {
-            "a": 2.1025,
-            "b": 2.4539,
-            "c": -0.0393
-          },
-          "isotonicCurve": [
-            {
-              "pRaw": 0.1652,
-              "pCal": 0.0482,
-              "count": 68
-            },
-            {
-              "pRaw": 0.2144,
-              "pCal": 0.0552,
-              "count": 60
-            },
-            {
-              "pRaw": 0.2381,
-              "pCal": 0.0758,
-              "count": 123
-            },
-            {
-              "pRaw": 0.2631,
-              "pCal": 0.1115,
-              "count": 182
-            },
-            {
-              "pRaw": 0.2872,
-              "pCal": 0.1244,
-              "count": 284
-            },
-            {
-              "pRaw": 0.313,
-              "pCal": 0.17,
-              "count": 384
-            },
-            {
-              "pRaw": 0.3378,
-              "pCal": 0.1946,
-              "count": 505
-            },
-            {
-              "pRaw": 0.3629,
-              "pCal": 0.2784,
-              "count": 604
-            },
-            {
-              "pRaw": 0.3873,
-              "pCal": 0.3168,
-              "count": 717
-            },
-            {
-              "pRaw": 0.4127,
-              "pCal": 0.367,
-              "count": 834
-            },
-            {
-              "pRaw": 0.4375,
-              "pCal": 0.4042,
-              "count": 881
-            },
-            {
-              "pRaw": 0.4626,
-              "pCal": 0.4645,
-              "count": 958
-            },
-            {
-              "pRaw": 0.4878,
-              "pCal": 0.5335,
-              "count": 907
-            },
-            {
-              "pRaw": 0.5123,
-              "pCal": 0.5682,
-              "count": 834
-            },
-            {
-              "pRaw": 0.537,
-              "pCal": 0.6227,
-              "count": 777
-            },
-            {
-              "pRaw": 0.5625,
-              "pCal": 0.6738,
-              "count": 715
-            },
-            {
-              "pRaw": 0.5871,
-              "pCal": 0.7525,
-              "count": 563
-            },
-            {
-              "pRaw": 0.612,
-              "pCal": 0.7775,
-              "count": 469
-            },
-            {
-              "pRaw": 0.6486,
-              "pCal": 0.8111,
-              "count": 662
-            },
-            {
-              "pRaw": 0.6866,
-              "pCal": 0.8967,
-              "count": 188
-            },
-            {
-              "pRaw": 0.711,
-              "pCal": 0.9089,
-              "count": 147
-            },
-            {
-              "pRaw": 0.7549,
-              "pCal": 0.9617,
-              "count": 192
-            },
-            {
-              "pRaw": 0.8335,
-              "pCal": 0.973,
-              "count": 49
-            }
-          ],
-          "calibrationTable": [
-            {
-              "binRange": "0.0 to 0.1",
-              "binCenter": 0.05,
-              "predictedProbMean": 0.067,
-              "observedFrequency": 0.0805,
-              "sampleCount": 236
-            },
-            {
-              "binRange": "0.1 to 0.2",
-              "binCenter": 0.15,
-              "predictedProbMean": 0.1544,
-              "observedFrequency": 0.1514,
-              "sampleCount": 720
-            },
-            {
-              "binRange": "0.2 to 0.3",
-              "binCenter": 0.25,
-              "predictedProbMean": 0.2525,
-              "observedFrequency": 0.2692,
-              "sampleCount": 988
-            },
-            {
-              "binRange": "0.3 to 0.4",
-              "binCenter": 0.35,
-              "predictedProbMean": 0.3517,
-              "observedFrequency": 0.3714,
-              "sampleCount": 1131
-            },
-            {
-              "binRange": "0.4 to 0.5",
-              "binCenter": 0.45,
-              "predictedProbMean": 0.4507,
-              "observedFrequency": 0.4596,
-              "sampleCount": 1262
-            },
-            {
-              "binRange": "0.5 to 0.6",
-              "binCenter": 0.55,
-              "predictedProbMean": 0.5497,
-              "observedFrequency": 0.5355,
-              "sampleCount": 1240
-            },
-            {
-              "binRange": "0.6 to 0.7",
-              "binCenter": 0.65,
-              "predictedProbMean": 0.6498,
-              "observedFrequency": 0.6507,
-              "sampleCount": 1214
-            },
-            {
-              "binRange": "0.7 to 0.8",
-              "binCenter": 0.75,
-              "predictedProbMean": 0.747,
-              "observedFrequency": 0.7433,
-              "sampleCount": 1005
-            },
-            {
-              "binRange": "0.8 to 0.9",
-              "binCenter": 0.85,
-              "predictedProbMean": 0.8458,
-              "observedFrequency": 0.834,
-              "sampleCount": 765
-            },
-            {
-              "binRange": "0.9 to 1.0",
-              "binCenter": 0.95,
-              "predictedProbMean": 0.9357,
-              "observedFrequency": 0.9441,
-              "sampleCount": 304
-            }
-          ],
-          "rawCalibrationTable": [
-            {
-              "binRange": "0.0 to 0.1",
-              "binCenter": 0.05,
-              "predictedProbMean": 0.0995,
-              "observedFrequency": 0,
-              "sampleCount": 1
-            },
-            {
-              "binRange": "0.1 to 0.2",
-              "binCenter": 0.15,
-              "predictedProbMean": 0.1705,
-              "observedFrequency": 0.0364,
-              "sampleCount": 55
-            },
-            {
-              "binRange": "0.2 to 0.3",
-              "binCenter": 0.25,
-              "predictedProbMean": 0.2649,
-              "observedFrequency": 0.1066,
-              "sampleCount": 497
-            },
-            {
-              "binRange": "0.3 to 0.4",
-              "binCenter": 0.35,
-              "predictedProbMean": 0.356,
-              "observedFrequency": 0.2606,
-              "sampleCount": 1658
-            },
-            {
-              "binRange": "0.4 to 0.5",
-              "binCenter": 0.45,
-              "predictedProbMean": 0.4513,
-              "observedFrequency": 0.4478,
-              "sampleCount": 2767
-            },
-            {
-              "binRange": "0.5 to 0.6",
-              "binCenter": 0.55,
-              "predictedProbMean": 0.5464,
-              "observedFrequency": 0.6441,
-              "sampleCount": 2422
-            },
-            {
-              "binRange": "0.6 to 0.7",
-              "binCenter": 0.65,
-              "predictedProbMean": 0.6411,
-              "observedFrequency": 0.8122,
-              "sampleCount": 1134
-            },
-            {
-              "binRange": "0.7 to 0.8",
-              "binCenter": 0.75,
-              "predictedProbMean": 0.7358,
-              "observedFrequency": 0.9381,
-              "sampleCount": 291
-            },
-            {
-              "binRange": "0.8 to 0.9",
-              "binCenter": 0.85,
-              "predictedProbMean": 0.8248,
-              "observedFrequency": 1,
-              "sampleCount": 39
-            },
-            {
-              "binRange": "0.9 to 1.0",
-              "binCenter": 0.95,
-              "predictedProbMean": 0.9135,
-              "observedFrequency": 1,
-              "sampleCount": 1
-            }
-          ],
-          "candidateScores": {
-            "raw": {
-              "logLoss": 0.6125,
-              "brier": 0.2114,
-              "ece": 0.0847,
-              "sampleSize": 8865
-            },
-            "platt": {
-              "logLoss": 0.5823,
-              "brier": 0.1998,
-              "ece": 0.0101,
-              "sampleSize": 8865
-            },
-            "beta": {
-              "logLoss": 0.5824,
-              "brier": 0.1998,
-              "ece": 0.0115,
-              "sampleSize": 8865
-            },
-            "isotonic": {
-              "logLoss": 0.5834,
-              "brier": 0.2002,
-              "ece": 0.0089,
-              "sampleSize": 8865
             }
           },
           "gateAction": "ALLOW_TIERS"

@@ -1157,11 +1157,14 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
           continue;
         }
 
+        const passedBacktest = Boolean(pick.passedBaselineGate && !pick.isExperimental);
+        if (!passedBacktest) {
+          continue;
+        }
         const isSpeculative =
           pick.tier === 'SPECULATIVE' || pick.qualificationStatus === 'UNQUALIFIED_MARGINAL';
         const effectiveTier: 'HIGH' | 'MEDIUM' | 'LOW' =
           pick.tier === 'HIGH' ? 'HIGH' : pick.tier === 'MEDIUM' ? 'MEDIUM' : 'LOW';
-        const passedBacktest = Boolean(pick.passedBaselineGate);
         const isRecommendedByFixtures =
           pick.qualificationStatus === 'QUALIFIED_PROBABILITY' &&
           !isSpeculative &&
@@ -1226,10 +1229,10 @@ export function buildSlipCandidatesFromEvaluatedSlates(params: {
         } else {
           decimalOdds = Math.max(1.03, Math.round((1 / modelProbability) * 1000) / 1000);
           oddsSourceType = 'model_fair';
-          bookmakerName = 'Fair odds (model)';
+          bookmakerName = 'Fair odds (no live price)';
           observedAt = null;
           priceAgeMinutes = null;
-          priceAgeLabel = 'model estimate, no market price';
+          priceAgeLabel = 'no live price';
           fairProbability = Math.round(modelProbability * 10000) / 10000;
           overround = null;
         }

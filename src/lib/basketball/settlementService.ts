@@ -18,6 +18,7 @@ import {
   BasketballLeague,
   BasketballMarketCategory,
   BasketballMarketCode,
+  BASKETBALL_CATEGORY_LABELS,
 } from './markets';
 import { StoredBbGame } from './store';
 import {
@@ -183,20 +184,10 @@ function computeCalibrationBucketsFromPoints(
 }
 
 function buildBbCategoryLabel(cat: BasketballMarketCategory | string): string {
-  switch (cat) {
-    case 'game_total':
-      return 'Game total';
-    case 'home_total':
-      return 'Home team total';
-    case 'away_total':
-      return 'Away team total';
-    case 'h1_game_total':
-      return '1st half game total';
-    case 'h1_team_total':
-      return '1st half team total';
-    default:
-      return cleanDisplayText(String(cat));
-  }
+  return (
+    BASKETBALL_CATEGORY_LABELS[cat as BasketballMarketCategory] ||
+    cleanDisplayText(String(cat))
+  );
 }
 
 export function computeBasketballPickHash(payload: {
@@ -249,6 +240,8 @@ export async function recordPreTipoffBasketballPicks(params: {
     if (
       !pick ||
       pick.tier === 'ABSTAIN' ||
+      pick.isExperimental ||
+      !pick.passedBaselineGate ||
       ev.needsHistory ||
       ev.isEarlySeason ||
       ev.projection?.isEarlySeason
@@ -401,6 +394,9 @@ export async function recordPreTipoffBasketballPicks(params: {
         passedBaselineGate: pick.passedBaselineGate,
         calibratorVersion: pick.calibratorVersion || null,
         calibratorType: pick.calibratorType || null,
+        probIntervalPct: pick.probIntervalPct ?? null,
+        intervalPts: pick.intervalPts ?? null,
+        fairOdds: pick.fairOdds ?? null,
       },
       summary: expl.fullSummary,
       reasoning_json: JSON.stringify({
@@ -502,7 +498,83 @@ export function evaluateBasketballSettlementOutcome(params: {
   let actualValue: number | null = null;
   let actualScore: string | null = hPts !== null && aPts !== null ? `${hPts} - ${aPts}` : null;
 
-  if (marketCategory === 'game_total') {
+  if (marketCategory === 'moneyline') {
+    if (hPts !== null && aPts !== null) {
+      const margin = hPts - aPts;
+      if (margin === 0) {
+        return { settlementStatus: 'PUSH', actualValue: 0, actualScore, brierError: null, logLoss: null };
+      }
+      const isAway = String(marketCode).includes('AWAY');
+      const won = isAway ? margin < 0 : margin > 0;
+      const outcome = won ? 1 : 0;
+      const p = Math.max(0.001, Math.min(0.999, Number(calibratedProbability) || 0.5));
+      return {
+        settlementStatus: won ? 'WON' : 'LOST',
+        actualValue: margin,
+        actualScore,
+        brierError: Math.round(Math.pow(p - outcome, 2) * 10000) / 10000,
+        logLoss: Math.round(-(outcome * Math.log(p) + (1 - outcome) * Math.log(1 - p)) * 10000) / 10000,
+      };
+    }
+  } else if (marketCategory === 'spread') {
+    if (hPts !== null && aPts !== null) {
+      const isAway = String(marketCode).includes('AWAY');
+      const teamMargin = isAway ? aPts - hPts : hPts - aPts;
+      const adjusted = teamMargin + line;
+      if (Math.abs(adjusted) < 1e-6) {
+        return { settlementStatus: 'PUSH', actualValue: teamMargin, actualScore, brierError: null, logLoss: null };
+      }
+      const won = adjusted > 0;
+      const outcome = won ? 1 : 0;
+      const p = Math.max(0.001, Math.min(0.999, Number(calibratedProbability) || 0.5));
+      return {
+        settlementStatus: won ? 'WON' : 'LOST',
+        actualValue: teamMargin,
+        actualScore,
+        brierError: Math.round(Math.pow(p - outcome, 2) * 10000) / 10000,
+        logLoss: Math.round(-(outcome * Math.log(p) + (1 - outcome) * Math.log(1 - p)) * 10000) / 10000,
+      };
+    }
+  } else if (marketCategory === 'h1_moneyline') {
+    if (h1H !== null && h1A !== null) {
+      actualScore = `1H ${h1H} - ${h1A} (FT ${hPts ?? '?'} - ${aPts ?? '?'})`;
+      const margin = h1H - h1A;
+      if (margin === 0) {
+        return { settlementStatus: 'PUSH', actualValue: 0, actualScore, brierError: null, logLoss: null };
+      }
+      const isAway = String(marketCode).includes('AWAY');
+      const won = isAway ? margin < 0 : margin > 0;
+      const outcome = won ? 1 : 0;
+      const p = Math.max(0.001, Math.min(0.999, Number(calibratedProbability) || 0.5));
+      return {
+        settlementStatus: won ? 'WON' : 'LOST',
+        actualValue: margin,
+        actualScore,
+        brierError: Math.round(Math.pow(p - outcome, 2) * 10000) / 10000,
+        logLoss: Math.round(-(outcome * Math.log(p) + (1 - outcome) * Math.log(1 - p)) * 10000) / 10000,
+      };
+    }
+  } else if (marketCategory === 'h1_spread') {
+    if (h1H !== null && h1A !== null) {
+      actualScore = `1H ${h1H} - ${h1A} (FT ${hPts ?? '?'} - ${aPts ?? '?'})`;
+      const isAway = String(marketCode).includes('AWAY');
+      const teamMargin = isAway ? h1A - h1H : h1H - h1A;
+      const adjusted = teamMargin + line;
+      if (Math.abs(adjusted) < 1e-6) {
+        return { settlementStatus: 'PUSH', actualValue: teamMargin, actualScore, brierError: null, logLoss: null };
+      }
+      const won = adjusted > 0;
+      const outcome = won ? 1 : 0;
+      const p = Math.max(0.001, Math.min(0.999, Number(calibratedProbability) || 0.5));
+      return {
+        settlementStatus: won ? 'WON' : 'LOST',
+        actualValue: teamMargin,
+        actualScore,
+        brierError: Math.round(Math.pow(p - outcome, 2) * 10000) / 10000,
+        logLoss: Math.round(-(outcome * Math.log(p) + (1 - outcome) * Math.log(1 - p)) * 10000) / 10000,
+      };
+    }
+  } else if (marketCategory === 'game_total') {
     if (hPts !== null && aPts !== null) actualValue = hPts + aPts;
   } else if (marketCategory === 'home_total') {
     if (hPts !== null) actualValue = hPts;

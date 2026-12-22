@@ -12,7 +12,7 @@ import {
   normCdf,
 } from './model';
 
-export type BasketballExtendedMarket = BasketballMarketCategory | 'moneyline' | 'spread';
+export type BasketballExtendedMarket = BasketballMarketCategory;
 export type BasketballCalibratorType = 'platt' | 'beta' | 'isotonic' | 'raw';
 
 export const MIN_CALIBRATION_GAMES = 1000;
@@ -74,7 +74,7 @@ export interface FamilyBacktestReport<M extends BasketballExtendedMarket = Baske
   calibrationTable: CalibrationBinRow[];
   rawCalibrationTable?: CalibrationBinRow[];
   candidateScores?: Record<BasketballCalibratorType, CalibratorCandidateScore>;
-  gateAction: 'ALLOW_TIERS' | 'SPECULATIVE_ONLY';
+  gateAction: 'ALLOW_TIERS' | 'SPECULATIVE_ONLY' | 'EXPERIMENTAL';
 }
 
 export interface LeagueWalkForwardSummary {
@@ -109,14 +109,16 @@ export interface CalibratedBasketballParamsFile {
 }
 
 const ALL_CATEGORIES: BasketballMarketCategory[] = [
+  'moneyline',
+  'spread',
   'game_total',
   'home_total',
   'away_total',
+  'h1_moneyline',
+  'h1_spread',
   'h1_game_total',
   'h1_team_total',
 ];
-
-const EXTENDED_CATEGORIES: Array<'moneyline' | 'spread'> = ['moneyline', 'spread'];
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -625,7 +627,7 @@ function summarizeMarketObservations<M extends BasketballExtendedMarket>(params:
       beta: { a: 1, b: 1, c: 0 },
       isotonicCurve: [],
       calibrationTable: [],
-      gateAction: 'SPECULATIVE_ONLY',
+      gateAction: 'EXPERIMENTAL',
     };
   }
 
@@ -720,7 +722,7 @@ function summarizeMarketObservations<M extends BasketballExtendedMarket>(params:
     calibrationTable: buckets,
     rawCalibrationTable: rawBuckets,
     candidateScores: foldEval.candidateScores,
-    gateAction: passedBaseline ? 'ALLOW_TIERS' : 'SPECULATIVE_ONLY',
+    gateAction: passedBaseline ? 'ALLOW_TIERS' : 'EXPERIMENTAL',
   };
 }
 
@@ -750,7 +752,10 @@ export function runLeagueWalkForwardBacktest(
   const defaultTeamStd = league === 'NBA' ? 12.5 : league === 'EUROLEAGUE' ? 11.0 : 11.2;
   const defaultHomeMargin = league === 'NBA' ? 2.4 : league === 'EUROLEAGUE' ? 3.2 : 3.4;
 
-  const naiveTrackers: Record<BasketballMarketCategory, NaiveStatsTracker> = {
+  const naiveTrackers: Record<
+    'game_total' | 'home_total' | 'away_total' | 'h1_game_total' | 'h1_team_total',
+    NaiveStatsTracker
+  > = {
     game_total: createNaiveTracker(defaultTeamMean * 2, defaultTeamStd * 1.55),
     home_total: createNaiveTracker(defaultTeamMean + defaultHomeMargin * 0.5, defaultTeamStd),
     away_total: createNaiveTracker(defaultTeamMean - defaultHomeMargin * 0.5, defaultTeamStd),
@@ -758,8 +763,11 @@ export function runLeagueWalkForwardBacktest(
     h1_team_total: createNaiveTracker(defaultTeamMean * 0.5, defaultTeamStd * 0.72),
   };
   const naiveNonNeutralMargin = createNaiveTracker(defaultHomeMargin, 12.5);
+  const naiveH1NonNeutralMargin = createNaiveTracker(defaultHomeMargin * 0.48, 8.8);
   let priorNonNeutralGames = 0;
   let priorHomeWins = 0;
+  let priorH1NonNeutralGames = 0;
+  let priorH1HomeWins = 0;
 
   interface EvalObs {
     rawProb: number;
@@ -767,14 +775,16 @@ export function runLeagueWalkForwardBacktest(
     y: 0 | 1;
   }
 
-  const obsByMarket: Record<BasketballExtendedMarket, EvalObs[]> = {
+  const obsByMarket: Record<BasketballMarketCategory, EvalObs[]> = {
+    moneyline: [],
+    spread: [],
     game_total: [],
     home_total: [],
     away_total: [],
+    h1_moneyline: [],
+    h1_spread: [],
     h1_game_total: [],
     h1_team_total: [],
-    moneyline: [],
-    spread: [],
   };
 
   let evaluatedGames = 0;
@@ -800,7 +810,7 @@ export function runLeagueWalkForwardBacktest(
       }
 
       const evalTotalEntry = (
-        cat: BasketballMarketCategory,
+        cat: 'game_total' | 'home_total' | 'away_total' | 'h1_game_total' | 'h1_team_total',
         side: 'game' | 'home' | 'away',
         actualValue: number
       ) => {
@@ -820,20 +830,8 @@ export function runLeagueWalkForwardBacktest(
       evalTotalEntry('home_total', 'home', homePts);
       evalTotalEntry('away_total', 'away', awayPts);
 
-      if (hasH1 && h1Home !== null && h1Away !== null && !proj.needsH1History) {
-        evalTotalEntry('h1_game_total', 'game', h1Home + h1Away);
-        evalTotalEntry('h1_team_total', 'home', h1Home);
-        evalTotalEntry('h1_team_total', 'away', h1Away);
-      }
-
-      // Extended families: moneyline (home win) & spread (home covers causal half-point benchmark line)
-      const marginVar = Math.max(
-        25,
-        proj.homeStd * proj.homeStd + proj.awayStd * proj.awayStd - 2 * proj.teamCovariance
-      );
-      const marginStd = Math.sqrt(marginVar);
-      const predMargin = proj.homeMean - proj.awayMean;
-
+      // Full-game moneyline & spread from joint margin distribution
+      const marginDist = getDistributionForCategory(proj, 'moneyline', 'game');
       const priorHaStats = getNaiveMeanStd(naiveNonNeutralMargin);
       const naiveMarginMean = game.neutral ? 0 : priorHaStats.mean;
       const naiveWinProb = game.neutral
@@ -844,20 +842,52 @@ export function runLeagueWalkForwardBacktest(
 
       if (homePts !== awayPts) {
         obsByMarket.moneyline.push({
-          rawProb: clamp(normCdf(predMargin / marginStd), 0.001, 0.999),
+          rawProb: clamp(normCdf(marginDist.mean / marginDist.std), 0.001, 0.999),
           naiveProb: naiveWinProb,
           y: homePts > awayPts ? 1 : 0,
         });
       }
 
-      // Causal half-point spread benchmark centered on prior home-advantage margin (e.g., -3.5)
+      // Causal half-point spread benchmark centered on prior home-advantage margin
       const spreadThreshold = Math.round(naiveMarginMean - 0.5) + 0.5;
       const actualMargin = homePts - awayPts;
       obsByMarket.spread.push({
-        rawProb: clamp(normCdf((predMargin - spreadThreshold) / marginStd), 0.001, 0.999),
+        rawProb: clamp(normCdf((marginDist.mean - spreadThreshold) / marginDist.std), 0.001, 0.999),
         naiveProb: clamp(normCdf((naiveMarginMean - spreadThreshold) / priorHaStats.std), 0.001, 0.999),
         y: actualMargin > spreadThreshold ? 1 : 0,
       });
+
+      // 1st-half markets ONLY where real half scores exist
+      if (hasH1 && h1Home !== null && h1Away !== null && !proj.needsH1History) {
+        evalTotalEntry('h1_game_total', 'game', h1Home + h1Away);
+        evalTotalEntry('h1_team_total', 'home', h1Home);
+        evalTotalEntry('h1_team_total', 'away', h1Away);
+
+        const h1MarginDist = getDistributionForCategory(proj, 'h1_moneyline', 'game');
+        const priorH1Ha = getNaiveMeanStd(naiveH1NonNeutralMargin);
+        const naiveH1MarginMean = game.neutral ? 0 : priorH1Ha.mean;
+        const naiveH1WinProb = game.neutral
+          ? 0.5
+          : priorH1NonNeutralGames >= 20
+          ? clamp(priorH1HomeWins / priorH1NonNeutralGames, 0.01, 0.99)
+          : 0.57;
+
+        if (h1Home !== h1Away) {
+          obsByMarket.h1_moneyline.push({
+            rawProb: clamp(normCdf(h1MarginDist.mean / h1MarginDist.std), 0.001, 0.999),
+            naiveProb: naiveH1WinProb,
+            y: h1Home > h1Away ? 1 : 0,
+          });
+        }
+
+        const h1SpreadThreshold = Math.round(naiveH1MarginMean - 0.5) + 0.5;
+        const actualH1Margin = h1Home - h1Away;
+        obsByMarket.h1_spread.push({
+          rawProb: clamp(normCdf((h1MarginDist.mean - h1SpreadThreshold) / h1MarginDist.std), 0.001, 0.999),
+          naiveProb: clamp(normCdf((naiveH1MarginMean - h1SpreadThreshold) / priorH1Ha.std), 0.001, 0.999),
+          y: actualH1Margin > h1SpreadThreshold ? 1 : 0,
+        });
+      }
     }
 
     // 2. Strictly AFTER prediction, update naive baselines & model state with true outcome
@@ -873,6 +903,11 @@ export function runLeagueWalkForwardBacktest(
       updateNaiveTracker(naiveTrackers.h1_game_total, h1Home + h1Away);
       updateNaiveTracker(naiveTrackers.h1_team_total, h1Home);
       updateNaiveTracker(naiveTrackers.h1_team_total, h1Away);
+      if (!game.neutral && h1Home !== h1Away) {
+        priorH1NonNeutralGames += 1;
+        if (h1Home > h1Away) priorH1HomeWins += 1;
+        updateNaiveTracker(naiveH1NonNeutralMargin, h1Home - h1Away);
+      }
     }
 
     updateLeagueStateWithGame(state, game, proj);
@@ -887,22 +922,13 @@ export function runLeagueWalkForwardBacktest(
     })
   );
 
-  const extendedFamilies = EXTENDED_CATEGORIES.map((cat) =>
-    summarizeMarketObservations({
-      league,
-      market: cat,
-      obs: obsByMarket[cat],
-      generatedAt,
-    })
-  );
-
   const otMeanTotal =
     state.otGamesCount > 0 ? Math.round((state.otTotalPtsSum / state.otGamesCount) * 100) / 100 : 1.2;
 
   const leagueVersion = buildCalibratorVersion(
     league,
     generatedAt,
-    [...families, ...extendedFamilies].map((f) => `${f.marketCategory}:${f.calibratorVersion}`).join('|')
+    families.map((f) => `${f.marketCategory}:${f.calibratorVersion}`).join('|')
   );
 
   return {
@@ -923,6 +949,5 @@ export function runLeagueWalkForwardBacktest(
       h1CovHA: Math.round(state.ewmaH1CovHA * 100) / 100,
     },
     families,
-    extendedFamilies,
   };
 }

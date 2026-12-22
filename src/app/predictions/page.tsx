@@ -38,7 +38,11 @@ import { useSport } from '@/lib/context/SportContext';
 import { useAuth } from '@/lib/context/AuthContext';
 import { getSlipBuilderTierPolicy, getSlipScannerTierPolicy } from '@/lib/tiers';
 import FilterBottomSheet from '@/components/FilterBottomSheet';
-import type { BasketballMarketCategory } from '@/lib/basketball/markets';
+import {
+  BASKETBALL_CATEGORY_LABELS,
+  basketballCategoryMatchesFilter,
+  type BasketballMarketCategory,
+} from '@/lib/basketball/markets';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
 import TeamCrest from '@/components/TeamCrest';
 import {
@@ -59,17 +63,13 @@ type MarketGroupFilter =
   | 'results'
   | 'halves'
   | 'goal_bounds'
+  | 'moneyline'
+  | 'spread'
   | 'game_total'
   | 'team_total'
   | 'h1_total';
 
-const BB_CATEGORY_LABELS: Record<BasketballMarketCategory, string> = {
-  game_total: 'Game total',
-  home_total: 'Home team total',
-  away_total: 'Away team total',
-  h1_game_total: '1st half game total',
-  h1_team_total: '1st half team total',
-};
+const BB_CATEGORY_LABELS: Record<BasketballMarketCategory, string> = BASKETBALL_CATEGORY_LABELS;
 
 const ODDS_BANNER_DISMISSED_KEY = 'calibrall_predictions_odds_banner_dismissed_v1';
 
@@ -400,22 +400,16 @@ export default function PredictionsPage() {
           if (selectedRiskTier === 'MEDIUM' && p.tier !== 'MEDIUM') return false;
           if (selectedRiskTier === 'LOW' && p.tier !== 'SPECULATIVE') return false;
         }
-        if (selectedMarketGroup === 'game_total' && p.marketCategory !== 'game_total') {
-          return false;
-        }
         if (
-          selectedMarketGroup === 'team_total' &&
-          p.marketCategory !== 'home_total' &&
-          p.marketCategory !== 'away_total'
+          selectedMarketGroup === 'moneyline' ||
+          selectedMarketGroup === 'spread' ||
+          selectedMarketGroup === 'game_total' ||
+          selectedMarketGroup === 'team_total' ||
+          selectedMarketGroup === 'h1_total'
         ) {
-          return false;
-        }
-        if (
-          selectedMarketGroup === 'h1_total' &&
-          p.marketCategory !== 'h1_game_total' &&
-          p.marketCategory !== 'h1_team_total'
-        ) {
-          return false;
+          if (!basketballCategoryMatchesFilter(p.marketCategory, selectedMarketGroup)) {
+            return false;
+          }
         }
         if (onlyValuePicks && (p.isModelLine || p.expectedValue === null || p.expectedValue <= 0)) {
           return false;
@@ -652,6 +646,8 @@ export default function PredictionsPage() {
 
   const basketballMarketFilters: { id: MarketGroupFilter; label: string }[] = [
     { id: 'ALL', label: 'All' },
+    { id: 'moneyline', label: 'Moneyline' },
+    { id: 'spread', label: 'Spread' },
     { id: 'game_total', label: 'Game total' },
     { id: 'team_total', label: 'Team total' },
     { id: 'h1_total', label: '1st half' },
@@ -1228,6 +1224,11 @@ export default function PredictionsPage() {
                               </span>
                               <span className="font-display text-[14px] font-bold text-[var(--accent)] tabular-nums shrink-0">
                                 {(p.calibratedProbability * 100).toFixed(1)}%
+                                {typeof p.probIntervalPct === 'number' ? (
+                                  <span className="text-[10.5px] font-normal text-[var(--text-3)] ml-1">
+                                    ±{p.probIntervalPct.toFixed(1)}%
+                                  </span>
+                                ) : null}
                               </span>
                             </div>
 
@@ -1243,7 +1244,9 @@ export default function PredictionsPage() {
                                 Proj {p.projectedMean.toFixed(1)} (±{p.projectedStd.toFixed(1)})
                               </span>
                               {p.isModelLine ? (
-                                <span className="text-[var(--text-2)]">Model line</span>
+                                <span className="text-[var(--text-2)] truncate">
+                                  Fair {(p.fairOdds ?? 1 / Math.max(0.01, p.calibratedProbability)).toFixed(2)} (no live price)
+                                </span>
                               ) : (
                                 <span className="bg-[var(--surface)] px-2 py-0.5 rounded-full border border-[var(--line)] text-[var(--text)]">
                                   {p.priceSource} @{p.marketOdds?.toFixed(2)}

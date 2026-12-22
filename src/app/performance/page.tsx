@@ -3,7 +3,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import type { CalibratedBasketballParamsFile } from '@/lib/basketball/calibration';
-import type { BasketballLeague, BasketballMarketCategory } from '@/lib/basketball/markets';
+import {
+  BASKETBALL_CATEGORY_LABELS,
+  type BasketballLeague,
+  type BasketballMarketCategory,
+} from '@/lib/basketball/markets';
 import type {
   BasketballForwardSummary,
   BasketballForwardPickRow,
@@ -164,13 +168,7 @@ function ResultBadge({ status }: { status: string }) {
   );
 }
 
-const BB_CATEGORY_LABEL: Record<BasketballMarketCategory, string> = {
-  game_total: 'Game total',
-  home_total: 'Home team total',
-  away_total: 'Away team total',
-  h1_game_total: '1st half game total',
-  h1_team_total: '1st half team total',
-};
+const BB_CATEGORY_LABEL: Record<BasketballMarketCategory, string> = BASKETBALL_CATEGORY_LABELS;
 
 export default function PerformancePage() {
   const { sport, isSwitching } = useSport();
