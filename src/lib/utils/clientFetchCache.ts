@@ -1,116 +1,67 @@
-interface CacheEntry<T> {
-  status: number;
-  ok: boolean;
-  data: T | null;
-  error?: string;
-  expiresAt: number;
-}
-
-const memoryCache = new Map<string, CacheEntry<any>>();
-const inFlight = new Map<string, Promise<CacheEntry<any>>>();
-
-export interface CachedFetchOptions extends RequestInit {
+export interface CachedFetchOptions {
   ttlMs?: number;
   bypassCache?: boolean;
+  headers?: HeadersInit;
+  signal?: AbortSignal;
 }
 
-export interface CachedFetchResult<T> {
+export interface CachedFetchResult<T = any> {
   ok: boolean;
   status: number;
   data: T | null;
-  error?: string;
   fromCache?: boolean;
+  error?: string;
+}
+
+const memoryCache = new Map<string, { data: any; status: number; ok: boolean; expiresAt: number }>();
+
+export function bustClientFetchCache(prefix?: string): void {
+  if (!prefix) {
+    memoryCache.clear();
+    return;
+  }
+  for (const key of Array.from(memoryCache.keys())) {
+    if (key.includes(prefix)) {
+      memoryCache.delete(key);
+    }
+  }
 }
 
 export async function cachedFetchJson<T = any>(
   url: string,
   options: CachedFetchOptions = {}
 ): Promise<CachedFetchResult<T>> {
-  const { ttlMs = 60_000, bypassCache = false, ...fetchInit } = options;
-  const method = (fetchInit.method || 'GET').toUpperCase();
-  const key = `${method}:${url}`;
+  const ttlMs = options.ttlMs ?? 60_000;
   const now = Date.now();
-
-  if (!bypassCache && method === 'GET') {
-    const hit = memoryCache.get(key);
-    if (hit && hit.expiresAt > now) {
-      return { ok: hit.ok, status: hit.status, data: hit.data, error: hit.error, fromCache: true };
-    }
-    const existing = inFlight.get(key);
-    if (existing) {
-      const resolved = await existing;
-      return {
-        ok: resolved.ok,
-        status: resolved.status,
-        data: resolved.data,
-        error: resolved.error,
-        fromCache: false,
-      };
+  if (!options.bypassCache) {
+    const cached = memoryCache.get(url);
+    if (cached && cached.expiresAt > now) {
+      return { ok: cached.ok, status: cached.status, data: cached.data as T, fromCache: true };
     }
   }
 
-  const reqPromise = (async (): Promise<CacheEntry<T>> => {
+  try {
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers: options.headers,
+      signal: options.signal,
+    });
+    let data: T | null = null;
     try {
-      const res = await fetch(url, {
-        credentials: 'same-origin',
-        ...fetchInit,
-      });
-      let data: T | null = null;
-      try {
-        data = (await res.json()) as T;
-      } catch {
-        data = null;
-      }
-      const entry: CacheEntry<T> = {
-        ok: res.ok,
-        status: res.status,
-        data,
-        error: res.ok ? undefined : (data as any)?.error || `HTTP ${res.status}`,
-        expiresAt: Date.now() + ttlMs,
-      };
-      if (method === 'GET' && res.ok && ttlMs > 0) {
-        if (memoryCache.size > 100) {
-          const oldest = memoryCache.keys().next().value;
-          if (oldest) memoryCache.delete(oldest);
-        }
-        memoryCache.set(key, entry);
-      }
-      return entry;
-    } catch (err: any) {
-      return {
-        ok: false,
-        status: 0,
-        data: null,
-        error: err?.message || 'Network request failed',
-        expiresAt: 0,
-      };
-    } finally {
-      inFlight.delete(key);
+      data = (await res.json()) as T;
+    } catch {
+      data = null;
     }
-  })();
-
-  if (method === 'GET' && !bypassCache) {
-    inFlight.set(key, reqPromise);
-  }
-
-  const resolved = await reqPromise;
-  return {
-    ok: resolved.ok,
-    status: resolved.status,
-    data: resolved.data,
-    error: resolved.error,
-    fromCache: false,
-  };
-}
-
-export function bustClientFetchCache(pattern?: string): void {
-  if (!pattern) {
-    memoryCache.clear();
-    return;
-  }
-  for (const key of Array.from(memoryCache.keys())) {
-    if (key.includes(pattern)) {
-      memoryCache.delete(key);
+    if (res.ok && ttlMs > 0) {
+      memoryCache.set(url, { data, status: res.status, ok: res.ok, expiresAt: now + ttlMs });
     }
+    return { ok: res.ok, status: res.status, data, fromCache: false };
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error: err?.message || 'Network request failed',
+    };
   }
 }

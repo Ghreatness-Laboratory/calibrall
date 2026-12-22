@@ -1289,7 +1289,7 @@ export function groupPredictionsByConfidenceTier(predictions: MarketPrediction[]
 
     if (isInsufficient) {
       low.push(p);
-    } else if (tier === 'HIGH' || tier === 'SAFE') {
+    } else if (tier === 'VERY_HIGH' || tier === 'HIGH' || tier === 'SAFE') {
       high.push(p);
     } else if (tier === 'MEDIUM' || tier === 'MODERATE') {
       medium.push(p);
@@ -1327,10 +1327,11 @@ export function getRiskTierBadge(
   }
   const normalized = (tier || '').toUpperCase();
   switch (normalized) {
+    case 'VERY_HIGH':
     case 'HIGH':
     case 'SAFE':
       return {
-        label: 'High',
+        label: normalized === 'VERY_HIGH' ? 'Very High' : 'High',
         badgeClass: 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30',
       };
     case 'MEDIUM':

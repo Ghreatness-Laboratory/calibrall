@@ -1,46 +1,26 @@
-export type DayFilterType =
-  | 'ALL'
-  | 'today'
-  | 'tomorrow'
-  | 'weekend'
-  | 'yesterday'
-  | 'next7'
-  | 'upcoming'
-  | (string & {});
+export type DayFilterType = 'ALL' | 'today' | 'tomorrow' | 'weekend' | string;
 
-function toIsoDate(d: Date): string {
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-export function sanitizeTimeZone(timeZone?: string | null): string {
-  if (!timeZone || typeof timeZone !== 'string') return 'UTC';
-  const candidate = timeZone.trim();
-  if (!candidate) return 'UTC';
+export function sanitizeTimeZone(tz?: string | null): string {
+  if (!tz || typeof tz !== 'string') return 'UTC';
   try {
-    new Intl.DateTimeFormat('en-CA', { timeZone: candidate }).format(new Date(0));
-    return candidate;
+    Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return tz;
   } catch {
     return 'UTC';
   }
 }
 
 export function getClientTimeZone(): string {
-  if (typeof Intl === 'undefined' || typeof Intl.DateTimeFormat !== 'function') {
-    return 'UTC';
-  }
   try {
-    return sanitizeTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return sanitizeTimeZone(tz);
   } catch {
     return 'UTC';
   }
 }
 
-export function formatDateInTimeZone(date: Date, timeZone?: string): string {
+export function formatDateInTimeZone(date: Date, timeZone: string = 'UTC'): string {
   const tz = sanitizeTimeZone(timeZone);
-  if (tz === 'UTC') return toIsoDate(date);
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: tz,
@@ -53,83 +33,58 @@ export function formatDateInTimeZone(date: Date, timeZone?: string): string {
     const d = parts.find((p) => p.type === 'day')?.value;
     if (y && m && d) return `${y}-${m}-${d}`;
   } catch {
-    // Fallback to UTC
+    // fallback below
   }
-  return toIsoDate(date);
+  return date.toISOString().slice(0, 10);
 }
 
 export function addDaysToIsoDate(isoDate: string, days: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + days));
-  return toIsoDate(dt);
-}
-
-export function getWeekdayInTimeZone(date: Date, timeZone?: string): number {
-  const tz = sanitizeTimeZone(timeZone);
-  if (tz === 'UTC') return date.getUTCDay();
-  try {
-    const wd = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
-      weekday: 'short',
-    }).format(date);
-    const map: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-    if (wd in map) return map[wd];
-  } catch {
-    // Fallback
-  }
-  return date.getUTCDay();
+  const [y, m, d] = String(isoDate).slice(0, 10).split('-').map(Number);
+  const dt = new Date(Date.UTC(y || 1970, (m || 1) - 1, (d || 1) + days));
+  return dt.toISOString().slice(0, 10);
 }
 
 export function computeRequestDateWindow(
   daysAhead: number = 14,
-  now: Date = new Date()
+  timeZone: string = 'UTC'
 ): { dateFrom: string; dateTo: string; datesList: string[] } {
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const totalDays = Math.max(1, Math.min(60, Math.floor(daysAhead)));
+  const tz = sanitizeTimeZone(timeZone);
+  const dateFrom = formatDateInTimeZone(new Date(), tz);
+  const dateTo = addDaysToIsoDate(dateFrom, Math.max(0, daysAhead));
   const datesList: string[] = [];
-  for (let i = 0; i < totalDays; i++) {
-    datesList.push(toIsoDate(new Date(start.getTime() + i * 86_400_000)));
+  for (let i = 0; i <= Math.max(0, daysAhead); i++) {
+    datesList.push(addDaysToIsoDate(dateFrom, i));
   }
-  const dateFrom = datesList[0];
-  const dateTo = datesList[datesList.length - 1];
   return { dateFrom, dateTo, datesList };
 }
 
 export function matchesDayFilter(
-  kickoffTime: string | Date | null | undefined,
-  dayFilter: DayFilterType,
-  now: Date = new Date(),
-  timeZone?: string
+  kickoffIso?: string | null,
+  dayFilter: DayFilterType = 'ALL',
+  nowOrTimeZone?: Date | string,
+  explicitTimeZone?: string
 ): boolean {
-  if (!dayFilter || String(dayFilter).toUpperCase() === 'ALL') return true;
-  if (!kickoffTime) return false;
-  const ts = typeof kickoffTime === 'string' ? Date.parse(kickoffTime) : kickoffTime.getTime();
-  if (!Number.isFinite(ts)) return false;
+  const filter = String(dayFilter || 'ALL').trim().toLowerCase();
+  if (!filter || filter === 'all') return true;
+  if (!kickoffIso) return false;
+  const d = new Date(kickoffIso);
+  if (Number.isNaN(d.getTime())) return false;
 
-  const tz = sanitizeTimeZone(timeZone);
-  const d = new Date(ts);
-  const dKey = formatDateInTimeZone(d, tz);
-  const todayKey = formatDateInTimeZone(now, tz);
-  const tomorrowKey = addDaysToIsoDate(todayKey, 1);
-  const yesterdayKey = addDaysToIsoDate(todayKey, -1);
-  const filter = String(dayFilter).toLowerCase().trim();
+  const now = nowOrTimeZone instanceof Date ? nowOrTimeZone : new Date();
+  const tzArg = typeof nowOrTimeZone === 'string' ? nowOrTimeZone : explicitTimeZone;
+  const tz = sanitizeTimeZone(tzArg || getClientTimeZone());
+  const fixtureDate = formatDateInTimeZone(d, tz);
+  const todayIso = formatDateInTimeZone(now, tz);
 
-  if (filter === 'today') return dKey === todayKey;
-  if (filter === 'tomorrow') return dKey === tomorrowKey;
-  if (filter === 'yesterday') return dKey === yesterdayKey;
+  if (filter === 'today') return fixtureDate === todayIso;
+  if (filter === 'tomorrow') return fixtureDate === addDaysToIsoDate(todayIso, 1);
+  if (filter === 'yesterday') return fixtureDate === addDaysToIsoDate(todayIso, -1);
   if (filter === 'weekend') {
-    const dow = getWeekdayInTimeZone(d, tz);
-    const minDate = addDaysToIsoDate(todayKey, -1);
-    const maxDate = addDaysToIsoDate(todayKey, 7);
-    return dKey >= minDate && dKey <= maxDate && (dow === 0 || dow === 6 || dow === 5);
+    const weekday = d.getUTCDay();
+    return weekday === 0 || weekday === 5 || weekday === 6;
   }
-  if (filter === 'next7' || filter === 'upcoming') {
-    const maxDate = addDaysToIsoDate(todayKey, 7);
-    return dKey >= todayKey && dKey <= maxDate;
-  }
-  // Support exact YYYY-MM-DD match
   if (/^\d{4}-\d{2}-\d{2}$/.test(filter)) {
-    return dKey === filter;
+    return fixtureDate === filter;
   }
   return true;
 }
