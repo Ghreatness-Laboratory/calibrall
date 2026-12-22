@@ -209,7 +209,7 @@ const NON_UPCOMING_STATUSES = new Set([
   'AWARDED',
 ]);
 
-const TIER_WEIGHT: Record<ConfidenceTier, number> = {
+const TIER_WEIGHT: Record<ConfidenceTier | 'VERY_HIGH' | 'MODERATE' | 'SPECULATIVE', number> = {
   VERY_HIGH: 4,
   HIGH: 3,
   MEDIUM: 2,
