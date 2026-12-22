@@ -500,9 +500,10 @@ export interface NBATeamStats {
 }
 
 export interface UserPreferences {
+  minProbabilityThreshold: number;
+  preferredCompetitions: string[];
   sport?: SportFilter;
   timezone?: string;
   monochrome?: boolean;
   oddsFormat?: 'decimal' | 'fractional' | 'american';
-  [key: string]: any;
 }

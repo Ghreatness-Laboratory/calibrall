@@ -1,3 +1,5 @@
+import type { UserPreferences } from '@/types';
+
 export interface StoredManualSlipLeg {
   matchId: string;
   matchLabel: string;
@@ -140,11 +142,32 @@ export function clearManualSlipLegs(): void {
   } catch {}
 }
 
-export function getStoredPreferences(): Record<string, any> {
-  return readJson<Record<string, any>>(PREFERENCES_KEY, {});
+export const DEFAULT_PREFERENCES: UserPreferences = {
+  minProbabilityThreshold: 0.55,
+  preferredCompetitions: [],
+};
+
+export function getStoredPreferences(): UserPreferences {
+  const raw = readJson<Partial<UserPreferences> | null>(PREFERENCES_KEY, null);
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_PREFERENCES, preferredCompetitions: [] };
+  }
+  const minProb =
+    typeof raw.minProbabilityThreshold === 'number' && Number.isFinite(raw.minProbabilityThreshold)
+      ? Math.min(0.8, Math.max(0.4, raw.minProbabilityThreshold))
+      : DEFAULT_PREFERENCES.minProbabilityThreshold;
+  const preferredCompetitions = Array.isArray(raw.preferredCompetitions)
+    ? raw.preferredCompetitions.filter((c): c is string => typeof c === 'string')
+    : [];
+  return {
+    ...DEFAULT_PREFERENCES,
+    ...raw,
+    minProbabilityThreshold: minProb,
+    preferredCompetitions,
+  };
 }
 
-export function setStoredPreferences(prefs: Record<string, any>): void {
+export function setStoredPreferences(prefs: UserPreferences): void {
   writeJson(PREFERENCES_KEY, prefs);
 }
 
