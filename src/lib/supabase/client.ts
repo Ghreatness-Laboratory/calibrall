@@ -1,27 +1,82 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export function isProductionRuntime(): boolean {
-  return process.env.VERCEL === '1' || process.env.VERCEL_ENV === 'production';
+  return (
+    process.env.NODE_ENV === 'production' ||
+    process.env.VERCEL === '1' ||
+    process.env.VERCEL_ENV === 'production' ||
+    process.env.RENDER === 'true' ||
+    process.env.GITHUB_ACTIONS === 'true'
+  );
 }
 
-function getPublicSupabaseCredentials() {
+export type SupabaseKeySource =
+  | 'SUPABASE_SERVICE_ROLE_KEY'
+  | 'NEXT_PUBLIC_SUPABASE_ANON_KEY'
+  | 'missing';
+
+const isServerRuntime = typeof window === 'undefined';
+
+function getSupabaseCredentials(): {
+  url: string;
+  key: string;
+  keySource: SupabaseKeySource;
+  hasUrl: boolean;
+  hasServiceRoleKey: boolean;
+  valid: boolean;
+} {
   const url = (
     process.env.SUPABASE_URL?.trim() ||
     process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ||
     ''
   );
-  const key = (
-    process.env.SUPABASE_ANON_KEY?.trim() ||
+  const hasUrl = Boolean(
+    url && url.startsWith('https://') && !url.includes('your-project-id')
+  );
+
+  if (isServerRuntime) {
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
+    const hasServiceRoleKey = Boolean(serviceRoleKey);
+    return {
+      url,
+      key: serviceRoleKey,
+      keySource: hasServiceRoleKey ? 'SUPABASE_SERVICE_ROLE_KEY' : 'missing',
+      hasUrl,
+      hasServiceRoleKey,
+      valid: hasUrl && hasServiceRoleKey,
+    };
+  }
+
+  const anonKey = (
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
     ''
   );
-  const valid = Boolean(url && url.startsWith('https://') && !url.includes('your-project-id') && key);
-  return { url, key, valid };
+  const hasAnonKey = Boolean(anonKey);
+  return {
+    url,
+    key: anonKey,
+    keySource: hasAnonKey ? 'NEXT_PUBLIC_SUPABASE_ANON_KEY' : 'missing',
+    hasUrl,
+    hasServiceRoleKey: false,
+    valid: hasUrl && hasAnonKey,
+  };
 }
 
-const creds = getPublicSupabaseCredentials();
+const creds = getSupabaseCredentials();
 export const isSupabaseConfigured: boolean = creds.valid;
+export const isServiceRoleConfigured: boolean = creds.hasServiceRoleKey;
+export const supabaseKeySource: SupabaseKeySource = creds.keySource;
+
+export function assertServiceRoleConfigured(): void {
+  const current = getSupabaseCredentials();
+  if (!current.hasServiceRoleKey) {
+    throw new Error('SUPABASE_SERVICE_ROLE_KEY not set');
+  }
+  if (!current.hasUrl) {
+    throw new Error('SUPABASE_URL not set');
+  }
+}
 
 export const supabase: SupabaseClient = isSupabaseConfigured
   ? createClient(creds.url, creds.key, {
@@ -175,6 +230,7 @@ function initLocalSchema(db: any) {
 
 export function getLocalDatabase(): any | null {
   if (typeof window !== 'undefined') return null;
+  if (isProductionRuntime()) return null;
   if (sqliteInitAttempted) return cachedSqliteDb;
   sqliteInitAttempted = true;
   try {
@@ -201,21 +257,44 @@ export function getLocalDatabase(): any | null {
 }
 
 export function persistenceBackendInfo() {
+  const isProd = isProductionRuntime();
+  const current = getSupabaseCredentials();
+  const isRemote = current.valid;
+  const sqliteAllowed = !isProd;
+  const backend = isRemote ? 'supabase' : isProd ? 'misconfigured' : 'sqlite';
+  const message = isRemote
+    ? `Remote Supabase backend configured (${current.keySource}).`
+    : isProd
+    ? !current.hasServiceRoleKey
+      ? 'SUPABASE_SERVICE_ROLE_KEY not set'
+      : 'SUPABASE_URL not set'
+    : 'Local SQLite development backend active.';
   return {
-    backend: isSupabaseConfigured ? 'supabase' : 'sqlite',
-    isSupabaseConfigured,
-    isRemoteSupabase: isSupabaseConfigured,
-    sqliteAllowed: !isProductionRuntime(),
-    localSqliteAllowed: !isProductionRuntime(),
-    isProduction: isProductionRuntime(),
-    message: isSupabaseConfigured
-      ? 'Remote Supabase backend configured.'
-      : 'Local SQLite development backend active.',
+    backend,
+    isConfigured: isRemote || sqliteAllowed,
+    isSupabaseConfigured: isRemote,
+    isRemoteSupabase: isRemote,
+    isLocalSqlite: !isRemote && sqliteAllowed,
+    sqliteAllowed,
+    localSqliteAllowed: sqliteAllowed,
+    isProduction: isProd,
+    keySource: current.keySource,
+    message,
   };
 }
 
 export function assertPersistenceConfigured(): void {
-  if (!isSupabaseConfigured && !getLocalDatabase()) {
+  const current = getSupabaseCredentials();
+  if (isProductionRuntime()) {
+    if (!current.hasServiceRoleKey) {
+      throw new Error('SUPABASE_SERVICE_ROLE_KEY not set');
+    }
+    if (!current.hasUrl) {
+      throw new Error('SUPABASE_URL not set');
+    }
+    return;
+  }
+  if (!current.valid && !getLocalDatabase()) {
     throw new Error('Persistence backend is not configured.');
   }
 }

@@ -1,4 +1,5 @@
 import {
+  assertServiceRoleConfigured,
   getLocalDatabase,
   isProductionRuntime,
   isSupabaseConfigured,
@@ -1017,6 +1018,9 @@ export async function runSyncStep(
 ): Promise<SyncStepRunResult> {
   const t0 = Date.now();
   const startedIso = new Date(t0).toISOString();
+  if (isProductionRuntime()) {
+    assertServiceRoleConfigured();
+  }
   const sport = options?.sport || 'all';
   const mode: SyncMode = options?.mode || 'full';
   const maxBudgetMs = options?.allowExtendedBudget ? 120_000 : 48_000;

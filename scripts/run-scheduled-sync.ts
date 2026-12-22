@@ -1,6 +1,8 @@
 import { ALL_SYNC_STEPS, runDailyRetentionIfDue, runSyncStep } from '../src/lib/data/syncStepService';
+import { assertServiceRoleConfigured } from '../src/lib/supabase/client';
 
 async function runDirectInRunner(): Promise<void> {
+  assertServiceRoleConfigured();
   console.log('[scheduled-sync] Running directly inside GitHub Actions runner (0 Vercel CPU).');
   for (const step of ALL_SYNC_STEPS) {
     const mode = 'full';
@@ -116,11 +118,16 @@ async function runBatchedHttpFallback(): Promise<void> {
 }
 
 async function main() {
-  const hasSupabase =
-    Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim()) &&
-    Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY?.trim());
+  const hasUrl = Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim()
+  );
+  const hasServiceRole = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY?.trim());
 
-  if (hasSupabase) {
+  if (hasUrl && !hasServiceRole) {
+    throw new Error('SUPABASE_SERVICE_ROLE_KEY not set');
+  }
+
+  if (hasUrl && hasServiceRole) {
     await runDirectInRunner();
   } else {
     await runBatchedHttpFallback();
