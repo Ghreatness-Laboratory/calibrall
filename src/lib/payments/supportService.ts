@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { formatNaira } from '@/config/plans';
 import {
   getLocalDatabase,
   isProductionRuntime,
@@ -87,10 +88,10 @@ export function validateSupportAmountNgn(rawAmount: unknown):
     return { ok: false, error: 'Please enter a valid support amount in Naira.' };
   }
   if (parsed < SUPPORT_MIN_NGN) {
-    return { ok: false, error: `Minimum support amount is ₦${SUPPORT_MIN_NGN.toLocaleString('en-NG')}.` };
+    return { ok: false, error: `Minimum support amount is ${formatNaira(SUPPORT_MIN_NGN)}.` };
   }
   if (parsed > SUPPORT_MAX_NGN) {
-    return { ok: false, error: `Maximum support amount is ₦${SUPPORT_MAX_NGN.toLocaleString('en-NG')}.` };
+    return { ok: false, error: `Maximum support amount is ${formatNaira(SUPPORT_MAX_NGN)}.` };
   }
   const amountKobo = Math.round(parsed * 100);
   if (amountKobo < SUPPORT_MIN_KOBO || amountKobo > SUPPORT_MAX_KOBO) {

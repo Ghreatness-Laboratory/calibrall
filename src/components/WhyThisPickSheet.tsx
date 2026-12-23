@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { X, Lock, Sparkles, ArrowUpRight } from 'lucide-react';
 import { ExplanationDriverTile, WrittenMatchExplanation } from '@/types';
 import { cleanDisplayText } from '@/lib/utils/formatText';
-import { formatMonthlyPrice } from '@/lib/tiers';
+import { TIER_RULES, formatMonthlyPrice } from '@/lib/tiers';
 import {
   getMarketEvidenceFamily,
   resolveBasketballTargetScope,
@@ -542,7 +542,7 @@ export default function WhyThisPickSheet({
                 <span>Full model reasoning locked</span>
               </div>
               <p className="text-[12.5px] leading-[1.45] text-[var(--text-2)]">
-                Pro ({formatMonthlyPrice('pro')}) unlocks model drivers, the full market board, and the next 2 alternate picks.
+                {TIER_RULES.pro.name} ({formatMonthlyPrice('pro')}) unlocks model drivers, the full market board, and up to {TIER_RULES.pro.alternatePicksVisible} alternate picks.
               </p>
             </div>
           ) : (

@@ -6,7 +6,7 @@ import LandingInstallHint from '@/components/pwa/LandingInstallHint';
 import PublicRecordCard from '@/components/PublicRecordCard';
 import { queryFootballForwardRecord } from '@/lib/prediction/footballForwardRecord';
 import { serverCache } from '@/lib/cache/serverCache';
-import { TIER_RULES, formatMonthlyPrice } from '@/lib/tiers';
+import { TIER_ORDER, TIER_RULES, formatMonthlyPrice } from '@/lib/tiers';
 
 export const dynamic = 'force-dynamic';
 
@@ -188,10 +188,10 @@ export default async function LandingPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-[17px] font-bold text-[var(--text)]">
-              Three simple plans
+              Four simple plans
             </h2>
             <p className="text-[12.5px] text-[var(--text-2)]">
-              Start on Free, or upgrade to Pro or Premium with manual 30-day NGN billing.
+              Start on Free, or upgrade to Basic, Pro, or Premium with manual 30-day NGN billing.
             </p>
           </div>
           <Link
@@ -203,8 +203,8 @@ export default async function LandingPage() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {(['free', 'pro', 'premium'] as const).map((tierId) => {
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {TIER_ORDER.map((tierId) => {
             const rule = TIER_RULES[tierId];
             return (
               <div

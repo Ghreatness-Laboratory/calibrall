@@ -9,6 +9,7 @@ import {
   applyCalibratorByType,
 } from './calibration';
 
+export const BASKETBALL_CALIBRATION_PARAMS_STEP_KEY = 'basketball_calibration_params';
 export const CALIBRATED_BASKETBALL_PARAMS = calibratedData as CalibratedBasketballParamsFile;
 
 export function getFamilyBacktestReport(
@@ -70,13 +71,36 @@ export function calibrateBasketballExtendedProbability(
     isotonicCurve: report.isotonicCurve,
   });
 
+  const passedEceGate =
+    report.ece <= 0.05 &&
+    (report.rawEce === undefined || report.ece <= report.rawEce + 0.005);
+
   return {
     calibratedProbability: Math.round(Math.max(0.01, Math.min(0.99, cal)) * 10000) / 10000,
     calibratorType: report.calibratorType,
     calibratorVersion,
-    passedBaseline: report.passedBaseline,
+    passedBaseline: Boolean(report.passedBaseline && passedEceGate),
     familyReport: report,
   };
+}
+
+export async function loadCalibratedBasketballParamsFromSupabase(): Promise<CalibratedBasketballParamsFile | null> {
+  try {
+    const { persistenceBackendInfo, supabase } = await import('@/lib/supabase/client');
+    const backend = persistenceBackendInfo();
+    if (!backend.isRemoteSupabase || !supabase) return null;
+    const { data, error } = await supabase
+      .from('sync_step_state')
+      .select('metadata')
+      .eq('step_key', BASKETBALL_CALIBRATION_PARAMS_STEP_KEY)
+      .maybeSingle();
+    if (error || !data?.metadata || typeof data.metadata !== 'object') return null;
+    const meta = data.metadata as CalibratedBasketballParamsFile;
+    if (!meta.leagues || typeof meta.leagues !== 'object') return null;
+    return meta;
+  } catch {
+    return null;
+  }
 }
 
 export function calibrateBasketballProbability(

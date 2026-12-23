@@ -25,7 +25,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
-import { SLIP_SCANNER_CONFIG, getSlipScannerTierPolicy } from '@/lib/tiers';
+import { SLIP_SCANNER_CONFIG, TIER_RULES, getSlipScannerTierPolicy } from '@/lib/tiers';
 import { compressSlipImageClient } from '@/lib/slips/clientImageCompress';
 import { cachedFetchJson, bustClientFetchCache } from '@/lib/utils/clientFetchCache';
 import {
@@ -1325,10 +1325,10 @@ export default function SlipScannerClient() {
             <Lock className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
             <div className="space-y-1.5 min-w-0">
               <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-                Pro plan required
+                Paid plan required
               </h2>
               <p className="text-[13px] text-[var(--text-2)] leading-[1.5]">
-                Scan a slip is available on Pro (5 scans / day) and Premium (25 scans / day). Upgrade to upload screenshots or parse slip legs.
+                Scan a slip is available on {TIER_RULES.basic.name} ({TIER_RULES.basic.slipScannerDailyLimit} scans / day), {TIER_RULES.pro.name} ({TIER_RULES.pro.slipScannerDailyLimit} scans / day), and {TIER_RULES.premium.name} ({TIER_RULES.premium.slipScannerDailyLimit} scans / day). Upgrade to upload screenshots or parse slip legs.
               </p>
               <div className="pt-1">
                 <button

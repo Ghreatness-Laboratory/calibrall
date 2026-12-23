@@ -64,7 +64,7 @@ import {
   formatFullTimeScoreLabel,
   formatSettlementBadgeLabel,
 } from '@/lib/utils/formatText';
-import { formatMonthlyPrice } from '@/lib/tiers';
+import { TIER_RULES, formatMonthlyPrice } from '@/lib/tiers';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
 const BB_CAT_TITLES: Record<BasketballMarketCategory, string> = BASKETBALL_CATEGORY_LABELS;
@@ -733,7 +733,7 @@ export default function MatchAnalysisPage() {
                             Full model reasoning locked
                           </div>
                           <p className="text-[12px] text-[var(--text-2)]">
-                            Pro ({formatMonthlyPrice('pro')}) unlocks model drivers and the next 2 alternate picks.
+                            {TIER_RULES.pro.name} ({formatMonthlyPrice('pro')}) unlocks model drivers and up to {TIER_RULES.pro.alternatePicksVisible} alternate picks.
                           </p>
                         </div>
                         <Link
@@ -1340,7 +1340,7 @@ export default function MatchAnalysisPage() {
                     Full model reasoning locked
                   </div>
                   <p className="text-[12px] text-[var(--text-2)]">
-                    Pro ({formatMonthlyPrice('pro')}) unlocks model drivers, the full market board, and the next 2 alternate picks.
+                    {TIER_RULES.pro.name} ({formatMonthlyPrice('pro')}) unlocks model drivers, the full market board, and up to {TIER_RULES.pro.alternatePicksVisible} alternate picks.
                   </p>
                 </div>
                 <Link

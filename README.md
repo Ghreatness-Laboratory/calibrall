@@ -28,9 +28,13 @@ Calibrall operates strictly on verified free and open data sources with no paid 
 ## Responsible Gambling Disclaimer
 Statistical analysis, not financial or betting advice. 18+. Gamble responsibly.
 
+## Pricing Policy
+Pricing is fixed in src/config/plans.ts. Never change prices, limits or plan names unless the owner asks in this chat. Never re-create billing files from memory.
+
 ## Verification & Testing
-Run the automated test suite:
+Run pricing verification and the automated test suite:
 ```bash
+bun run verify
 npm test
 ```
-All canonical pipeline invariants, data deduplication, staleness guards, and confidence tier capping rules are tested.
+All canonical pipeline invariants, data deduplication, staleness guards, pricing rules, and confidence tier capping rules are tested.

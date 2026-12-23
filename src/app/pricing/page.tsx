@@ -110,7 +110,7 @@ function PricingContent() {
         const json = await res.json().catch(() => ({}));
         if (cancelled) return;
         if (!res.ok || !json?.verified) {
-          const attempted = isPaidPlanId(json?.plan) ? json.plan : 'pro';
+          const attempted = isPaidPlanId(json?.plan) ? json.plan : null;
           setRetryPlan(attempted);
           setCheckoutError(
             json?.error ||
@@ -120,7 +120,7 @@ function PricingContent() {
         }
         await refreshProfile();
         await loadPlanState(true);
-        const activatedPlan: PaidPlanId = isPaidPlanId(json?.plan) ? json.plan : 'pro';
+        const activatedPlan: PaidPlanId = isPaidPlanId(json?.plan) ? json.plan : 'basic';
         const planLabel = TIER_RULES[activatedPlan].name;
         setVerifiedSuccess(
           `${planLabel} plan activated until ${formatShortDate(json.tierExpiresAt) || 'next cycle'}. Redirecting to your dashboard...`
@@ -267,6 +267,23 @@ function PricingContent() {
             </div>
             <span className="text-[12px] font-normal text-[var(--text)]">
               {ADMIN_OVERRIDE_RULE.description}
+            </span>
+          </div>
+        )}
+
+        {/* Signed-in Free member summary */}
+        {isAuthenticated && !isAdmin && !isPaid && !isExpired && (
+          <div className="p-3.5 bg-[var(--surface)] border border-[var(--line)] rounded-[14px] text-[13px] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] uppercase tracking-wide font-semibold text-[var(--accent)]">
+                Current plan
+              </span>
+              <span className="font-display text-[15px] font-bold text-[var(--text)]">
+                {TIER_RULES.free.name}
+              </span>
+            </div>
+            <span className="text-[12px] text-[var(--text-2)]">
+              {TIER_RULES.free.summary}
             </span>
           </div>
         )}

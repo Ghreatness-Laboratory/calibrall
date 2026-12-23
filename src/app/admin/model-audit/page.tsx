@@ -6,6 +6,7 @@ import { getServerAuthSession } from '@/lib/supabase/serverAuth';
 import artifacts from '@/lib/prediction/stackerArtifacts.json';
 import shadowFavRecalibration from '@/lib/prediction/shadowFavRecalibration.json';
 import { shadowLearningLoop } from '@/lib/prediction/shadowLearningLoop';
+import { computeBasketballReliabilityReport } from '@/lib/basketball/reliabilityCheck';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,7 +49,10 @@ export default async function AdminModelAuditPage() {
     redirect('/admin');
   }
 
-  const shadow = await shadowLearningLoop.loadSummaryFromDb();
+  const [shadow, bbReliability] = await Promise.all([
+    shadowLearningLoop.loadSummaryFromDb(),
+    computeBasketballReliabilityReport(),
+  ]);
   const storageLabel =
     shadow.storageSource === 'supabase'
       ? 'Supabase'
@@ -346,6 +350,137 @@ export default async function AdminModelAuditPage() {
             ))}
           </tbody>
         </table>
+      </section>
+
+      {/* Basketball Live Reliability Check */}
+      <section className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] space-y-4 overflow-x-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--text)]">
+              <Activity className="w-4 h-4 text-[var(--accent)]" />
+              <span>Basketball live reliability check</span>
+            </div>
+            <p className="text-[12px] text-[var(--text-2)]">
+              Source: {bbReliability.storageSource} ({bbReliability.totalSettledPicks} settled picks). Flags any market family or probability bucket drifting more than {bbReliability.driftThresholdPts} pts with {bbReliability.minSample}+ settled picks.
+            </p>
+            <p className="text-[11.5px] text-[var(--text-2)]">
+              Calibrator storage: {bbReliability.supabaseParamsStored
+                ? `Supabase sync_step_state (${bbReliability.supabaseParamsStepKey}, v=${bbReliability.supabaseParamsVersion || 'unknown'}, updated ${fmtUtcTimestamp(bbReliability.supabaseParamsUpdatedAt)})`
+                : `Bundled calibratedParams.json only (v=${bbReliability.bundledParamsVersion || 'unknown'}; run weekly refit with SUPABASE_SERVICE_ROLE_KEY to persist in Supabase sync_step_state/${bbReliability.supabaseParamsStepKey})`}
+            </p>
+          </div>
+          <div
+            className={`px-3 py-1.5 rounded-[8px] border text-[12px] font-semibold shrink-0 ${
+              bbReliability.flaggedFamiliesCount > 0
+                ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent)]'
+            }`}
+          >
+            {bbReliability.flaggedFamiliesCount > 0
+              ? `${bbReliability.flaggedFamiliesCount} flagged (> ${bbReliability.driftThresholdPts} pts drift)`
+              : 'No drift flags'}
+          </div>
+        </div>
+
+        <table className="w-full text-left text-[12px] border-collapse">
+          <thead>
+            <tr className="border-b border-[var(--border)] text-[var(--text-2)]">
+              <th className="py-2 pr-3">Market family</th>
+              <th className="py-2 pr-3">Settled</th>
+              <th className="py-2 pr-3">Hit rate</th>
+              <th className="py-2 pr-3">Predicted</th>
+              <th className="py-2 pr-3">Drift (pts)</th>
+              <th className="py-2 pr-3">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bbReliability.families.map((fam) => (
+              <tr key={fam.marketCategory} className="border-b border-[var(--border)]/50 text-[var(--text)]">
+                <td className="py-1.5 pr-3 font-medium">{fam.label}</td>
+                <td className="py-1.5 pr-3 tabular-nums">{fam.settledCount}</td>
+                <td className="py-1.5 pr-3 tabular-nums">
+                  {fam.hitRate !== null ? `${(fam.hitRate * 100).toFixed(1)}%` : 'N/A'}
+                </td>
+                <td className="py-1.5 pr-3 tabular-nums">
+                  {fam.avgPredictedProb !== null ? `${(fam.avgPredictedProb * 100).toFixed(1)}%` : 'N/A'}
+                </td>
+                <td className="py-1.5 pr-3 tabular-nums">
+                  {fam.driftPts !== null ? `${fam.driftPts > 0 ? '+' : ''}${fam.driftPts.toFixed(1)}` : 'N/A'}
+                </td>
+                <td className="py-1.5 pr-3">
+                  {fam.flagged ? (
+                    <span className="inline-flex items-center gap-1 text-rose-300 font-semibold">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <span>{fam.flagReason || 'Drift flagged'}</span>
+                    </span>
+                  ) : fam.settledCount >= bbReliability.minSample ? (
+                    <span className="inline-flex items-center gap-1 text-[var(--accent)]">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Within threshold</span>
+                    </span>
+                  ) : (
+                    <span className="text-[var(--text-2)]">
+                      Needs {bbReliability.minSample - fam.settledCount} more
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {bbReliability.families.some((f) => f.buckets.some((b) => b.count > 0)) && (
+          <div className="space-y-2">
+            <div className="text-[12.5px] font-semibold text-[var(--text)]">
+              Bucket breakdown (settled picks with data)
+            </div>
+            <table className="w-full text-left text-[11.5px] border-collapse">
+              <thead>
+                <tr className="border-b border-[var(--border)] text-[var(--text-2)]">
+                  <th className="py-1.5 pr-3">Market family</th>
+                  <th className="py-1.5 pr-3">Bucket</th>
+                  <th className="py-1.5 pr-3">Settled</th>
+                  <th className="py-1.5 pr-3">Hit rate</th>
+                  <th className="py-1.5 pr-3">Predicted</th>
+                  <th className="py-1.5 pr-3">Drift (pts)</th>
+                  <th className="py-1.5 pr-3">Flag</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bbReliability.families.flatMap((fam) =>
+                  fam.buckets
+                    .filter((b) => b.count > 0)
+                    .map((b) => (
+                      <tr
+                        key={`${fam.marketCategory}:${b.label}`}
+                        className="border-b border-[var(--border)]/40 text-[var(--text)]"
+                      >
+                        <td className="py-1 pr-3">{fam.label}</td>
+                        <td className="py-1 pr-3">{b.label}</td>
+                        <td className="py-1 pr-3 tabular-nums">{b.count}</td>
+                        <td className="py-1 pr-3 tabular-nums">
+                          {b.hitRate !== null ? `${(b.hitRate * 100).toFixed(1)}%` : 'N/A'}
+                        </td>
+                        <td className="py-1 pr-3 tabular-nums">
+                          {b.avgPredictedProb !== null ? `${(b.avgPredictedProb * 100).toFixed(1)}%` : 'N/A'}
+                        </td>
+                        <td className="py-1 pr-3 tabular-nums">
+                          {b.driftPts !== null ? `${b.driftPts > 0 ? '+' : ''}${b.driftPts.toFixed(1)}` : 'N/A'}
+                        </td>
+                        <td className="py-1 pr-3">
+                          {b.flagged ? (
+                            <span className="text-rose-300 font-semibold">Drift &gt; {bbReliability.driftThresholdPts} pts</span>
+                          ) : (
+                            <span className="text-[var(--text-2)]">OK</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );

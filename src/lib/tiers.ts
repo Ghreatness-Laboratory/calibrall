@@ -1,195 +1,46 @@
-export type AccountTierId = 'free' | 'basic' | 'pro' | 'premium';
-export type PaidPlanId = 'basic' | 'pro' | 'premium';
+import {
+  ADMIN_OVERRIDE_RULE,
+  FREE_DAILY_SUMMARY_LIMIT,
+  FREE_PREDICTIONS_PER_LEAGUE,
+  MS_PER_DAY,
+  PLAN_ORDER,
+  PLAN_PERIOD_DAYS,
+  PLANS,
+  UPGRADE_MIN_CHARGE_NGN,
+  formatMonthlyPrice,
+  formatNaira,
+  getPlanRank,
+  isPaidPlanId,
+  type PaidPlanId,
+  type PlanConfig,
+  type PlanId,
+} from '@/config/plans';
+
+export type AccountTierId = PlanId;
+export type { PaidPlanId };
 export type MarketFinderTierId = AccountTierId;
 export type SlipBuildStyle = 'safest' | 'safer' | 'balanced' | 'bold' | 'safe' | 'lower_risk';
 export type SlipRiskLevel = 'safe' | 'lower_risk' | 'balanced' | 'bold';
 
-export const MS_PER_DAY = 86_400_000;
-export const PLAN_PERIOD_DAYS = 30;
-export const FREE_PREDICTIONS_PER_LEAGUE = 5;
-export const FREE_DAILY_SUMMARY_LIMIT = 5;
+export {
+  ADMIN_OVERRIDE_RULE,
+  FREE_DAILY_SUMMARY_LIMIT,
+  FREE_PREDICTIONS_PER_LEAGUE,
+  MS_PER_DAY,
+  PLAN_PERIOD_DAYS,
+  formatMonthlyPrice,
+  formatNaira,
+  isPaidPlanId,
+};
+
 export const UPGRADE_TO_SEE_ALL_LABEL = 'Upgrade to see all predictions';
+export const TIER_ORDER: AccountTierId[] = PLAN_ORDER;
 
-export const TIER_ORDER: AccountTierId[] = ['free', 'basic', 'pro', 'premium'];
-
-export interface TierRuleConfig {
-  id: AccountTierId;
-  name: string;
-  tagline: string;
-  badge?: string;
-  summary: string;
-  billingLabel: string;
-  periodDays: number;
-  monthlyPriceNgn: number;
-  amountKobo: number;
-  features: string[];
-  highlighted?: boolean;
-  allFixturesPredictions: boolean;
-  fullExplanations: boolean;
-  fullRecordDetail: boolean;
-  marketFinder: boolean;
-  marketFinderSpecials: boolean;
-  dailySummaryLimit: number | null;
-  alternatePicksVisible: number;
-  modelDriversVisible: boolean;
-  apiWorkflowAccess: boolean;
-  slipBuilderDailyLimit: number;
-  slipScannerDailyLimit: number;
-  slipScannerEnabled: boolean;
-  marketFinderEnabled: boolean;
-  marketFinderDailyLimit: number;
-}
-
-export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = {
-  free: {
-    id: 'free',
-    name: 'Free',
-    tagline: 'Core record & top picks per league',
-    summary: 'Top 5 predictions per league by confidence and full public record.',
-    billingLabel: 'Free',
-    periodDays: 0,
-    monthlyPriceNgn: 0,
-    amountKobo: 0,
-    features: [
-      'Top 5 predictions per league by confidence',
-      'Full public track record & settlement ledger',
-      'Basic fixture schedule and team profiles',
-    ],
-    allFixturesPredictions: false,
-    fullExplanations: false,
-    fullRecordDetail: false,
-    marketFinder: false,
-    marketFinderSpecials: false,
-    dailySummaryLimit: 5,
-    alternatePicksVisible: 0,
-    modelDriversVisible: false,
-    apiWorkflowAccess: false,
-    slipBuilderDailyLimit: 0,
-    slipScannerDailyLimit: 0,
-    slipScannerEnabled: false,
-    marketFinderEnabled: false,
-    marketFinderDailyLimit: 10,
-  },
-  basic: {
-    id: 'basic',
-    name: 'Basic',
-    tagline: 'Full slate access across leagues',
-    summary: 'All fixtures unlocked with full model explanations and daily slip builds.',
-    billingLabel: '\u20A63,000 / 30 days',
-    periodDays: 30,
-    monthlyPriceNgn: 3000,
-    amountKobo: 300000,
-    features: [
-      'All fixtures and predictions unlocked',
-      'Full model explanations and drivers',
-      'Daily Slip Builder access (3 builds/day)',
-    ],
-    allFixturesPredictions: true,
-    fullExplanations: true,
-    fullRecordDetail: true,
-    marketFinder: true,
-    marketFinderSpecials: false,
-    dailySummaryLimit: null,
-    alternatePicksVisible: 2,
-    modelDriversVisible: true,
-    apiWorkflowAccess: false,
-    slipBuilderDailyLimit: 3,
-    slipScannerDailyLimit: 2,
-    slipScannerEnabled: true,
-    marketFinderEnabled: true,
-    marketFinderDailyLimit: 50,
-  },
-  pro: {
-    id: 'pro',
-    name: 'Pro',
-    tagline: 'Multi-market tools and slip workflows',
-    badge: 'Popular',
-    summary: 'Market Finder, Correct Score analytics, Slip Builder, and Slip Scanner.',
-    billingLabel: '\u20A67,500 / 30 days',
-    periodDays: 30,
-    monthlyPriceNgn: 7500,
-    amountKobo: 750000,
-    highlighted: true,
-    features: [
-      'Everything in Basic across football & basketball',
-      'Market Finder & Correct Score analytics',
-      'Slip Builder (15/day) & Slip Scanner (10/day)',
-    ],
-    allFixturesPredictions: true,
-    fullExplanations: true,
-    fullRecordDetail: true,
-    marketFinder: true,
-    marketFinderSpecials: true,
-    dailySummaryLimit: null,
-    alternatePicksVisible: 5,
-    modelDriversVisible: true,
-    apiWorkflowAccess: false,
-    slipBuilderDailyLimit: 15,
-    slipScannerDailyLimit: 10,
-    slipScannerEnabled: true,
-    marketFinderEnabled: true,
-    marketFinderDailyLimit: 200,
-  },
-  premium: {
-    id: 'premium',
-    name: 'Premium',
-    tagline: 'Full research suite with highest limits',
-    badge: 'Full Suite',
-    summary: 'Highest daily limits across Market Finder, Slip Builder, and Slip Scanner.',
-    billingLabel: '\u20A615,000 / 30 days',
-    periodDays: 30,
-    monthlyPriceNgn: 15000,
-    amountKobo: 1500000,
-    features: [
-      'Everything in Pro with priority limits',
-      'Unlimited Market Finder & deep factor audits',
-      'Slip Builder (50/day) & Slip Scanner (30/day)',
-    ],
-    allFixturesPredictions: true,
-    fullExplanations: true,
-    fullRecordDetail: true,
-    marketFinder: true,
-    marketFinderSpecials: true,
-    dailySummaryLimit: null,
-    alternatePicksVisible: 10,
-    modelDriversVisible: true,
-    apiWorkflowAccess: true,
-    slipBuilderDailyLimit: 50,
-    slipScannerDailyLimit: 30,
-    slipScannerEnabled: true,
-    marketFinderEnabled: true,
-    marketFinderDailyLimit: 1000,
-  },
-};
-
-export const ADMIN_OVERRIDE_RULE = {
-  label: 'Admin override',
-  effectiveTier: 'premium' as AccountTierId,
-  neverExpires: true,
-  description: 'Admin accounts automatically receive full access without billing.',
-};
-
-export function isPaidPlanId(value: unknown): value is PaidPlanId {
-  return value === 'basic' || value === 'pro' || value === 'premium';
-}
+export type TierRuleConfig = PlanConfig;
+export const TIER_RULES: Record<AccountTierId, TierRuleConfig> = PLANS;
 
 export function getTierRank(tier: AccountTierId | string | null | undefined): number {
-  const raw = String(tier || 'free').toLowerCase();
-  if (raw === 'premium') return 3;
-  if (raw === 'pro') return 2;
-  if (raw === 'basic') return 1;
-  return 0;
-}
-
-export function formatNaira(amountNgn: number): string {
-  const rounded = Math.round(Number(amountNgn) || 0);
-  return `\u20A6${rounded.toLocaleString('en-NG')}`;
-}
-
-export function formatMonthlyPrice(tierId: AccountTierId): string {
-  const price = TIER_RULES[tierId]?.monthlyPriceNgn ?? 0;
-  if (price <= 0) return 'Free';
-  return `${formatNaira(price)} / 30 days`;
+  return getPlanRank(tier);
 }
 
 export type PlanFeatureKey =
@@ -243,7 +94,7 @@ export function getMarketFinderTierPolicy(
       unlocked: true,
       maxResults: 200,
       maxPerLeague: 50,
-      dailyLimit: 1000,
+      dailyLimit: TIER_RULES.premium.marketFinderDailyLimit,
       canViewAllMarkets: true,
       canFilterTier: true,
       showExcluded: true,
@@ -503,7 +354,7 @@ export function calculatePlanUpgradeQuote(input: {
     : 0;
   const remainingWholeDays = Math.ceil(remainingDays);
   const creditNgn = Math.round((currentPriceNgn * remainingDays) / PLAN_PERIOD_DAYS);
-  const chargeNgn = Math.max(500, basePriceNgn - creditNgn);
+  const chargeNgn = Math.max(UPGRADE_MIN_CHARGE_NGN, basePriceNgn - creditNgn);
   const newExpiryIso = new Date(nowMs + PLAN_PERIOD_DAYS * MS_PER_DAY).toISOString();
   return {
     basePriceNgn,

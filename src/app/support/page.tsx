@@ -4,13 +4,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { Heart, Lock, Loader2, AlertCircle, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
+import { NAIRA_SYMBOL, formatNaira } from '@/config/plans';
 
 const PRESET_AMOUNTS_NGN = [500, 1000, 2000, 5000] as const;
 const MIN_AMOUNT_NGN = 100;
 const MAX_AMOUNT_NGN = 500000;
 
 function formatNairaWhole(amount: number): string {
-  return `₦${Math.round(amount).toLocaleString('en-NG')}`;
+  return formatNaira(amount);
 }
 
 export default function SupportPage() {
@@ -61,7 +62,7 @@ export default function SupportPage() {
     setError(null);
 
     if (!isValidAmount) {
-      setError(`Please enter an amount between ₦${MIN_AMOUNT_NGN} and ₦${MAX_AMOUNT_NGN.toLocaleString('en-NG')}.`);
+      setError(`Please enter an amount between ${formatNaira(MIN_AMOUNT_NGN)} and ${formatNaira(MAX_AMOUNT_NGN)}.`);
       return;
     }
 
@@ -146,11 +147,11 @@ export default function SupportPage() {
         {/* Custom Amount */}
         <div className="space-y-1.5">
           <label htmlFor="support-custom-amount" className="block text-[12px] font-medium text-[var(--text-2)]">
-            Or enter custom amount (minimum ₦100)
+            Or enter custom amount (minimum {formatNaira(MIN_AMOUNT_NGN)})
           </label>
           <div className="relative">
             <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[14px] font-semibold text-[var(--text-2)]">
-              ₦
+              {NAIRA_SYMBOL}
             </span>
             <input
               id="support-custom-amount"

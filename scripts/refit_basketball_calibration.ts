@@ -17,7 +17,9 @@
 import fs from 'fs';
 import path from 'path';
 import {
+  assertServiceRoleConfigured,
   getLocalDatabase,
+  isProductionRuntime,
   persistenceBackendInfo,
   supabase,
 } from '../src/lib/supabase/client';
@@ -28,6 +30,7 @@ import {
   MIN_CALIBRATION_GAMES,
   runLeagueWalkForwardBacktest,
 } from '../src/lib/basketball/calibration';
+import { BASKETBALL_CALIBRATION_PARAMS_STEP_KEY } from '../src/lib/basketball/calibratedParams';
 import { BASKETBALL_MODEL_VERSION } from '../src/lib/basketball/picker';
 import type { BasketballLeague } from '../src/lib/basketball/markets';
 import type { StoredBbGame } from '../src/lib/basketball/store';
@@ -102,6 +105,9 @@ async function loadFinishedGamesByLeague(league: BasketballLeague): Promise<Stor
 }
 
 async function main() {
+  if (isProductionRuntime()) {
+    assertServiceRoleConfigured();
+  }
   const generatedAt = new Date().toISOString();
   const existing = JSON.parse(
     fs.readFileSync(PARAMS_PATH, 'utf8')
@@ -207,31 +213,50 @@ async function main() {
 
   const backend = persistenceBackendInfo();
   if (backend.isRemoteSupabase && supabase) {
-    try {
-      const { error } = await supabase.from('sync_step_state').upsert(
-        {
-          step_key: CALIBRATION_STEP_KEY,
-          status: 'COMPLETED',
-          sport: 'basketball',
-          metadata: {
-            calibratorVersion: fileVersion,
-            modelVersion: BASKETBALL_MODEL_VERSION,
-            selectionMetric: 'time_ordered_oof_log_loss',
-            generatedAt,
-            leagues: refitReport,
-          },
-          updated_at: generatedAt,
-        },
-        { onConflict: 'step_key' }
+    const { error: paramsErr } = await supabase.from('sync_step_state').upsert(
+      {
+        step_key: BASKETBALL_CALIBRATION_PARAMS_STEP_KEY,
+        status: 'COMPLETED',
+        sport: 'basketball',
+        metadata: outFile,
+        updated_at: generatedAt,
+      },
+      { onConflict: 'step_key' }
+    );
+    if (paramsErr) {
+      const msg = `Failed to persist full basketball calibrator params to sync_step_state (${BASKETBALL_CALIBRATION_PARAMS_STEP_KEY}): ${paramsErr.message}`;
+      if (isProductionRuntime()) throw new Error(msg);
+      console.warn(`[bb-cal] ${msg}`);
+    } else {
+      console.log(
+        `[bb-cal] Persisted full calibrator params (platt/beta/isotonic/stats) to Supabase sync_step_state (${BASKETBALL_CALIBRATION_PARAMS_STEP_KEY}).`
       );
-      if (error) {
-        console.warn(`[bb-cal] sync_step_state upsert warning: ${error.message}`);
-      } else {
-        console.log(`[bb-cal] Recorded calibration metadata in sync_step_state (${CALIBRATION_STEP_KEY}).`);
-      }
-    } catch (err: any) {
-      console.warn(`[bb-cal] sync_step_state write warning: ${err?.message || err}`);
     }
+
+    const { error } = await supabase.from('sync_step_state').upsert(
+      {
+        step_key: CALIBRATION_STEP_KEY,
+        status: 'COMPLETED',
+        sport: 'basketball',
+        metadata: {
+          calibratorVersion: fileVersion,
+          modelVersion: BASKETBALL_MODEL_VERSION,
+          selectionMetric: 'time_ordered_oof_log_loss',
+          paramsStepKey: BASKETBALL_CALIBRATION_PARAMS_STEP_KEY,
+          generatedAt,
+          leagues: refitReport,
+        },
+        updated_at: generatedAt,
+      },
+      { onConflict: 'step_key' }
+    );
+    if (error) {
+      console.warn(`[bb-cal] sync_step_state upsert warning: ${error.message}`);
+    } else {
+      console.log(`[bb-cal] Recorded calibration summary in Supabase sync_step_state (${CALIBRATION_STEP_KEY}).`);
+    }
+  } else if (isProductionRuntime()) {
+    throw new Error('SUPABASE_SERVICE_ROLE_KEY not set — refusing to write calibrator params locally in production.');
   }
 }
 

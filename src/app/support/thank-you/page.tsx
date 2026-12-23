@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { CheckCircle2, AlertCircle, Loader2, Heart, ArrowRight } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
+import { NAIRA_SYMBOL } from '@/config/plans';
 import { markSupportCardHandledForUser } from '@/components/SupportReminderCard';
 
 interface VerifySupportResponse {
@@ -20,7 +21,7 @@ interface VerifySupportResponse {
 
 function formatNairaAmount(amountKobo: number): string {
   const naira = (Number(amountKobo) || 0) / 100;
-  return `₦${naira.toLocaleString('en-NG', {
+  return `${NAIRA_SYMBOL}${naira.toLocaleString('en-NG', {
     minimumFractionDigits: naira % 1 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   })}`;

@@ -686,7 +686,9 @@ function summarizeMarketObservations<M extends BasketballExtendedMarket>(params:
   const passedBaseline =
     evalProbs.length >= 100 &&
     chosenScore.brier < baseBrier &&
-    chosenScore.logLoss < baseLl;
+    chosenScore.logLoss < baseLl &&
+    ece <= 0.05 &&
+    ece <= rawEce + 0.005;
 
   const versionSig = JSON.stringify({
     market,

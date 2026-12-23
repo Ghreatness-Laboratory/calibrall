@@ -643,7 +643,7 @@ export function projectBasketballGame(
         deficits.push(`Away needs ${formatMoreGames(awayMissingRecent)} in recent window`);
       }
     }
-    abstentionReason = deficits.join(' · ');
+    abstentionReason = `Needs history: ${deficits.join(' · ')}`;
   }
 
   const homeAdv = game.neutral ? 0 : prior.homeAdv;

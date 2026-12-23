@@ -1,3 +1,4 @@
+import { PLANS } from '@/config/plans';
 import { getLocalDatabase } from '@/lib/supabase/client';
 import { getSupabaseServiceClient, type ServerAuthSession } from '@/lib/supabase/serverAuth';
 
@@ -154,7 +155,7 @@ export async function maybeSendPaidRenewalReminderEmail(
     return { sent: false };
   }
 
-  const planName = session.effectiveTier === 'premium' ? 'Premium' : 'Pro';
+  const planName = PLANS[session.effectiveTier]?.name ?? PLANS.free.name;
   const dayWord = daysLeft === 1 ? 'day' : 'days';
   const pricingUrl = `${cfg.appUrl}/pricing?renew=1`;
 

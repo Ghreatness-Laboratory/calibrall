@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
 import {
+  CURRENCY,
+  PLANS,
+  resolvePlanFromPaystack,
+} from '@/config/plans';
+import {
   TIER_RULES,
   PLAN_PERIOD_DAYS,
   MS_PER_DAY,
@@ -158,29 +163,7 @@ export function resolvePlanFromPaystackEvent(input: {
   planRaw?: string | null;
   amountKobo?: number | null;
 }): PaidPlanId | null {
-  const code = String(input.planCode || '').trim();
-  const envBasicCode = (process.env.PAYSTACK_BASIC_PLAN_CODE || '').trim();
-  const envProCode = (process.env.PAYSTACK_PRO_PLAN_CODE || '').trim();
-  const envPremCode = (process.env.PAYSTACK_PREMIUM_PLAN_CODE || '').trim();
-  if (code) {
-    if (envPremCode && code === envPremCode) return 'premium';
-    if (envProCode && code === envProCode) return 'pro';
-    if (envBasicCode && code === envBasicCode) return 'basic';
-  }
-
-  const raw = String(input.planRaw || '').trim().toLowerCase();
-  if (raw === 'premium' || raw.includes('premium')) return 'premium';
-  if (raw === 'pro' || raw.includes('pro')) return 'pro';
-  if (raw === 'basic' || raw.includes('basic')) return 'basic';
-
-  const amt = Number(input.amountKobo);
-  if (Number.isFinite(amt) && amt > 0) {
-    if (amt === TIER_RULES.premium.amountKobo) return 'premium';
-    if (amt === TIER_RULES.pro.amountKobo) return 'pro';
-    if (amt === TIER_RULES.basic.amountKobo) return 'basic';
-    if (amt > TIER_RULES.premium.amountKobo) return 'premium';
-  }
-  return null;
+  return resolvePlanFromPaystack(input);
 }
 
 export interface LastPaystackWebhookRecord {
@@ -820,32 +803,43 @@ export async function applyPaystackPaymentRecord(params: {
     }
 
     const existingTierNorm = existingPay?.plan ? normalizeTier(existingPay.plan) : null;
-    const effectivePlan: PaidPlanId =
-      resolvedPlan ||
-      (existingTierNorm && isPaidPlanId(existingTierNorm) ? existingTierNorm : 'basic');
+    const existingPaidPlan = existingTierNorm && isPaidPlanId(existingTierNorm) ? existingTierNorm : null;
+    const existingMeta =
+      existingPay?.metadata && typeof existingPay.metadata === 'object'
+        ? (existingPay.metadata as Record<string, any>)
+        : {};
+    const checkoutMode = String(existingMeta.checkout_mode || sanitizedMeta?.checkout_mode || '').toLowerCase();
+    const expectedUpgradeKobo =
+      checkoutMode === 'upgrade'
+        ? Number(existingPay?.amount_kobo || existingMeta.expected_amount_kobo || 0)
+        : 0;
+    const isVerifiedUpgradeQuote =
+      checkoutMode === 'upgrade' &&
+      Boolean(existingPaidPlan) &&
+      Number.isFinite(expectedUpgradeKobo) &&
+      expectedUpgradeKobo > 0;
+
+    const effectivePlan: PaidPlanId = isVerifiedUpgradeQuote
+      ? existingPaidPlan!
+      : resolvedPlan || existingPaidPlan || 'basic';
 
     let effectiveStatus = rawStatus;
     let errorReason: string | undefined;
     if (rawStatus === 'success') {
-      const existingMeta =
-        existingPay?.metadata && typeof existingPay.metadata === 'object'
-          ? (existingPay.metadata as Record<string, any>)
-          : {};
-      const expectedKoboFromRecord =
-        existingPay && Number(existingPay.amount_kobo) > 0
-          ? Number(existingPay.amount_kobo)
-          : Number(existingMeta.expected_amount_kobo ?? sanitizedMeta?.expected_amount_kobo);
-      const minExpectedKobo =
-        Number.isFinite(expectedKoboFromRecord) && expectedKoboFromRecord > 0
-          ? expectedKoboFromRecord
-          : TIER_RULES[effectivePlan].amountKobo;
-
-      if (!resolvedPlan && !existingPay?.plan) {
+      if (currency !== CURRENCY) {
         effectiveStatus = 'failed';
-        errorReason = `Unable to map Paystack plan code or amount (${currency} ${amountKobo} kobo) to Basic, Pro, or Premium.`;
-      } else if (currency !== 'NGN' || amountKobo < minExpectedKobo) {
+        errorReason = `Unsupported currency (${currency}). Expected ${CURRENCY}.`;
+      } else if (isVerifiedUpgradeQuote) {
+        if (amountKobo !== Math.round(expectedUpgradeKobo)) {
+          effectiveStatus = 'failed';
+          errorReason = `Upgrade amount mismatch (received ${currency} ${amountKobo} kobo, expected ${Math.round(expectedUpgradeKobo)} kobo).`;
+        }
+      } else if (!resolvedPlan) {
         effectiveStatus = 'failed';
-        errorReason = `Amount or currency verification failed (received ${currency} ${amountKobo} kobo, expected at least ${minExpectedKobo} kobo).`;
+        errorReason = `Unable to map Paystack plan code or exact amount (${currency} ${amountKobo} kobo) to any configured plan.`;
+      } else if (amountKobo !== PLANS[resolvedPlan].amountKobo) {
+        effectiveStatus = 'failed';
+        errorReason = `Amount mismatch for ${PLANS[resolvedPlan].name} (received ${currency} ${amountKobo} kobo, expected ${PLANS[resolvedPlan].amountKobo} kobo).`;
       }
     }
 
@@ -978,36 +972,47 @@ export async function applyPaystackPaymentRecord(params: {
   }
 
   const existingTierLite = existingPay?.plan ? normalizeTier(existingPay.plan) : null;
-  const effectivePlanLite: PaidPlanId =
-    resolvedPlan ||
-    (existingTierLite && isPaidPlanId(existingTierLite) ? existingTierLite : 'basic');
+  const existingPaidPlanLite = existingTierLite && isPaidPlanId(existingTierLite) ? existingTierLite : null;
+  let existingMeta: Record<string, any> = {};
+  if (existingPay?.metadata) {
+    try {
+      existingMeta = JSON.parse(existingPay.metadata) || {};
+    } catch {
+      existingMeta = {};
+    }
+  }
+  const checkoutModeLite = String(existingMeta.checkout_mode || sanitizedMeta?.checkout_mode || '').toLowerCase();
+  const expectedUpgradeKoboLite =
+    checkoutModeLite === 'upgrade'
+      ? Number(existingPay?.amount_kobo || existingMeta.expected_amount_kobo || 0)
+      : 0;
+  const isVerifiedUpgradeQuoteLite =
+    checkoutModeLite === 'upgrade' &&
+    Boolean(existingPaidPlanLite) &&
+    Number.isFinite(expectedUpgradeKoboLite) &&
+    expectedUpgradeKoboLite > 0;
+
+  const effectivePlanLite: PaidPlanId = isVerifiedUpgradeQuoteLite
+    ? existingPaidPlanLite!
+    : resolvedPlan || existingPaidPlanLite || 'basic';
 
   let effectiveStatus = rawStatus;
   let errorReason: string | undefined;
   if (rawStatus === 'success') {
-    let existingMeta: Record<string, any> = {};
-    if (existingPay?.metadata) {
-      try {
-        existingMeta = JSON.parse(existingPay.metadata) || {};
-      } catch {
-        existingMeta = {};
+    if (currency !== CURRENCY) {
+      effectiveStatus = 'failed';
+      errorReason = `Unsupported currency (${currency}). Expected ${CURRENCY}.`;
+    } else if (isVerifiedUpgradeQuoteLite) {
+      if (amountKobo !== Math.round(expectedUpgradeKoboLite)) {
+        effectiveStatus = 'failed';
+        errorReason = `Upgrade amount mismatch (received ${currency} ${amountKobo} kobo, expected ${Math.round(expectedUpgradeKoboLite)} kobo).`;
       }
-    }
-    const expectedKoboFromRecord =
-      existingPay && Number(existingPay.amount_kobo) > 0
-        ? Number(existingPay.amount_kobo)
-        : Number(existingMeta.expected_amount_kobo ?? sanitizedMeta?.expected_amount_kobo);
-    const minExpectedKobo =
-      Number.isFinite(expectedKoboFromRecord) && expectedKoboFromRecord > 0
-        ? expectedKoboFromRecord
-        : TIER_RULES[effectivePlanLite].amountKobo;
-
-    if (!resolvedPlan && !existingPay?.plan) {
+    } else if (!resolvedPlan) {
       effectiveStatus = 'failed';
-      errorReason = `Unable to map Paystack plan code or amount (${currency} ${amountKobo} kobo) to Basic, Pro, or Premium.`;
-    } else if (currency !== 'NGN' || amountKobo < minExpectedKobo) {
+      errorReason = `Unable to map Paystack plan code or exact amount (${currency} ${amountKobo} kobo) to any configured plan.`;
+    } else if (amountKobo !== PLANS[resolvedPlan].amountKobo) {
       effectiveStatus = 'failed';
-      errorReason = `Amount or currency verification failed (received ${currency} ${amountKobo} kobo, expected at least ${minExpectedKobo} kobo).`;
+      errorReason = `Amount mismatch for ${PLANS[resolvedPlan].name} (received ${currency} ${amountKobo} kobo, expected ${PLANS[resolvedPlan].amountKobo} kobo).`;
     }
   }
 
