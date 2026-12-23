@@ -486,16 +486,16 @@ export function renderShareResultOnCanvas(
   drawCalibrallMark(ctx, innerX, 82, 56);
 
   ctx.fillStyle = '#EEF2F0';
-  ctx.font = '700 34px "DM Sans", Inter, system-ui, sans-serif';
+  ctx.font = '700 34px "Space Grotesk", system-ui, sans-serif';
   ctx.textBaseline = 'top';
   ctx.fillText('Calibrall', innerX + 74, 82);
 
   ctx.fillStyle = '#9AA7A1';
-  ctx.font = '500 20px Inter, system-ui, sans-serif';
+  ctx.font = '500 20px "Space Grotesk", system-ui, sans-serif';
   ctx.fillText('Every call, on record.', innerX + 74, 120);
 
   const badgeText = 'Slip review';
-  ctx.font = '700 18px Inter, system-ui, sans-serif';
+  ctx.font = '700 18px "Space Grotesk", system-ui, sans-serif';
   const badgeW = ctx.measureText(badgeText).width + 32;
   drawRoundedRect(ctx, innerX + innerW - badgeW, 90, badgeW, 38, 19);
   ctx.fillStyle = 'rgba(166, 224, 74, 0.14)';
@@ -507,7 +507,7 @@ export function renderShareResultOnCanvas(
   // 4. Verdict Summary & Legend Chips
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#EEF2F0';
-  ctx.font = '700 30px "DM Sans", Inter, system-ui, sans-serif';
+  ctx.font = '700 30px "Space Grotesk", system-ui, sans-serif';
   const summaryLine = truncateTextToWidth(ctx, data.verdictSummary, innerW);
   ctx.fillText(summaryLine, innerX, 172);
 
@@ -525,7 +525,7 @@ export function renderShareResultOnCanvas(
 
   let chipX = innerX;
   const chipY = 220;
-  ctx.font = '700 18px Inter, system-ui, sans-serif';
+  ctx.font = '700 18px "Space Grotesk", system-ui, sans-serif';
   for (const item of chipItems) {
     const style = getVerdictStyle(item.verdict);
     const tw = ctx.measureText(item.text).width;
@@ -576,16 +576,16 @@ export function renderShareResultOnCanvas(
 
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#9AA7A1';
-    ctx.font = '500 18px Inter, system-ui, sans-serif';
+    ctx.font = '500 18px "Space Grotesk", system-ui, sans-serif';
     ctx.fillText(m.label, mx + 22, metricY + 18);
 
     ctx.fillStyle = m.color;
-    ctx.font = '700 38px "DM Sans", Inter, system-ui, sans-serif';
+    ctx.font = '700 38px "Space Grotesk", system-ui, sans-serif';
     ctx.fillText(m.value, mx + 22, metricY + 46);
 
     if (m.subtext) {
       ctx.fillStyle = '#9AA7A1';
-      ctx.font = '600 16px Inter, system-ui, sans-serif';
+      ctx.font = '600 16px "Space Grotesk", system-ui, sans-serif';
       ctx.fillText(truncateTextToWidth(ctx, m.subtext, metricW - 44), mx + 22, metricY + 92);
     }
   });
@@ -593,14 +593,14 @@ export function renderShareResultOnCanvas(
   if (adjustmentY !== null && data.adjustmentNote) {
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#9AA7A1';
-    ctx.font = '500 17px Inter, system-ui, sans-serif';
+    ctx.font = '500 17px "Space Grotesk", system-ui, sans-serif';
     ctx.fillText(truncateTextToWidth(ctx, data.adjustmentNote, innerW), innerX + 2, adjustmentY);
   }
 
   // 6. Legs Header
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#6B7873';
-  ctx.font = '700 17px Inter, system-ui, sans-serif';
+  ctx.font = '700 17px "Space Grotesk", system-ui, sans-serif';
   ctx.fillText('SLIP LEGS', innerX, legsHeaderY);
 
   const countLabel =
@@ -621,13 +621,13 @@ export function renderShareResultOnCanvas(
     ctx.fill();
 
     const style = getVerdictStyle(leg.verdict);
-    ctx.font = '700 17px Inter, system-ui, sans-serif';
+    ctx.font = '700 17px "Space Grotesk", system-ui, sans-serif';
     const tagTw = ctx.measureText(leg.verdictText).width;
     const tagW = tagTw + 42;
     const tagX = innerX + innerW - 18 - tagW;
     const tagY = ry + 14;
 
-    ctx.font = '700 20px Inter, system-ui, sans-serif';
+    ctx.font = '700 20px "Space Grotesk", system-ui, sans-serif';
     const oddsW = ctx.measureText(leg.oddsText).width;
     const oddsRightX = tagX - 16;
     const headerTextMaxW = Math.max(240, oddsRightX - oddsW - (innerX + 22) - 18);
@@ -635,21 +635,21 @@ export function renderShareResultOnCanvas(
     // Match title (+ optional slip state label)
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#9AA7A1';
-    ctx.font = '500 17px Inter, system-ui, sans-serif';
+    ctx.font = '500 17px "Space Grotesk", system-ui, sans-serif';
     const matchHeading =
       leg.slipStateNote !== null ? `${leg.matchLabel} · ${leg.slipStateNote}` : leg.matchLabel;
     ctx.fillText(truncateTextToWidth(ctx, matchHeading, headerTextMaxW), innerX + 20, ry + 14);
 
     // Pick name in plain words
     ctx.fillStyle = leg.slipStateNote === 'Removed from slip' ? '#B5C0BA' : '#EEF2F0';
-    ctx.font = '600 21px Inter, system-ui, sans-serif';
+    ctx.font = '600 21px "Space Grotesk", system-ui, sans-serif';
     ctx.fillText(truncateTextToWidth(ctx, leg.pickLabel, headerTextMaxW), innerX + 20, ry + 39);
 
     // Odds right-aligned next to verdict badge
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'right';
     ctx.fillStyle = leg.slipStateNote === 'Removed from slip' ? '#9AA7A1' : '#EEF2F0';
-    ctx.font = '700 20px Inter, system-ui, sans-serif';
+    ctx.font = '700 20px "Space Grotesk", system-ui, sans-serif';
     ctx.fillText(leg.oddsText, oddsRightX, tagY + 17);
     ctx.textAlign = 'left';
 
@@ -667,13 +667,13 @@ export function renderShareResultOnCanvas(
     ctx.fill();
 
     ctx.fillStyle = style.text;
-    ctx.font = '700 17px Inter, system-ui, sans-serif';
+    ctx.font = '700 17px "Space Grotesk", system-ui, sans-serif';
     ctx.fillText(leg.verdictText, tagX + 28, tagY + 17);
 
     // One-line reason beneath the leg pick
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#9AA7A1';
-    ctx.font = '500 16px Inter, system-ui, sans-serif';
+    ctx.font = '500 16px "Space Grotesk", system-ui, sans-serif';
     const reasonMaxW = innerW - 40;
     const reasonLines = wrapTextToLines(
       ctx,
@@ -691,7 +691,7 @@ export function renderShareResultOnCanvas(
     const extraY = listStartY + data.legs.length * (rowH + rowGap) + 4;
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#9AA7A1';
-    ctx.font = '500 17px Inter, system-ui, sans-serif';
+    ctx.font = '500 17px "Space Grotesk", system-ui, sans-serif';
     ctx.fillText(
       `+${data.extraLegsCount} more ${data.extraLegsCount === 1 ? 'leg' : 'legs'} in full slip`,
       innerX + 8,
@@ -709,12 +709,12 @@ export function renderShareResultOnCanvas(
 
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#A6E04A';
-  ctx.font = '700 21px "DM Sans", Inter, system-ui, sans-serif';
+  ctx.font = '700 21px "Space Grotesk", system-ui, sans-serif';
   ctx.fillText(data.footerSite, innerX, footerTextY);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#9AA7A1';
-  ctx.font = '500 19px Inter, system-ui, sans-serif';
+  ctx.font = '500 19px "Space Grotesk", system-ui, sans-serif';
   ctx.fillText(data.footerDisclaimer, innerX + innerW, footerTextY);
   ctx.textAlign = 'left';
 

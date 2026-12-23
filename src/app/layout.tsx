@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { Space_Grotesk } from 'next/font/google';
 import './globals.css';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
@@ -13,6 +14,14 @@ import { SportProvider } from '@/lib/context/SportContext';
 import { AuthProvider, type AuthUserSummary } from '@/lib/context/AuthContext';
 import { getServerAuthSession, getServerSupabaseConfig } from '@/lib/supabase/serverAuth';
 import { maybeSendPaidRenewalReminderEmail } from '@/lib/notifications/trialReminders';
+
+const spaceGrotesk = Space_Grotesk({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-space-grotesk',
+  display: 'swap',
+  adjustFontFallback: true,
+});
 
 export const dynamic = 'force-dynamic';
 
@@ -95,7 +104,7 @@ export default async function RootLayout({
     : null;
 
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={spaceGrotesk.variable} suppressHydrationWarning>
       <head>
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -103,10 +112,6 @@ export default async function RootLayout({
         <meta name="apple-mobile-web-app-title" content="Calibrall" />
         <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
         <link rel="manifest" href="/manifest.webmanifest" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@600;700&family=Inter:wght@400;500;600&display=swap"
-        />
         <script
           dangerouslySetInnerHTML={{
             __html: `try{if(localStorage.getItem('calibrall_monochrome_mode')==='true'){document.documentElement.classList.add('monochrome')}}catch(e){}`,
