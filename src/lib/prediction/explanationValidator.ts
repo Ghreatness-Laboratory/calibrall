@@ -11,7 +11,7 @@ import {
   WrittenMatchAlternate,
   WrittenMatchExplanation,
 } from '@/types';
-import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 
 export interface FootballTargetScope {
   scopeKind: 'match' | 'home' | 'away';
@@ -80,8 +80,8 @@ export function resolveFootballTargetScope(pick?: {
     /\bteam\s+(?:goals|multi goals|corners|cards|goal bounds|shots|shots on target)\b/.test(sel);
 
   if (isTeamCat) {
-    const awayLower = awayTeam ? cleanDisplayText(awayTeam).toLowerCase() : '';
-    const homeLower = homeTeam ? cleanDisplayText(homeTeam).toLowerCase() : '';
+    const awayLower = awayTeam ? getTeamName(awayTeam, '').toLowerCase() : '';
+    const homeLower = homeTeam ? getTeamName(homeTeam, '').toLowerCase() : '';
     if (awayLower && sel.includes(awayLower) && !sel.includes(homeLower)) {
       return { scopeKind: 'away', isFirstHalf, isTeamScoped: true };
     }
@@ -747,8 +747,8 @@ export function buildSafeFallbackExplanation(params: {
   confidenceReason?: string | null;
   noRecommendationReason?: string | null;
 }): { oneLineSummary: string; fullSummary: string } {
-  const home = cleanDisplayText(params.homeTeam);
-  const away = cleanDisplayText(params.awayTeam);
+  const home = getTeamName(params.homeTeam, 'Home');
+  const away = getTeamName(params.awayTeam, 'Away');
   if (!params.selection || typeof params.probability !== 'number' || !Number.isFinite(params.probability)) {
     const s1 = cleanDisplayText(
       `No qualified market pick is active for ${home} vs ${away}.`

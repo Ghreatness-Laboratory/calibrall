@@ -10,7 +10,7 @@ import {
   MarketPrediction,
   MultiGoalsMeta,
 } from '@/types';
-import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 
 export interface OptionTypeMetadata {
   type: SupportedOptionType;
@@ -826,8 +826,8 @@ export function resolveFootballMarketLabelAndScope(params: {
   const cat = String(params.marketCategory || '').toLowerCase();
   const rawSel = String(params.rawSelection || '').trim();
   const rawName = String(params.rawMarketName || '').trim();
-  const home = cleanDisplayText(displayName(params.homeTeam) || params.homeTeam || 'Home');
-  const away = cleanDisplayText(displayName(params.awayTeam) || params.awayTeam || 'Away');
+  const home = getTeamName(params.homeTeam, 'Home');
+  const away = getTeamName(params.awayTeam, 'Away');
 
   const isHomeTeamCode = /_HOME_|^TEAM_.*_HOME/.test(code);
   const isAwayTeamCode = /_AWAY_|^TEAM_.*_AWAY/.test(code);
@@ -1175,8 +1175,8 @@ export function resolveBasketballMarketLabelAndScope(params: {
   awayTeam?: string;
 }): ScopedMarketLabel {
   const cat = String(params.marketCategory || '').toLowerCase();
-  const home = cleanDisplayText(displayName(params.homeTeam) || params.homeTeam || 'Home');
-  const away = cleanDisplayText(displayName(params.awayTeam) || params.awayTeam || 'Away');
+  const home = getTeamName(params.homeTeam, 'Home');
+  const away = getTeamName(params.awayTeam, 'Away');
   const rawSel = String(params.rawSelection || '').trim();
 
   const inferredOver =

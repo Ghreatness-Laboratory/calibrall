@@ -1,5 +1,5 @@
 import { SLIP_BUILDER_GLOBAL_BOUNDS, SLIP_SCANNER_STAGE2_CONFIG } from '@/lib/tiers';
-import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 import {
   buildMarketAwareSlipLegVerdict,
   demarginOdds,
@@ -410,8 +410,8 @@ export function computeEffectiveLegStates(params: {
         active: true,
         swappedAlt,
         fixtureId: swappedAlt.fixtureId || null,
-        homeTeam: cleanDisplayText(swappedAlt.homeTeam),
-        awayTeam: cleanDisplayText(swappedAlt.awayTeam),
+        homeTeam: getTeamName(swappedAlt.homeTeam, ''),
+        awayTeam: getTeamName(swappedAlt.awayTeam, ''),
         matchLabel: cleanDisplayText(swappedAlt.matchLabel),
         league: cleanDisplayText(swappedAlt.league),
         competitionId: swappedAlt.competitionId,
@@ -445,9 +445,9 @@ export function computeEffectiveLegStates(params: {
       active: !isRemoved,
       swappedAlt: null,
       fixtureId: leg.fixtureId ?? null,
-      homeTeam: cleanDisplayText(leg.homeTeam),
-      awayTeam: cleanDisplayText(leg.awayTeam),
-      matchLabel: cleanDisplayText(`${leg.homeTeam} vs ${leg.awayTeam}`),
+      homeTeam: getTeamName(leg.homeTeam, ''),
+      awayTeam: getTeamName(leg.awayTeam, ''),
+      matchLabel: cleanDisplayText(`${getTeamName(leg.homeTeam)} vs ${getTeamName(leg.awayTeam)}`),
       league: cleanDisplayText(leg.league),
       competitionId: leg.competitionId,
       competitionCode: leg.competitionCode,
@@ -686,8 +686,8 @@ export function recomputeSlipSummaryFromToggles(params: {
         calibratedProbability: swappedAlt.calibratedProbability,
         selectionLabel: swappedAlt.selection,
         matchLabel: cleanDisplayText(swappedAlt.matchLabel),
-        homeTeam: cleanDisplayText(swappedAlt.homeTeam),
-        awayTeam: cleanDisplayText(swappedAlt.awayTeam),
+        homeTeam: getTeamName(swappedAlt.homeTeam, ''),
+        awayTeam: getTeamName(swappedAlt.awayTeam, ''),
         competitionId: swappedAlt.competitionId || swappedAlt.competitionCode || swappedAlt.league,
         competitionCode: swappedAlt.competitionCode || leg.competitionCode || 'FB',
         league: cleanDisplayText(swappedAlt.league),
@@ -719,9 +719,9 @@ export function recomputeSlipSummaryFromToggles(params: {
       hasRealPrice: leg.slipOdds !== null,
       calibratedProbability: leg.calibratedProbability,
       selectionLabel: leg.selection,
-      matchLabel: cleanDisplayText(`${leg.homeTeam} vs ${leg.awayTeam}`),
-      homeTeam: cleanDisplayText(leg.homeTeam),
-      awayTeam: cleanDisplayText(leg.awayTeam),
+      matchLabel: cleanDisplayText(`${getTeamName(leg.homeTeam)} vs ${getTeamName(leg.awayTeam)}`),
+      homeTeam: getTeamName(leg.homeTeam, ''),
+      awayTeam: getTeamName(leg.awayTeam, ''),
       competitionId: leg.competitionId || leg.competitionCode || leg.league || 'football',
       competitionCode: leg.competitionCode || leg.league || 'FB',
       league: cleanDisplayText(leg.league),
@@ -982,7 +982,7 @@ export function formatImprovedSlipAsText(params: {
           ? `${(leg.calibratedProbability * 100).toFixed(1)}%`
           : "Can't analyse";
       lines.push(
-        `${legNum}. ${cleanDisplayText(leg.homeTeam)} vs ${cleanDisplayText(leg.awayTeam)} | ${cleanDisplayText(
+        `${legNum}. ${getTeamName(leg.homeTeam)} vs ${getTeamName(leg.awayTeam)} | ${cleanDisplayText(
           leg.selection
         )} | ${probStr} | ${oddsStr}`
       );

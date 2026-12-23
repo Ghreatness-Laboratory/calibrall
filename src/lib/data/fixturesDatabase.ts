@@ -27,7 +27,7 @@ import {
   resolveAndVerifyFixtureCompetition,
 } from './canonicalCompetitions';
 import { matchesDayFilter, DayFilterType } from '@/lib/utils/dateWindow';
-import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 import { isPlaceholderTeamName } from './fixtureIntegrity';
 import {
   NBA_TEAMS_CATALOG,
@@ -351,17 +351,19 @@ export function mapDbRowToFixture(
   const homeLookup = lookupTeamStrength(row.home_team_name || row.home_team_id);
   const awayLookup = lookupTeamStrength(row.away_team_name || row.away_team_id);
 
-  const homeShort = cleanDisplayText(
-    displayName({
+  const homeShort = getTeamName(
+    {
       shortName: homeCanon?.shortName || homeLookup.data?.shortName,
       name: homeCanon?.canonicalName || row.home_team_name || homeLookup.data?.name || 'Home Team',
-    }) || 'Home Team'
+    },
+    'Home Team'
   );
-  const awayShort = cleanDisplayText(
-    displayName({
+  const awayShort = getTeamName(
+    {
       shortName: awayCanon?.shortName || awayLookup.data?.shortName,
       name: awayCanon?.canonicalName || row.away_team_name || awayLookup.data?.name || 'Away Team',
-    }) || 'Away Team'
+    },
+    'Away Team'
   );
 
   const resolvedHomeId = homeCanon?.canonicalId || homeLookup.data?.id || row.home_team_id || `team_${(row.home_team_name || 'home').toLowerCase().replace(/\s+/g, '_')}`;

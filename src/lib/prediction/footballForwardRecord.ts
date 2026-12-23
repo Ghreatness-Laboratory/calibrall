@@ -11,7 +11,7 @@ import {
 } from '@/types';
 import { getLocalDatabase, isProductionRuntime } from '@/lib/supabase/client';
 import { getCanonicalCompetition } from '@/lib/data/canonicalCompetitions';
-import { cleanDisplayText, formatBinRange } from '@/lib/utils/formatText';
+import { cleanDisplayText, formatBinRange, getTeamName } from '@/lib/utils/formatText';
 import { resolveFootballMarketLabelAndScope } from './marketCatalog';
 import {
   computeFootballPickHash,
@@ -237,11 +237,13 @@ function buildFixtureFromJoinRow(row: any, fixRow: any, reasoning: Record<string
       isActive: true,
     };
 
-  const homeName = cleanDisplayText(
-    String(fixRow?.home_team_name || payload?.homeTeam?.name || reasoning?.homeTeam || 'Home')
+  const homeName = getTeamName(
+    fixRow?.home_team_name || payload?.homeTeam || reasoning?.homeTeam,
+    'Home'
   );
-  const awayName = cleanDisplayText(
-    String(fixRow?.away_team_name || payload?.awayTeam?.name || reasoning?.awayTeam || 'Away')
+  const awayName = getTeamName(
+    fixRow?.away_team_name || payload?.awayTeam || reasoning?.awayTeam,
+    'Away'
   );
 
   const rawStatus = String(fixRow?.status || payload?.status || 'SCHEDULED').toUpperCase();

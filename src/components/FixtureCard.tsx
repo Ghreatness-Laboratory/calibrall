@@ -16,6 +16,7 @@ import {
   formatLastCheckedLabel,
   formatMatchTime,
   formatSettlementBadgeLabel,
+  getTeamName,
 } from '@/lib/utils/formatText';
 import { settleMarketPrediction, extractMatchStats } from '@/lib/prediction/settlementEngine';
 import { getMarketEvidenceFamily } from '@/lib/prediction/explanationValidator';
@@ -120,8 +121,8 @@ export default function FixtureCard({
     return kickoffFormatted;
   }, [isFinished, isPaused, isPostponed, isCanceled, kickoffFormatted]);
 
-  const homeName = displayName(fixture.homeTeam);
-  const awayName = displayName(fixture.awayTeam);
+  const homeName = getTeamName(fixture.homeTeam);
+  const awayName = getTeamName(fixture.awayTeam);
 
   const scopedPickMeta = useMemo(() => {
     if (!topPrediction) return null;

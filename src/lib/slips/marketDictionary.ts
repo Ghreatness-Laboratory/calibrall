@@ -1,4 +1,4 @@
-import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 import { MappedMarketResult } from './scannerTypes';
 
 export interface MarketMapInput {
@@ -545,7 +545,9 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
         marketCode: 'CORNERS_1X2_HOME',
         marketFamily: 'corners',
         canonicalLabel: 'Corners 1X2',
-        normalizedSelection: input.homeTeam ? `Corners 1X2: ${input.homeTeam} most corners` : 'Corners 1X2: Home most corners',
+        normalizedSelection: getTeamName(input.homeTeam, '')
+          ? `Corners 1X2: ${getTeamName(input.homeTeam)} most corners`
+          : 'Corners 1X2: Home most corners',
         line: null,
       };
     }
@@ -555,7 +557,9 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
         marketCode: 'CORNERS_1X2_AWAY',
         marketFamily: 'corners',
         canonicalLabel: 'Corners 1X2',
-        normalizedSelection: input.awayTeam ? `Corners 1X2: ${input.awayTeam} most corners` : 'Corners 1X2: Away most corners',
+        normalizedSelection: getTeamName(input.awayTeam, '')
+          ? `Corners 1X2: ${getTeamName(input.awayTeam)} most corners`
+          : 'Corners 1X2: Away most corners',
         line: null,
       };
     }
@@ -795,7 +799,9 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
         marketCode: 'DC_1X',
         marketFamily: 'double_chance',
         canonicalLabel: 'Double chance',
-        normalizedSelection: input.homeTeam ? `${input.homeTeam} or draw` : 'Home or Draw (1X)',
+        normalizedSelection: getTeamName(input.homeTeam, '')
+          ? `${getTeamName(input.homeTeam)} or draw`
+          : 'Home or Draw (1X)',
         line: null,
       };
     }
@@ -809,7 +815,9 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
         marketCode: 'DC_X2',
         marketFamily: 'double_chance',
         canonicalLabel: 'Double chance',
-        normalizedSelection: input.awayTeam ? `${input.awayTeam} or draw` : 'Away or Draw (X2)',
+        normalizedSelection: getTeamName(input.awayTeam, '')
+          ? `${getTeamName(input.awayTeam)} or draw`
+          : 'Away or Draw (X2)',
         line: null,
       };
     }
@@ -818,15 +826,15 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
       /\b(home\s+or\s+away)\b/i.test(combined) ||
       bothTeamsNoDraw
     ) {
+      const hName = getTeamName(input.homeTeam, '');
+      const aName = getTeamName(input.awayTeam, '');
       return {
         status: 'mapped',
         marketCode: 'DC_12',
         marketFamily: 'double_chance',
         canonicalLabel: 'Double chance',
         normalizedSelection:
-          input.homeTeam && input.awayTeam
-            ? `${input.homeTeam} or ${input.awayTeam}`
-            : 'Home or Away (12)',
+          hName && aName ? `${hName} or ${aName}` : 'Home or Away (12)',
         line: null,
       };
     }
@@ -937,7 +945,9 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
         marketCode: '1X2_HOME',
         marketFamily: 'match_result',
         canonicalLabel: 'Match result',
-        normalizedSelection: input.homeTeam ? `${input.homeTeam} win` : 'Home Win',
+        normalizedSelection: getTeamName(input.homeTeam, '')
+          ? `${getTeamName(input.homeTeam)} win`
+          : 'Home Win',
         line: null,
       };
     }
@@ -971,7 +981,9 @@ export function mapBookmakerMarketToCanonical(input: MarketMapInput): MappedMark
         marketCode: '1X2_AWAY',
         marketFamily: 'match_result',
         canonicalLabel: 'Match result',
-        normalizedSelection: input.awayTeam ? `${input.awayTeam} win` : 'Away Win',
+        normalizedSelection: getTeamName(input.awayTeam, '')
+          ? `${getTeamName(input.awayTeam)} win`
+          : 'Away Win',
         line: null,
       };
     }
@@ -1012,8 +1024,8 @@ export function formatSlipScopedSelectionLabel(params: {
   canonicalLabel?: string | null;
 }): string {
   const code = String(params.marketCode || '').trim().toUpperCase();
-  const home = cleanDisplayText((params.homeTeam || '').trim() || 'Home');
-  const away = cleanDisplayText((params.awayTeam || '').trim() || 'Away');
+  const home = getTeamName(params.homeTeam, 'Home');
+  const away = getTeamName(params.awayTeam, 'Away');
 
   if (code === '1X2_HOME') return cleanDisplayText(`${home} win`);
   if (code === '1X2_AWAY') return cleanDisplayText(`${away} win`);

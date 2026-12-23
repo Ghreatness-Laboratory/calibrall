@@ -6,7 +6,7 @@ import { Fixture } from '@/types';
 import { Bookmark, ChevronDown, ChevronRight, Lock } from 'lucide-react';
 import { toggleStoredSavedFixture, getStoredSavedFixtures } from '@/lib/storage/userStorage';
 import TeamCrest from '../TeamCrest';
-import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 import {
   resolveBasketballTeamDisplayName,
   resolveBasketballTeamShortName,
@@ -140,8 +140,8 @@ export default function NBAGameCard({
     ? 'Needs history: 1st half box score history unavailable'
     : evaluation?.abstentionReason || stats?.abstentionReason || 'Needs history';
 
-  const homeName = resolveBasketballTeamDisplayName(fixture.homeTeam) || displayName(fixture.homeTeam);
-  const awayName = resolveBasketballTeamDisplayName(fixture.awayTeam) || displayName(fixture.awayTeam);
+  const homeName = resolveBasketballTeamDisplayName(fixture.homeTeam) || getTeamName(fixture.homeTeam);
+  const awayName = resolveBasketballTeamDisplayName(fixture.awayTeam) || getTeamName(fixture.awayTeam);
   const homeShortName = resolveBasketballTeamShortName(fixture.homeTeam) || homeName;
   const awayShortName = resolveBasketballTeamShortName(fixture.awayTeam) || awayName;
   const isFinalized = isFinished || isPostponed || isCanceled;

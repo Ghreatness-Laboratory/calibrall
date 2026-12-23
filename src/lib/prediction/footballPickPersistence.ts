@@ -13,7 +13,7 @@ import {
   WrittenMatchExplanation,
 } from '@/types';
 import { getLocalDatabase, isProductionRuntime } from '@/lib/supabase/client';
-import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 import { generateFootballExplanation } from './explanationGenerator';
 import { validateExplanationConsistency } from './explanationValidator';
 import { resolveFootballMarketLabelAndScope } from './marketCatalog';
@@ -148,8 +148,8 @@ function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
     };
   }
 
-  const homeName = cleanDisplayText(String(reasoning?.homeTeam || 'Home team'));
-  const awayName = cleanDisplayText(String(reasoning?.awayTeam || 'Away team'));
+  const homeName = getTeamName(reasoning?.homeTeam, 'Home team');
+  const awayName = getTeamName(reasoning?.awayTeam, 'Away team');
   const fullSummary = cleanDisplayText(String(row.summary));
   const storedTopPick = reasoning?.topPick;
   const storedTier = (storedTopPick?.confidenceTier || row.confidence_tier || undefined) as

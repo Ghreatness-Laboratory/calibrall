@@ -5,6 +5,7 @@ import {
   persistenceBackendInfo,
 } from '@/lib/supabase/client';
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
+import { getTeamName } from '@/lib/utils/formatText';
 import {
   AdminScannedSlipsSummary,
   ConfirmedScannedSlipLeg,
@@ -189,8 +190,8 @@ function mapSavedRow(raw: any): SavedScannedSlip {
 function sanitizeConfirmedLegs(legs: ConfirmedScannedSlipLeg[]): ConfirmedScannedSlipLeg[] {
   return legs.slice(0, 40).map((leg, idx) => ({
     id: String(leg.id || `leg_${idx + 1}`),
-    homeTeam: String(leg.homeTeam || '').trim().slice(0, 120),
-    awayTeam: String(leg.awayTeam || '').trim().slice(0, 120),
+    homeTeam: getTeamName(leg.homeTeam, '').slice(0, 120),
+    awayTeam: getTeamName(leg.awayTeam, '').slice(0, 120),
     league: String(leg.league || '').trim().slice(0, 120),
     kickoffDateTime: String(leg.kickoffDateTime || '').trim().slice(0, 80),
     rawMarketText: String(leg.rawMarketText || '').trim().slice(0, 120),
