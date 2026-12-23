@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
@@ -12,6 +13,8 @@ import {
   Search,
   LogOut,
   CreditCard,
+  Menu,
+  X,
 } from 'lucide-react';
 import DesktopInstallButton from '@/components/pwa/DesktopInstallButton';
 import DropdownInstallItem from '@/components/pwa/DropdownInstallItem';
@@ -26,11 +29,35 @@ export default function Navbar() {
   const { user, isAuthenticated, isAdmin, signOutAndClearCaches } = useAuth();
   const isBasketball = sport === 'basketball';
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+  const [publicMenuOpen, setPublicMenuOpen] = useState(false);
+  const [portalMounted, setPortalMounted] = useState(false);
   const [isMonochrome, setIsMonochrome] = useState<boolean>(false);
   const [utcTime, setUtcTime] = useState<string>('');
   const headerRef = useRef<HTMLElement>(null);
 
   const isFixtureDetail = /^\/matches\/[^/]+$/.test(pathname);
+
+  useEffect(() => {
+    setPortalMounted(true);
+  }, []);
+
+  useEffect(() => {
+    setPublicMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!publicMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPublicMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [publicMenuOpen]);
 
   useEffect(() => {
     const el = headerRef.current;
@@ -171,7 +198,7 @@ export default function Navbar() {
               </span>
             </Link>
 
-            {isAuthenticated ? (
+            {isAuthenticated && (
               <nav aria-label="Desktop and tablet navigation" className="hidden md:flex items-center gap-0.5 lg:gap-1 ml-3 lg:ml-6 overflow-x-auto scrollbar-none">
                 {navLinks.map((item) => {
                   const active = item.matchPrefixes.some((p) => pathname.startsWith(p));
@@ -189,29 +216,6 @@ export default function Navbar() {
                     </Link>
                   );
                 })}
-              </nav>
-            ) : (
-              <nav aria-label="Public navigation" className="hidden sm:flex items-center gap-1 ml-5">
-                <Link
-                  href="/about"
-                  className={`min-h-[44px] px-3 flex items-center rounded-[12px] text-[13px] font-medium whitespace-nowrap transition-colors ${
-                    pathname === '/about'
-                      ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
-                      : 'text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
-                  }`}
-                >
-                  About
-                </Link>
-                <Link
-                  href="/creators"
-                  className={`min-h-[44px] px-3 flex items-center rounded-[12px] text-[13px] font-medium whitespace-nowrap transition-colors ${
-                    pathname === '/creators'
-                      ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
-                      : 'text-[var(--text-2)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
-                  }`}
-                >
-                  Creators
-                </Link>
               </nav>
             )}
           </div>
@@ -257,7 +261,7 @@ export default function Navbar() {
                       </p>
                       <div className="mt-2 flex items-center justify-between">
                         <span className="text-[11px] text-[var(--text-2)]">Access tier:</span>
-                        <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30 text-[10.5px] font-semibold">
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] text-[10.5px] font-semibold">
                           {tierLabel}
                         </span>
                       </div>
@@ -371,51 +375,81 @@ export default function Navbar() {
                   >
                     Sign up
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => setPublicMenuOpen(true)}
+                    aria-label="Open menu"
+                    aria-expanded={publicMenuOpen}
+                    data-testid="public-menu-button"
+                    className="w-[36px] h-[36px] min-w-[36px] min-h-[36px] rounded-[10px] border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[var(--text)] flex items-center justify-center transition-colors touch-press outline-none focus-visible:border-[var(--accent-border)]"
+                  >
+                    <Menu className="w-4 h-4" strokeWidth={2} />
+                  </button>
                 </div>
               );
             })()
           )}
         </div>
-
-        {!isAuthenticated && (
-          <nav
-            aria-label="Mobile public navigation"
-            className="sm:hidden flex items-center gap-2 pb-1.5 pt-0.5 border-t border-[var(--line)]/60 overflow-x-auto scrollbar-none"
-          >
-            <Link
-              href="/"
-              className={`min-h-[36px] px-2.5 flex items-center rounded-[9px] text-[12px] font-medium whitespace-nowrap ${
-                pathname === '/'
-                  ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
-                  : 'text-[var(--text-2)]'
-              }`}
-            >
-              Home
-            </Link>
-            <Link
-              href="/about"
-              className={`min-h-[36px] px-2.5 flex items-center rounded-[9px] text-[12px] font-medium whitespace-nowrap ${
-                pathname === '/about'
-                  ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
-                  : 'text-[var(--text-2)]'
-              }`}
-            >
-              About
-            </Link>
-            <Link
-              href="/creators"
-              className={`min-h-[36px] px-2.5 flex items-center rounded-[9px] text-[12px] font-medium whitespace-nowrap ${
-                pathname === '/creators'
-                  ? 'bg-[var(--surface-2)] text-[var(--accent)] font-semibold'
-                  : 'text-[var(--text-2)]'
-              }`}
-            >
-              Creators
-            </Link>
-          </nav>
-        )}
       </div>
       <TrialBanner />
+
+      {!isAuthenticated &&
+        portalMounted &&
+        publicMenuOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[120] bg-black/65 backdrop-blur-[2px] flex items-end justify-center md:items-center md:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation menu"
+            data-testid="public-menu-sheet"
+            onClick={() => setPublicMenuOpen(false)}
+          >
+            <div
+              className="w-full max-w-[430px] bg-[var(--surface)] border-t md:border border-[var(--line)] rounded-t-[20px] md:rounded-[20px] overflow-hidden"
+              style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-3 border-b border-[var(--line)] flex items-center justify-between">
+                <span className="font-display text-[15px] font-semibold text-[var(--text)]">
+                  Menu
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPublicMenuOpen(false)}
+                  aria-label="Close menu"
+                  className="w-9 h-9 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text)] flex items-center justify-center touch-press"
+                >
+                  <X className="w-4 h-4" strokeWidth={2} />
+                </button>
+              </div>
+              <nav aria-label="Public navigation menu" className="p-3 space-y-1.5">
+                {[
+                  { label: 'Home', href: '/' },
+                  { label: 'About', href: '/about' },
+                  { label: 'Creators', href: '/creators' },
+                ].map((item) => {
+                  const active = pathname === item.href;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setPublicMenuOpen(false)}
+                      className={`min-h-[46px] px-4 rounded-[12px] flex items-center text-[14px] transition-colors border ${
+                        active
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                          : 'bg-transparent border-transparent text-[var(--text)] font-medium hover:bg-[var(--surface-2)]'
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
+          </div>,
+          document.body
+        )}
     </header>
   );
 }

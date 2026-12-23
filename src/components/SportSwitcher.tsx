@@ -40,10 +40,10 @@ export default function SportSwitcher() {
             key={item.id}
             onClick={() => setSport(item.id)}
             type="button"
-            className={`h-[40px] min-h-[40px] px-3.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[12.5px] transition-colors touch-manipulation select-none whitespace-nowrap shrink-0 touch-press outline-none focus-visible:border-[var(--accent)] ${
+            className={`h-[40px] min-h-[40px] px-3.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[12.5px] transition-colors touch-manipulation select-none whitespace-nowrap shrink-0 touch-press outline-none focus-visible:border-[var(--accent-border)] ${
               isActive
                 ? 'bg-[var(--accent-fill)] text-[#0A0E0D] font-semibold border border-transparent'
-                : 'bg-transparent text-[var(--text-2)] font-medium border border-[var(--line)] hover:text-[var(--text)] hover:border-[var(--border-strong)]'
+                : 'bg-transparent text-[var(--text-2)] font-medium border border-[var(--line)] hover:text-[var(--text)] hover:border-[var(--accent-border)]'
             }`}
             aria-pressed={isActive}
           >

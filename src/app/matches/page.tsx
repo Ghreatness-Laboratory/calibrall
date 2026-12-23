@@ -15,6 +15,7 @@ import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard, { BasketballMarketGroupFilter } from '@/components/nba/NBAGameCard';
 import CompetitionFilter from '@/components/CompetitionFilter';
 import FilterBottomSheet from '@/components/FilterBottomSheet';
+import LeaguesBottomSheet from '@/components/LeaguesBottomSheet';
 import {
   CountryCompetitionGroup,
   UnmappedFixtureEntry,
@@ -33,7 +34,7 @@ import {
 import { resolveBasketballTeamDisplayName } from '@/lib/basketball/teamDisplay';
 import { Fixture, MarketPrediction } from '@/types';
 import Link from 'next/link';
-import { RotateCw, Info, Search, Calendar, X, AlertCircle, AlertTriangle, Layers, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { RotateCw, Info, Search, Calendar, X, AlertCircle, AlertTriangle, Layers, ChevronRight, SlidersHorizontal, ListFilter } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
@@ -65,6 +66,7 @@ function MatchesPageInner() {
   const [unmappedFixtures, setUnmappedFixtures] = useState<UnmappedFixtureEntry[]>([]);
   const [showUnmappedDetails, setShowUnmappedDetails] = useState<boolean>(false);
   const [filtersSheetOpen, setFiltersSheetOpen] = useState<boolean>(false);
+  const [leaguesSheetOpen, setLeaguesSheetOpen] = useState<boolean>(false);
   const [utcTime, setUtcTime] = useState<string>('');
   const [clientTz, setClientTz] = useState<string>('UTC');
   const [tzHydrated, setTzHydrated] = useState<boolean>(false);
@@ -757,9 +759,8 @@ function MatchesPageInner() {
     selectedStatus !== 'ALL' ||
     (isBasketball ? selectedBbGroup !== 'ALL' : !isMultiSport && selectedFootballGroup !== 'ALL');
 
-  const sheetFilterCount =
+  const filtersOnlyCount =
     (searchQuery.trim() !== '' ? 1 : 0) +
-    selectedCompIds.length +
     (selectedStatus !== 'ALL' ? 1 : 0) +
     ((isBasketball ? selectedBbGroup !== 'ALL' : !isMultiSport && selectedFootballGroup !== 'ALL') ? 1 : 0);
 
@@ -771,9 +772,9 @@ function MatchesPageInner() {
 
   return (
     <div className="space-y-4 pb-1">
-      {/* Sticky Compact Header: Underlined Tabs + Date Chips & Filters */}
+      {/* Sticky Compact Header: Underlined Tabs + Leagues/Filters + Date Chips */}
       <div
-        className="sticky z-20 -mx-4 px-4 bg-[var(--bg)]/95 backdrop-blur-sm border-b border-[var(--line)]/60"
+        className="sticky z-20 -mx-4 px-4 bg-[var(--bg-sticky)] backdrop-blur-sm border-b border-[var(--line)]"
         style={{
           top: 'calc(var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px))) + var(--sport-bar-offset, 0px))',
         }}
@@ -837,11 +838,54 @@ function MatchesPageInner() {
           </Link>
         </nav>
 
-        {/* Date Chips (nowrap, scrollable) + Filters Button (opens bottom sheet) */}
-        <div className="flex items-center gap-2 py-2.5">
-          {activeTab === 'main' ? (
+        {/* Two Equal 44px Buttons: Leagues & Filters */}
+        <div className="grid grid-cols-2 gap-2 pt-2.5 pb-2">
+          <button
+            type="button"
+            onClick={() => setLeaguesSheetOpen(true)}
+            data-testid="fixtures-leagues-button"
+            aria-label="Choose leagues"
+            className={`h-[44px] min-h-[44px] px-3 rounded-[12px] border inline-flex items-center justify-center gap-2 text-[13px] whitespace-nowrap transition-colors touch-press outline-none focus-visible:border-[var(--accent-border)] ${
+              selectedCompIds.length > 0
+                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text)] font-medium hover:border-[var(--accent-border)]'
+            }`}
+          >
+            <ListFilter className="w-4 h-4 shrink-0" strokeWidth={2} />
+            <span>Leagues</span>
+            {selectedCompIds.length > 0 && (
+              <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[var(--accent-fill)] text-[#0A0E0D] text-[11px] font-bold inline-flex items-center justify-center tabular-nums">
+                {selectedCompIds.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFiltersSheetOpen(true)}
+            data-testid="fixtures-filters-button"
+            aria-label="Open filters"
+            className={`h-[44px] min-h-[44px] px-3 rounded-[12px] border inline-flex items-center justify-center gap-2 text-[13px] whitespace-nowrap transition-colors touch-press outline-none focus-visible:border-[var(--accent-border)] ${
+              filtersOnlyCount > 0
+                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text)] font-medium hover:border-[var(--accent-border)]'
+            }`}
+          >
+            <SlidersHorizontal className="w-4 h-4 shrink-0" strokeWidth={2} />
+            <span>Filters</span>
+            {filtersOnlyCount > 0 && (
+              <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[var(--accent-fill)] text-[#0A0E0D] text-[11px] font-bold inline-flex items-center justify-center tabular-nums">
+                {filtersOnlyCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Date Chips Row (own full-width row, nowrap, scrollable with right-edge fade) */}
+        {activeTab === 'main' ? (
+          <div className="relative pb-2.5">
             <div
-              className="flex items-center gap-2 overflow-x-auto scrollbar-none flex-1 min-w-0 flex-nowrap"
+              className="flex items-center gap-2 overflow-x-auto scrollbar-none flex-nowrap pr-10"
               role="group"
               aria-label="Date filter"
             >
@@ -854,10 +898,10 @@ function MatchesPageInner() {
                     type="button"
                     aria-pressed={isActive}
                     onClick={() => setSelectedDay(isActive ? 'ALL' : day)}
-                    className={`h-[36px] min-h-[36px] px-3.5 rounded-full text-[12.5px] whitespace-nowrap shrink-0 transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
+                    className={`h-[36px] min-h-[36px] px-4 rounded-full text-[12.5px] whitespace-nowrap shrink-0 transition-colors touch-press outline-none focus-visible:border-[var(--accent-border)] border ${
                       isActive
-                        ? 'bg-[var(--accent-soft)] border border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
-                        : 'bg-transparent border border-[var(--line)] text-[var(--text-2)] font-medium hover:text-[var(--text)]'
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                        : 'bg-transparent border-[var(--line)] text-[var(--text-2)] font-medium hover:text-[var(--text)]'
                     }`}
                   >
                     {label}
@@ -865,32 +909,17 @@ function MatchesPageInner() {
                 );
               })}
             </div>
-          ) : (
-            <div className="flex-1 min-w-0 text-[12px] text-[var(--text-2)] truncate">
-              Matches older than 24 hours
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setFiltersSheetOpen(true)}
-            data-testid="fixtures-filters-button"
-            aria-label="Open filters"
-            className={`h-[36px] min-h-[36px] px-3 rounded-full border inline-flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
-              sheetFilterCount > 0
-                ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
-                : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text)] hover:border-[var(--border-strong)]'
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-            <span>Filters</span>
-            {sheetFilterCount > 0 && (
-              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--accent-fill)] text-[#0A0E0D] text-[10.5px] font-bold inline-flex items-center justify-center tabular-nums">
-                {sheetFilterCount}
-              </span>
-            )}
-          </button>
-        </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute right-0 top-0 bottom-2.5 w-10"
+              style={{ background: 'linear-gradient(to left, var(--bg), transparent)' }}
+            />
+          </div>
+        ) : (
+          <div className="pb-2.5 text-[12px] text-[var(--text-2)] truncate">
+            Matches older than 24 hours
+          </div>
+        )}
       </div>
 
       {/* Top Status & Large Title */}
@@ -926,7 +955,7 @@ function MatchesPageInner() {
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
             <Link
               href={`/markets${sportQuery}`}
-              className="min-h-[44px] px-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent)]/50 hover:text-[var(--accent)] flex items-center gap-1.5 transition-colors touch-press whitespace-nowrap"
+              className="min-h-[44px] px-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent-border)] hover:text-[var(--accent)] flex items-center gap-1.5 transition-colors touch-press whitespace-nowrap"
             >
               <Search className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={2} />
               <span>Market finder</span>
@@ -934,7 +963,7 @@ function MatchesPageInner() {
 
             <Link
               href={`/slips${sportQuery}`}
-              className="min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[12px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]/80 flex items-center gap-1.5 transition-colors touch-press whitespace-nowrap"
+              className="min-h-[44px] px-3 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[12px] font-semibold text-[var(--accent)] hover:opacity-90 flex items-center gap-1.5 transition-opacity touch-press whitespace-nowrap"
             >
               <Layers className="w-3.5 h-3.5" strokeWidth={2} />
               <span>Build a slip</span>
@@ -1027,7 +1056,7 @@ function MatchesPageInner() {
                     onClick={() => setSelectedDay(day)}
                     className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 border transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
                       isActive
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
                         : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
                     }`}
                   >
@@ -1077,7 +1106,7 @@ function MatchesPageInner() {
                 onClick={() => applyCompetitionIds([])}
                 className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border outline-none focus-visible:border-[var(--accent)] ${
                   selectedCompIds.length === 0
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
                     : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
                 }`}
               >
@@ -1092,7 +1121,7 @@ function MatchesPageInner() {
                     onClick={() => toggleQuickChip(chip.id)}
                     className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border flex items-center gap-1.5 outline-none focus-visible:border-[var(--accent)] ${
                       isActive
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
                         : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
                     }`}
                   >
@@ -1119,7 +1148,7 @@ function MatchesPageInner() {
                     type="button"
                     className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border outline-none focus-visible:border-[var(--accent)] ${
                       isActive
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
                         : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
                     }`}
                   >
@@ -1154,7 +1183,7 @@ function MatchesPageInner() {
                     type="button"
                     className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border outline-none focus-visible:border-[var(--accent)] ${
                       isActive
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
                         : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
                     }`}
                   >
@@ -1179,6 +1208,17 @@ function MatchesPageInner() {
         )}
       </FilterBottomSheet>
 
+      {/* Leagues Bottom Sheet */}
+      <LeaguesBottomSheet
+        open={leaguesSheetOpen}
+        sport={sport}
+        groups={compGroups}
+        selectedIds={selectedCompIds}
+        totalFixturesCount={totalCompetitionsFixtures}
+        onClose={() => setLeaguesSheetOpen(false)}
+        onApply={applyCompetitionIds}
+      />
+
       {/* Selected Competition Removable Chips Above the List */}
       {selectedCompIds.length > 0 && (
         <div
@@ -1196,12 +1236,12 @@ function MatchesPageInner() {
                 key={id}
                 type="button"
                 onClick={() => applyCompetitionIds(selectedCompIds.filter((x) => x !== id))}
-                className="min-h-[44px] pl-3.5 pr-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/45 text-[var(--accent)] text-[12.5px] font-semibold inline-flex items-center gap-2 touch-press"
+                className="min-h-[44px] pl-3.5 pr-2.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-[12.5px] font-semibold inline-flex items-center gap-2 touch-press"
                 aria-label={`Remove ${label} filter`}
               >
                 <span>{label}</span>
                 {typeof count === 'number' && (
-                  <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-[var(--accent)]/15 tabular-nums">
+                  <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] tabular-nums">
                     {count}
                   </span>
                 )}

@@ -5,13 +5,14 @@
 :root {
   --app-header-offset: calc(56px + env(safe-area-inset-top, 0px));
   --bg: #0A0E0D;
+  --bg-sticky: rgba(10, 14, 13, 0.95);
   --surface: #101614;
   --surface-1: #101614;
   --surface-2: #151C19;
   --raised: #151C19;
-  --line: rgba(255, 255, 255, 0.07);
-  --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --line: #1F2A25;
+  --border: #1F2A25;
+  --border-strong: #2C3B34;
 
   --text: #EEF2F0;
   --text-2: #9AA7A1;
@@ -24,6 +25,7 @@
   --accent-fill: #A6E04A;
   --accent-ink: #0A0E0D;
   --accent-soft: rgba(166, 224, 74, 0.12);
+  --accent-border: #3F5A18;
 
   --medium: #E8B65B;
   --medium-soft: rgba(232, 182, 91, 0.14);
@@ -44,12 +46,13 @@
 @media (prefers-color-scheme: light) {
   :root {
     --bg: #F4F6F5;
+    --bg-sticky: rgba(244, 246, 245, 0.95);
     --surface: #FFFFFF;
     --surface-1: #FFFFFF;
     --surface-2: #ECEFED;
     --raised: #ECEFED;
-    --line: rgba(10, 14, 13, 0.08);
-    --border: rgba(10, 14, 13, 0.08);
+    --line: rgba(10, 14, 13, 0.09);
+    --border: rgba(10, 14, 13, 0.09);
     --border-strong: rgba(10, 14, 13, 0.16);
 
     --text: #101614;
@@ -63,6 +66,7 @@
     --accent-fill: #A6E04A;
     --accent-ink: #0A0E0D;
     --accent-soft: rgba(77, 136, 11, 0.11);
+    --accent-border: rgba(77, 136, 11, 0.35);
 
     --medium: #A87010;
     --medium-soft: rgba(168, 112, 16, 0.12);
@@ -98,6 +102,10 @@ html {
 }
 
 @layer base {
+  *, ::before, ::after {
+    border-color: var(--line);
+  }
+
   h1 {
     font-weight: 700;
   }

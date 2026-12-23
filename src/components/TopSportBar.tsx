@@ -114,10 +114,10 @@ export default function TopSportBar() {
       ref={barRef}
       data-testid="persistent-sport-switcher"
       aria-hidden={isCompactHidden}
-      className={`sticky z-30 -mx-4 px-4 bg-[var(--bg)]/95 backdrop-blur-sm overflow-hidden transition-[max-height,opacity,padding] duration-200 ease-out ${
+      className={`sticky z-30 -mx-4 px-4 bg-[var(--bg-sticky)] backdrop-blur-sm overflow-hidden transition-[max-height,opacity,padding] duration-200 ease-out ${
         isCompactHidden
           ? 'max-h-0 opacity-0 py-0 pointer-events-none border-b border-transparent'
-          : 'max-h-[60px] opacity-100 py-2 border-b border-[var(--line)]/60'
+          : 'max-h-[60px] opacity-100 py-2 border-b border-[var(--line)]'
       }`}
       style={{ top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))' }}
     >
