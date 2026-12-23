@@ -14,6 +14,7 @@ import {
 import FixtureCard from '@/components/FixtureCard';
 import NBAGameCard, { BasketballMarketGroupFilter } from '@/components/nba/NBAGameCard';
 import CompetitionFilter from '@/components/CompetitionFilter';
+import FilterBottomSheet from '@/components/FilterBottomSheet';
 import {
   CountryCompetitionGroup,
   UnmappedFixtureEntry,
@@ -32,7 +33,7 @@ import {
 import { resolveBasketballTeamDisplayName } from '@/lib/basketball/teamDisplay';
 import { Fixture, MarketPrediction } from '@/types';
 import Link from 'next/link';
-import { RotateCw, Info, Search, Calendar, X, AlertCircle, AlertTriangle, Layers, ChevronRight } from 'lucide-react';
+import { RotateCw, Info, Search, Calendar, X, AlertCircle, AlertTriangle, Layers, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
@@ -63,6 +64,7 @@ function MatchesPageInner() {
   const [apiTotalFixtures, setApiTotalFixtures] = useState<number | null>(null);
   const [unmappedFixtures, setUnmappedFixtures] = useState<UnmappedFixtureEntry[]>([]);
   const [showUnmappedDetails, setShowUnmappedDetails] = useState<boolean>(false);
+  const [filtersSheetOpen, setFiltersSheetOpen] = useState<boolean>(false);
   const [utcTime, setUtcTime] = useState<string>('');
   const [clientTz, setClientTz] = useState<string>('UTC');
   const [tzHydrated, setTzHydrated] = useState<boolean>(false);
@@ -755,6 +757,12 @@ function MatchesPageInner() {
     selectedStatus !== 'ALL' ||
     (isBasketball ? selectedBbGroup !== 'ALL' : !isMultiSport && selectedFootballGroup !== 'ALL');
 
+  const sheetFilterCount =
+    (searchQuery.trim() !== '' ? 1 : 0) +
+    selectedCompIds.length +
+    (selectedStatus !== 'ALL' ? 1 : 0) +
+    ((isBasketball ? selectedBbGroup !== 'ALL' : !isMultiSport && selectedFootballGroup !== 'ALL') ? 1 : 0);
+
   const showStaleBanner = Boolean(isDelayed && !storedHistoryMode && (fixtures.length > 0 || error));
   const staleWindowLabel =
     (staleLimitMinutes || 4320) >= 1440
@@ -762,37 +770,131 @@ function MatchesPageInner() {
       : `${staleLimitMinutes || 4320} minutes`;
 
   return (
-    <div className="space-y-4 py-1">
-      {/* Sticky 44px Segmented Switch: Fixtures | By market */}
+    <div className="space-y-4 pb-1">
+      {/* Sticky Compact Header: Underlined Tabs + Date Chips & Filters */}
       <div
-        className="sticky z-20 -mx-1 px-1 py-1 bg-[var(--bg)]/95 backdrop-blur-sm"
+        className="sticky z-20 -mx-4 px-4 bg-[var(--bg)]/95 backdrop-blur-sm border-b border-[var(--line)]/60"
         style={{
           top: 'calc(var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px))) + var(--sport-bar-offset, 0px))',
         }}
       >
         <nav
-          aria-label="Fixtures or market view switch"
+          aria-label="Fixtures views"
+          role="tablist"
           data-testid="fixtures-market-switch"
-          className="grid grid-cols-2 h-[44px] min-h-[44px] p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] gap-1"
+          className="flex items-center gap-6 border-b border-[var(--line)] overflow-x-auto scrollbar-none flex-nowrap"
         >
-          <Link
-            href={`/fixtures${sportQuery}`}
-            aria-current="page"
-            className="h-full rounded-[9px] text-[12.5px] font-semibold flex items-center justify-center whitespace-nowrap bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35 transition-colors touch-press"
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'main'}
+            onClick={() => setActiveTab('main')}
+            className={`relative min-h-[44px] text-[14px] inline-flex items-center whitespace-nowrap shrink-0 transition-colors outline-none focus-visible:text-[var(--accent)] ${
+              activeTab === 'main'
+                ? 'text-[var(--text)] font-semibold'
+                : 'text-[var(--text-2)] font-medium hover:text-[var(--text)]'
+            }`}
           >
-            Fixtures
-          </Link>
+            <span>Fixtures</span>
+            {activeTab === 'main' && (
+              <span
+                aria-hidden="true"
+                className="absolute left-0 right-0 bottom-0 h-[2.5px] rounded-full bg-[var(--accent)]"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'results'}
+            onClick={() => {
+              setActiveTab('results');
+              if (selectedDay !== 'ALL') {
+                setSelectedDay('ALL');
+              }
+            }}
+            className={`relative min-h-[44px] text-[14px] inline-flex items-center whitespace-nowrap shrink-0 transition-colors outline-none focus-visible:text-[var(--accent)] ${
+              activeTab === 'results'
+                ? 'text-[var(--text)] font-semibold'
+                : 'text-[var(--text-2)] font-medium hover:text-[var(--text)]'
+            }`}
+          >
+            <span>Results</span>
+            {activeTab === 'results' && (
+              <span
+                aria-hidden="true"
+                className="absolute left-0 right-0 bottom-0 h-[2.5px] rounded-full bg-[var(--accent)]"
+              />
+            )}
+          </button>
+
           <Link
             href={`/markets${sportQuery}`}
-            className="h-full rounded-[9px] text-[12.5px] font-semibold flex items-center justify-center whitespace-nowrap text-[var(--text-2)] hover:text-[var(--text)] transition-colors touch-press"
+            className="relative min-h-[44px] text-[14px] inline-flex items-center whitespace-nowrap shrink-0 font-medium text-[var(--text-2)] hover:text-[var(--text)] transition-colors outline-none focus-visible:text-[var(--accent)]"
           >
-            By market
+            <span>By market</span>
           </Link>
         </nav>
+
+        {/* Date Chips (nowrap, scrollable) + Filters Button (opens bottom sheet) */}
+        <div className="flex items-center gap-2 py-2.5">
+          {activeTab === 'main' ? (
+            <div
+              className="flex items-center gap-2 overflow-x-auto scrollbar-none flex-1 min-w-0 flex-nowrap"
+              role="group"
+              aria-label="Date filter"
+            >
+              {(['today', 'tomorrow', 'weekend'] as const).map((day) => {
+                const isActive = selectedDay === day;
+                const label = day === 'today' ? 'Today' : day === 'tomorrow' ? 'Tomorrow' : 'Weekend';
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setSelectedDay(isActive ? 'ALL' : day)}
+                    className={`h-[36px] min-h-[36px] px-3.5 rounded-full text-[12.5px] whitespace-nowrap shrink-0 transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
+                      isActive
+                        ? 'bg-[var(--accent-soft)] border border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                        : 'bg-transparent border border-[var(--line)] text-[var(--text-2)] font-medium hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex-1 min-w-0 text-[12px] text-[var(--text-2)] truncate">
+              Matches older than 24 hours
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setFiltersSheetOpen(true)}
+            data-testid="fixtures-filters-button"
+            aria-label="Open filters"
+            className={`h-[36px] min-h-[36px] px-3 rounded-full border inline-flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
+              sheetFilterCount > 0
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text)] hover:border-[var(--border-strong)]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+            <span>Filters</span>
+            {sheetFilterCount > 0 && (
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--accent-fill)] text-[#0A0E0D] text-[10.5px] font-bold inline-flex items-center justify-center tabular-nums">
+                {sheetFilterCount}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Top Status & Large Title */}
-      <div className="space-y-2 pt-1">
+      <div className="space-y-2 pt-0.5">
         <div className="flex items-center justify-between text-[11px] text-[var(--text-2)]">
           <div className="inline-flex items-center gap-1.5 font-medium text-[var(--text)]">
             <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />
@@ -855,186 +957,107 @@ function MatchesPageInner() {
         </div>
       </div>
 
-      {/* Main List vs Results (>24h) Tab Bar */}
-      <div
-        className="inline-flex p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] gap-1"
-        role="tablist"
-        aria-label="Fixtures view mode"
+      {/* Filters Bottom Sheet */}
+      <FilterBottomSheet
+        open={filtersSheetOpen}
+        title="Filters"
+        subtitle={`${displayedCount} ${activeTab === 'results' ? 'results' : isBasketball ? 'matchups' : 'fixtures'} shown`}
+        onClose={() => setFiltersSheetOpen(false)}
+        onReset={handleClearFilters}
+        onApply={() => setFiltersSheetOpen(false)}
+        applyLabel={`Show ${displayedCount}`}
+        testId="fixtures-filters-sheet"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'main'}
-          onClick={() => setActiveTab('main')}
-          className={`min-h-[38px] px-4 rounded-[9px] text-[12.5px] font-semibold transition-colors touch-press ${
-            activeTab === 'main'
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
-              : 'text-[var(--text-2)] hover:text-[var(--text)]'
-          }`}
-        >
-          Fixtures
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'results'}
-          onClick={() => {
-            setActiveTab('results');
-            if (selectedDay !== 'ALL') {
-              setSelectedDay('ALL');
-            }
-          }}
-          className={`min-h-[38px] px-4 rounded-[9px] text-[12.5px] font-semibold transition-colors touch-press ${
-            activeTab === 'results'
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
-              : 'text-[var(--text-2)] hover:text-[var(--text)]'
-          }`}
-        >
-          Results
-        </button>
-      </div>
-
-      {/* Horizontal Date Strip (active on main Fixtures tab) */}
-      {activeTab === 'main' && (
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5" role="group" aria-label="Date filter">
-          {(['ALL', 'today', 'tomorrow', 'weekend'] as const).map((day) => {
-            const isActive = selectedDay === day;
-            const label =
-              day === 'ALL'
-                ? 'All days'
-                : day === 'today'
-                ? 'Today'
-                : day === 'tomorrow'
-                ? 'Tomorrow'
-                : 'Weekend';
-            return (
+        {/* Search */}
+        <div className="space-y-1.5">
+          <label className="text-[11.5px] text-[var(--text-2)] font-medium block">
+            Search
+          </label>
+          <div className="relative">
+            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+              <Search className="w-4 h-4 text-[var(--text-3)]" strokeWidth={2} />
+            </div>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                isBasketball
+                  ? 'Search basketball team or league'
+                  : 'Search club or league'
+              }
+              data-testid="fixtures-top-search"
+              className="w-full min-h-[44px] pl-10 pr-11 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] outline-none focus-visible:border-[var(--accent)] transition-colors"
+            />
+            {searchQuery && (
               <button
-                key={day}
+                onClick={() => {
+                  setSearchQuery('');
+                  setDebouncedSearchQuery('');
+                }}
                 type="button"
-                onClick={() => setSelectedDay(day)}
-                className={`min-h-[44px] px-4 rounded-full text-[12.5px] font-medium whitespace-nowrap transition-colors shrink-0 border touch-press ${
-                  isActive
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
-                    : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                }`}
+                className="absolute inset-y-0 right-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)]"
+                aria-label="Clear search"
               >
-                {label}
+                <X className="w-4 h-4" strokeWidth={2} />
               </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Browse by market card (below day filter) */}
-      <section
-        aria-label="Browse by market"
-        data-testid="browse-by-market-card"
-        className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-      >
-        <div className="space-y-0.5 min-w-0">
-          <div className="font-display text-[13.5px] font-bold text-[var(--text)]">
-            Browse by market
+            )}
           </div>
-          <p className="text-[12px] text-[var(--text-2)] leading-[1.45]">
-            {isBasketball
-              ? 'Check Moneyline, Spread, Game total, Team total, and 1st half availability with gate reasons'
-              : 'See every game the model recommends for a market, such as Over 1.5, Both teams to score or Double chance'}
-          </p>
         </div>
-        <Link
-          href={`/markets${sportQuery}`}
-          className="min-h-[44px] px-4 rounded-[11px] bg-[var(--accent-fill)] hover:opacity-95 text-[var(--accent-ink)] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-opacity touch-press"
-        >
-          <span>By market</span>
-          <ChevronRight className="w-4 h-4 shrink-0" strokeWidth={2.2} />
-        </Link>
-      </section>
 
-      {/* Quick League Filter Chips */}
-      {quickLeagueChips.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5" role="group" aria-label="League quick filter">
-          <button
-            type="button"
-            onClick={() => applyCompetitionIds([])}
-            className={`min-h-[44px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border ${
-              selectedCompIds.length === 0
-                ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
-                : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-            }`}
-          >
-            All leagues
-          </button>
-          {quickLeagueChips.map((chip) => {
-            const isActive = selectedCompSet.has(chip.id.toLowerCase());
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => toggleQuickChip(chip.id)}
-                className={`min-h-[44px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border flex items-center gap-1.5 ${
-                  isActive
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
-                    : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                }`}
-              >
-                <span>{chip.label}</span>
-                <span className="text-[10.5px] opacity-75 tabular-nums">{chip.count}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Search & Selector Controls */}
-      <div className="space-y-2.5">
-        <div className="relative">
-          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-            <Search className="w-4 h-4 text-[var(--text-3)]" strokeWidth={2} />
+        {/* Date Window */}
+        {activeTab === 'main' && (
+          <div className="space-y-1.5">
+            <div className="text-[11.5px] text-[var(--text-2)] font-medium">Date</div>
+            <div className="flex items-center gap-2 overflow-x-auto scrollbar-none flex-nowrap">
+              {(['ALL', 'today', 'tomorrow', 'weekend'] as const).map((day) => {
+                const isActive = selectedDay === day;
+                const label =
+                  day === 'ALL'
+                    ? 'All days'
+                    : day === 'today'
+                    ? 'Today'
+                    : day === 'tomorrow'
+                    ? 'Tomorrow'
+                    : 'Weekend';
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => setSelectedDay(day)}
+                    className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 border transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
+                      isActive
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                        : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={
-              isBasketball
-                ? 'Search basketball team or league'
-                : 'Search club or league'
-            }
-            data-testid="fixtures-top-search"
-            className="w-full min-h-[44px] pl-10 pr-11 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[13px] text-[var(--text)] placeholder:text-[var(--text-3)] focus-visible:outline-none focus-visible:border-[var(--accent)] transition-colors"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => {
-                setSearchQuery('');
-                setDebouncedSearchQuery('');
-              }}
-              type="button"
-              className="absolute inset-y-0 right-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)]"
-              aria-label="Clear search"
-            >
-              <X className="w-4 h-4" strokeWidth={2} />
-            </button>
-          )}
-        </div>
+        )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+        {/* Competition Selector + Status */}
+        <div className="space-y-3">
           <CompetitionFilter
             selectedCompetitionIds={selectedCompIds}
             onApplyCompetitionIds={applyCompetitionIds}
             groups={compGroups}
             totalFixturesCount={totalCompetitionsFixtures}
             showSportBadge={isMultiSport}
+            triggerMode="chip"
           />
 
           <div>
-            <label className="text-[11px] text-[var(--text-2)] font-medium mb-1 block">
+            <label className="text-[11.5px] text-[var(--text-2)] font-medium mb-1 block">
               Status
             </label>
             <select
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-[13px] text-[var(--text)] focus-visible:outline-none focus-visible:border-[var(--accent)] appearance-none cursor-pointer"
+              className="w-full min-h-[44px] px-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] text-[var(--text)] outline-none focus-visible:border-[var(--accent)] appearance-none cursor-pointer"
             >
               <option value="ALL">All fixtures</option>
               <option value="TIMED">Upcoming</option>
@@ -1043,73 +1066,118 @@ function MatchesPageInner() {
             </select>
           </div>
         </div>
-      </div>
 
-      {/* Market Focus Chips */}
-      {!isBasketball && !isMultiSport && (
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5">
-            {footballMarketFilters.map((tab) => {
-              const isActive = selectedFootballGroup === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setSelectedFootballGroup(tab.id)}
-                  type="button"
-                  className={`min-h-[44px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border ${
-                    isActive
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
-                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+        {/* Quick League Filter Chips */}
+        {quickLeagueChips.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-[11.5px] text-[var(--text-2)] font-medium">Quick leagues</div>
+            <div className="flex items-center flex-wrap gap-2" role="group" aria-label="League quick filter">
+              <button
+                type="button"
+                onClick={() => applyCompetitionIds([])}
+                className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border outline-none focus-visible:border-[var(--accent)] ${
+                  selectedCompIds.length === 0
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                }`}
+              >
+                All leagues
+              </button>
+              {quickLeagueChips.map((chip) => {
+                const isActive = selectedCompSet.has(chip.id.toLowerCase());
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => toggleQuickChip(chip.id)}
+                    className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border flex items-center gap-1.5 outline-none focus-visible:border-[var(--accent)] ${
+                      isActive
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                        : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <span>{chip.label}</span>
+                    <span className="text-[10.5px] opacity-75 tabular-nums">{chip.count}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div>
-            <Link
-              href={marketFinderHrefForGroup}
-              className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--accent)] hover:underline min-h-[36px] py-1"
-            >
-              <span>See all games for this market</span>
-              <ChevronRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-            </Link>
-          </div>
-        </div>
-      )}
+        )}
 
-      {isBasketball && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5">
-            {basketballMarketFilters.map((tab) => {
-              const isActive = selectedBbGroup === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setSelectedBbGroup(tab.id)}
-                  type="button"
-                  className={`min-h-[44px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border ${
-                    isActive
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
-                      : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+        {/* Market Focus Chips */}
+        {!isBasketball && !isMultiSport && (
+          <div className="space-y-2">
+            <div className="text-[11.5px] text-[var(--text-2)] font-medium">Market focus</div>
+            <div className="flex items-center flex-wrap gap-2">
+              {footballMarketFilters.map((tab) => {
+                const isActive = selectedFootballGroup === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setSelectedFootballGroup(tab.id)}
+                    type="button"
+                    className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border outline-none focus-visible:border-[var(--accent)] ${
+                      isActive
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                        : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div>
+              <Link
+                href={marketFinderHrefForGroup}
+                onClick={() => setFiltersSheetOpen(false)}
+                className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--accent)] hover:underline min-h-[36px] py-1"
+              >
+                <span>See all games for this market</span>
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+              </Link>
+            </div>
           </div>
-          <div className="rounded-[12px] bg-[var(--surface)] border border-[var(--line)] px-3 py-2 text-[11.5px] text-[var(--text-2)] flex flex-wrap items-center justify-between gap-2">
-            <span>
-              <strong className="text-[var(--text)]">9 market families active</strong> · Joint distribution, calibrated per family (no quarter markets).
-            </span>
-            <Link href="/markets?sport=basketball" className="font-semibold text-[var(--accent)] hover:underline whitespace-nowrap">
-              Market finder
-            </Link>
+        )}
+
+        {isBasketball && (
+          <div className="space-y-2">
+            <div className="text-[11.5px] text-[var(--text-2)] font-medium">Market focus</div>
+            <div className="flex items-center flex-wrap gap-2">
+              {basketballMarketFilters.map((tab) => {
+                const isActive = selectedBbGroup === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setSelectedBbGroup(tab.id)}
+                    type="button"
+                    className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors touch-press shrink-0 border outline-none focus-visible:border-[var(--accent)] ${
+                      isActive
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/45 text-[var(--accent)] font-semibold'
+                        : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] px-3 py-2 text-[11.5px] text-[var(--text-2)] flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong className="text-[var(--text)]">9 market families active</strong> · Joint distribution, calibrated per family (no quarter markets).
+              </span>
+              <Link
+                href="/markets?sport=basketball"
+                onClick={() => setFiltersSheetOpen(false)}
+                className="font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
+              >
+                Market finder
+              </Link>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </FilterBottomSheet>
 
       {/* Selected Competition Removable Chips Above the List */}
       {selectedCompIds.length > 0 && (

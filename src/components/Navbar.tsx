@@ -156,24 +156,19 @@ export default function Navbar() {
               href={isAuthenticated ? gatedHref('/fixtures') : '/'}
               className="flex items-center gap-2.5 group touch-press min-h-[44px]"
             >
-              <div className="w-[34px] h-[34px] min-w-[34px] min-h-[34px] rounded-[10px] overflow-hidden border border-[var(--line)] flex items-center justify-center bg-[#EEF2F0] shrink-0">
+              <div className="w-[36px] h-[36px] min-w-[36px] min-h-[36px] rounded-[10px] overflow-hidden border border-[var(--line)] flex items-center justify-center bg-[#EEF2F0] shrink-0">
                 <Image
                   src="/assets/aistudio/calibrall-profile-light_3415fbe5.png"
                   alt="Calibrall logo"
-                  width={34}
-                  height={34}
+                  width={36}
+                  height={36}
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
                 />
               </div>
-              <div className="flex flex-col">
-                <span className="font-display text-[15px] font-bold text-[var(--text)] leading-tight group-hover:text-[var(--accent)] transition-colors whitespace-nowrap tracking-[-0.015em]">
-                  Calibrall
-                </span>
-                <span className="text-[10.5px] font-normal text-[var(--text-2)] leading-tight whitespace-nowrap mt-0.5">
-                  Every call, on record.
-                </span>
-              </div>
+              <span className="font-display text-[16px] font-bold text-[var(--text)] leading-none group-hover:text-[var(--accent)] transition-colors whitespace-nowrap tracking-[-0.015em]">
+                Calibrall
+              </span>
             </Link>
 
             {isAuthenticated ? (
@@ -244,7 +239,7 @@ export default function Navbar() {
                 <button
                   onClick={() => setUserDropdownOpen(!userDropdownOpen)}
                   type="button"
-                  className="w-[36px] h-[36px] min-w-[36px] min-h-[36px] rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)] flex items-center justify-center text-[12.5px] font-semibold transition-colors touch-press"
+                  className="w-[36px] h-[36px] min-w-[36px] min-h-[36px] rounded-full border border-[var(--line)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--accent)] flex items-center justify-center text-[12.5px] font-semibold transition-colors touch-press outline-none focus-visible:border-[var(--accent)]"
                   title="Account menu"
                   aria-label="Account menu"
                 >

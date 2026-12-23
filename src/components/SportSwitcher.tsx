@@ -27,33 +27,31 @@ export default function SportSwitcher() {
   ];
 
   return (
-    <div className="w-full">
-      <div
-        className="h-[40px] min-h-[40px] bg-[var(--surface)] border border-[var(--line)] p-[3px] rounded-full flex items-center gap-1 w-full"
-        role="group"
-        aria-label="Sport filter"
-      >
-        {sports.map((item) => {
-          const isActive = sport === item.id;
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setSport(item.id)}
-              type="button"
-              className={`flex-1 h-[34px] min-h-[34px] px-2 rounded-full flex items-center justify-center gap-1.5 text-[12px] transition-all touch-manipulation select-none whitespace-nowrap touch-press ${
-                isActive
-                  ? 'bg-[var(--accent-fill)] text-[#0A0E0D] font-semibold'
-                  : 'text-[var(--text-2)] font-medium hover:text-[var(--text)]'
-              }`}
-              aria-pressed={isActive}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-              <span className="truncate">{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
+    <div
+      className="w-full flex items-center gap-2 overflow-x-auto scrollbar-none flex-nowrap"
+      role="group"
+      aria-label="Sport filter"
+    >
+      {sports.map((item) => {
+        const isActive = sport === item.id;
+        const Icon = item.icon;
+        return (
+          <button
+            key={item.id}
+            onClick={() => setSport(item.id)}
+            type="button"
+            className={`h-[40px] min-h-[40px] px-3.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[12.5px] transition-colors touch-manipulation select-none whitespace-nowrap shrink-0 touch-press outline-none focus-visible:border-[var(--accent)] ${
+              isActive
+                ? 'bg-[var(--accent-fill)] text-[#0A0E0D] font-semibold border border-transparent'
+                : 'bg-transparent text-[var(--text-2)] font-medium border border-[var(--line)] hover:text-[var(--text)] hover:border-[var(--border-strong)]'
+            }`}
+            aria-pressed={isActive}
+          >
+            <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
