@@ -8,13 +8,20 @@ import {
   formatOdds,
   formatSelectionName,
   getRiskTierBadge,
+  resolveFootballMarketLabelAndScope,
 } from '@/lib/prediction/marketCatalog';
 import {
   findNextStricterLine,
   getModelPickMarketLabel,
   getVerifiedPickMeaning,
 } from '@/lib/prediction/pickPlainEnglish';
-import { cleanDisplayText, formatSettlementBadgeLabel } from '@/lib/utils/formatText';
+import {
+  cleanDisplayText,
+  containsObjectObject,
+  formatSettlementBadgeLabel,
+  getTeamName,
+  repairObjectObjectText,
+} from '@/lib/utils/formatText';
 import { Fixture, MarketPrediction, WrittenMatchExplanation } from '@/types';
 
 interface MatchDetailModelPickCardProps {
@@ -77,19 +84,47 @@ export default function MatchDetailModelPickCard({
     isExperimental: Boolean(topPick.experimentalLabel || topPick.optionType === 'goal_runs'),
   });
 
-  const marketLabel = getModelPickMarketLabel(topPick, syncedFootballExplanation);
+  const safeHomeName = getTeamName(homeTeamName, getTeamName(fixture.homeTeam, 'Home'));
+  const safeAwayName = getTeamName(awayTeamName, getTeamName(fixture.awayTeam, 'Away'));
+  const pickSide: 'home' | 'away' | undefined =
+    topPick.side === 'away' || /_AWAY_/.test(String(topPick.marketCode || ''))
+      ? 'away'
+      : topPick.side === 'home' || /_HOME_/.test(String(topPick.marketCode || ''))
+      ? 'home'
+      : undefined;
+  const scopedPick = resolveFootballMarketLabelAndScope({
+    marketCode: topPick.marketCode,
+    optionType: topPick.optionType,
+    marketCategory: topPick.marketCategory,
+    rawMarketName: containsObjectObject(topPick.marketName) ? undefined : topPick.marketName,
+    rawSelection: containsObjectObject(topPick.selection) ? '' : topPick.selection,
+    homeTeam: safeHomeName,
+    awayTeam: safeAwayName,
+    line: topPick.line,
+    period: topPick.period,
+    side: topPick.side,
+    multiGoalsMeta: topPick.multiGoalsMeta,
+  });
+
+  const rawMarketLabel = getModelPickMarketLabel(topPick, syncedFootballExplanation);
+  const marketLabel = containsObjectObject(rawMarketLabel)
+    ? scopedPick.marketScope || scopedPick.marketName
+    : rawMarketLabel;
+  const rawPickSelection = syncedFootballExplanation?.activePickSelection || topPick.selection;
   const pickSelectionText = cleanDisplayText(
-    formatSelectionName(syncedFootballExplanation?.activePickSelection || topPick.selection)
+    formatSelectionName(
+      containsObjectObject(rawPickSelection) ? scopedPick.selection : rawPickSelection
+    )
   );
 
   const verifiedMeaning = useMemo(
     () =>
       getVerifiedPickMeaning({
         prediction: topPick,
-        homeTeamName,
-        awayTeamName,
+        homeTeamName: safeHomeName,
+        awayTeamName: safeAwayName,
       }),
-    [topPick, homeTeamName, awayTeamName]
+    [topPick, safeHomeName, safeAwayName]
   );
 
   const nextStricterLine = useMemo(
@@ -98,27 +133,36 @@ export default function MatchDetailModelPickCard({
         topPick,
         predictions,
         marketBoard: syncedFootballExplanation?.marketBoard,
-        homeTeamName,
-        awayTeamName,
+        homeTeamName: safeHomeName,
+        awayTeamName: safeAwayName,
       }),
-    [topPick, predictions, syncedFootballExplanation?.marketBoard, homeTeamName, awayTeamName]
+    [topPick, predictions, syncedFootballExplanation?.marketBoard, safeHomeName, safeAwayName]
   );
 
   const fullExplanationText = useMemo(() => {
-    const rawPickReason = cleanDisplayText(
-      topPick.plainEnglishReason || topPick.evidence?.whyLineChosen || ''
+    const rawPickReason = repairObjectObjectText(
+      topPick.plainEnglishReason || topPick.evidence?.whyLineChosen || '',
+      safeHomeName,
+      safeAwayName,
+      pickSide
     );
     if (syncedFootballExplanation && !syncedFootballExplanation.tierLocked) {
-      return cleanDisplayText(
+      return repairObjectObjectText(
         syncedFootballExplanation.fullSummary ||
           syncedFootballExplanation.oneLineSummary ||
-          rawPickReason
+          rawPickReason,
+        safeHomeName,
+        safeAwayName,
+        pickSide
       );
     }
-    return cleanDisplayText(
-      rawPickReason || syncedFootballExplanation?.oneLineSummary || ''
+    return repairObjectObjectText(
+      rawPickReason || syncedFootballExplanation?.oneLineSummary || '',
+      safeHomeName,
+      safeAwayName,
+      pickSide
     );
-  }, [syncedFootballExplanation, topPick.plainEnglishReason, topPick.evidence?.whyLineChosen]);
+  }, [syncedFootballExplanation, topPick.plainEnglishReason, topPick.evidence?.whyLineChosen, safeHomeName, safeAwayName, pickSide]);
 
   const qualificationAndConfidenceReasons = useMemo(() => {
     const reasons: string[] = [];

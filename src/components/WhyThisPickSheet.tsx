@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { X, Lock, Sparkles, ArrowUpRight } from 'lucide-react';
 import { ExplanationDriverTile, WrittenMatchExplanation } from '@/types';
-import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName, repairObjectObjectText } from '@/lib/utils/formatText';
 import { TIER_RULES, formatMonthlyPrice } from '@/lib/tiers';
 import {
   getMarketEvidenceFamily,
@@ -36,8 +36,8 @@ function resolveDriverTiles(explanation: WrittenMatchExplanation): ExplanationDr
     const family =
       (reasoning.marketEvidenceFamily as ReturnType<typeof getMarketEvidenceFamily> | undefined) ||
       getMarketEvidenceFamily(reasoning.topPick, 'football');
-    const homeTeam = cleanDisplayText(String(reasoning.homeTeam || 'Home'));
-    const awayTeam = cleanDisplayText(String(reasoning.awayTeam || 'Away'));
+    const homeTeam = getTeamName(reasoning.homeTeam, 'Home');
+    const awayTeam = getTeamName(reasoning.awayTeam, 'Away');
     const fbScope = reasoning.topPick?.marketCode
       ? resolveFootballTargetScope(
           {
@@ -178,8 +178,8 @@ function resolveDriverTiles(explanation: WrittenMatchExplanation): ExplanationDr
       });
     }
   } else if (reasoning.sport === 'basketball') {
-    const homeTeam = cleanDisplayText(String(reasoning.homeTeam || 'Home'));
-    const awayTeam = cleanDisplayText(String(reasoning.awayTeam || 'Away'));
+    const homeTeam = getTeamName(reasoning.homeTeam, 'Home');
+    const awayTeam = getTeamName(reasoning.awayTeam, 'Away');
     const bbScope = resolveBasketballTargetScope(
       {
         marketCode: reasoning.topPick?.marketCode,
@@ -370,9 +370,27 @@ export default function WhyThisPickSheet({
       explanation.reasoning?.topPick?.goalRunsMeta ||
       explanation.reasoning?.marketEvidenceFamily === 'goal_runs'
   );
-  const headerPickLabel = explanation.activePickSelection || pickLabel;
-  const headerMarketScope = cleanDisplayText(
-    explanation.activePickMarketScope || explanation.reasoning?.topPick?.marketScope || ''
+  const sheetHome = getTeamName(explanation.reasoning?.homeTeam, 'Home');
+  const sheetAway = getTeamName(explanation.reasoning?.awayTeam, 'Away');
+  const sheetSide: 'home' | 'away' | undefined =
+    explanation.reasoning?.topPick?.side === 'away' ||
+    /_AWAY_/.test(String(explanation.activePickMarketCode || explanation.reasoning?.topPick?.marketCode || ''))
+      ? 'away'
+      : explanation.reasoning?.topPick?.side === 'home' ||
+        /_HOME_/.test(String(explanation.activePickMarketCode || explanation.reasoning?.topPick?.marketCode || ''))
+      ? 'home'
+      : undefined;
+  const headerPickLabel = repairObjectObjectText(
+    explanation.activePickSelection || pickLabel || '',
+    sheetHome,
+    sheetAway,
+    sheetSide
+  );
+  const headerMarketScope = repairObjectObjectText(
+    explanation.activePickMarketScope || explanation.reasoning?.topPick?.marketScope || '',
+    sheetHome,
+    sheetAway,
+    sheetSide
   );
   const marketBoard = !explanation.tierLocked && Array.isArray(explanation.marketBoard)
     ? explanation.marketBoard
@@ -508,15 +526,23 @@ export default function WhyThisPickSheet({
         >
           <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3.5 space-y-2 text-[13px] leading-[1.55] text-[var(--text)]">
             <p>
-              {cleanDisplayText(
-                explanation.tierLocked
+              {repairObjectObjectText(
+                (explanation.tierLocked
                   ? explanation.oneLineSummary
-                  : explanation.fullSummary || explanation.oneLineSummary
+                  : explanation.fullSummary || explanation.oneLineSummary) || '',
+                sheetHome,
+                sheetAway,
+                sheetSide
               )}
             </p>
             {explanation.headlineSelectionReason && (
               <p className="text-[11.5px] text-[var(--text-2)] leading-[1.45]">
-                {cleanDisplayText(explanation.headlineSelectionReason)}
+                {repairObjectObjectText(
+                  explanation.headlineSelectionReason,
+                  sheetHome,
+                  sheetAway,
+                  sheetSide
+                )}
               </p>
             )}
             {confidenceTier === 'LOW' && (

@@ -5,7 +5,7 @@
 import { V25FixtureFeatures } from './featureLayer';
 import { V25RiskFlagEvaluation } from './confidenceEngine';
 import { SupportedOptionType } from '@/types';
-import { cleanDisplayText } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 
 export interface V25WhyPanelData {
   headline: string;
@@ -39,10 +39,12 @@ export class WhyPanelGenerator {
       selLower.includes('1st half');
     const isTeamCorners = selLower.includes('team corners');
     const isTeamCards = optionType === 'team_bookings' || selLower.includes('team cards');
-    const homeLower = features.homeTeam.toLowerCase();
-    const awayLower = features.awayTeam.toLowerCase();
-    const targetTeam = selLower.includes(awayLower) ? features.awayTeam : features.homeTeam;
-    const oppTeam = selLower.includes(awayLower) ? features.homeTeam : features.awayTeam;
+    const homeClean = getTeamName(features.homeTeam, 'Home');
+    const awayClean = getTeamName(features.awayTeam, 'Away');
+    const homeLower = homeClean.toLowerCase();
+    const awayLower = awayClean.toLowerCase();
+    const targetTeam = selLower.includes(awayLower) ? awayClean : homeClean;
+    const oppTeam = selLower.includes(awayLower) ? homeClean : awayClean;
 
     const isHome =
       selLower.includes('home') ||
@@ -62,7 +64,6 @@ export class WhyPanelGenerator {
       optionType === 'team_multi_goals' ||
       optionType === 'first_half_multi_goals';
 
-    const homeClean = cleanDisplayText(features.homeTeam);
     const fmtSigned = (n: number) => `${n >= 0 ? '+' : '\u2212'}${Math.abs(n).toFixed(2)}`;
 
     // 1. Build Factors FOR (include real-number Home Advantage and strictly gate shadow venue effect)
@@ -105,8 +106,6 @@ export class WhyPanelGenerator {
       }
     } else if (isCards) {
       const disc = features.discipline;
-      const homeClean = cleanDisplayText(features.homeTeam);
-      const awayClean = cleanDisplayText(features.awayTeam);
       const targetClean = cleanDisplayText(targetTeam);
       const oppClean = cleanDisplayText(oppTeam);
       const targetIsHome = targetClean === homeClean;

@@ -812,7 +812,10 @@ export function validateExplanationConsistency(params: {
   if (!full || !oneLine) {
     issues.push({ code: 'EMPTY_SUMMARY', detail: 'Generated explanation text is empty.', severity: 'error' });
   }
-  if (/\b(undefined|NaN|null|Infinity)\b/i.test(`${full} ${tilesText} ${altsText}`)) {
+  if (combinedDisplay.includes('[object Object]')) {
+    issues.push({ code: 'INVALID_LITERAL', detail: `Summary contains "[object Object]": ${combinedDisplay.slice(0, 180)}`, severity: 'error' });
+  }
+  if (/\b(undefined|NaN|null|Infinity)\b/i.test(`${full} ${tilesText} ${altsText} ${activePick?.selection || ''}`)) {
     issues.push({ code: 'INVALID_LITERAL', detail: `Summary contains invalid literal: ${full}`, severity: 'error' });
   }
   if (full && !/[.!?]$/.test(full)) {

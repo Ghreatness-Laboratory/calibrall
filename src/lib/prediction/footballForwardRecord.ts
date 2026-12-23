@@ -11,7 +11,7 @@ import {
 } from '@/types';
 import { getLocalDatabase, isProductionRuntime } from '@/lib/supabase/client';
 import { getCanonicalCompetition } from '@/lib/data/canonicalCompetitions';
-import { cleanDisplayText, formatBinRange, getTeamName } from '@/lib/utils/formatText';
+import { cleanDisplayText, containsObjectObject, formatBinRange, getTeamName } from '@/lib/utils/formatText';
 import { resolveFootballMarketLabelAndScope } from './marketCatalog';
 import {
   computeFootballPickHash,
@@ -409,16 +409,32 @@ export function hydrateFootballPickItem(row: any, fixRow: any): FootballForwardP
     tierRaw === 'HIGH' ? 'HIGH' : tierRaw === 'LOW' ? 'LOW' : 'MEDIUM';
   const modelVersion = String(row.model_version || CURRENT_FOOTBALL_EXPLANATION_MODEL_VERSION);
 
+  const resolvedHomeName = getTeamName(fixture.homeTeam, 'Home');
+  const resolvedAwayName = getTeamName(fixture.awayTeam, 'Away');
+  const rawMarketNameClean = containsObjectObject(row.market_name)
+    ? undefined
+    : row.market_name || (containsObjectObject(top?.marketName) ? undefined : top?.marketName);
+  const rawSelectionClean = containsObjectObject(row.selection)
+    ? undefined
+    : row.selection || (containsObjectObject(top?.selection) ? undefined : top?.selection);
   const resolvedScope = resolveFootballMarketLabelAndScope({
     marketCode,
-    rawMarketName: row.market_name || top?.marketName,
-    rawSelection: row.selection || top?.selection || marketCode,
-    homeTeam: fixture.homeTeam.name,
-    awayTeam: fixture.awayTeam.name,
+    rawMarketName: rawMarketNameClean,
+    rawSelection: rawSelectionClean || marketCode,
+    homeTeam: resolvedHomeName,
+    awayTeam: resolvedAwayName,
+    line: line ?? undefined,
     period: top?.period,
     side: top?.side,
     multiGoalsMeta: top?.multiGoalsMeta,
   });
+
+  const safeMarketName = rawMarketNameClean
+    ? cleanDisplayText(String(rawMarketNameClean))
+    : resolvedScope.marketName || resolvedScope.marketScope || marketCode;
+  const safeSelection = rawSelectionClean
+    ? cleanDisplayText(String(rawSelectionClean))
+    : resolvedScope.selection;
 
   const marketPred: MarketPrediction = {
     id: `fbp_${String(row.fixture_id)}`,
@@ -426,8 +442,8 @@ export function hydrateFootballPickItem(row: any, fixRow: any): FootballForwardP
     marketCode,
     optionType: top?.optionType || 'over_under_goals',
     marketCategory: top?.marketCategory || 'total_goals',
-    marketName: resolvedScope.marketScope || cleanDisplayText(String(row.market_name || marketCode)),
-    selection: cleanDisplayText(String(row.selection || resolvedScope.selection)),
+    marketName: resolvedScope.marketScope || safeMarketName,
+    selection: safeSelection,
     line: line ?? undefined,
     handicapLine: line ?? undefined,
     period: top?.period || (marketCode.startsWith('FH_') ? 'FIRST_HALF' : 'REGULAR_TIME'),
@@ -518,18 +534,18 @@ export function hydrateFootballPickItem(row: any, fixRow: any): FootballForwardP
   return {
     id: `fbp_${String(row.fixture_id)}`,
     fixtureId: String(row.fixture_id),
-    matchLabel: cleanDisplayText(`${fixture.homeTeam.name} vs ${fixture.awayTeam.name}`),
-    homeTeamName: fixture.homeTeam.name,
-    awayTeamName: fixture.awayTeam.name,
+    matchLabel: cleanDisplayText(`${resolvedHomeName} vs ${resolvedAwayName}`),
+    homeTeamName: resolvedHomeName,
+    awayTeamName: resolvedAwayName,
     competitionCode: fixture.competition.code,
     competitionName: cleanDisplayText(fixture.competition.name),
     kickoffTime,
     recordedAt,
     modelVersion,
     marketCode,
-    marketName: cleanDisplayText(String(row.market_name || resolvedScope.marketScope || marketCode)),
-    marketScope: resolvedScope.marketScope || cleanDisplayText(String(row.market_name || marketCode)),
-    selection: cleanDisplayText(String(row.selection || resolvedScope.selection)),
+    marketName: safeMarketName,
+    marketScope: resolvedScope.marketScope || safeMarketName,
+    selection: safeSelection,
     line,
     calibratedProbability,
     confidenceTier,

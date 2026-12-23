@@ -63,6 +63,7 @@ import {
   formatLastCheckedLabel,
   formatFullTimeScoreLabel,
   formatSettlementBadgeLabel,
+  repairObjectObjectText,
 } from '@/lib/utils/formatText';
 import { TIER_RULES, formatMonthlyPrice } from '@/lib/tiers';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
@@ -725,7 +726,7 @@ export default function MatchAnalysisPage() {
                   {expl.tierLocked ? (
                     <div className="space-y-2.5">
                       <p className="text-[12.5px] text-[var(--text)] leading-[1.5]">
-                        {cleanDisplayText(expl.oneLineSummary)}
+                        {repairObjectObjectText(expl.oneLineSummary || '', fixture.homeTeam, fixture.awayTeam)}
                       </p>
                       <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <div className="space-y-0.5">
@@ -748,7 +749,7 @@ export default function MatchAnalysisPage() {
                   ) : (
                     <div className="space-y-3">
                       <p className="text-[13px] text-[var(--text)] leading-[1.55]">
-                        {cleanDisplayText(expl.fullSummary || expl.oneLineSummary)}
+                        {repairObjectObjectText(expl.fullSummary || expl.oneLineSummary || '', fixture.homeTeam, fixture.awayTeam)}
                       </p>
                       {expl.driverTiles && expl.driverTiles.length > 0 && (
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -1224,7 +1225,11 @@ export default function MatchAnalysisPage() {
               )}
               {(syncedFootballExplanation?.activePickMarketScope || topPick.marketScope) && (
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text-2)]">
-                  {cleanDisplayText(syncedFootballExplanation?.activePickMarketScope || topPick.marketScope)}
+                  {repairObjectObjectText(
+                    syncedFootballExplanation?.activePickMarketScope || topPick.marketScope || '',
+                    homeName,
+                    awayName
+                  )}
                 </span>
               )}
               {topPickTier && (
@@ -1246,7 +1251,11 @@ export default function MatchAnalysisPage() {
 
           <div className="flex items-baseline justify-between gap-3">
             <div className="font-display text-[18px] font-bold text-[var(--text)] leading-snug">
-              {cleanDisplayText(formatSelectionName(syncedFootballExplanation?.activePickSelection || topPick.selection))}
+              {repairObjectObjectText(
+                formatSelectionName(syncedFootballExplanation?.activePickSelection || topPick.selection),
+                homeName,
+                awayName
+              )}
             </div>
             {topPickProb !== null && (
               <div className="text-right shrink-0">
@@ -1332,7 +1341,7 @@ export default function MatchAnalysisPage() {
           {syncedFootballExplanation.tierLocked ? (
             <div className="space-y-2.5">
               <p className="text-[12.5px] text-[var(--text)] leading-[1.5]">
-                {cleanDisplayText(syncedFootballExplanation.oneLineSummary)}
+                {repairObjectObjectText(syncedFootballExplanation.oneLineSummary || '', homeName, awayName)}
               </p>
               <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="space-y-0.5">
@@ -1361,8 +1370,10 @@ export default function MatchAnalysisPage() {
               )}
 
               <p className="text-[13px] text-[var(--text)] leading-[1.55]">
-                {cleanDisplayText(
-                  syncedFootballExplanation.fullSummary || syncedFootballExplanation.oneLineSummary
+                {repairObjectObjectText(
+                  syncedFootballExplanation.fullSummary || syncedFootballExplanation.oneLineSummary || '',
+                  homeName,
+                  awayName
                 )}
               </p>
 

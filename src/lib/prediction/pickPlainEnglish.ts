@@ -1,5 +1,5 @@
 import { MarketBoardEntry, MarketPrediction, WrittenMatchExplanation } from '@/types';
-import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 import { getOptionTypeLabel } from '@/lib/prediction/marketCatalog';
 
 function pluralGoals(n: number): string {
@@ -287,8 +287,8 @@ export function getVerifiedPickMeaning(params: {
 }): string | null {
   const { prediction } = params;
   const code = String(prediction.marketCode || '').toUpperCase();
-  const home = cleanDisplayText(displayName(params.homeTeamName) || params.homeTeamName || 'Home');
-  const away = cleanDisplayText(displayName(params.awayTeamName) || params.awayTeamName || 'Away');
+  const home = getTeamName(params.homeTeamName, 'Home');
+  const away = getTeamName(params.awayTeamName, 'Away');
 
   // 1. 1X2 (Regular Time)
   if (code === '1X2_HOME' || code === 'MATCH_RESULT_HOME') {
@@ -737,8 +737,8 @@ export function findNextStricterLine(params: {
   const { topPick, predictions, marketBoard, homeTeamName, awayTeamName } = params;
   const code = String(topPick.marketCode || '').toUpperCase();
   const candidates = collectCandidateProbs(predictions, marketBoard);
-  const home = cleanDisplayText(displayName(homeTeamName) || homeTeamName || 'Home');
-  const away = cleanDisplayText(displayName(awayTeamName) || awayTeamName || 'Away');
+  const home = getTeamName(homeTeamName, 'Home');
+  const away = getTeamName(awayTeamName, 'Away');
 
   // 1. Asian Handicap: stricter means smaller (more negative / less positive) line on same side
   if (code.startsWith('AH_HOME_') || code.startsWith('AH_AWAY_')) {

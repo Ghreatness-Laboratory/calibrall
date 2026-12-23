@@ -13,7 +13,7 @@ import {
   WrittenMatchExplanation,
 } from '@/types';
 import { getLocalDatabase, isProductionRuntime } from '@/lib/supabase/client';
-import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
+import { cleanDisplayText, containsObjectObject, getTeamName, repairObjectObjectText } from '@/lib/utils/formatText';
 import { generateFootballExplanation } from './explanationGenerator';
 import { validateExplanationConsistency } from './explanationValidator';
 import { resolveFootballMarketLabelAndScope } from './marketCatalog';
@@ -150,8 +150,15 @@ function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
 
   const homeName = getTeamName(reasoning?.homeTeam, 'Home team');
   const awayName = getTeamName(reasoning?.awayTeam, 'Away team');
-  const fullSummary = cleanDisplayText(String(row.summary));
   const storedTopPick = reasoning?.topPick;
+  const preferredSide: 'home' | 'away' | undefined =
+    storedTopPick?.side === 'away' || /_AWAY_/.test(String(storedTopPick?.marketCode || row.market_code || ''))
+      ? 'away'
+      : storedTopPick?.side === 'home' || /_HOME_/.test(String(storedTopPick?.marketCode || row.market_code || ''))
+      ? 'home'
+      : undefined;
+  const rawSummary = String(row.summary);
+  const fullSummary = repairObjectObjectText(rawSummary, homeName, awayName, preferredSide);
   const storedTier = (storedTopPick?.confidenceTier || row.confidence_tier || undefined) as
     | WrittenMatchExplanation['confidenceTier']
     | undefined;
@@ -164,51 +171,149 @@ function parseStoredPickRow(row: any): StoredFootballPickBundle | null {
       ? row.calibrated_probability
       : undefined;
   const activeCode = storedTopPick?.marketCode || row.market_code || undefined;
-  const activeSelRaw = storedTopPick?.selection
-    ? cleanDisplayText(storedTopPick.selection)
-    : row.selection
-    ? cleanDisplayText(row.selection)
+  const rawActiveSel = storedTopPick?.selection || row.selection || '';
+  const activeSelCandidate = rawActiveSel
+    ? repairObjectObjectText(String(rawActiveSel), homeName, awayName, preferredSide)
     : undefined;
+  const rawStoredMarketName = storedTopPick?.marketName || row.market_name || '';
   const resolvedScope =
-    activeCode && activeSelRaw
+    activeCode && activeSelCandidate
       ? resolveFootballMarketLabelAndScope({
           marketCode: activeCode,
-          rawMarketName: storedTopPick?.marketName,
-          rawSelection: activeSelRaw,
+          optionType: storedTopPick?.optionType,
+          marketCategory: storedTopPick?.marketCategory,
+          rawMarketName: containsObjectObject(rawStoredMarketName) ? undefined : rawStoredMarketName,
+          rawSelection: activeSelCandidate,
           homeTeam: homeName,
           awayTeam: awayName,
+          line: storedTopPick?.line ?? row.line ?? undefined,
           period: storedTopPick?.period,
           side: storedTopPick?.side,
           multiGoalsMeta: storedTopPick?.multiGoalsMeta,
         })
       : null;
+  const activeSelRaw =
+    containsObjectObject(rawActiveSel) && resolvedScope?.selection
+      ? resolvedScope.selection
+      : activeSelCandidate;
+  const rawStoredScope = meta?.activePickMarketScope || storedTopPick?.marketScope || '';
   const activeMarketScope =
     cleanDisplayText(
-      meta?.activePickMarketScope ||
-        storedTopPick?.marketScope ||
+      (rawStoredScope && !containsObjectObject(rawStoredScope) ? rawStoredScope : '') ||
         resolvedScope?.marketScope ||
         ''
     ) || undefined;
 
+  const repairedDriverTiles = Array.isArray(meta?.driverTiles)
+    ? meta!.driverTiles.map((tile) => ({
+        ...tile,
+        label: repairObjectObjectText(String(tile.label || ''), homeName, awayName, preferredSide),
+        value: repairObjectObjectText(String(tile.value || ''), homeName, awayName, preferredSide),
+      }))
+    : undefined;
+
+  const repairedMarketBoard = Array.isArray(meta?.marketBoard)
+    ? meta!.marketBoard.map((entry) => {
+        const entrySide: 'home' | 'away' | undefined =
+          /_AWAY_/.test(String(entry.marketCode || ''))
+            ? 'away'
+            : /_HOME_/.test(String(entry.marketCode || ''))
+            ? 'home'
+            : undefined;
+        const entryScoped = resolveFootballMarketLabelAndScope({
+          marketCode: entry.marketCode,
+          optionType: entry.optionType,
+          marketCategory: entry.marketCategory,
+          rawMarketName: containsObjectObject(entry.marketName) ? undefined : entry.marketName,
+          rawSelection: repairObjectObjectText(String(entry.selection || ''), homeName, awayName, entrySide),
+          homeTeam: homeName,
+          awayTeam: awayName,
+          line: entry.line,
+        });
+        return {
+          ...entry,
+          marketName: containsObjectObject(entry.marketName)
+            ? entryScoped.marketName
+            : cleanDisplayText(entry.marketName),
+          marketScope: containsObjectObject(entry.marketScope)
+            ? entryScoped.marketScope
+            : cleanDisplayText(entry.marketScope || entryScoped.marketScope),
+          selection: containsObjectObject(entry.selection)
+            ? entryScoped.selection
+            : cleanDisplayText(entry.selection),
+        };
+      })
+    : undefined;
+
+  const repairedAlternates = alternates.map((alt) => {
+    const altSide: 'home' | 'away' | undefined =
+      /_AWAY_/.test(String(alt.marketCode || ''))
+        ? 'away'
+        : /_HOME_/.test(String(alt.marketCode || ''))
+        ? 'home'
+        : undefined;
+    const altScoped = resolveFootballMarketLabelAndScope({
+      marketCode: alt.marketCode,
+      rawMarketName: containsObjectObject(alt.marketName) ? undefined : alt.marketName,
+      rawSelection: repairObjectObjectText(String(alt.selection || ''), homeName, awayName, altSide),
+      homeTeam: homeName,
+      awayTeam: awayName,
+    });
+    return {
+      ...alt,
+      marketName: containsObjectObject(alt.marketName)
+        ? altScoped.marketName
+        : cleanDisplayText(alt.marketName),
+      marketScope: containsObjectObject(alt.marketScope)
+        ? altScoped.marketScope
+        : alt.marketScope
+        ? cleanDisplayText(alt.marketScope)
+        : undefined,
+      selection: containsObjectObject(alt.selection)
+        ? altScoped.selection
+        : cleanDisplayText(alt.selection),
+    };
+  });
+
   let loaded: WrittenMatchExplanation = {
     oneLineSummary: firstSentence(fullSummary),
     fullSummary,
-    driverTiles: Array.isArray(meta?.driverTiles) ? meta!.driverTiles : undefined,
-    marketBoard: Array.isArray(meta?.marketBoard) ? meta!.marketBoard : undefined,
+    driverTiles: repairedDriverTiles,
+    marketBoard: repairedMarketBoard,
     h2hPanel: meta?.h2hPanel,
     h2hShadowSummary: meta?.h2hShadowSummary,
-    headlineSelectionReason: meta?.headlineSelectionReason,
+    headlineSelectionReason: meta?.headlineSelectionReason
+      ? repairObjectObjectText(meta.headlineSelectionReason, homeName, awayName, preferredSide)
+      : undefined,
     activePickMarketCode: activeCode,
     activePickMarketScope: activeMarketScope,
     activePickSelection: activeSelRaw,
     activePickProbability: storedCalProb,
     activePickTier: storedTier,
-    reasoning,
-    alternates,
+    reasoning: storedTopPick
+      ? {
+          ...reasoning,
+          homeTeam: homeName,
+          awayTeam: awayName,
+          topPick: {
+            ...storedTopPick,
+            marketName: containsObjectObject(storedTopPick.marketName)
+              ? resolvedScope?.marketName || activeMarketScope
+              : storedTopPick.marketName,
+            marketScope: containsObjectObject(storedTopPick.marketScope)
+              ? resolvedScope?.marketScope || activeMarketScope
+              : storedTopPick.marketScope,
+            selection: containsObjectObject(storedTopPick.selection)
+              ? activeSelRaw
+              : storedTopPick.selection,
+          },
+        }
+      : { ...reasoning, homeTeam: homeName, awayTeam: awayName },
+    alternates: repairedAlternates,
     confidenceTier: storedTier,
     confidenceReason:
       typeof storedTopPick?.confidenceReason === 'string' && storedTopPick.confidenceReason
-        ? storedTopPick.confidenceReason
+        ? repairObjectObjectText(storedTopPick.confidenceReason, homeName, awayName, preferredSide)
         : undefined,
     rawProbability: storedRawProb,
     calibratedProbability: storedCalProb,
@@ -738,7 +843,14 @@ export function persistOrLoadImmutableFootballExplanation(
       marketName: existing?.reasoning?.topPick?.marketName,
       selection: existing?.reasoning?.topPick?.selection,
     });
-  if (existing && !isStaleThinHistory && !isStaleDisabledPreKickoff) {
+  const isPoisonedPreKickoff =
+    isPreKickoff &&
+    existing &&
+    (containsObjectObject(existing.activePickSelection) ||
+      containsObjectObject(existing.activePickMarketScope) ||
+      containsObjectObject(existing.fullSummary) ||
+      containsObjectObject(existing.oneLineSummary));
+  if (existing && !isStaleThinHistory && !isStaleDisabledPreKickoff && !isPoisonedPreKickoff) {
     return existing;
   }
 

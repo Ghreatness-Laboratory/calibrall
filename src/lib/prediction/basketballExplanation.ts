@@ -10,7 +10,7 @@ import {
   WrittenMatchAlternate,
   WrittenMatchExplanation,
 } from '@/types';
-import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
+import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 import { resolveBasketballMarketLabelAndScope } from './marketCatalog';
 import {
   resolveBasketballTargetScope,
@@ -209,8 +209,8 @@ export function generateBasketballExplanation(params: {
   activePickOverride?: BasketballPickCandidate | null;
 }): WrittenMatchExplanation {
   const { fixture, evaluation, activePickOverride } = params;
-  const home = cleanDisplayText(displayName(fixture.homeTeam) || fixture.homeTeam.name);
-  const away = cleanDisplayText(displayName(fixture.awayTeam) || fixture.awayTeam.name);
+  const home = getTeamName(fixture.homeTeam, 'Home');
+  const away = getTeamName(fixture.awayTeam, 'Away');
   const proj = evaluation.projection;
 
   const homeGames = isFiniteNum(proj?.homeGamesPlayed) ? proj.homeGamesPlayed : null;

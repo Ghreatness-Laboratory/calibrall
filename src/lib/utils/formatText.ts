@@ -109,6 +109,38 @@ export function cleanDisplayText(input: unknown): string {
   return cleaned;
 }
 
+export function containsObjectObject(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes(OBJECT_STRING_TOKEN);
+  if (value === null || value === undefined) return false;
+  try {
+    return JSON.stringify(value).includes(OBJECT_STRING_TOKEN);
+  } catch {
+    return false;
+  }
+}
+
+export function repairObjectObjectText(
+  text: string,
+  homeTeam: unknown,
+  awayTeam: unknown,
+  preferSide?: 'home' | 'away'
+): string {
+  if (!text || !text.includes(OBJECT_STRING_TOKEN)) return cleanDisplayText(text);
+  const home = getTeamName(homeTeam, 'Home');
+  const away = getTeamName(awayTeam, 'Away');
+  const fallbackTeam = preferSide === 'away' ? away : home;
+  let repaired = text;
+  // Handle "X vs Y" where one or both are poisoned
+  if (/\[object Object\]\s+vs\s+\[object Object\]/i.test(repaired)) {
+    repaired = repaired.replace(/\[object Object\]\s+vs\s+\[object Object\]/gi, `${home} vs ${away}`);
+  } else {
+    repaired = repaired
+      .replace(/\[object Object\](\s+vs\s+)/gi, `${home}$1`)
+      .replace(/(\s+vs\s+)\[object Object\]/gi, `$1${away}`);
+  }
+  return cleanDisplayText(repaired.replace(/\[object Object\]/g, fallbackTeam));
+}
+
 export function displayName(input: unknown, fallback: string = 'Team'): string {
   return getTeamName(input, fallback);
 }

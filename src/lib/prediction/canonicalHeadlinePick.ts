@@ -6,7 +6,7 @@ import {
   SupportedOptionType,
   WrittenMatchExplanation,
 } from '@/types';
-import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
+import { cleanDisplayText, containsObjectObject, getTeamName } from '@/lib/utils/formatText';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 import { resolveFootballMarketLabelAndScope } from './marketCatalog';
 import {
@@ -173,16 +173,16 @@ export function applyCanonicalTopPick<T extends CanonicalPickContainer>(
     }
 
     if (matched && !isDisabledRecommendationMarket(matched)) {
-      const home = fixtureMeta ? cleanDisplayText(displayName(fixtureMeta.homeTeam)) : undefined;
-      const away = fixtureMeta ? cleanDisplayText(displayName(fixtureMeta.awayTeam)) : undefined;
+      const home = fixtureMeta ? getTeamName(fixtureMeta.homeTeam, 'Home') : undefined;
+      const away = fixtureMeta ? getTeamName(fixtureMeta.awayTeam, 'Away') : undefined;
       const scoped =
         home && away
           ? resolveFootballMarketLabelAndScope({
               marketCode: matched.marketCode,
               optionType: matched.optionType,
               marketCategory: matched.marketCategory,
-              rawMarketName: matched.marketName,
-              rawSelection: matched.selection,
+              rawMarketName: containsObjectObject(matched.marketName) ? undefined : matched.marketName,
+              rawSelection: containsObjectObject(matched.selection) ? '' : matched.selection,
               homeTeam: home,
               awayTeam: away,
               line: matched.line,
@@ -201,12 +201,14 @@ export function applyCanonicalTopPick<T extends CanonicalPickContainer>(
 
       const canonicalTop: MarketPrediction = {
         ...matched,
-        marketScope: writtenExplanation?.activePickMarketScope
-          ? cleanDisplayText(writtenExplanation.activePickMarketScope)
-          : matched.marketScope || scoped?.marketScope,
-        selection: writtenExplanation?.activePickSelection
-          ? cleanDisplayText(writtenExplanation.activePickSelection)
-          : scoped?.selection || matched.selection,
+        marketScope:
+          writtenExplanation?.activePickMarketScope && !containsObjectObject(writtenExplanation.activePickMarketScope)
+            ? cleanDisplayText(writtenExplanation.activePickMarketScope)
+            : (matched.marketScope && !containsObjectObject(matched.marketScope) ? matched.marketScope : scoped?.marketScope),
+        selection:
+          writtenExplanation?.activePickSelection && !containsObjectObject(writtenExplanation.activePickSelection)
+            ? cleanDisplayText(writtenExplanation.activePickSelection)
+            : scoped?.selection || (containsObjectObject(matched.selection) ? '' : matched.selection),
         calibratedProbability: canonicalProb,
         confidenceTier:
           (writtenExplanation?.activePickTier as ConfidenceTier) || matched.confidenceTier,

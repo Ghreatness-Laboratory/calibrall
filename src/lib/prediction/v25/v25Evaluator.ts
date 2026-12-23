@@ -20,7 +20,7 @@ import { FeatureLayerEngine, V25FixtureFeatures } from './featureLayer';
 import { DixonColesV25Engine, V25ScorelineMatrix, COVARIATE_COEFFICIENTS } from './dixonColesV25';
 import { ConfidenceEngine } from './confidenceEngine';
 import { WhyPanelGenerator } from './whyPanel';
-import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
+import { cleanDisplayText, displayName, getTeamName } from '@/lib/utils/formatText';
 import { formatSelectionName, isOptionTypeEnabled, resolveFootballMarketLabelAndScope } from '../marketCatalog';
 import { isMultiGoalsEnabled } from './featureFlags';
 import { getMarketBaseline } from '../baselines';
@@ -963,8 +963,8 @@ export class DixonColesV25Evaluator {
         marketCategory: cand.marketCategory,
         rawMarketName: cand.marketName,
         rawSelection: cand.selection,
-        homeTeam: context.homeTeamName,
-        awayTeam: context.awayTeamName,
+        homeTeam: getTeamName(context.homeTeamName, 'Home'),
+        awayTeam: getTeamName(context.awayTeamName, 'Away'),
         line: cand.line,
         period: cand.period,
         multiGoalsMeta: cand.multiGoalsMeta,
@@ -1760,8 +1760,8 @@ export class DixonColesV25Evaluator {
     const odds = context.verifiedOdds || {};
     const cap = context.leagueCapabilities || getLeagueCapabilities(context.competitionCode);
 
-    const home = displayName(context.homeTeamName);
-    const away = displayName(context.awayTeamName);
+    const home = getTeamName(context.homeTeamName, 'Home');
+    const away = getTeamName(context.awayTeamName, 'Away');
 
     // 1. 1X2 Match Result
     list.push({
@@ -2248,8 +2248,8 @@ export class DixonColesV25Evaluator {
     // 8. Total & Team Disciplinary Cards (Negative Binomial, strictly Over lines — zero under bookings)
     if (cap.hasCards && features.discipline.expectedTotalBookings > 0) {
       const cards = DixonColesV25Engine.calculateCards(features);
-      const homeClean = displayName(context.homeTeamName);
-      const awayClean = displayName(context.awayTeamName);
+      const homeClean = getTeamName(context.homeTeamName, 'Home');
+      const awayClean = getTeamName(context.awayTeamName, 'Away');
       const pairNote =
         features.discipline.pairCardsMultiplier !== 1.0 &&
         features.discipline.h2hCardsCount >= 3 &&

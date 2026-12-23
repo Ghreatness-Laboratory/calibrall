@@ -11,12 +11,14 @@ import { getFixtureLineupState } from '@/lib/data/lineupsService';
 import { formatExpectedValue, formatSelectionName, getRiskTierBadge, formatOdds, resolveFootballMarketLabelAndScope } from '@/lib/prediction/marketCatalog';
 import {
   cleanDisplayText,
+  containsObjectObject,
   displayName,
   formatFullTimeScoreLabel,
   formatLastCheckedLabel,
   formatMatchTime,
   formatSettlementBadgeLabel,
   getTeamName,
+  repairObjectObjectText,
 } from '@/lib/utils/formatText';
 import { settleMarketPrediction, extractMatchStats } from '@/lib/prediction/settlementEngine';
 import { getMarketEvidenceFamily } from '@/lib/prediction/explanationValidator';
@@ -139,18 +141,29 @@ export default function FixtureCard({
     });
   }, [topPrediction, homeName, awayName]);
 
+  const pickSide: 'home' | 'away' | undefined =
+    topPrediction?.side === 'away' || /_AWAY_/.test(String(topPrediction?.marketCode || ''))
+      ? 'away'
+      : topPrediction?.side === 'home' || /_HOME_/.test(String(topPrediction?.marketCode || ''))
+      ? 'home'
+      : undefined;
+  const rawScopeCandidate =
+    activeExplanation?.activePickMarketScope || topPrediction?.marketScope || '';
   const activeMarketScope = cleanDisplayText(
-    activeExplanation?.activePickMarketScope ||
-      topPrediction?.marketScope ||
+    (rawScopeCandidate && !containsObjectObject(rawScopeCandidate) ? rawScopeCandidate : '') ||
       scopedPickMeta?.marketScope ||
       ''
   );
+  const rawSelectionCandidate =
+    activeExplanation?.activePickSelection || topPrediction?.selection || '';
   const scopedPickTitle = topPrediction
     ? cleanDisplayText(
         formatSelectionName(
-          activeExplanation?.activePickSelection ||
+          (rawSelectionCandidate && !containsObjectObject(rawSelectionCandidate)
+            ? rawSelectionCandidate
+            : '') ||
             scopedPickMeta?.selection ||
-            topPrediction.selection
+            repairObjectObjectText(rawSelectionCandidate, homeName, awayName, pickSide)
         )
       )
     : undefined;
@@ -530,7 +543,7 @@ export default function FixtureCard({
           {activeExplanation?.oneLineSummary ? (
             <div className="pt-2 border-t border-[var(--line)] space-y-1">
               <p className="text-[12.5px] leading-[1.5] text-[var(--text-2)]">
-                {cleanDisplayText(activeExplanation.oneLineSummary)}
+                {repairObjectObjectText(activeExplanation.oneLineSummary, homeName, awayName, pickSide)}
               </p>
               <button
                 type="button"

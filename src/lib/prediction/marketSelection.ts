@@ -42,7 +42,7 @@ import {
   isSubstituteOnly,
   resolveFootballMarketLabelAndScope
 } from './marketCatalog';
-import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
+import { cleanDisplayText, displayName, getTeamName } from '@/lib/utils/formatText';
 import { compareFootballPicksByRank, computeFootballPickRankScore, getAlternatePickFamily } from './explanationValidator';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 export { compareFootballPicksByRank, computeFootballPickRankScore, getAlternatePickFamily };
@@ -171,8 +171,10 @@ export function evaluateFixtureMarkets(
     const homeCnt = context.homeSampleMatches ?? context.sampleSizeMatches ?? 0;
     const awayCnt = context.awaySampleMatches ?? context.sampleSizeMatches ?? 0;
     const failedHistory = context.hasRealTeamStrength === false || homeCnt < 10 || awayCnt < 10;
+    const homeLabel = getTeamName(context.homeTeamName, 'Home');
+    const awayLabel = getTeamName(context.awayTeamName, 'Away');
     const fallbackReason = failedHistory
-      ? `Not enough history: ${context.homeTeamName} has ${homeCnt} stored ${homeCnt === 1 ? 'match' : 'matches'} and ${context.awayTeamName} has ${awayCnt} stored ${awayCnt === 1 ? 'match' : 'matches'} (minimum 10 required)`
+      ? `Not enough history: ${homeLabel} has ${homeCnt} stored ${homeCnt === 1 ? 'match' : 'matches'} and ${awayLabel} has ${awayCnt} stored ${awayCnt === 1 ? 'match' : 'matches'} (minimum 10 required)`
       : 'Data recency or pre match completeness check withheld projection';
     return {
       predictions: [],
@@ -738,8 +740,8 @@ export function evaluateFixtureMarkets(
   // =========================================================================
   // 1. MATCH RESULT (1X2)
   // =========================================================================
-  const homeDisplay = displayName(context.homeTeamName);
-  const awayDisplay = displayName(context.awayTeamName);
+  const homeDisplay = getTeamName(context.homeTeamName, 'Home');
+  const awayDisplay = getTeamName(context.awayTeamName, 'Away');
 
   if (isOptionTypeEnabled('win')) {
     const meta = SUPPORTED_OPTIONS_CATALOGUE.win;
@@ -867,7 +869,7 @@ export function evaluateFixtureMarkets(
       optionType: 'draw_no_bet',
       marketCategory: 'draw_no_bet',
       marketName: meta.title,
-      selection: `${context.homeTeamName} DNB`,
+      selection: `${homeDisplay} DNB`,
       period: 'REGULAR_TIME',
       settlementRule: meta.settlementRule,
       modelProbability: goalDist.drawNoBet.home.winProbWithoutPush,
@@ -876,7 +878,7 @@ export function evaluateFixtureMarkets(
       pushProb: goalDist.drawNoBet.home.push,
       lossProb: goalDist.drawNoBet.home.loss,
       confidence: baseConfidence,
-      plainEnglishReason: `${context.homeTeamName} backed by ${(goalDist.drawNoBet.home.winProbWithoutPush * 100).toFixed(0)}% non-draw win rate with stake push on draw.`,
+      plainEnglishReason: `${homeDisplay} backed by ${(goalDist.drawNoBet.home.winProbWithoutPush * 100).toFixed(0)}% non-draw win rate with stake push on draw.`,
       dataPoints: [
         { metricName: 'Win (Excl. Push)', value: `${(goalDist.drawNoBet.home.winProbWithoutPush * 100).toFixed(1)}%` },
         { metricName: 'Push Probability', value: `${(goalDist.drawNoBet.home.push * 100).toFixed(1)}%` }
@@ -888,7 +890,7 @@ export function evaluateFixtureMarkets(
       optionType: 'draw_no_bet',
       marketCategory: 'draw_no_bet',
       marketName: meta.title,
-      selection: `${context.awayTeamName} DNB`,
+      selection: `${awayDisplay} DNB`,
       period: 'REGULAR_TIME',
       settlementRule: meta.settlementRule,
       modelProbability: goalDist.drawNoBet.away.winProbWithoutPush,
@@ -897,7 +899,7 @@ export function evaluateFixtureMarkets(
       pushProb: goalDist.drawNoBet.away.push,
       lossProb: goalDist.drawNoBet.away.loss,
       confidence: baseConfidence,
-      plainEnglishReason: `${context.awayTeamName} holds ${(goalDist.drawNoBet.away.winProbWithoutPush * 100).toFixed(0)}% non-draw rate with draw protection.`,
+      plainEnglishReason: `${awayDisplay} holds ${(goalDist.drawNoBet.away.winProbWithoutPush * 100).toFixed(0)}% non-draw rate with draw protection.`,
       dataPoints: [
         { metricName: 'Win (Excl. Push)', value: `${(goalDist.drawNoBet.away.winProbWithoutPush * 100).toFixed(1)}%` }
       ]
@@ -1427,8 +1429,8 @@ export function evaluateFixtureMarkets(
           marketCode: `AH_HOME_${l}`,
           optionType: 'asian_handicap',
           marketCategory: 'handicap',
-          marketName: `${context.homeTeamName} Asian Handicap`,
-          selection: `${context.homeTeamName} ${lineStr}`,
+          marketName: `${homeDisplay} Asian Handicap`,
+          selection: `${homeDisplay} ${lineStr}`,
           line: l,
           period: 'REGULAR_TIME',
           settlementRule: meta.settlementRule,
@@ -1440,7 +1442,7 @@ export function evaluateFixtureMarkets(
           handicapType: 'asian',
           handicapLine: l,
           confidence: baseConfidence,
-          plainEnglishReason: `${context.homeTeamName} ${lineStr} offers ${(prob * 100).toFixed(0)}% coverage backed by ${effectiveHomeXg.toFixed(2)} home xG.`,
+          plainEnglishReason: `${homeDisplay} ${lineStr} offers ${(prob * 100).toFixed(0)}% coverage backed by ${effectiveHomeXg.toFixed(2)} home xG.`,
           dataPoints: [
             { metricName: 'Win Probability', value: `${(outcome.win * 100).toFixed(1)}%` },
             { metricName: 'Push Probability', value: `${(outcome.push * 100).toFixed(1)}%` }
@@ -1460,8 +1462,8 @@ export function evaluateFixtureMarkets(
           marketCode: `AH_AWAY_${l}`,
           optionType: 'asian_handicap',
           marketCategory: 'handicap',
-          marketName: `${context.awayTeamName} Asian Handicap`,
-          selection: `${context.awayTeamName} ${lineStr}`,
+          marketName: `${awayDisplay} Asian Handicap`,
+          selection: `${awayDisplay} ${lineStr}`,
           line: l,
           period: 'REGULAR_TIME',
           settlementRule: meta.settlementRule,
@@ -1473,7 +1475,7 @@ export function evaluateFixtureMarkets(
           handicapType: 'asian',
           handicapLine: l,
           confidence: baseConfidence,
-          plainEnglishReason: `${context.awayTeamName} ${lineStr} backed by ${(prob * 100).toFixed(0)}% expectation in simulated scorelines.`,
+          plainEnglishReason: `${awayDisplay} ${lineStr} backed by ${(prob * 100).toFixed(0)}% expectation in simulated scorelines.`,
           dataPoints: [
             { metricName: 'Win Probability', value: `${(outcome.win * 100).toFixed(1)}%` }
           ]
@@ -1493,7 +1495,7 @@ export function evaluateFixtureMarkets(
       optionType: 'european_handicap',
       marketCategory: 'handicap',
       marketName: meta.title,
-      selection: `${context.homeTeamName} Win (-1)`,
+      selection: `${homeDisplay} Win (-1)`,
       line: -1,
       period: 'REGULAR_TIME',
       settlementRule: meta.settlementRule,
@@ -1501,7 +1503,7 @@ export function evaluateFixtureMarkets(
       handicapType: 'european',
       handicapLine: -1,
       confidence: baseConfidence,
-      plainEnglishReason: `${context.homeTeamName} to win by 2+ goals supported by ${effectiveHomeXg.toFixed(2)} attack rate.`,
+      plainEnglishReason: `${homeDisplay} to win by 2+ goals supported by ${effectiveHomeXg.toFixed(2)} attack rate.`,
       dataPoints: [{ metricName: 'Multi-Goal Margin Prob', value: `${(goalDist.europeanHandicap[-1].home * 100).toFixed(1)}%` }]
     });
 
@@ -1510,7 +1512,7 @@ export function evaluateFixtureMarkets(
       optionType: 'european_handicap',
       marketCategory: 'handicap',
       marketName: meta.title,
-      selection: `${context.awayTeamName} Win (+1)`,
+      selection: `${awayDisplay} Win (+1)`,
       line: 1,
       period: 'REGULAR_TIME',
       settlementRule: meta.settlementRule,
@@ -1518,7 +1520,7 @@ export function evaluateFixtureMarkets(
       handicapType: 'european',
       handicapLine: 1,
       confidence: baseConfidence,
-      plainEnglishReason: `${context.awayTeamName} win or draw (+1 handicap) covers ${(goalDist.europeanHandicap[-1].away * 100).toFixed(0)}% of scenarios.`,
+      plainEnglishReason: `${awayDisplay} win or draw (+1 handicap) covers ${(goalDist.europeanHandicap[-1].away * 100).toFixed(0)}% of scenarios.`,
       dataPoints: [{ metricName: 'Away (+1) Prob', value: `${(goalDist.europeanHandicap[-1].away * 100).toFixed(1)}%` }]
     });
 
@@ -1572,14 +1574,14 @@ export function evaluateFixtureMarkets(
         marketCode: `TGB_HOME_${b.replace('+', '_plus')}`,
         optionType: 'team_goal_bounds',
         marketCategory: 'goal_bounds',
-        marketName: `${context.homeTeamName} Goal Bounds`,
-        selection: `${context.homeTeamName} ${b} Goals`,
+        marketName: `${homeDisplay} Goal Bounds`,
+        selection: `${homeDisplay} ${b} Goals`,
         goalBand: b,
         period: 'REGULAR_TIME',
         settlementRule: 'Goals scored by home team in regular time.',
         modelProbability: goalDist.teamGoalBounds.home[b],
         confidence: baseConfidence,
-        plainEnglishReason: `${context.homeTeamName} scoring pace (${effectiveHomeXg.toFixed(2)} xG) predicts ${b} goals in ${(goalDist.teamGoalBounds.home[b] * 100).toFixed(0)}% of games.`,
+        plainEnglishReason: `${homeDisplay} scoring pace (${effectiveHomeXg.toFixed(2)} xG) predicts ${b} goals in ${(goalDist.teamGoalBounds.home[b] * 100).toFixed(0)}% of games.`,
         dataPoints: [{ metricName: 'Home Band Prob', value: `${(goalDist.teamGoalBounds.home[b] * 100).toFixed(1)}%` }]
       });
 
@@ -1587,14 +1589,14 @@ export function evaluateFixtureMarkets(
         marketCode: `TGB_AWAY_${b.replace('+', '_plus')}`,
         optionType: 'team_goal_bounds',
         marketCategory: 'goal_bounds',
-        marketName: `${context.awayTeamName} Goal Bounds`,
-        selection: `${context.awayTeamName} ${b} Goals`,
+        marketName: `${awayDisplay} Goal Bounds`,
+        selection: `${awayDisplay} ${b} Goals`,
         goalBand: b,
         period: 'REGULAR_TIME',
         settlementRule: 'Goals scored by away team in regular time.',
         modelProbability: goalDist.teamGoalBounds.away[b],
         confidence: baseConfidence,
-        plainEnglishReason: `${context.awayTeamName} attack (${effectiveAwayXg.toFixed(2)} xG) predicts ${b} goals in ${(goalDist.teamGoalBounds.away[b] * 100).toFixed(0)}% of games.`,
+        plainEnglishReason: `${awayDisplay} attack (${effectiveAwayXg.toFixed(2)} xG) predicts ${b} goals in ${(goalDist.teamGoalBounds.away[b] * 100).toFixed(0)}% of games.`,
         dataPoints: [{ metricName: 'Away Band Prob', value: `${(goalDist.teamGoalBounds.away[b] * 100).toFixed(1)}%` }]
       });
     });
@@ -1655,15 +1657,15 @@ export function evaluateFixtureMarkets(
         marketCode: 'TEAM_CORNERS_HOME_O45',
         optionType: 'corners',
         marketCategory: 'team_corners',
-        marketName: `${context.homeTeamName} Corners`,
-        selection: `${context.homeTeamName} Over 4.5 Corners`,
+        marketName: `${homeDisplay} Corners`,
+        selection: `${homeDisplay} Over 4.5 Corners`,
         line: 4.5,
         period: 'REGULAR_TIME',
         settlementRule: 'Corners taken by home team only in regular time.',
         modelProbability: cornerDist.team.home[4.5].over,
         confidence: baseConfidence === 'VERY_HIGH' ? 'HIGH' : baseConfidence,
         requiresCornerData: true,
-        plainEnglishReason: `${context.homeTeamName} flank deliveries average ${effectiveCornersHome.toFixed(1)} expected home corners.`,
+        plainEnglishReason: `${homeDisplay} flank deliveries average ${effectiveCornersHome.toFixed(1)} expected home corners.`,
         dataPoints: [{ metricName: 'Home Exp Corners', value: effectiveCornersHome.toFixed(1) }]
       });
     }
@@ -1673,15 +1675,15 @@ export function evaluateFixtureMarkets(
         marketCode: 'TEAM_CORNERS_AWAY_O35',
         optionType: 'corners',
         marketCategory: 'team_corners',
-        marketName: `${context.awayTeamName} Corners`,
-        selection: `${context.awayTeamName} Over 3.5 Corners`,
+        marketName: `${awayDisplay} Corners`,
+        selection: `${awayDisplay} Over 3.5 Corners`,
         line: 3.5,
         period: 'REGULAR_TIME',
         settlementRule: 'Corners taken by away team only in regular time.',
         modelProbability: cornerDist.team.away[3.5].over,
         confidence: baseConfidence === 'VERY_HIGH' ? 'HIGH' : baseConfidence,
         requiresCornerData: true,
-        plainEnglishReason: `${context.awayTeamName} counter transitions average ${effectiveCornersAway.toFixed(1)} expected corners.`,
+        plainEnglishReason: `${awayDisplay} counter transitions average ${effectiveCornersAway.toFixed(1)} expected corners.`,
         dataPoints: [{ metricName: 'Away Exp Corners', value: effectiveCornersAway.toFixed(1) }]
       });
     }
@@ -1697,14 +1699,14 @@ export function evaluateFixtureMarkets(
       marketCategory: 'team_corners',
       marketFamily: 'corners',
       marketName: 'Corner Handicap',
-      selection: `${context.homeTeamName} -1.5 Corners`,
+      selection: `${homeDisplay} -1.5 Corners`,
       line: -1.5,
       period: 'REGULAR_TIME',
       settlementRule: 'Home corners minus away corners > 1.5.',
       modelProbability: cornerHandicapProb,
       confidence: baseConfidence,
       requiresCornerData: true,
-      plainEnglishReason: `${context.homeTeamName} projected +${cornerDiff.toFixed(1)} corner differential supports -1.5 corner line.`,
+      plainEnglishReason: `${homeDisplay} projected +${cornerDiff.toFixed(1)} corner differential supports -1.5 corner line.`,
       dataPoints: [{ metricName: 'Corner Differential', value: `+${cornerDiff.toFixed(1)}` }]
     });
 
@@ -1714,14 +1716,14 @@ export function evaluateFixtureMarkets(
       marketCategory: 'team_corners',
       marketFamily: 'corners',
       marketName: 'Corner Handicap',
-      selection: `${context.awayTeamName} +1.5 Corners`,
+      selection: `${awayDisplay} +1.5 Corners`,
       line: 1.5,
       period: 'REGULAR_TIME',
       settlementRule: 'Away corners with +1.5 cushion > home corners.',
       modelProbability: awayCornerHandicapProb,
       confidence: baseConfidence,
       requiresCornerData: true,
-      plainEnglishReason: `${context.awayTeamName} +1.5 corner cushion covers ${(awayCornerHandicapProb * 100).toFixed(0)}% of joint volume distributions.`,
+      plainEnglishReason: `${awayDisplay} +1.5 corner cushion covers ${(awayCornerHandicapProb * 100).toFixed(0)}% of joint volume distributions.`,
       dataPoints: [{ metricName: 'Corner Differential', value: `+${cornerDiff.toFixed(1)}` }]
     });
   }
@@ -1839,7 +1841,7 @@ export function evaluateFixtureMarkets(
       optionType: 'win_draw_combo',
       marketCategory: 'combos',
       marketName: meta.title,
-      selection: `${context.homeTeamName} or Draw & Over 1.5 Goals`,
+      selection: `${homeDisplay} or Draw & Over 1.5 Goals`,
       period: 'REGULAR_TIME',
       settlementRule: meta.settlementRule,
       modelProbability: goalDist.combos.homeOrDrawAndOver15,
@@ -1854,7 +1856,7 @@ export function evaluateFixtureMarkets(
       optionType: 'win_draw_combo',
       marketCategory: 'combos',
       marketName: meta.title,
-      selection: `Draw or ${context.awayTeamName} & Over 1.5 Goals`,
+      selection: `Draw or ${awayDisplay} & Over 1.5 Goals`,
       period: 'REGULAR_TIME',
       settlementRule: meta.settlementRule,
       modelProbability: goalDist.combos.awayOrDrawAndOver15,
@@ -1869,12 +1871,12 @@ export function evaluateFixtureMarkets(
       optionType: 'win_draw_combo',
       marketCategory: 'combos',
       marketName: meta.title,
-      selection: `${context.homeTeamName} Win & Over 1.5 Goals`,
+      selection: `${homeDisplay} Win & Over 1.5 Goals`,
       period: 'REGULAR_TIME',
       settlementRule: meta.settlementRule,
       modelProbability: goalDist.combos.homeWinAndOver15,
       confidence: baseConfidence,
-      plainEnglishReason: `${context.homeTeamName} victory with attacking volume: ${(goalDist.combos.homeWinAndOver15 * 100).toFixed(0)}% model probability.`,
+      plainEnglishReason: `${homeDisplay} victory with attacking volume: ${(goalDist.combos.homeWinAndOver15 * 100).toFixed(0)}% model probability.`,
       dataPoints: [{ metricName: 'Combo Prob', value: `${(goalDist.combos.homeWinAndOver15 * 100).toFixed(1)}%` }]
     });
 
@@ -1884,7 +1886,7 @@ export function evaluateFixtureMarkets(
       optionType: 'win_draw_combo',
       marketCategory: 'combos',
       marketName: meta.title,
-      selection: `${context.homeTeamName} Win & BTTS`,
+      selection: `${homeDisplay} Win & BTTS`,
       period: 'REGULAR_TIME',
       settlementRule: meta.settlementRule,
       modelProbability: goalDist.combos.homeWinAndBttsYes,
@@ -1899,7 +1901,7 @@ export function evaluateFixtureMarkets(
       optionType: 'win_draw_combo',
       marketCategory: 'combos',
       marketName: meta.title,
-      selection: `${context.homeTeamName} or Draw & Under 3.5 Goals`,
+      selection: `${homeDisplay} or Draw & Under 3.5 Goals`,
       period: 'REGULAR_TIME',
       settlementRule: meta.settlementRule,
       modelProbability: goalDist.combos.homeOrDrawAndUnder35,
@@ -2138,8 +2140,8 @@ export function evaluateFixtureMarkets(
       marketCategory: c.marketCategory,
       rawMarketName: c.marketName,
       rawSelection: c.selection,
-      homeTeam: context.homeTeamName,
-      awayTeam: context.awayTeamName,
+      homeTeam: homeDisplay,
+      awayTeam: awayDisplay,
       line: c.line,
       period: c.period,
       side: c.side,

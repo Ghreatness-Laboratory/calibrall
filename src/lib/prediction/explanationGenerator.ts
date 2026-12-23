@@ -15,7 +15,7 @@ import {
   WrittenMatchAlternate,
   WrittenMatchExplanation,
 } from '@/types';
-import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
+import { cleanDisplayText, containsObjectObject, getTeamName } from '@/lib/utils/formatText';
 import { getEquivalentCanonicalKey } from './marketMonitor';
 import { getLeagueCalibratedConfig, getLeagueCapabilities } from './calibratedParams';
 import {
@@ -193,12 +193,8 @@ export function buildFootballMarketBoard(params: {
   const { fixture, predictions, topPick, context, isThinHistory = false, isStaleData = false } = params;
   const compCode = fixture?.competition?.code || context?.competitionCode || 'PL';
   const cap = context?.leagueCapabilities || getLeagueCapabilities(compCode);
-  const home = cleanDisplayText(
-    (fixture ? displayName(fixture.homeTeam) || fixture.homeTeam.name : context?.homeTeamName) || 'Home'
-  );
-  const away = cleanDisplayText(
-    (fixture ? displayName(fixture.awayTeam) || fixture.awayTeam.name : context?.awayTeamName) || 'Away'
-  );
+  const home = getTeamName(fixture ? fixture.homeTeam : context?.homeTeamName, 'Home');
+  const away = getTeamName(fixture ? fixture.awayTeam : context?.awayTeamName, 'Away');
 
   const entries: MarketBoardEntry[] = [];
   const seenCodes = new Set<string>();
@@ -229,7 +225,10 @@ export function buildFootballMarketBoard(params: {
       side: p.side,
       multiGoalsMeta: p.multiGoalsMeta,
     });
-    const resolvedScope = p.marketScope ? cleanDisplayText(p.marketScope) : scopedLabel.marketScope;
+    const resolvedScope =
+      p.marketScope && !containsObjectObject(p.marketScope)
+        ? cleanDisplayText(p.marketScope)
+        : scopedLabel.marketScope;
     const isTeamLegacy =
       !p.selection.toLowerCase().includes('team ') &&
       (scopedLabel.marketScope !== 'Match goals' &&
@@ -257,11 +256,17 @@ export function buildFootballMarketBoard(params: {
 
     entries.push({
       marketCode: p.marketCode,
-      marketName: p.marketName ? cleanDisplayText(p.marketName) : scopedLabel.marketName,
+      marketName:
+        p.marketName && !containsObjectObject(p.marketName)
+          ? cleanDisplayText(p.marketName)
+          : scopedLabel.marketName,
       marketScope: resolvedScope,
       optionType: p.optionType,
       marketCategory: p.marketCategory,
-      selection: isTeamLegacy ? scopedLabel.selection : cleanDisplayText(p.selection),
+      selection:
+        isTeamLegacy || containsObjectObject(p.selection)
+          ? scopedLabel.selection
+          : cleanDisplayText(p.selection),
       calibratedProbability: calRounded,
       recommended: classification.recommended,
       isTopPick: classification.isTopPick,
@@ -647,7 +652,10 @@ export function selectTopFootballAlternates(
       !p.selection.toLowerCase().includes('team ') &&
       scopedLabel.marketName.toLowerCase().includes('team ');
 
-    const selClean = isTeamLegacy ? scopedLabel.selection : cleanDisplayText(p.selection);
+    const selClean =
+      isTeamLegacy || containsObjectObject(p.selection)
+        ? scopedLabel.selection
+        : cleanDisplayText(p.selection);
     const selLower = selClean.toLowerCase();
     if (seenSelections.has(selLower)) continue;
 
@@ -668,8 +676,14 @@ export function selectTopFootballAlternates(
 
     out.push({
       marketCode: p.marketCode,
-      marketName: p.marketName ? cleanDisplayText(p.marketName) : scopedLabel.marketName,
-      marketScope: p.marketScope ? cleanDisplayText(p.marketScope) : scopedLabel.marketScope,
+      marketName:
+        p.marketName && !containsObjectObject(p.marketName)
+          ? cleanDisplayText(p.marketName)
+          : scopedLabel.marketName,
+      marketScope:
+        p.marketScope && !containsObjectObject(p.marketScope)
+          ? cleanDisplayText(p.marketScope)
+          : scopedLabel.marketScope,
       selection: selClean,
       probability: Number(effProb.toFixed(4)),
       confidenceTier: p.confidenceTier,
@@ -1056,8 +1070,8 @@ export function generateFootballExplanation(params: {
   headlineSelectionReason?: string;
 }): WrittenMatchExplanation {
   const { fixture, evaluation, context } = params;
-  const home = cleanDisplayText(displayName(fixture.homeTeam) || fixture.homeTeam.name);
-  const away = cleanDisplayText(displayName(fixture.awayTeam) || fixture.awayTeam.name);
+  const home = getTeamName(fixture.homeTeam, 'Home');
+  const away = getTeamName(fixture.awayTeam, 'Away');
 
   const rawHomeSamples =
     context?.homeSampleMatches ??
@@ -1221,14 +1235,15 @@ export function generateFootballExplanation(params: {
       })
     : null;
   const topMarketScope = topPick
-    ? topPick.marketScope
+    ? topPick.marketScope && !containsObjectObject(topPick.marketScope)
       ? cleanDisplayText(topPick.marketScope)
       : scopedTopLabel?.marketScope
     : undefined;
   const shouldNormalizeTopSelection = Boolean(
     topPick &&
       scopedTopLabel &&
-      ((fbScope.isTeamScoped && !topPick.selection.toLowerCase().includes('team ')) ||
+      (containsObjectObject(topPick.selection) ||
+        (fbScope.isTeamScoped && !topPick.selection.toLowerCase().includes('team ')) ||
         (fbScope.isFirstHalf && !topPick.selection.includes(':')))
   );
 
@@ -2368,8 +2383,8 @@ export function generateBasketballExplanation(params: {
   activePickOverride?: BasketballPickCandidate | null;
 }): WrittenMatchExplanation {
   const { fixture, evaluation, activePickOverride } = params;
-  const home = cleanDisplayText(displayName(fixture.homeTeam) || fixture.homeTeam.name);
-  const away = cleanDisplayText(displayName(fixture.awayTeam) || fixture.awayTeam.name);
+  const home = getTeamName(fixture.homeTeam, 'Home');
+  const away = getTeamName(fixture.awayTeam, 'Away');
   const proj = evaluation.projection;
 
   const homeGames = isFiniteNum(proj?.homeGamesPlayed) ? proj.homeGamesPlayed : null;
