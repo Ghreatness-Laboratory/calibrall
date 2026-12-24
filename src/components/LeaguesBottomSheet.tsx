@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Search, X } from 'lucide-react';
 import {
@@ -112,6 +112,10 @@ export default function LeaguesBottomSheet({
   const [mounted, setMounted] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [draftIds, setDraftIds] = useState<string[]>(selectedIds);
+  const onCloseRef = useRef(onClose);
+  const selectedIdsRef = useRef(selectedIds);
+  onCloseRef.current = onClose;
+  selectedIdsRef.current = selectedIds;
 
   useEffect(() => {
     setMounted(true);
@@ -119,11 +123,11 @@ export default function LeaguesBottomSheet({
 
   useEffect(() => {
     if (!open) return;
-    setDraftIds(selectedIds.map((id) => id.toLowerCase()));
+    setDraftIds(selectedIdsRef.current.map((id) => id.toLowerCase()));
     setSearchQuery('');
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', handleKeyDown);
     const prevOverflow = document.body.style.overflow;
@@ -132,7 +136,7 @@ export default function LeaguesBottomSheet({
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = prevOverflow;
     };
-  }, [open, selectedIds, onClose]);
+  }, [open]);
 
   const allCompetitions = useMemo(() => {
     const seen = new Map<string, CompetitionWithCount>();

@@ -317,9 +317,6 @@ export function useLiveFixtures(
       const browserOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
 
       try {
-        if (append) setIsLoadingMore(true);
-        else setIsLoading(true);
-
         const query = new URLSearchParams();
         query.set('sport', sport);
         query.set('page', String(targetPage));
@@ -332,10 +329,15 @@ export function useLiveFixtures(
         if (view) query.set('view', view);
         if (timeZone) query.set('tz', timeZone);
 
-        const res = await fetchFixturesDeduplicated(
-          `/api/v1/fixtures?${query.toString()}`,
-          force || append
-        );
+        const requestUrl = `/api/v1/fixtures?${query.toString()}`;
+        const cachedEntry =
+          !force && !append ? recentLiveFixtureResponses.get(requestUrl) : undefined;
+        const hasFreshCache = Boolean(cachedEntry && cachedEntry.expiresAt > Date.now());
+
+        if (append) setIsLoadingMore(true);
+        else if (!hasFreshCache && fixturesRef.current.length === 0) setIsLoading(true);
+
+        const res = await fetchFixturesDeduplicated(requestUrl, force || append);
         const { json, text, swSavedCopyHeader, swServerError, swServerStatus } = res;
         lastFetchedAtRef.current = Date.now();
 
@@ -493,11 +495,38 @@ export function useLiveFixtures(
   }, [fetchPage, hasMore, isLoadingMore]);
 
   useEffect(() => {
+    const query = new URLSearchParams();
+    query.set('sport', sport);
+    query.set('page', '1');
+    query.set('limit', String(safeLimit));
+    if (normalizedCompId && normalizedCompId !== 'ALL') {
+      query.set('competition_id', normalizedCompId);
+    }
+    if (status && status !== 'ALL') query.set('status', status);
+    if (day && day !== 'ALL') query.set('day', day);
+    if (view) query.set('view', view);
+    if (timeZone) query.set('tz', timeZone);
+    const requestUrl = `/api/v1/fixtures?${query.toString()}`;
+    const cachedEntry = recentLiveFixtureResponses.get(requestUrl);
+    const hasFreshCache = Boolean(cachedEntry && cachedEntry.expiresAt > Date.now());
+
     const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day, view, timeZone);
-    const stored = readSavedFixturesFromStorage(storageKey);
+    const stored = !hasFreshCache ? readSavedFixturesFromStorage(storageKey) : null;
     pageRef.current = 1;
     setPage(1);
-    if (stored) {
+    if (hasFreshCache && cachedEntry?.payload?.json && Array.isArray(cachedEntry.payload.json.data)) {
+      const cList = cachedEntry.payload.json.data as Fixture[];
+      const cEvals =
+        cachedEntry.payload.json.evaluations && typeof cachedEntry.payload.json.evaluations === 'object'
+          ? cachedEntry.payload.json.evaluations
+          : {};
+      fixturesRef.current = cList;
+      evaluationsRef.current = cEvals;
+      setFixtures(cList);
+      setTotal(typeof cachedEntry.payload.json.total === 'number' ? cachedEntry.payload.json.total : cList.length);
+      setEvaluations(cEvals);
+      setIsLoading(false);
+    } else if (stored) {
       fixturesRef.current = stored.fixtures;
       evaluationsRef.current = stored.evaluations || {};
       lastUpdatedRef.current = stored.lastUpdated || '';
@@ -513,7 +542,7 @@ export function useLiveFixtures(
       setEvaluations({});
     }
     load();
-  }, [normalizedCompId, status, sport, day, view, timeZone, load]);
+  }, [normalizedCompId, status, sport, day, view, timeZone, safeLimit, load]);
 
   return {
     fixtures,

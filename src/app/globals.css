@@ -88,7 +88,6 @@
 /* Standard document scrolling without root overflow or overscroll traps */
 html {
   background-color: var(--bg);
-  scroll-behavior: smooth;
   scroll-padding-top: calc(var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px))) + 16px);
 }
 

@@ -43,6 +43,41 @@ type BasketballMarketFilter = BasketballMarketGroupFilter;
 
 const COMP_STORAGE_PREFIX = 'calibrall_selected_competitions_v1:';
 
+function LiveClock() {
+  const [timeText, setTimeText] = useState<string>('');
+
+  useEffect(() => {
+    const updateClock = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = new Date();
+      setTimeText(
+        now.toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        })
+      );
+    };
+    updateClock();
+    const id = setInterval(updateClock, 60000);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', updateClock);
+    }
+    return () => {
+      clearInterval(id);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', updateClock);
+      }
+    };
+  }, []);
+
+  return (
+    <span className="tabular-nums font-medium" suppressHydrationWarning>
+      {timeText || '00:00'}
+    </span>
+  );
+}
+
 function MatchesPageInner() {
   const { sport, isSwitching } = useSport();
   const isBasketball = sport === 'basketball';
@@ -67,41 +102,18 @@ function MatchesPageInner() {
   const [showUnmappedDetails, setShowUnmappedDetails] = useState<boolean>(false);
   const [filtersSheetOpen, setFiltersSheetOpen] = useState<boolean>(false);
   const [leaguesSheetOpen, setLeaguesSheetOpen] = useState<boolean>(false);
-  const [utcTime, setUtcTime] = useState<string>('');
   const [clientTz, setClientTz] = useState<string>('UTC');
   const [tzHydrated, setTzHydrated] = useState<boolean>(false);
   const [nextGames, setNextGames] = useState<Fixture[]>([]);
   const [nextGamesEvals, setNextGamesEvals] = useState<Record<string, any>>({});
   const [isLoadingNextGames, setIsLoadingNextGames] = useState<boolean>(false);
 
+  const closeFiltersSheet = useCallback(() => setFiltersSheetOpen(false), []);
+  const closeLeaguesSheet = useCallback(() => setLeaguesSheetOpen(false), []);
+
   useEffect(() => {
     setClientTz(getClientTimeZone());
     setTzHydrated(true);
-  }, []);
-
-  useEffect(() => {
-    const updateClock = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      const now = new Date();
-      setUtcTime(
-        now.toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false,
-        })
-      );
-    };
-    updateClock();
-    const id = setInterval(updateClock, 60000);
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', updateClock);
-    }
-    return () => {
-      clearInterval(id);
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', updateClock);
-      }
-    };
   }, []);
 
   // Debounce top search input (immediate clear when empty)
@@ -146,9 +158,13 @@ function MatchesPageInner() {
         const restored = normalizeSelectedCompetitionIds(saved, sport);
         setSelectedCompIds(restored);
         if (restored.length > 0) {
+          const currentQs = searchParams.toString();
           const nextParams = new URLSearchParams(Array.from(searchParams.entries()));
           nextParams.set('competition', restored.join(','));
-          router.replace(`${pathname}?${nextParams.toString()}`, { scroll: false });
+          const nextQs = nextParams.toString();
+          if (nextQs !== currentQs) {
+            router.replace(`${pathname}?${nextQs}`, { scroll: false });
+          }
         }
         return;
       }
@@ -158,11 +174,14 @@ function MatchesPageInner() {
 
     setSelectedCompIds([]);
     if (hadForeignSportParam) {
+      const currentQs = searchParams.toString();
       const nextParams = new URLSearchParams(Array.from(searchParams.entries()));
       nextParams.delete('competition');
       nextParams.delete('competition_id');
-      const qs = nextParams.toString();
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      const nextQs = nextParams.toString();
+      if (nextQs !== currentQs) {
+        router.replace(nextQs ? `${pathname}?${nextQs}` : pathname, { scroll: false });
+      }
     }
   }, [sport, searchParams, pathname, router]);
 
@@ -774,7 +793,7 @@ function MatchesPageInner() {
     <div className="space-y-4 pb-1">
       {/* Sticky Compact Header: Underlined Tabs + Leagues/Filters + Date Chips */}
       <div
-        className="sticky z-20 -mx-4 px-4 bg-[var(--bg-sticky)] backdrop-blur-sm border-b border-[var(--line)]"
+        className="sticky z-20 -mx-4 px-4 bg-[var(--bg-sticky)] backdrop-blur-sm border-b border-[var(--line)] transition-[top] duration-200 ease-out"
         style={{
           top: 'calc(var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px))) + var(--sport-bar-offset, 0px))',
         }}
@@ -929,9 +948,7 @@ function MatchesPageInner() {
             <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />
             <span>Model live</span>
           </div>
-          <span className="tabular-nums font-medium" suppressHydrationWarning>
-            {utcTime || '00:00'}
-          </span>
+          <LiveClock />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -991,9 +1008,9 @@ function MatchesPageInner() {
         open={filtersSheetOpen}
         title="Filters"
         subtitle={`${displayedCount} ${activeTab === 'results' ? 'results' : isBasketball ? 'matchups' : 'fixtures'} shown`}
-        onClose={() => setFiltersSheetOpen(false)}
+        onClose={closeFiltersSheet}
         onReset={handleClearFilters}
-        onApply={() => setFiltersSheetOpen(false)}
+        onApply={closeFiltersSheet}
         applyLabel={`Show ${displayedCount}`}
         testId="fixtures-filters-sheet"
       >
@@ -1215,7 +1232,7 @@ function MatchesPageInner() {
         groups={compGroups}
         selectedIds={selectedCompIds}
         totalFixturesCount={totalCompetitionsFixtures}
-        onClose={() => setLeaguesSheetOpen(false)}
+        onClose={closeLeaguesSheet}
         onApply={applyCompetitionIds}
       />
 
@@ -1612,8 +1629,8 @@ function MatchesPageInner() {
           })}
         </div>
       ) : !storedHistoryMode && (error || !liveDataAvailable) && fixtures.length === 0 ? (
-        <div className="border border-[var(--danger)]/30 bg-[var(--danger-soft)] rounded-[18px] p-6 text-center space-y-3">
-          <div className="w-[46px] h-[46px] rounded-full bg-[var(--danger)]/20 text-[var(--danger)] flex items-center justify-center mx-auto">
+        <div className="border border-[var(--line)] bg-[var(--danger-soft)] rounded-[18px] p-6 text-center space-y-3">
+          <div className="w-[46px] h-[46px] rounded-full bg-[var(--danger-soft)] text-[var(--danger)] flex items-center justify-center mx-auto">
             <AlertCircle className="w-6 h-6" />
           </div>
           <div className="font-display text-[16px] font-bold text-[var(--text)]">

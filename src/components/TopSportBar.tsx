@@ -17,11 +17,13 @@ const SPORT_BAR_PREFIXES = [
   '/saved',
 ];
 
+const SPORT_BAR_HEIGHT_PX = 57;
+
 export default function TopSportBar() {
   const pathname = usePathname();
   const { isAuthenticated } = useAuth();
-  const barRef = useRef<HTMLDivElement>(null);
   const lastScrollYRef = useRef<number>(0);
+  const hiddenRef = useRef<boolean>(false);
   const [isCompactHidden, setIsCompactHidden] = useState<boolean>(false);
 
   const shouldShow =
@@ -31,97 +33,109 @@ export default function TopSportBar() {
     ) &&
     !/^\/matches\/[^/]+$/.test(pathname);
 
+  const applyHidden = (nextHidden: boolean) => {
+    if (hiddenRef.current === nextHidden) return;
+    hiddenRef.current = nextHidden;
+    setIsCompactHidden(nextHidden);
+    if (typeof document !== 'undefined') {
+      document.documentElement.style.setProperty(
+        '--sport-bar-offset',
+        nextHidden ? '0px' : `${SPORT_BAR_HEIGHT_PX}px`
+      );
+    }
+  };
+
   // Reset visibility when navigating between routes
   useEffect(() => {
+    hiddenRef.current = false;
     setIsCompactHidden(false);
     if (typeof window !== 'undefined') {
-      lastScrollYRef.current = window.scrollY;
+      lastScrollYRef.current = Math.max(0, window.scrollY);
     }
-  }, [pathname]);
+    if (typeof document !== 'undefined') {
+      document.documentElement.style.setProperty(
+        '--sport-bar-offset',
+        shouldShow ? `${SPORT_BAR_HEIGHT_PX}px` : '0px'
+      );
+    }
+  }, [pathname, shouldShow]);
 
-  // Hide sport pills on scroll down, show on scroll up
+  // Ensure offset resets to 0 on unmount
+  useEffect(() => {
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.documentElement.style.setProperty('--sport-bar-offset', '0px');
+      }
+    };
+  }, []);
+
+  // GPU-composited hide on scroll down, show on scroll up (no layout height shift)
   useEffect(() => {
     if (!shouldShow || typeof window === 'undefined') return;
-    lastScrollYRef.current = window.scrollY;
+    lastScrollYRef.current = Math.max(0, window.scrollY);
 
-    let ticking = false;
+    let rafId: number | null = null;
     const onScroll = () => {
-      if (ticking) return;
-      ticking = true;
-      window.requestAnimationFrame(() => {
-        const y = window.scrollY;
-        const delta = y - lastScrollYRef.current;
-
-        if (y < 48) {
-          setIsCompactHidden(false);
-        } else if (delta > 8) {
-          setIsCompactHidden(true);
-        } else if (delta < -8) {
-          setIsCompactHidden(false);
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const y = Math.max(0, window.scrollY);
+        const maxScroll = Math.max(
+          0,
+          document.documentElement.scrollHeight - window.innerHeight
+        );
+        // Ignore rubber-band overscroll bounce at the bottom edge
+        if (maxScroll > 0 && y >= maxScroll - 40) {
+          lastScrollYRef.current = y;
+          return;
         }
 
-        lastScrollYRef.current = y;
-        ticking = false;
+        const delta = y - lastScrollYRef.current;
+
+        if (y < 64) {
+          applyHidden(false);
+          lastScrollYRef.current = y;
+        } else if (delta > 16) {
+          applyHidden(true);
+          lastScrollYRef.current = y;
+        } else if (delta < -16) {
+          applyHidden(false);
+          lastScrollYRef.current = y;
+        }
       });
     };
 
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       window.removeEventListener('scroll', onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
   }, [shouldShow]);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    if (!shouldShow || !barRef.current) {
-      document.documentElement.style.setProperty('--sport-bar-offset', '0px');
-      return;
-    }
-
-    if (isCompactHidden) {
-      document.documentElement.style.setProperty('--sport-bar-offset', '0px');
-      return;
-    }
-
-    const updateOffset = () => {
-      if (isCompactHidden) {
-        document.documentElement.style.setProperty('--sport-bar-offset', '0px');
-        return;
-      }
-      const rect = barRef.current?.getBoundingClientRect();
-      if (rect && rect.height > 0) {
-        document.documentElement.style.setProperty('--sport-bar-offset', `${Math.ceil(rect.height)}px`);
-      }
-    };
-
-    updateOffset();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateOffset) : null;
-    ro?.observe(barRef.current);
-    window.addEventListener('resize', updateOffset);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener('resize', updateOffset);
-      document.documentElement.style.setProperty('--sport-bar-offset', '0px');
-    };
-  }, [shouldShow, isCompactHidden]);
 
   if (!shouldShow) {
     return null;
   }
 
   return (
-    <div
-      ref={barRef}
-      data-testid="persistent-sport-switcher"
-      aria-hidden={isCompactHidden}
-      className={`sticky z-30 -mx-4 px-4 bg-[var(--bg-sticky)] backdrop-blur-sm overflow-hidden transition-[max-height,opacity,padding] duration-200 ease-out ${
-        isCompactHidden
-          ? 'max-h-0 opacity-0 py-0 pointer-events-none border-b border-transparent'
-          : 'max-h-[60px] opacity-100 py-2 border-b border-[var(--line)]'
-      }`}
-      style={{ top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))' }}
-    >
-      <SportSwitcher />
-    </div>
+    <>
+      {/* Constant-height spacer in document flow so hiding the bar never shifts scrollY */}
+      <div aria-hidden="true" style={{ height: `${SPORT_BAR_HEIGHT_PX}px` }} />
+
+      <div
+        data-testid="persistent-sport-switcher"
+        aria-hidden={isCompactHidden}
+        className={`fixed left-0 right-0 z-30 bg-[var(--bg-sticky)] backdrop-blur-sm border-b border-[var(--line)] transition-transform duration-200 ease-out will-change-transform ${
+          isCompactHidden ? '-translate-y-full pointer-events-none' : 'translate-y-0'
+        }`}
+        style={{
+          top: 'var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px)))',
+          height: `${SPORT_BAR_HEIGHT_PX}px`,
+        }}
+      >
+        <div className="max-w-[430px] md:max-w-4xl lg:max-w-7xl mx-auto px-4 h-full flex items-center">
+          <SportSwitcher />
+        </div>
+      </div>
+    </>
   );
 }
