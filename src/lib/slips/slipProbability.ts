@@ -469,6 +469,12 @@ export function buildSlipObject(params: {
     isHighTarget || sortedLegs.length >= 8
       ? 'Bookmakers cap maximum legs and maximum payout limits on large accumulators.'
       : null;
+  const longSlipNote =
+    sortedLegs.length >= 6
+      ? `Long slips rarely hit. Joint chance is ${cal.estimatedHitChancePct.toFixed(
+          cal.estimatedHitChancePct < 1 ? 2 : 1
+        )}%.`
+      : null;
 
   const fairChancePct = Math.round((1 / Math.max(1.01, combinedOdds)) * 1000) / 10;
   const hitChanceRangePct = computeHitChanceRangePct(sortedLegs, cal.estimatedHitChancePct);
@@ -571,9 +577,13 @@ export function buildSlipObject(params: {
       )}%), then applies thin history and uncertainty checks.`
     ),
     honestNotice: cleanDisplayText(
-      `Every slip carries loss risk. At combined odds of ${combinedOdds.toFixed(
-        2
-      )}, 1 divided by odds implies ${fairChancePct.toFixed(1)}%.`
+      longSlipNote
+        ? `${longSlipNote} At combined odds of ${combinedOdds.toFixed(
+            2
+          )}, 1 divided by odds implies ${fairChancePct.toFixed(1)}%.`
+        : `Every slip carries loss risk. At combined odds of ${combinedOdds.toFixed(
+            2
+          )}, 1 divided by odds implies ${fairChancePct.toFixed(1)}%.`
     ),
     responsibleFooter: '18+ · Gamble responsibly',
     createdAt: params.nowIso,
@@ -594,6 +604,8 @@ export function validateSlipAgainstFilters(
     nowMs?: number;
     skipDayFilter?: boolean;
     maxLegsAllowed?: number;
+    exactLegs?: number | null;
+    includeLowerTier?: boolean;
   }
 ): { valid: boolean; reasons: string[] } {
   const reasons: string[] = [];
@@ -601,9 +613,20 @@ export function validateSlipAgainstFilters(
   const maxAge = request.maxPriceAgeMinutes ?? SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes;
   const risk = normalizeSlipRiskLevel(request.riskLevel);
   const riskCfg = SLIP_RISK_RULES[risk];
+  const minAllowedLegs =
+    typeof options?.exactLegs === 'number' && options.exactLegs >= 1
+      ? options.exactLegs
+      : SLIP_BUILDER_GLOBAL_BOUNDS.minLegs;
 
-  if (slip.legs.length < SLIP_BUILDER_GLOBAL_BOUNDS.minLegs) {
-    reasons.push(`Fewer than ${SLIP_BUILDER_GLOBAL_BOUNDS.minLegs} leg`);
+  if (slip.legs.length < minAllowedLegs) {
+    reasons.push(`Fewer than ${minAllowedLegs} legs`);
+  }
+  if (
+    typeof options?.exactLegs === 'number' &&
+    options.exactLegs >= 1 &&
+    slip.legs.length !== options.exactLegs
+  ) {
+    reasons.push(`Expected exactly ${options.exactLegs} legs, got ${slip.legs.length}`);
   }
   if (
     typeof options?.maxLegsAllowed === 'number' &&
@@ -664,7 +687,7 @@ export function validateSlipAgainstFilters(
       reasons.push(`Unqualified tier (${leg.confidenceTier})`);
     }
     if (risk !== 'bold') {
-      if (leg.confidenceTier === 'LOW') {
+      if (leg.confidenceTier === 'LOW' && !options?.includeLowerTier) {
         reasons.push(`Low tier allowed only in Risky mode (${leg.matchId})`);
       }
       if (leg.isSpeculative) {

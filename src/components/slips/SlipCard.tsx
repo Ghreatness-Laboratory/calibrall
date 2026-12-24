@@ -408,9 +408,20 @@ export default function SlipCard({
 
       {/* Kickoff within 30 minutes warning notice */}
       {slip.startsSoonNotice && (
-        <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/45 flex items-start gap-2 text-[12px] font-semibold text-[var(--text)]">
+        <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--line)] flex items-start gap-2 text-[12px] font-semibold text-[var(--text)]">
           <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
           <span>{cleanDisplayText(slip.startsSoonNotice)}</span>
+        </div>
+      )}
+
+      {/* Long slip honest warning (6+ legs) */}
+      {slip.legs.length >= 6 && (
+        <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--line)] flex items-start gap-2 text-[12px] font-semibold text-[var(--text)] tabular-nums">
+          <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+          <span>
+            Long slips rarely hit. Joint chance is{' '}
+            {slip.estimatedHitChancePct.toFixed(slip.estimatedHitChancePct < 1 ? 2 : 1)}%.
+          </span>
         </div>
       )}
 
@@ -660,8 +671,8 @@ export default function SlipCard({
                       )}
                     </>
                   ) : (
-                    <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[var(--medium)] font-semibold text-[10.5px]">
-                      Fair odds (model)
+                    <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--medium-soft)] border border-[var(--line)] text-[var(--medium)] font-semibold text-[10.5px]">
+                      Fair odds (no live price)
                     </span>
                   )}
                 </span>

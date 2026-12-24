@@ -203,7 +203,8 @@ export function getSlipScannerTierPolicy(
 
 export const SLIP_BUILDER_GLOBAL_BOUNDS = {
   minLegs: 2,
-  maxLegs: 10,
+  maxLegs: 20,
+  defaultAutoMaxLegs: 15,
   minTargetOdds: 1.5,
   maxTargetOdds: 50,
   minLegOdds: 1.08,
@@ -211,7 +212,7 @@ export const SLIP_BUILDER_GLOBAL_BOUNDS = {
   minCalibratedProbability: 0.35,
   maxPriceAgeMinutes: 180,
   maxSameLeagueLegs: 3,
-  targetToleranceRatio: 0.25,
+  targetToleranceRatio: 0.15,
 };
 
 export const BOLD_LEG_CONFIG = {
@@ -239,7 +240,7 @@ export const SLIP_RISK_RULES: Record<
     label: 'Lower risk',
     description: 'Higher hit-chance legs with conservative odds.',
     minLegs: 2,
-    maxLegs: 6,
+    maxLegs: 15,
     minLegProb: 0.62,
     maxLegProb: 0.96,
     minCalibratedProbability: 0.62,
@@ -251,7 +252,7 @@ export const SLIP_RISK_RULES: Record<
     label: 'Lower risk',
     description: 'Higher hit-chance legs with conservative odds.',
     minLegs: 2,
-    maxLegs: 6,
+    maxLegs: 15,
     minLegProb: 0.62,
     maxLegProb: 0.96,
     minCalibratedProbability: 0.62,
@@ -263,7 +264,7 @@ export const SLIP_RISK_RULES: Record<
     label: 'Balanced',
     description: 'Mix of probability and price across leagues.',
     minLegs: 2,
-    maxLegs: 8,
+    maxLegs: 15,
     minLegProb: 0.5,
     maxLegProb: 0.9,
     minCalibratedProbability: 0.5,
@@ -275,7 +276,7 @@ export const SLIP_RISK_RULES: Record<
     label: 'Risky',
     description: 'Wider odds range targeting higher combined prices.',
     minLegs: 2,
-    maxLegs: 10,
+    maxLegs: 20,
     minLegProb: 0.32,
     maxLegProb: 0.8,
     minCalibratedProbability: 0.32,
@@ -318,19 +319,11 @@ export function normalizeSlipRiskLevel(input?: string | null): SlipRiskLevel {
 }
 
 export function getMaxLegsForTargetOdds(
-  targetOdds: number,
+  _targetOdds: number,
   _style?: string,
-  riskLevel?: SlipRiskLevel | string
+  _riskLevel?: SlipRiskLevel | string
 ): number {
-  const risk = normalizeSlipRiskLevel(riskLevel);
-  const t = Number(targetOdds) || 3;
-  if (risk === 'safe' || risk === 'lower_risk') {
-    return t <= 2.5 ? 4 : t <= 5 ? 6 : 8;
-  }
-  if (risk === 'bold') {
-    return t <= 5 ? 4 : t <= 15 ? 7 : 10;
-  }
-  return t <= 3 ? 4 : t <= 8 ? 6 : 8;
+  return SLIP_BUILDER_GLOBAL_BOUNDS.defaultAutoMaxLegs;
 }
 
 export function formatTargetOddsCeilingText(targetOdds: number): string {

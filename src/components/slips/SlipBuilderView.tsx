@@ -102,6 +102,9 @@ export default function SlipBuilderView() {
   const [selectedMarkets, setSelectedMarkets] = useState<SlipMarketGroupKey[]>([]);
   const [minTier, setMinTier] = useState<SlipMinTierFilter>('MEDIUM');
   const [maxLegsOverride, setMaxLegsOverride] = useState<number | null>(null);
+  const [exactLegs, setExactLegs] = useState<number | null>(null);
+  const [includeLowerTier, setIncludeLowerTier] = useState<boolean>(false);
+  const [dayAutoNote, setDayAutoNote] = useState<string | null>(null);
   const [riskLevel, setRiskLevel] = useState<SlipRiskLevel>('safe');
   const [oddsBasis, setOddsBasis] = useState<SlipOddsBasis>('real');
 
@@ -130,7 +133,7 @@ export default function SlipBuilderView() {
   const [result, setResult] = useState<SlipBuildResponse | null>(null);
   const [abComparison, setAbComparison] = useState<SlipAbComparisonSummary | null>(null);
   const [selectionMode, setSelectionMode] = useState<SlipSelectionMode>('auto');
-  const [selectedLegOption, setSelectedLegOption] = useState<1 | 2 | 3 | 4 | null>(null);
+  const [selectedLegOption, setSelectedLegOption] = useState<number | null>(null);
   const [activeVariantTab, setActiveVariantTab] = useState<SlipVariantKey>('safest');
   const [isBuilding, setIsBuilding] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -141,7 +144,7 @@ export default function SlipBuilderView() {
   const [manualLegs, setManualLegs] = useState<StoredManualSlipLeg[]>([]);
 
   const effectiveMaxLegs =
-    maxLegsOverride ?? getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
+    exactLegs ?? maxLegsOverride ?? getMaxLegsForTargetOdds(targetOdds, undefined, riskLevel);
 
   useEffect(() => {
     const saved = getStoredSavedSlips();
@@ -256,6 +259,12 @@ export default function SlipBuilderView() {
     setIsCustomTarget(false);
     setTargetOdds(val);
     setCustomTargetInput(formatCustomInputDisplay(val));
+    if (val >= 10 && day === 'today') {
+      setDay('next_3_days');
+      setDayAutoNote(
+        `Defaulted to Next 3 days for ${formatOddsNumber(val)} odds target so the builder has enough eligible matches.`
+      );
+    }
     setErrorMessage(null);
   };
 
@@ -304,6 +313,12 @@ export default function SlipBuilderView() {
   const handleBuild = async (overrides?: {
     oddsBasis?: SlipOddsBasis;
     selectionMode?: SlipSelectionMode;
+    targetOdds?: number;
+    day?: SlipDayFilter;
+    exactLegs?: number | null;
+    maxLegs?: number | null;
+    includeLowerTier?: boolean;
+    dayAutoNote?: string | null;
   }) => {
     const activeOddsBasis = overrides?.oddsBasis ?? oddsBasis;
     if (overrides?.oddsBasis && overrides.oddsBasis !== oddsBasis) {
@@ -313,12 +328,40 @@ export default function SlipBuilderView() {
     if (overrides?.selectionMode && overrides.selectionMode !== selectionMode) {
       setSelectionMode(overrides.selectionMode);
     }
+    const activeDay = overrides?.day ?? day;
+    if (overrides?.day && overrides.day !== day) {
+      setDay(overrides.day);
+    }
+    const activeExactLegs =
+      overrides && 'exactLegs' in overrides ? overrides.exactLegs ?? null : exactLegs;
+    if (overrides && 'exactLegs' in overrides) {
+      setExactLegs(activeExactLegs);
+    }
+    const activeIncludeLowerTier =
+      overrides && 'includeLowerTier' in overrides
+        ? Boolean(overrides.includeLowerTier)
+        : includeLowerTier;
+    if (overrides && 'includeLowerTier' in overrides) {
+      setIncludeLowerTier(activeIncludeLowerTier);
+    }
+    if (overrides && 'dayAutoNote' in overrides) {
+      setDayAutoNote(overrides.dayAutoNote ?? null);
+    } else if (overrides?.day) {
+      setDayAutoNote(null);
+    }
 
     setErrorMessage(null);
     setErrorIsTierRestriction(false);
-    const parsedTarget = isCustomTarget
-      ? parseTargetInput(customTargetInput)
-      : Number(targetOdds);
+    const parsedTarget =
+      typeof overrides?.targetOdds === 'number'
+        ? overrides.targetOdds
+        : isCustomTarget
+        ? parseTargetInput(customTargetInput)
+        : Number(targetOdds);
+    if (typeof overrides?.targetOdds === 'number') {
+      setTargetOdds(overrides.targetOdds);
+      setCustomTargetInput(formatCustomInputDisplay(overrides.targetOdds));
+    }
     if (
       !Number.isFinite(parsedTarget) ||
       parsedTarget < SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds ||
@@ -333,7 +376,11 @@ export default function SlipBuilderView() {
     }
 
     const requestMaxLegs =
-      maxLegsOverride ?? getMaxLegsForTargetOdds(parsedTarget, undefined, riskLevel);
+      activeExactLegs ??
+      (overrides && 'maxLegs' in overrides && typeof overrides.maxLegs === 'number'
+        ? overrides.maxLegs
+        : maxLegsOverride) ??
+      getMaxLegsForTargetOdds(parsedTarget, undefined, riskLevel);
 
     setSelectedLegOption(null);
     setActiveVariantTab('safest');
@@ -349,11 +396,13 @@ export default function SlipBuilderView() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           targetOdds: parsedTarget,
-          day,
+          day: activeDay,
           sport,
           competitionIds: selectedCompetitionIds,
           markets: selectedMarkets,
           maxLegs: requestMaxLegs,
+          exactLegs: activeExactLegs,
+          includeLowerTier: activeIncludeLowerTier,
           style: riskLevel,
           riskLevel,
           minTier,
@@ -412,6 +461,12 @@ export default function SlipBuilderView() {
       }
 
       const data = json as SlipBuildResponse;
+      if (data.dayAutoExpandedFrom && data.request?.day && data.request.day !== activeDay) {
+        setDay(data.request.day);
+        setDayAutoNote(
+          `Switched from Today to Next 3 days because Today could not reach ${formatOddsNumber(parsedTarget)} odds.`
+        );
+      }
       setResult(data);
       const firstAvailVariant = data.variantSlips?.find((v) => v.slip)?.variant ?? 'safest';
       setActiveVariantTab(firstAvailVariant);
@@ -559,10 +614,16 @@ export default function SlipBuilderView() {
   const activeFiltersCount =
     selectedCompetitionIds.length + selectedMarkets.length + (minTier === 'HIGH' ? 1 : 0);
   const hasModifiedOptions =
-    maxLegsOverride !== null || oddsBasis !== 'real' || minTier !== 'MEDIUM';
+    maxLegsOverride !== null ||
+    exactLegs !== null ||
+    includeLowerTier ||
+    oddsBasis !== 'real' ||
+    minTier !== 'MEDIUM';
   const targetLockedByTier = !quota.isAdmin && targetOdds > quota.maxTargetOdds + 1e-6;
 
-  const dayLabel = day === 'tomorrow' ? 'Tomorrow' : 'Today';
+  const formatDayLabel = (d: SlipDayFilter) =>
+    d === 'next_3_days' ? 'Next 3 days' : d === 'tomorrow' ? 'Tomorrow' : 'Today';
+  const dayLabel = formatDayLabel(day);
   const sportLabel =
     sport === 'basketball' ? 'Basketball' : sport === 'all' ? 'Both sports' : 'Football';
   const activeRiskRule = SLIP_RISK_RULES[riskLevel] ?? SLIP_RISK_RULES.safe;
@@ -593,7 +654,7 @@ export default function SlipBuilderView() {
     const ml = req?.maxLegs ?? effectiveMaxLegs;
 
     const chips: Array<{ key: string; label: string }> = [
-      { key: 'day', label: `Day: ${d === 'tomorrow' ? 'Tomorrow' : 'Today'}` },
+      { key: 'day', label: `Day: ${formatDayLabel(d)}` },
       {
         key: 'sport',
         label: `Sport: ${
@@ -606,7 +667,13 @@ export default function SlipBuilderView() {
       },
       {
         key: 'tier',
-        label: `Tier: ${mt === 'HIGH' ? 'High only' : 'Medium+'}`,
+        label: `Tier: ${
+          includeLowerTier
+            ? 'Includes lower tier'
+            : mt === 'HIGH'
+            ? 'High only'
+            : 'Medium+'
+        }`,
       },
       {
         key: 'basis',
@@ -614,7 +681,7 @@ export default function SlipBuilderView() {
       },
       {
         key: 'legs',
-        label: `Max legs: ${ml}`,
+        label: exactLegs !== null ? `Exact legs: ${exactLegs}` : `Max legs: ${ml}`,
       },
     ];
 
@@ -649,6 +716,8 @@ export default function SlipBuilderView() {
     riskLevel,
     oddsBasis,
     effectiveMaxLegs,
+    exactLegs,
+    includeLowerTier,
     competitionNameMap,
   ]);
 
@@ -834,7 +903,10 @@ export default function SlipBuilderView() {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] font-semibold text-[var(--text)]">
-                Target odds (&plusmn;8%) &middot; up to {effectiveMaxLegs} legs
+                Target odds (&plusmn;15%) &middot;{' '}
+                {exactLegs !== null
+                  ? `exact ${exactLegs} ${exactLegs === 1 ? 'leg' : 'legs'}`
+                  : `Auto 1\u2013${effectiveMaxLegs} legs`}
               </span>
               <span className="text-[11px] font-medium text-[var(--accent)] tabular-nums whitespace-nowrap">
                 {cleanDisplayText(quotaText)}
@@ -920,20 +992,23 @@ export default function SlipBuilderView() {
             <div
               role="group"
               aria-label="Match day"
-              className="grid grid-cols-2 gap-0.5 bg-[var(--surface-2)] p-0.5 rounded-[10px] border border-[var(--line)]"
+              className="grid grid-cols-3 gap-0.5 bg-[var(--surface-2)] p-0.5 rounded-[10px] border border-[var(--line)]"
             >
-              {(['today', 'tomorrow'] as SlipDayFilter[]).map((d) => (
+              {(['today', 'tomorrow', 'next_3_days'] as SlipDayFilter[]).map((d) => (
                 <button
                   key={d}
                   type="button"
-                  onClick={() => setDay(d)}
-                  className={`min-h-[34px] rounded-[8px] text-[11.5px] font-semibold whitespace-nowrap px-1 transition-colors ${
+                  onClick={() => {
+                    setDay(d);
+                    setDayAutoNote(null);
+                  }}
+                  className={`min-h-[34px] rounded-[8px] text-[11px] font-semibold whitespace-nowrap px-1 transition-colors ${
                     day === d
                       ? 'bg-[var(--surface)] text-[var(--accent)] shadow-sm'
                       : 'text-[var(--text-2)] hover:text-[var(--text)]'
                   }`}
                 >
-                  {d === 'today' ? 'Today' : 'Tomorrow'}
+                  {d === 'today' ? 'Today' : d === 'tomorrow' ? 'Tomorrow' : 'Next 3d'}
                 </button>
               ))}
             </div>
@@ -1084,21 +1159,24 @@ export default function SlipBuilderView() {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11.5px] font-semibold text-[var(--text-2)] whitespace-nowrap">
-                    Max legs
+                    Legs
                   </span>
                   <span className="text-[11px] text-[var(--text-3)]">
-                    {maxLegsOverride === null
-                      ? `Auto (${effectiveMaxLegs} for ${formatOddsNumber(targetOdds)})`
-                      : `Up to ${maxLegsOverride} legs`}
+                    {exactLegs !== null
+                      ? `Exact ${exactLegs} ${exactLegs === 1 ? 'leg' : 'legs'}`
+                      : `Auto (1\u2013${effectiveMaxLegs} legs)`}
                   </span>
                 </div>
                 <div className="flex items-center gap-1 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => setMaxLegsOverride(null)}
+                    onClick={() => {
+                      setExactLegs(null);
+                      setMaxLegsOverride(null);
+                    }}
                     className={`h-8 px-2.5 rounded-[8px] text-[11.5px] font-bold transition-colors ${
-                      maxLegsOverride === null
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/40'
+                      exactLegs === null && maxLegsOverride === null
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'
                         : 'bg-[var(--surface)] text-[var(--text-2)] border border-[var(--line)] hover:text-[var(--text)]'
                     }`}
                   >
@@ -1108,10 +1186,13 @@ export default function SlipBuilderView() {
                     <button
                       key={n}
                       type="button"
-                      onClick={() => setMaxLegsOverride(n)}
+                      onClick={() => {
+                        setExactLegs(n);
+                        setMaxLegsOverride(n);
+                      }}
                       className={`w-8 h-8 rounded-[8px] text-[12px] font-bold tabular-nums transition-colors ${
-                        maxLegsOverride === n
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/40'
+                        exactLegs === n
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'
                           : 'bg-[var(--surface)] text-[var(--text-2)] border border-[var(--line)] hover:text-[var(--text)]'
                       }`}
                     >
@@ -1331,17 +1412,80 @@ export default function SlipBuilderView() {
                 </div>
               )}
 
+              {dayAutoNote && (
+                <div className="rounded-[12px] p-3 bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-start gap-2 text-[12px] text-[var(--text)]">
+                  <Info className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                  <span>{cleanDisplayText(dayAutoNote)}</span>
+                </div>
+              )}
+
               {(result.noticeMessage || result.emptyMessage) && (
-                <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
+                <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--line)] flex items-start gap-2 text-[12px] text-[var(--text)]">
                   <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
                   <span>{cleanDisplayText(result.noticeMessage || result.emptyMessage || '')}</span>
                 </div>
               )}
 
-              {result.diagnostics.maxReachableMessage && (
-                <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--medium)]/35 flex items-start gap-2 text-[12px] text-[var(--text)]">
-                  <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
-                  <span>{result.diagnostics.maxReachableMessage}</span>
+              {(result.cannotReachTarget || result.diagnostics.maxReachableMessage || result.slips.some((s) => s.isClosestFallback)) && (
+                <div className="rounded-[14px] p-3.5 bg-[var(--medium-soft)] border border-[var(--line)] space-y-2.5 text-[12px] text-[var(--text)]">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+                    <span className="leading-[1.45]">
+                      {cleanDisplayText(
+                        result.diagnostics.maxReachableMessage ||
+                          `Cannot reach ${formatOddsNumber(result.request.targetOdds)} odds with ${
+                            result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs
+                          } eligible legs.`
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {typeof result.diagnostics.maxReachableOdds === 'number' &&
+                      result.diagnostics.maxReachableOdds >= SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleBuild({
+                              targetOdds: Number(result.diagnostics.maxReachableOdds),
+                            })
+                          }
+                          disabled={isBuilding}
+                          className="min-h-[38px] px-3 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold whitespace-nowrap touch-press"
+                        >
+                          Use {formatOddsNumber(result.diagnostics.maxReachableOdds)} instead
+                        </button>
+                      )}
+                    {day !== 'next_3_days' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleBuild({
+                            day: day === 'today' ? 'next_3_days' : 'tomorrow',
+                            dayAutoNote:
+                              day === 'today'
+                                ? `Switched to Next 3 days to widen the pool for ${formatOddsNumber(
+                                    result.request.targetOdds
+                                  )} odds.`
+                                : null,
+                          })
+                        }
+                        disabled={isBuilding}
+                        className="min-h-[38px] px-3 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] text-[var(--text)] text-[11.5px] font-semibold whitespace-nowrap touch-press"
+                      >
+                        Try tomorrow / next 3 days
+                      </button>
+                    )}
+                    {!includeLowerTier && (
+                      <button
+                        type="button"
+                        onClick={() => handleBuild({ includeLowerTier: true })}
+                        disabled={isBuilding}
+                        className="min-h-[38px] px-3 rounded-[10px] bg-[var(--surface)] border border-[var(--line)] text-[var(--text)] text-[11.5px] font-semibold whitespace-nowrap touch-press"
+                      >
+                        Include more legs (lower confidence tier, labelled)
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1358,7 +1502,7 @@ export default function SlipBuilderView() {
                 <div className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[12px] font-bold text-[var(--text)]">
-                      Best 1, 2, 3 and 4 leg combinations for target {formatOddsNumber(result.request.targetOdds)}
+                      Best combinations for target {formatOddsNumber(result.request.targetOdds)}
                     </span>
                     {selectedLegOption !== null && (
                       <button
@@ -1562,31 +1706,87 @@ export default function SlipBuilderView() {
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-                No combination
+                Cannot reach {formatOddsNumber(result.request.targetOdds)} odds
               </h2>
               <p className="text-[12.5px] leading-[1.55] text-[var(--text-2)] max-w-md mx-auto">
-                {result.emptyMessage
-                  ? cleanDisplayText(result.emptyMessage)
-                  : `Eligible legs: ${
+                {cleanDisplayText(
+                  result.diagnostics.maxReachableMessage ||
+                    result.emptyMessage ||
+                    `Eligible legs: ${
                       result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs
-                    }, ${pricedMetricLabel}: ${pricedMetricCount}.`}
+                    }${
+                      typeof result.diagnostics.maxReachableOdds === 'number'
+                        ? `, maximum reachable: ${formatOddsNumber(
+                            result.diagnostics.maxReachableOdds
+                          )} odds.`
+                        : '.'
+                    }`
+                )}
               </p>
 
-              {(result.diagnostics.canSuggestModelFair ||
-                (result.request.oddsBasis === 'real' &&
-                  (result.diagnostics.modelFairAvailableMatches ?? 0) >= 2)) && (
-                <div className="pt-1">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {typeof result.diagnostics.maxReachableOdds === 'number' &&
+                  result.diagnostics.maxReachableOdds >= SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleBuild({
+                          targetOdds: Number(result.diagnostics.maxReachableOdds),
+                        })
+                      }
+                      disabled={isBuilding}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold whitespace-nowrap touch-press"
+                    >
+                      <span>Use {formatOddsNumber(result.diagnostics.maxReachableOdds)} instead</span>
+                    </button>
+                  )}
+
+                {day !== 'next_3_days' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleBuild({
+                        day: day === 'today' ? 'next_3_days' : 'tomorrow',
+                        dayAutoNote:
+                          day === 'today'
+                            ? `Switched to Next 3 days to widen the pool for ${formatOddsNumber(
+                                result.request.targetOdds
+                              )} odds.`
+                            : null,
+                      })
+                    }
+                    disabled={isBuilding}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)] text-[12.5px] font-semibold whitespace-nowrap touch-press"
+                  >
+                    <span>Try tomorrow / next 3 days</span>
+                  </button>
+                )}
+
+                {!includeLowerTier && (
+                  <button
+                    type="button"
+                    onClick={() => handleBuild({ includeLowerTier: true })}
+                    disabled={isBuilding}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)] text-[12.5px] font-semibold whitespace-nowrap touch-press"
+                  >
+                    <span>Include more legs (lower confidence tier, labelled)</span>
+                  </button>
+                )}
+
+                {(result.diagnostics.canSuggestModelFair ||
+                  (result.request.oddsBasis === 'real' &&
+                    (result.diagnostics.modelFairAvailableMatches ?? 0) >= 2)) && (
                   <button
                     type="button"
                     onClick={() => handleBuild({ oddsBasis: 'model_fair' })}
                     disabled={isBuilding}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold whitespace-nowrap touch-press"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)] text-[12.5px] font-semibold whitespace-nowrap touch-press"
                   >
-                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <Sparkles className="w-4 h-4 shrink-0 text-[var(--accent)]" />
                     <span>Include model fair odds</span>
                   </button>
-                </div>
-              )}
+                )}
+              </div>
 
               <div className="text-[11px] text-[var(--text-3)] pt-1 tabular-nums">
                 Upcoming games: {result.diagnostics.upcomingFixtures} &middot; {pricedMetricLabel}:{' '}

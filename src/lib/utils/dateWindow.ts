@@ -1,4 +1,4 @@
-export type DayFilterType = 'ALL' | 'today' | 'tomorrow' | 'weekend' | string;
+export type DayFilterType = 'ALL' | 'today' | 'tomorrow' | 'next_3_days' | 'weekend' | string;
 
 export function sanitizeTimeZone(tz?: string | null): string {
   if (!tz || typeof tz !== 'string') return 'UTC';
@@ -78,6 +78,11 @@ export function matchesDayFilter(
 
   if (filter === 'today') return fixtureDate === todayIso;
   if (filter === 'tomorrow') return fixtureDate === addDaysToIsoDate(todayIso, 1);
+  if (filter === 'next_3_days' || filter === '3d') {
+    const day1 = addDaysToIsoDate(todayIso, 1);
+    const day2 = addDaysToIsoDate(todayIso, 2);
+    return fixtureDate === todayIso || fixtureDate === day1 || fixtureDate === day2;
+  }
   if (filter === 'yesterday') return fixtureDate === addDaysToIsoDate(todayIso, -1);
   if (filter === 'weekend') {
     const weekday = d.getUTCDay();

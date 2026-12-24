@@ -1,11 +1,11 @@
 import type { SlipBuildStyle, SlipRiskLevel } from '@/lib/tiers';
 
-export type SlipDayFilter = 'ALL' | 'today' | 'tomorrow' | 'weekend' | string;
+export type SlipDayFilter = 'ALL' | 'today' | 'tomorrow' | 'next_3_days' | 'weekend' | string;
 export type SlipSportFilter = 'football' | 'basketball' | 'all';
 export type SlipOddsBasis = 'real' | 'model_fair' | 'market' | 'model' | 'best';
 export type SlipMinTierFilter = 'ALL' | 'HIGH' | 'MEDIUM' | 'LOW';
 export interface SlipLegCountOption {
-  legsCount: 1 | 2 | 3 | 4;
+  legsCount: number;
   slip: BuiltSlip | null;
   isBest?: boolean;
   reasonIfUnavailable?: string;
@@ -156,8 +156,10 @@ export interface SlipBuildRequest {
   leagues?: string[];
   markets?: SlipMarketGroupKey[];
   minTier?: SlipMinTierFilter;
-  maxLegs?: SlipLegCountOption;
+  maxLegs?: number;
+  exactLegs?: number | null;
   minLegs?: number;
+  includeLowerTier?: boolean;
   selectionMode?: SlipSelectionMode;
   lockedLegs?: Array<{ matchId: string; marketCode: string }>;
   excludedMatchIds?: string[];
@@ -171,6 +173,8 @@ export interface SlipBuildResponse {
   variants?: SlipVariantTabEntry[];
   diagnostics?: SlipBuildDiagnostics;
   quota?: Record<string, any>;
+  cannotReachTarget?: boolean;
+  dayAutoExpandedFrom?: SlipDayFilter | null;
   message?: string;
   error?: string;
   [key: string]: any;

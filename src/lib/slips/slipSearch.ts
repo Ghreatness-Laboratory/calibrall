@@ -44,6 +44,8 @@ export {
 export interface SlipSearchOptions {
   targetOdds: number;
   maxLegs?: number;
+  exactLegs?: number | null;
+  includeLowerTier?: boolean;
   style?: SlipBuildStyle;
   riskLevel?: SlipRiskLevel;
   minTier?: SlipMinTierFilter;
@@ -73,6 +75,7 @@ export interface SlipSearchResultWithStats {
   eligibleLegs: number;
   rejectedByRiskOrTier: number;
   usedClosestFallback: boolean;
+  cannotReachTarget: boolean;
   maxReachableOdds: number | null;
   maxReachableLegs: number;
   maxReachableMessage: string | null;
@@ -544,13 +547,25 @@ export function searchSlipsWithStats(
     options.style === 'safest' && risk === 'safe' ? 'safest' : risk;
   const selectionScope = options.selectionScope === 'fixtures_only' ? 'fixtures_only' : 'builder';
 
-  const requestedMaxLegs = Math.max(
-    SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,
-    Math.min(
-      SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs,
-      Math.round(Number(options.maxLegs ?? getMaxLegsForTargetOdds(targetOdds, undefined, risk)) || riskCfg.maxLegs)
-    )
-  );
+  const rawExactLegs =
+    typeof options.exactLegs === 'number' && Number.isFinite(options.exactLegs) && options.exactLegs >= 1
+      ? Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs, Math.round(options.exactLegs))
+      : null;
+  const includeLowerTier = Boolean(options.includeLowerTier);
+
+  const requestedMaxLegs =
+    rawExactLegs !== null
+      ? rawExactLegs
+      : Math.max(
+          SLIP_BUILDER_GLOBAL_BOUNDS.minLegs,
+          Math.min(
+            SLIP_BUILDER_GLOBAL_BOUNDS.maxLegs,
+            Math.round(
+              Number(options.maxLegs ?? getMaxLegsForTargetOdds(targetOdds, undefined, risk)) ||
+                SLIP_BUILDER_GLOBAL_BOUNDS.defaultAutoMaxLegs
+            )
+          )
+        );
   const toleranceRatio =
     options.toleranceRatio ?? SLIP_BUILDER_GLOBAL_BOUNDS.targetToleranceRatio;
   const maxResults = Math.max(1, Math.min(5, options.maxResults ?? 3));
@@ -593,7 +608,7 @@ export function searchSlipsWithStats(
     ) {
       continue;
     }
-    if (minTier === 'HIGH' && c.confidenceTier !== 'HIGH') {
+    if (minTier === 'HIGH' && c.confidenceTier !== 'HIGH' && !includeLowerTier) {
       rejectedByRiskOrTier++;
       continue;
     }
@@ -603,7 +618,7 @@ export function searchSlipsWithStats(
     }
     if (risk !== 'bold') {
       if (
-        c.confidenceTier === 'LOW' ||
+        (c.confidenceTier === 'LOW' && !includeLowerTier) ||
         c.isSpeculative === true ||
         c.isExperimental === true ||
         c.marketGroup === 'goal_runs' ||
@@ -657,9 +672,10 @@ export function searchSlipsWithStats(
       eligibleLegs,
       rejectedByRiskOrTier,
       usedClosestFallback: false,
+      cannotReachTarget: true,
       maxReachableOdds: null,
       maxReachableLegs: eligibleMatches,
-      maxReachableMessage: null,
+      maxReachableMessage: `Cannot reach ${formatOddsNumber(targetOdds)} odds. 0 eligible legs exist.`,
       boldCandidates,
       timedOut: false,
     };
@@ -675,7 +691,7 @@ export function searchSlipsWithStats(
       })
       .sort((a, b) => b.score - a.score);
 
-    if (singleHits.length > 0 && requestedMaxLegs >= 1) {
+    if (singleHits.length > 0 && requestedMaxLegs >= 1 && (rawExactLegs === null || rawExactLegs === 1)) {
       const topState = singleHits[0].state;
       const singleSlip = buildSlipObject({
         legs: topState.legs,
@@ -691,17 +707,13 @@ export function searchSlipsWithStats(
       });
       return {
         slips: [singleSlip],
-        bestByLegCount: [
-          { legsCount: 1, slip: singleSlip, isBest: true },
-          { legsCount: 2, slip: null, isBest: false, reasonIfUnavailable: 'Only 1 eligible match available' },
-          { legsCount: 3, slip: null, isBest: false, reasonIfUnavailable: 'Only 1 eligible match available' },
-          { legsCount: 4, slip: null, isBest: false, reasonIfUnavailable: 'Only 1 eligible match available' },
-        ],
+        bestByLegCount: [{ legsCount: 1, slip: singleSlip, isBest: true }],
         combinationsInBand: singleHits.length,
         eligibleMatches,
         eligibleLegs,
         rejectedByRiskOrTier,
         usedClosestFallback: false,
+        cannotReachTarget: false,
         maxReachableOdds: roundOdds(Math.max(...validCandidates.map((l) => l.decimalOdds))),
         maxReachableLegs: 1,
         maxReachableMessage: null,
@@ -710,6 +722,7 @@ export function searchSlipsWithStats(
       };
     }
 
+    const singleMax = roundOdds(Math.max(...validCandidates.map((l) => l.decimalOdds)));
     return {
       slips: [],
       combinationsInBand: 0,
@@ -717,9 +730,12 @@ export function searchSlipsWithStats(
       eligibleLegs,
       rejectedByRiskOrTier,
       usedClosestFallback: false,
-      maxReachableOdds: null,
+      cannotReachTarget: true,
+      maxReachableOdds: singleMax,
       maxReachableLegs: eligibleMatches,
-      maxReachableMessage: null,
+      maxReachableMessage: `Cannot reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
+        eligibleLegs === 1 ? 'leg exists' : 'legs exist'
+      }; maximum reachable is ${formatOddsNumber(singleMax)} odds.`,
       boldCandidates,
       timedOut: false,
     };
@@ -754,11 +770,38 @@ export function searchSlipsWithStats(
     });
   }
 
+  if (rawExactLegs !== null && eligibleMatches < rawExactLegs) {
+    const reachMsg =
+      reachable.maxReachableOdds !== null
+        ? `Cannot build ${rawExactLegs} legs. Only ${eligibleMatches} eligible ${
+            eligibleMatches === 1 ? 'match' : 'matches'
+          } (${eligibleLegs} eligible legs); maximum reachable is ${formatOddsNumber(
+            reachable.maxReachableOdds
+          )} odds.`
+        : `Cannot build ${rawExactLegs} legs. Only ${eligibleMatches} eligible ${
+            eligibleMatches === 1 ? 'match' : 'matches'
+          } (${eligibleLegs} eligible legs).`;
+    return {
+      slips: [],
+      combinationsInBand: 0,
+      eligibleMatches,
+      eligibleLegs,
+      rejectedByRiskOrTier,
+      usedClosestFallback: false,
+      cannotReachTarget: true,
+      maxReachableOdds: reachable.maxReachableOdds,
+      maxReachableLegs: reachable.maxReachableLegs,
+      maxReachableMessage: reachMsg,
+      boldCandidates,
+      timedOut: false,
+    };
+  }
+
   const maxReachableMessage =
     reachable.maxReachableOdds !== null && reachable.maxReachableOdds < lowerBound
-      ? `Maximum reachable today with ${reachable.maxReachableLegs} eligible legs: about ${formatOddsNumber(
-          reachable.maxReachableOdds
-        )} odds`
+      ? `Cannot reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
+          eligibleLegs === 1 ? 'leg exists' : 'legs exist'
+        }; maximum reachable is ${formatOddsNumber(reachable.maxReachableOdds)} odds.`
       : null;
 
   // Consider ALL eligible markets per fixture (no Fixtures top-pick pruning/bias in builder mode)
@@ -886,11 +929,26 @@ export function searchSlipsWithStats(
 
   const completedInBand: Array<{ state: SearchState; score: number }> = [];
   const bestByExactLegCount = new Map<number, { state: SearchState; score: number }>();
+  let minFoundLegs = Infinity;
+
+  const avgPoolLogOdds = Math.max(
+    0.05,
+    matchGroups.reduce((sum, m) => sum + m.maxLogOdds, 0) / Math.max(1, matchGroups.length)
+  );
+  const estTargetLegCount =
+    rawExactLegs !== null
+      ? rawExactLegs
+      : Math.max(
+          1,
+          Math.min(effectiveMaxLegs, Math.ceil(logTarget / avgPoolLogOdds))
+        );
 
   const recordInBand = (entry: { state: SearchState; score: number }) => {
-    completedInBand.push(entry);
     const lc = entry.state.legs.length;
-    if (lc >= 1 && lc <= 12) {
+    if (rawExactLegs !== null && lc !== rawExactLegs) return;
+    completedInBand.push(entry);
+    if (lc < minFoundLegs) minFoundLegs = lc;
+    if (lc >= 1 && lc <= effectiveMaxLegs) {
       const existing = bestByExactLegCount.get(lc);
       if (!existing || entry.score > existing.score + 1e-9) {
         bestByExactLegCount.set(lc, entry);
@@ -903,7 +961,11 @@ export function searchSlipsWithStats(
   let bestClosestGap = Infinity;
 
   const considerClosest = (s: SearchState) => {
-    if (s.legs.length < (eligibleMatches >= 2 && requestedMaxLegs >= 2 ? 2 : 1)) return;
+    if (rawExactLegs !== null) {
+      if (s.legs.length !== rawExactLegs) return;
+    } else if (s.legs.length < (eligibleMatches >= 2 && requestedMaxLegs >= 2 ? 2 : 1)) {
+      return;
+    }
     const gap = Math.abs(s.logOdds - logTarget);
     const fallbackScore =
       risk === 'bold'
@@ -954,7 +1016,7 @@ export function searchSlipsWithStats(
 
     const remainingCap = activeBeamWidth - chosen.length;
     if (remainingCap > 0) {
-      const idealLogAtK = (logTarget * depthK) / Math.max(depthK, Math.min(effectiveMaxLegs, 4));
+      const idealLogAtK = (logTarget * depthK) / Math.max(depthK, estTargetLegCount);
       const sortedRest = nodes
         .filter((n) => !used.has(n))
         .sort((a, b) => {
@@ -970,14 +1032,16 @@ export function searchSlipsWithStats(
   };
 
   // Single-leg combinations in [lowerBound, upperBound]
-  for (let i = 0; i < validCandidates.length; i++) {
-    const leg = validCandidates[i];
-    if (leg.decimalOdds >= lowerBound && leg.decimalOdds <= upperBound) {
-      const singleState = makeSingleLegState(leg);
-      recordInBand({
-        state: singleState,
-        score: scoreCompletedState(singleState, risk, targetOdds),
-      });
+  if (rawExactLegs === null || rawExactLegs === 1) {
+    for (let i = 0; i < validCandidates.length; i++) {
+      const leg = validCandidates[i];
+      if (leg.decimalOdds >= lowerBound && leg.decimalOdds <= upperBound) {
+        const singleState = makeSingleLegState(leg);
+        recordInBand({
+          state: singleState,
+          score: scoreCompletedState(singleState, risk, targetOdds),
+        });
+      }
     }
   }
 
@@ -1122,7 +1186,8 @@ export function searchSlipsWithStats(
       }
 
       if (timedOut || nextFrontier.length === 0) break;
-      if (k >= Math.min(effectiveMaxLegs, 4) && completedInBand.length >= 64) break;
+      // In Auto mode, stop expanding past the fewest leg count that hits the band (after finishing that depth)
+      if (rawExactLegs === null && minFoundLegs < Infinity && k >= minFoundLegs) break;
       frontier = stratifyFrontier(nextFrontier, k);
     }
   };
@@ -1256,9 +1321,12 @@ export function searchSlipsWithStats(
         nowMs,
         skipDayFilter: options.skipDayFilterInValidation,
         maxLegsAllowed: effectiveMaxLegs,
+        exactLegs: rawExactLegs,
+        includeLowerTier,
       });
       if (!check.valid) return null;
     } else {
+      if (rawExactLegs !== null && built.legs.length !== rawExactLegs) return null;
       const seenM = new Set<string>();
       let u60 = 0;
       for (const l of built.legs) {
@@ -1267,7 +1335,7 @@ export function searchSlipsWithStats(
         if (l.calibratedProbability < riskCfg.minCalibratedProbability - 1e-9) return null;
         if (l.calibratedProbability < SLIP_BUILDER_GLOBAL_BOUNDS.minCalibratedProbability) return null;
         if (l.decimalOdds < SLIP_BUILDER_GLOBAL_BOUNDS.minLegOdds) return null;
-        if (minTier === 'HIGH' && l.confidenceTier !== 'HIGH') return null;
+        if (minTier === 'HIGH' && l.confidenceTier !== 'HIGH' && !includeLowerTier) return null;
         if (l.calibratedProbability < 0.60) u60++;
       }
       if (u60 > riskCfg.maxUnder60Legs) return null;
@@ -1276,40 +1344,28 @@ export function searchSlipsWithStats(
   };
 
   const buildBestByLegCountOptions = (winningSlip?: BuiltSlip): SlipLegCountOption[] => {
-    const validatedByK = new Map<1 | 2 | 3 | 4, { slip: BuiltSlip; score: number }>();
-    for (const k of [1, 2, 3, 4] as const) {
+    const validatedByK = new Map<number, { slip: BuiltSlip; score: number }>();
+    const candidateKeys = Array.from(bestByExactLegCount.keys()).sort((a, b) => a - b);
+    for (const k of candidateKeys) {
       const entry = bestByExactLegCount.get(k);
       if (!entry || k > effectiveMaxLegs) continue;
+      if (rawExactLegs !== null && k !== rawExactLegs) continue;
       const built = finalizeAndValidate(entry.state.legs, k, false);
       if (built) {
         validatedByK.set(k, { slip: built, score: entry.score });
       }
     }
-    if (
-      winningSlip &&
-      (winningSlip.legsCount === 1 ||
-        winningSlip.legsCount === 2 ||
-        winningSlip.legsCount === 3 ||
-        winningSlip.legsCount === 4)
-    ) {
-      const k = winningSlip.legsCount as 1 | 2 | 3 | 4;
-      if (!validatedByK.has(k)) {
-        validatedByK.set(k, { slip: winningSlip, score: Infinity });
-      }
+    if (winningSlip && !validatedByK.has(winningSlip.legsCount)) {
+      validatedByK.set(winningSlip.legsCount, { slip: winningSlip, score: Infinity });
     }
 
-    let bestK: 1 | 2 | 3 | 4 | null = null;
-    if (
-      winningSlip &&
-      (winningSlip.legsCount === 1 ||
-        winningSlip.legsCount === 2 ||
-        winningSlip.legsCount === 3 ||
-        winningSlip.legsCount === 4)
-    ) {
-      bestK = winningSlip.legsCount;
-    } else {
+    const sortedKeys = Array.from(validatedByK.keys()).sort((a, b) => a - b).slice(0, 4);
+    if (sortedKeys.length === 0) return [];
+
+    let bestK: number | null = winningSlip ? winningSlip.legsCount : sortedKeys[0];
+    if (!winningSlip) {
       let bestScore = -Infinity;
-      for (const k of [1, 2, 3, 4] as const) {
+      for (const k of sortedKeys) {
         const v = validatedByK.get(k);
         if (v && v.score > bestScore) {
           bestScore = v.score;
@@ -1318,28 +1374,14 @@ export function searchSlipsWithStats(
       }
     }
 
-    return ([1, 2, 3, 4] as const).map((k) => {
-      const found = validatedByK.get(k);
-      if (found) {
-        const isBest = k === bestK;
-        found.slip.isBestForTarget = isBest;
-        return {
-          legsCount: k,
-          slip: found.slip,
-          isBest,
-        };
-      }
-      const reason =
-        k > effectiveMaxLegs
-          ? cleanDisplayText(`Mode allows up to ${effectiveMaxLegs} legs`)
-          : k > eligibleMatches
-          ? cleanDisplayText(`Only ${eligibleMatches} eligible matches today`)
-          : cleanDisplayText(`No ${k} leg combination reaches ${targetOdds.toFixed(2)}`);
+    return sortedKeys.map((k) => {
+      const found = validatedByK.get(k)!;
+      const isBest = k === bestK;
+      found.slip.isBestForTarget = isBest;
       return {
         legsCount: k,
-        slip: null,
-        isBest: false,
-        reasonIfUnavailable: reason,
+        slip: found.slip,
+        isBest,
       };
     });
   };
@@ -1551,10 +1593,13 @@ export function searchSlipsWithStats(
 
   if (completedInBand.length > 0) {
     completedInBand.sort((a, b) => {
-      if (Math.abs(b.score - a.score) > 1e-6) return b.score - a.score;
       if (a.state.legs.length !== b.state.legs.length) {
         return a.state.legs.length - b.state.legs.length;
       }
+      const probA = a.state.combinedProb * a.state.corrMultiplier;
+      const probB = b.state.combinedProb * b.state.corrMultiplier;
+      if (Math.abs(probB - probA) > 1e-6) return probB - probA;
+      if (Math.abs(b.score - a.score) > 1e-6) return b.score - a.score;
       return (
         Math.abs(a.state.combinedOdds - targetOdds) -
         Math.abs(b.state.combinedOdds - targetOdds)
@@ -1595,6 +1640,7 @@ export function searchSlipsWithStats(
         eligibleLegs,
         rejectedByRiskOrTier,
         usedClosestFallback: false,
+        cannotReachTarget: false,
         maxReachableOdds: reachable.maxReachableOdds,
         maxReachableLegs: reachable.maxReachableLegs,
         maxReachableMessage,
@@ -1604,27 +1650,35 @@ export function searchSlipsWithStats(
     }
   }
 
+  const cannotReachMsg =
+    maxReachableMessage ||
+    (reachable.maxReachableOdds !== null
+      ? `Cannot reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
+          eligibleLegs === 1 ? 'leg exists' : 'legs exist'
+        }; maximum reachable is ${formatOddsNumber(reachable.maxReachableOdds)} odds.`
+      : `Cannot reach ${formatOddsNumber(targetOdds)} odds with ${eligibleLegs} eligible ${
+          eligibleLegs === 1 ? 'leg' : 'legs'
+        }.`);
+
   if (allowClosestFallback && bestClosestState) {
     const cs = bestClosestState as SearchState;
     const preOdds = roundOdds(cs.combinedOdds);
-    const preHitPct = Math.round(cs.combinedProb * 1000) / 10;
+    const preHitPct = Math.round(cs.combinedProb * cs.corrMultiplier * 1000) / 10;
     const closestWarningText =
       preOdds < lowerBound
         ? cleanDisplayText(
-            `Closest combination only reaches ${formatOddsNumber(
+            `Cannot reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
+              eligibleLegs === 1 ? 'leg exists' : 'legs exist'
+            }; closest available is ${formatOddsNumber(
               preOdds
-            )} odds (below ${formatOddsNumber(
-              targetOdds
-            )} target): true hit chance ${preHitPct.toFixed(1)}%. No weak legs padded.`
+            )} odds (${preHitPct.toFixed(1)}% hit chance). No weak legs padded.`
           )
         : cleanDisplayText(
             `Closest combination overshoots ${formatOddsNumber(
               targetOdds
             )} to ${formatOddsNumber(
               preOdds
-            )} odds: true hit chance ${preHitPct.toFixed(
-              1
-            )}%. High variance risk without weak leg padding.`
+            )} odds (${preHitPct.toFixed(1)}% hit chance). No weak legs padded.`
           );
 
     const closestBuilt = finalizeAndValidate(cs.legs, 1, true, {
@@ -1643,9 +1697,10 @@ export function searchSlipsWithStats(
         eligibleLegs,
         rejectedByRiskOrTier,
         usedClosestFallback: true,
+        cannotReachTarget: true,
         maxReachableOdds: reachable.maxReachableOdds,
         maxReachableLegs: reachable.maxReachableLegs,
-        maxReachableMessage,
+        maxReachableMessage: cannotReachMsg,
         boldCandidates,
         timedOut,
       };
@@ -1661,9 +1716,10 @@ export function searchSlipsWithStats(
     eligibleLegs,
     rejectedByRiskOrTier,
     usedClosestFallback: false,
+    cannotReachTarget: true,
     maxReachableOdds: reachable.maxReachableOdds,
     maxReachableLegs: reachable.maxReachableLegs,
-    maxReachableMessage,
+    maxReachableMessage: cannotReachMsg,
     boldCandidates,
     timedOut,
   };
