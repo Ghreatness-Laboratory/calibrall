@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { makeMarketPrediction } from '@/tests/helpers';
 import type { Fixture, FixtureContext, MarketPrediction } from '@/types';
 import {
   resolveFootballMarketLabelAndScope,
