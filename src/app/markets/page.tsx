@@ -826,14 +826,51 @@ export default function MarketFinderPage() {
             )}
           </div>
 
+          {data.dataFreshness?.isBehind && data.dataFreshness.staleMessage && (
+            <div className="rounded-[14px] p-3 bg-[var(--medium-soft)] border border-[var(--line)] flex items-start gap-2 text-[12px] text-[var(--text)]">
+              <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
+              <span className="leading-[1.45]">
+                {cleanDisplayText(data.dataFreshness.staleMessage)}
+              </span>
+            </div>
+          )}
+
           {showExcluded && excluded.length > 0 && (
             <div
               aria-label="Excluded fixtures"
-              className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-3 space-y-2 max-h-80 overflow-y-auto"
+              className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-3 space-y-2.5 max-h-96 overflow-y-auto"
             >
               <div className="text-[11.5px] font-bold text-[var(--text-2)]">
                 Why fixtures were left out
               </div>
+              {data.exclusionCounts && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] tabular-nums">
+                  {([
+                    ['no_prediction_row', 'No prediction row'],
+                    ['no_team_history', 'No team history'],
+                    ['stale_data', 'Stale data'],
+                    ['no_price', 'No price'],
+                    ['below_tier', 'Below tier'],
+                    ['evidence_gate', 'Evidence gate'],
+                    ['model_error', 'Model error'],
+                  ] as const).map(([code, label]) => {
+                    const count = data.exclusionCounts?.[code] ?? 0;
+                    return (
+                      <div
+                        key={code}
+                        className={`rounded-[8px] border px-2 py-1 flex items-center justify-between gap-1 ${
+                          count > 0
+                            ? 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)]'
+                            : 'bg-[var(--bg)] border-[var(--line)] text-[var(--text-3)]'
+                        }`}
+                      >
+                        <span className="truncate">{label}</span>
+                        <span className="font-bold shrink-0">{count}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               <div className="space-y-1.5">
                 {excluded.map((item) => (
                   <div
@@ -848,8 +885,13 @@ export default function MarketFinderPage() {
                         {cleanDisplayText(item.competitionName)}
                       </span>
                     </div>
-                    <div className="text-[11.5px] text-[var(--text-2)] leading-[1.4]">
-                      {cleanDisplayText(item.reason)}
+                    <div className="flex items-start gap-2 text-[11.5px] text-[var(--text-2)] leading-[1.4]">
+                      {item.reasonCode && (
+                        <span className="px-1.5 py-0.5 rounded-[6px] bg-[var(--bg)] border border-[var(--line)] font-mono text-[10px] text-[var(--text-2)] shrink-0">
+                          {item.reasonCode}
+                        </span>
+                      )}
+                      <span>{cleanDisplayText(item.reason)}</span>
                     </div>
                   </div>
                 ))}

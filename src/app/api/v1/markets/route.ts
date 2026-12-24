@@ -11,6 +11,7 @@ import {
   type MarketFinderViewMode,
 } from '@/lib/markets/marketFinderService';
 import { isHiddenOrUnsupportedMarketCode } from '@/lib/markets/marketFinderCatalog';
+import { sanitizeServerErrorMessage } from '@/lib/utils/sanitizeError';
 
 export const dynamic = 'force-dynamic';
 
@@ -117,7 +118,9 @@ export async function GET(request: Request) {
     res.headers.set('Cache-Control', 'private, max-age=120');
     return res;
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unable to load market finder';
+    const rawMessage = err instanceof Error ? err.message : 'Unable to load market finder';
+    const message = sanitizeServerErrorMessage(rawMessage, 'Unable to load market finder');
+    console.error('[api/v1/markets GET] error:', message);
     const durationMs = Date.now() - startTime;
     void logApiResponseTime({
       route: '/api/v1/markets',
@@ -126,6 +129,7 @@ export async function GET(request: Request) {
       statusCode: 500,
       rowCount: 0,
       sport: 'football',
+      meta: { error: message },
     });
     return NextResponse.json({ error: message }, { status: 500 });
   }

@@ -28,6 +28,7 @@ interface ApiResponseLogItem {
   durationMs: number;
   rowCount: number;
   sport: string | null;
+  meta?: Record<string, any>;
   createdAt: string;
 }
 
@@ -369,6 +370,7 @@ export default function AdminSystemHealthSection() {
                       <th className="py-2 px-3 font-medium">Route</th>
                       <th className="py-2 px-3 font-medium">Sport</th>
                       <th className="py-2 px-3 font-medium">Status</th>
+                      <th className="py-2 px-3 font-medium">Error</th>
                       <th className="py-2 px-3 font-medium text-right">Duration</th>
                       <th className="py-2 px-3 font-medium text-right">Rows</th>
                       <th className="py-2 px-3 font-medium text-right">Recorded</th>
@@ -385,6 +387,11 @@ export default function AdminSystemHealthSection() {
                           }`}
                         >
                           {row.statusCode}
+                        </td>
+                        <td className="py-1.5 px-3 text-[var(--danger)] max-w-[280px] truncate" title={typeof row.meta?.error === 'string' ? row.meta.error : undefined}>
+                          {typeof row.meta?.error === 'string' && row.meta.error.trim()
+                            ? cleanDisplayText(row.meta.error)
+                            : '—'}
                         </td>
                         <td
                           className={`py-1.5 px-3 text-right font-mono tabular-nums ${
