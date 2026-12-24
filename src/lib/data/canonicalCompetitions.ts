@@ -9,7 +9,12 @@ import { Competition, Sport } from '@/types';
 import { supabase, isSupabaseConfigured, getLocalDatabase, isProductionRuntime } from '@/lib/supabase/client';
 import { fetchAllRows } from '@/lib/supabase/pagination';
 import { cleanDisplayText } from '@/lib/utils/formatText';
-import { matchesDayFilter, DayFilterType } from '@/lib/utils/dateWindow';
+import {
+  matchesDayFilter,
+  formatDateInTimeZone,
+  sanitizeTimeZone,
+  DayFilterType,
+} from '@/lib/utils/dateWindow';
 import { hasFreeFixturesCoverage } from './providerBudget';
 import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
 import {
@@ -379,18 +384,71 @@ export function resolveAndVerifyFixtureCompetition(row: {
  */
 async function computeCompetitionsFromDatabase(
   sport: Sport | 'all' = 'football',
-  options?: { day?: DayFilterType | string; includeEmpty?: boolean }
+  options?: {
+    day?: DayFilterType | string;
+    includeEmpty?: boolean;
+    status?: string;
+    view?: 'main' | 'results' | 'all';
+    timeZone?: string;
+    searchQuery?: string;
+    selectedCompetitionIds?: string[];
+  }
 ): Promise<{
   competitions: CompetitionWithCount[];
   groupedByCountry: CountryCompetitionGroup[];
   total: number;
   totalFixtures: number;
+  countsByDate: Record<string, number>;
   unmappedFixtures: UnmappedFixtureEntry[];
 }> {
   const catalog = await loadCanonicalCompetitionCatalog(sport);
   const countsByCompId = new Map<string, number>();
   const storedMatchCountsByCompId = new Map<string, number>();
+  const countsByDate: Record<string, number> = {};
   const unmappedFixtures: UnmappedFixtureEntry[] = [];
+
+  const now = new Date();
+  const tz = sanitizeTimeZone(options?.timeZone, 'UTC');
+  const normStatus = options?.status && options.status.trim().toUpperCase() !== 'ALL'
+    ? options.status.trim().toUpperCase()
+    : 'ALL';
+  const normView: 'main' | 'results' | 'all' =
+    options?.view === 'main' || options?.view === 'results' ? options.view : 'all';
+  const cutoff24hMs = now.getTime() - 86_400_000;
+  const normSearch = String(options?.searchQuery || '').trim().toLowerCase();
+  const selectedCompFilter =
+    Array.isArray(options?.selectedCompetitionIds) && options!.selectedCompetitionIds.length > 0
+      ? new Set(options!.selectedCompetitionIds.map((id) => id.trim().toLowerCase()))
+      : null;
+
+  const matchesStatus = (rawStatus?: string | null): boolean => {
+    if (normStatus === 'ALL') return true;
+    const st = String(rawStatus || 'SCHEDULED').trim().toUpperCase();
+    if (normStatus === 'TIMED' || normStatus === 'SCHEDULED') {
+      return st === 'TIMED' || st === 'SCHEDULED';
+    }
+    if (normStatus === 'IN_PLAY') {
+      return st === 'IN_PLAY' || st === 'PAUSED';
+    }
+    return st === normStatus;
+  };
+
+  const matchesView = (kickoffIso?: string | null): boolean => {
+    if (normView === 'all') return true;
+    if (!kickoffIso) return normView === 'main';
+    const ms = Date.parse(kickoffIso);
+    if (!Number.isFinite(ms)) return normView === 'main';
+    return normView === 'main' ? ms >= cutoff24hMs : ms < cutoff24hMs;
+  };
+
+  const recordDateCount = (compId: string, kickoffIso?: string | null) => {
+    if (!kickoffIso) return;
+    if (selectedCompFilter && !selectedCompFilter.has(compId.toLowerCase())) return;
+    const dt = new Date(kickoffIso);
+    if (Number.isNaN(dt.getTime())) return;
+    const isoDate = formatDateInTimeZone(dt, tz);
+    countsByDate[isoDate] = (countsByDate[isoDate] || 0) + 1;
+  };
 
   for (const compId of catalog.keys()) {
     countsByCompId.set(compId, 0);
@@ -422,8 +480,22 @@ async function computeCompetitionsFromDatabase(
           if (sport === 'football' && compSport !== 'football') continue;
           if (sport === 'basketball' && compSport !== 'basketball') continue;
 
+          if (!matchesStatus(row.status)) continue;
+
+          if (normSearch) {
+            const haystack = `${row.home_team_name || ''} ${row.away_team_name || ''} ${competition.name || ''} ${competition.code || ''}`.toLowerCase();
+            if (!haystack.includes(normSearch)) continue;
+          }
+
+          // Track countsByDate across ALL dates (past + future) matching status/search/selected leagues for calendar dots & date chips
+          recordDateCount(competitionId, row.kickoff_time ? String(row.kickoff_time) : null);
+
+          if (!matchesView(row.kickoff_time ? String(row.kickoff_time) : null)) {
+            continue;
+          }
+
           if (options?.day && options.day.trim().toUpperCase() !== 'ALL') {
-            if (!matchesDayFilter(row.kickoff_time, options.day)) {
+            if (!matchesDayFilter(row.kickoff_time, options.day, now, tz)) {
               continue;
             }
           }
@@ -434,14 +506,13 @@ async function computeCompetitionsFromDatabase(
 
       // Basketball active window from bb_games when querying 'basketball' or 'all'
       if (sport === 'basketball' || sport === 'all') {
-        const now = new Date();
         const startDt = new Date(now.getTime() - 10 * 86400_000).toISOString().slice(0, 10);
         const endDt = new Date(now.getTime() + 14 * 86400_000).toISOString().slice(0, 10);
 
         const { data: bbRows } = await fetchAllRows((from, to) =>
           supabase
             .from('bb_games')
-            .select('id, league, game_date, kickoff_utc, home_id, away_id, source')
+            .select('id, league, game_date, kickoff_utc, status, home_id, away_id, source')
             .gte('game_date', startDt)
             .lte('game_date', endDt)
             .order('game_date', { ascending: true })
@@ -467,9 +538,19 @@ async function computeCompetitionsFromDatabase(
             continue;
           }
 
+          if (!matchesStatus(r.status)) continue;
+          if (normSearch) {
+            const haystack = `${r.home_id || ''} ${r.away_id || ''} ${mapped.name || ''} ${mapped.code || ''}`.toLowerCase();
+            if (!haystack.includes(normSearch)) continue;
+          }
+
           const kickoff = r.kickoff_utc ? String(r.kickoff_utc) : `${String(r.game_date).slice(0, 10)}T19:00:00Z`;
+          recordDateCount(mapped.id, kickoff);
+
+          if (!matchesView(kickoff)) continue;
+
           if (options?.day && options.day !== 'ALL') {
-            if (!matchesDayFilter(kickoff, options.day)) continue;
+            if (!matchesDayFilter(kickoff, options.day, now, tz)) continue;
           }
 
           countsByCompId.set(mapped.id, (countsByCompId.get(mapped.id) || 0) + 1);
@@ -576,13 +657,14 @@ async function computeCompetitionsFromDatabase(
     groupedByCountry,
     total: allCompetitions.length,
     totalFixtures,
+    countsByDate,
     unmappedFixtures,
   };
 }
 
 export const getCompetitionsFromDatabase = cachedQuery(
   computeCompetitionsFromDatabase,
-  ['competitions-db-v1'],
+  ['competitions-db-v2'],
   {
     revalidate: 180,
     tags: [CACHE_TAGS.competitions, CACHE_TAGS.fixtures, CACHE_TAGS.basketball],

@@ -9,13 +9,13 @@ import TeamCrest from '@/components/TeamCrest';
 import LineupChip from '@/components/LineupChip';
 import { getFixtureLineupState } from '@/lib/data/lineupsService';
 import { formatExpectedValue, formatSelectionName, getRiskTierBadge, formatOdds, resolveFootballMarketLabelAndScope } from '@/lib/prediction/marketCatalog';
+import { formatMatchDateTime } from '@/lib/utils/dateWindow';
 import {
   cleanDisplayText,
   containsObjectObject,
   displayName,
   formatFullTimeScoreLabel,
   formatLastCheckedLabel,
-  formatMatchTime,
   formatSettlementBadgeLabel,
   getTeamName,
   repairObjectObjectText,
@@ -108,7 +108,7 @@ export default function FixtureCard({
   }, [topPrediction, isFinished, stats]);
 
   const kickoffFormatted = useMemo(() => {
-    return formatMatchTime(fixture.kickoffTime);
+    return formatMatchDateTime(fixture.kickoffTime);
   }, [fixture.kickoffTime]);
 
   const lastCheckedLabel = useMemo(() => {

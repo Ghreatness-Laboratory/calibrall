@@ -26,7 +26,12 @@ import {
   logCompetitionIntegrityError,
   resolveAndVerifyFixtureCompetition,
 } from './canonicalCompetitions';
-import { matchesDayFilter, DayFilterType } from '@/lib/utils/dateWindow';
+import {
+  matchesDayFilter,
+  getPaddedUtcBoundsForDayFilter,
+  sanitizeTimeZone,
+  DayFilterType,
+} from '@/lib/utils/dateWindow';
 import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 import { isPlaceholderTeamName } from './fixtureIntegrity';
 import {
@@ -929,6 +934,7 @@ const getPaginatedFixturesPageCached = cachedQuery(
     competitionId?: string;
     status?: string;
     day?: string;
+    timeZone?: string;
     view?: 'main' | 'results';
     sport?: 'football' | 'basketball' | 'all';
     page: number;
@@ -948,7 +954,9 @@ const getPaginatedFixturesPageCached = cachedQuery(
       return { fixtures: [], total: 0, page: params.page, limit: params.limit };
     }
 
-    const dayBounds = getDayUtcBounds(params.day);
+    const dayBounds = params.timeZone
+      ? getPaddedUtcBoundsForDayFilter(params.day, params.timeZone)
+      : getDayUtcBounds(params.day);
     const viewMode = params.view;
     const cutoff24hIso = viewMode ? new Date(Date.now() - 24 * 3600_000).toISOString() : null;
     const sortAscending = viewMode !== 'results';
@@ -1015,7 +1023,7 @@ const getPaginatedFixturesPageCached = cachedQuery(
       limit: params.limit,
     };
   },
-  ['fixtures-page-db-v1'],
+  ['fixtures-page-db-v2'],
   { revalidate: 120, tags: [CACHE_TAGS.fixtures, CACHE_TAGS.picks] }
 );
 
@@ -1023,6 +1031,7 @@ export async function getFixturesPageFromDatabase(options?: {
   competitionId?: string;
   status?: string;
   day?: DayFilterType | string;
+  timeZone?: string;
   view?: 'main' | 'results';
   sport?: 'football' | 'basketball' | 'all';
   page?: number;
@@ -1042,14 +1051,27 @@ export async function getFixturesPageFromDatabase(options?: {
   }
 
   try {
-    const isWeekendFilter = Boolean(options?.day && String(options.day).trim().toLowerCase() === 'weekend');
+    const rawDay = options?.day ? String(options.day).trim() : '';
+    const lowerDay = rawDay.toLowerCase();
+    const tz = options?.timeZone ? sanitizeTimeZone(options.timeZone, 'UTC') : undefined;
+    const isComplexDayFilter = Boolean(
+      rawDay &&
+        lowerDay !== 'all' &&
+        (lowerDay === 'weekend' ||
+          lowerDay === 'next_3_days' ||
+          lowerDay === 'next7' ||
+          lowerDay.includes(',') ||
+          lowerDay.includes('..') ||
+          (tz && tz !== 'UTC'))
+    );
 
-    // Fast indexed paginated single-query path for ALL / today / tomorrow / YYYY-MM-DD (cached 120s)
-    if (hasLimit && !isWeekendFilter) {
+    // Fast indexed paginated single-query path for UTC ALL / today / tomorrow / single YYYY-MM-DD (cached 120s)
+    if (hasLimit && !isComplexDayFilter) {
       return await getPaginatedFixturesPageCached({
         competitionId: options?.competitionId,
         status: options?.status,
-        day: options?.day ? String(options.day) : undefined,
+        day: rawDay || undefined,
+        timeZone: tz,
         view: options?.view,
         sport: options?.sport,
         page: safePage,
@@ -1062,7 +1084,9 @@ export async function getFixturesPageFromDatabase(options?: {
       return { fixtures: [], total: 0, page: safePage, limit: safeLimit };
     }
 
-    const dayBounds = getDayUtcBounds(options?.day ? String(options.day) : undefined);
+    const dayBounds = rawDay
+      ? getPaddedUtcBoundsForDayFilter(rawDay, tz || 'UTC')
+      : null;
     const viewMode = options?.view;
     const cutoff24hIso = viewMode ? new Date(Date.now() - 24 * 3600_000).toISOString() : null;
     const sortAscending = viewMode !== 'results';
@@ -1130,7 +1154,7 @@ export async function getFixturesPageFromDatabase(options?: {
       if (options?.sport === 'basketball' && !isBb) continue;
 
       if (options?.day && options.day !== 'ALL') {
-        if (!matchesDayFilter(fixture.kickoffTime, options.day)) {
+        if (!matchesDayFilter(fixture.kickoffTime, options.day, new Date(), tz || 'UTC')) {
           continue;
         }
       }

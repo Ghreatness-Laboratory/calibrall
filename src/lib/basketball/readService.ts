@@ -13,6 +13,7 @@ import { FIXTURE_STALE_LIMIT_MINUTES } from '@/lib/data/providerBudget';
 import {
   addDaysToIsoDate,
   formatDateInTimeZone,
+  parseSelectedDatesParam,
   sanitizeTimeZone,
 } from '@/lib/utils/dateWindow';
 import {
@@ -1172,8 +1173,13 @@ function resolveBasketballGameDateRange(
   if (lower === 'tomorrow') {
     return build('exact', tomorrowIso, tomorrowIso);
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(lower)) {
-    return build('exact', lower, lower);
+  const parsedDates = parseSelectedDatesParam(lower, tz, now);
+  if (parsedDates.length > 0) {
+    return build(
+      parsedDates.length === 1 ? 'exact' : 'window',
+      parsedDates[0],
+      parsedDates[parsedDates.length - 1]
+    );
   }
   if (lower === 'weekend') {
     return build('weekend', windowStartIso, windowEndIso);
@@ -1686,6 +1692,7 @@ export async function getBasketballCompetitionsSummary(
     view?: 'main' | 'results' | 'all';
     timeZone?: string;
     searchQuery?: string;
+    selectedCompetitionIds?: string[];
   }
 ) {
   const { getCanonicalCompetition, loadCanonicalCompetitionCatalog } = await import('@/lib/data/canonicalCompetitions');
@@ -1712,6 +1719,7 @@ export async function getBasketballCompetitionsSummary(
     NCAAB: 0,
     EUROLEAGUE: 0,
   };
+  const countsByDate: Record<string, number> = {};
 
   const now = new Date();
   const tz = sanitizeTimeZone(options?.timeZone);
@@ -1720,7 +1728,18 @@ export async function getBasketballCompetitionsSummary(
   const normView: 'main' | 'results' | 'all' =
     options?.view === 'main' || options?.view === 'results' ? options.view : 'all';
   const normSearch = String(options?.searchQuery || '').trim().toLowerCase();
+  const selectedCompSet =
+    Array.isArray(options?.selectedCompetitionIds) && options!.selectedCompetitionIds.length > 0
+      ? new Set(options!.selectedCompetitionIds.map((c) => normalizeBasketballLeagueToCompId(c)))
+      : null;
   const dateRange = resolveBasketballGameDateRange(normDay === 'ALL' ? undefined : normDay, tz, now);
+  // Always widen the bb_games read slightly to populate countsByDate for date chips & calendar dots
+  const wideStart = dateRange.paddedStartDate < addDaysToIsoDate(dateRange.todayIso, -10)
+    ? dateRange.paddedStartDate
+    : addDaysToIsoDate(dateRange.todayIso, -10);
+  const wideEnd = dateRange.paddedEndDate > addDaysToIsoDate(dateRange.todayIso, 14)
+    ? dateRange.paddedEndDate
+    : addDaysToIsoDate(dateRange.todayIso, 14);
   const cutoff24hIso = new Date(now.getTime() - 86_400_000).toISOString();
 
   if (isSupabaseConfigured && supabase) {
@@ -1733,7 +1752,7 @@ export async function getBasketballCompetitionsSummary(
             .order('id', { ascending: true })
             .range(from, to);
           if (normView !== 'results') {
-            q = q.gte('game_date', dateRange.paddedStartDate).lte('game_date', dateRange.paddedEndDate);
+            q = q.gte('game_date', wideStart).lte('game_date', wideEnd);
           } else {
             q = q.lt('kickoff_utc', cutoff24hIso);
           }
@@ -1777,27 +1796,46 @@ export async function getBasketballCompetitionsSummary(
           : r.game_date
           ? `${String(r.game_date).slice(0, 10)}T19:00:00Z`
           : null;
+        const item = {
+          id: String(r.id),
+          competitionId: compId,
+          kickoffTime: kickoff,
+          status: r.status,
+          searchTerms: normSearch
+            ? buildBbGameSearchTerms(lg, r.home_id, r.away_id)
+            : undefined,
+        };
+
+        // Record countsByDate across ALL dates (ignoring day & view cutoff so calendar dots work on past & future dates)
         if (
-          !matchesBasketballFilters(
-            {
-              id: String(r.id),
-              competitionId: compId,
-              kickoffTime: kickoff,
-              status: r.status,
-              searchTerms: normSearch
-                ? buildBbGameSearchTerms(lg, r.home_id, r.away_id)
-                : undefined,
-            },
-            {
-              competitionIds: null,
-              day: normDay === 'ALL' ? 'ALL' : normDay,
-              status: normStatus,
-              view: normView,
-              searchQuery: normSearch,
-              timeZone: tz,
-              now,
-            }
-          )
+          kickoff &&
+          matchesBasketballFilters(item, {
+            competitionIds: selectedCompSet ? Array.from(selectedCompSet) : null,
+            day: 'ALL',
+            status: normStatus,
+            view: 'all',
+            searchQuery: normSearch,
+            timeZone: tz,
+            now,
+          })
+        ) {
+          const dt = new Date(kickoff);
+          if (!Number.isNaN(dt.getTime())) {
+            const isoDate = formatDateInTimeZone(dt, tz);
+            countsByDate[isoDate] = (countsByDate[isoDate] || 0) + 1;
+          }
+        }
+
+        if (
+          !matchesBasketballFilters(item, {
+            competitionIds: null,
+            day: normDay === 'ALL' ? 'ALL' : normDay,
+            status: normStatus,
+            view: normView,
+            searchQuery: normSearch,
+            timeZone: tz,
+            now,
+          })
         ) {
           continue;
         }
@@ -1847,6 +1885,7 @@ export async function getBasketballCompetitionsSummary(
     groupedByCountry,
     total: list.length,
     totalFixtures,
+    countsByDate,
     unmappedFixtures,
   };
 }

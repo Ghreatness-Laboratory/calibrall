@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { Fixture } from '@/types';
 import { Bookmark, ChevronDown, ChevronRight, Lock } from 'lucide-react';
 import { toggleStoredSavedFixture, getStoredSavedFixtures } from '@/lib/storage/userStorage';
 import TeamCrest from '../TeamCrest';
+import { formatMatchDateTime } from '@/lib/utils/dateWindow';
 import { cleanDisplayText, getTeamName } from '@/lib/utils/formatText';
 import {
   resolveBasketballTeamDisplayName,
@@ -109,23 +110,7 @@ export default function NBAGameCard({
   const isPostponed = fixture.status === 'POSTPONED';
   const isCanceled = fixture.status === 'CANCELED';
 
-  const kickoffDate = new Date(fixture.kickoffTime);
-  const now = new Date();
-  const isToday = kickoffDate.toDateString() === now.toDateString();
-  const isTomorrow =
-    new Date(now.getTime() + 86400000).toDateString() === kickoffDate.toDateString();
-
-  const localTime = kickoffDate.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-  const localDatePrefix = isToday
-    ? ''
-    : isTomorrow
-    ? 'Tomorrow, '
-    : kickoffDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ';
-  const timeStr = `${localDatePrefix}${localTime}`;
+  const timeStr = useMemo(() => formatMatchDateTime(fixture.kickoffTime), [fixture.kickoffTime]);
 
   const rawLeague = stats?.league || fixture.competition?.code || 'NBA';
   const leagueLabel = rawLeague === 'EUROLEAGUE' ? 'EuroLeague' : rawLeague;

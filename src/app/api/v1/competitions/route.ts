@@ -29,10 +29,18 @@ export async function GET(request: NextRequest) {
   const view: 'main' | 'results' | 'all' =
     rawView === 'main' || rawView === 'results' ? rawView : 'all';
   const searchQuery = searchParams.get('q') || undefined;
+  const rawLeague = searchParams.get('league') || searchParams.get('competition_id') || '';
+  const selectedCompetitionIds = rawLeague
+    ? rawLeague
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => Boolean(s) && s !== 'all')
+        .sort()
+    : [];
   const includeEmptyParam = searchParams.get('include_empty');
   const includeEmpty = includeEmptyParam === null ? true : includeEmptyParam === 'true';
 
-  const cacheKey = `competitions:${sport}:${day || 'ALL'}:${status || 'ALL'}:${view}:${tz || 'UTC'}:${searchQuery || ''}:${includeEmpty}`;
+  const cacheKey = `competitions:v2:${sport}:${day || 'ALL'}:${status || 'ALL'}:${view}:${tz || 'UTC'}:${searchQuery || ''}:${selectedCompetitionIds.join(',')}:${includeEmpty}`;
   const cached = await serverCache.get<Record<string, any>>(cacheKey);
   if (cached) {
     return NextResponse.json(cached, {
@@ -49,12 +57,14 @@ export async function GET(request: NextRequest) {
       view,
       timeZone: tz,
       searchQuery,
+      selectedCompetitionIds,
     });
     const payload = {
       data: bb.competitions,
       groupedByCountry: bb.groupedByCountry,
       total: bb.total,
       totalFixtures: bb.totalFixtures,
+      countsByDate: bb.countsByDate,
       unmappedFixtures: bb.unmappedFixtures,
       sport: 'basketball',
       day: day || 'ALL',
@@ -70,17 +80,36 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const { competitions, groupedByCountry, total, totalFixtures, unmappedFixtures } =
+  const { competitions, groupedByCountry, total, totalFixtures, countsByDate, unmappedFixtures } =
     await getCompetitionsFromDatabase(sport, {
       day,
       includeEmpty,
+      status,
+      view,
+      timeZone: tz,
+      searchQuery,
+      selectedCompetitionIds,
     });
 
-  // In 'all' mode, also merge evaluated basketball window fallback counts if bb_games sparse offseason fallback activated
+  // In 'all' mode, also merge evaluated basketball window fallback counts identically scoped
   if (sport === 'all') {
-    const bb = await getBasketballCompetitionsSummary(day, { includeEmpty: true });
+    const bb = await getBasketballCompetitionsSummary(day, {
+      includeEmpty: true,
+      status,
+      view,
+      timeZone: tz,
+      searchQuery,
+      selectedCompetitionIds,
+    });
     const bbCountById = new Map(bb.competitions.map((c) => [c.id, c]));
     let adjustedTotalFixtures = totalFixtures;
+
+    const mergedCountsByDate: Record<string, number> = { ...countsByDate };
+    for (const [isoDate, cnt] of Object.entries(bb.countsByDate || {})) {
+      if ((mergedCountsByDate[isoDate] || 0) < cnt) {
+        mergedCountsByDate[isoDate] = cnt;
+      }
+    }
 
     const mergedById = new Map(competitions.map((c) => [c.id, { ...c }]));
     for (const [id, bbComp] of bbCountById.entries()) {
@@ -148,9 +177,11 @@ export async function GET(request: NextRequest) {
       groupedByCountry: mergedGrouped,
       total: mergedList.length,
       totalFixtures: adjustedTotalFixtures,
+      countsByDate: mergedCountsByDate,
       unmappedFixtures: mergedUnmapped,
       sport,
       day: day || 'ALL',
+      timeZone: tz || 'UTC',
       source: 'database:fixtures+bb_games',
       timestamp: new Date().toISOString(),
     };
@@ -168,9 +199,11 @@ export async function GET(request: NextRequest) {
     groupedByCountry,
     total,
     totalFixtures,
+    countsByDate,
     unmappedFixtures,
     sport,
     day: day || 'ALL',
+    timeZone: tz || 'UTC',
     source: 'database:fixtures',
     timestamp: new Date().toISOString(),
   };

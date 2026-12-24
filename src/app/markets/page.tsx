@@ -26,6 +26,16 @@ import { useSport } from '@/lib/context/SportContext';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
+  DEFAULT_DISPLAY_TIME_ZONE,
+  formatDateInTimeZone,
+  formatDateSelectionParam,
+  formatMatchDateTime,
+  getClientTimeZone,
+  matchesAnyDate,
+  parseSelectedDatesParam,
+  addDaysToIsoDate,
+} from '@/lib/utils/dateWindow';
+import {
   getMarketFinderCatalog,
   type MarketFinderFamily,
 } from '@/lib/markets/marketFinderCatalog';
@@ -48,32 +58,8 @@ const CLIENT_CACHE_TTL_MS = 120_000;
 const PAGE_SIZE = 20;
 
 function formatKickoffDisplay(iso: string): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return 'Scheduled';
-  const d = new Date(ts);
-  const now = new Date();
-  const isToday =
-    d.getUTCFullYear() === now.getUTCFullYear() &&
-    d.getUTCMonth() === now.getUTCMonth() &&
-    d.getUTCDate() === now.getUTCDate();
-  const tomorrow = new Date(now.getTime() + 86_400_000);
-  const isTomorrow =
-    d.getUTCFullYear() === tomorrow.getUTCFullYear() &&
-    d.getUTCMonth() === tomorrow.getUTCMonth() &&
-    d.getUTCDate() === tomorrow.getUTCDate();
-  const timeStr = d.toLocaleTimeString('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-  if (isToday) return cleanDisplayText(`Today ${timeStr}`);
-  if (isTomorrow) return cleanDisplayText(`Tomorrow ${timeStr}`);
-  const dayStr = d.toLocaleDateString('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  });
-  return cleanDisplayText(`${dayStr}, ${timeStr}`);
+  const formatted = formatMatchDateTime(iso);
+  return formatted === 'TBD' ? 'Scheduled' : cleanDisplayText(formatted);
 }
 
 function tierBadgeStyle(tier: string): {
@@ -108,12 +94,15 @@ export default function MarketFinderPage() {
   const [familyId, setFamilyId] = useState<string>('goals');
   const [marketCode, setMarketCode] = useState<string>('TOTAL_GOALS_O15');
   const [day, setDay] = useState<MarketFinderDay>('today');
+  const [selectedDates, setSelectedDates] = useState<string[]>([]);
   const [league, setLeague] = useState<string>('ALL');
+  const [clientTz, setClientTz] = useState<string>(DEFAULT_DISPLAY_TIME_ZONE);
   const [minTier, setMinTier] = useState<MarketFinderMinTier>('MEDIUM');
   const [sort, setSort] = useState<MarketFinderSort>('lift');
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
+  const [urlHydrated, setUrlHydrated] = useState<boolean>(false);
 
   const [data, setData] = useState<MarketFinderResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -133,6 +122,9 @@ export default function MarketFinderPage() {
     setSavedFixtureIds(new Set(getStoredSavedFixtures()));
     const legs = getStoredManualSlipLegs();
     setAddedSlipKeys(new Set(legs.map((l) => `${l.matchId}::${l.marketCode}`)));
+
+    const tz = getClientTimeZone();
+    setClientTz(tz);
 
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -156,8 +148,76 @@ export default function MarketFinderPage() {
         setSort('confidence');
         setMarketCode(requestedMarket);
       }
+
+      const rawLeague = params.get('league') || params.get('competition') || params.get('competition_id');
+      if (rawLeague) {
+        const firstLeague = rawLeague.split(',').map((s) => s.trim()).filter(Boolean)[0];
+        if (firstLeague && firstLeague.toUpperCase() !== 'ALL') {
+          setLeague(firstLeague);
+        }
+      }
+
+      const rawDate = params.get('date') || params.get('day');
+      if (rawDate) {
+        const now = new Date();
+        const todayIso = formatDateInTimeZone(now, tz);
+        const tomorrowIso = addDaysToIsoDate(todayIso, 1);
+        const lower = rawDate.trim().toLowerCase();
+        if (lower === 'today') {
+          setDay('today');
+          setSelectedDates([]);
+        } else if (lower === 'tomorrow') {
+          setDay('tomorrow');
+          setSelectedDates([]);
+        } else if (lower === 'next7') {
+          setDay('next7');
+          setSelectedDates([]);
+        } else {
+          const parsed = parseSelectedDatesParam(rawDate, tz, now);
+          if (parsed.length === 1 && parsed[0] === todayIso) {
+            setDay('today');
+            setSelectedDates([]);
+          } else if (parsed.length === 1 && parsed[0] === tomorrowIso) {
+            setDay('tomorrow');
+            setSelectedDates([]);
+          } else if (parsed.length > 0) {
+            setDay('next7');
+            setSelectedDates(parsed);
+          }
+        }
+      }
+      setUrlHydrated(true);
     }
   }, [fallbackCatalog]);
+
+  // Keep ?date= and ?league= in sync with the URL for refresh & sharing
+  useEffect(() => {
+    if (!urlHydrated || isBasketball || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const todayIso = formatDateInTimeZone(new Date(), clientTz);
+    const dateToken =
+      selectedDates.length > 0
+        ? formatDateSelectionParam(selectedDates)
+        : day === 'tomorrow'
+        ? addDaysToIsoDate(todayIso, 1)
+        : day === 'next7'
+        ? 'next7'
+        : todayIso;
+    params.delete('day');
+    params.delete('competition');
+    params.delete('competition_id');
+    params.set('date', dateToken);
+    if (league && league !== 'ALL') {
+      params.set('league', league);
+    } else {
+      params.delete('league');
+    }
+    const qs = params.toString();
+    const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [urlHydrated, isBasketball, day, selectedDates, league, clientTz]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -166,7 +226,13 @@ export default function MarketFinderPage() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  const catalog: MarketFinderFamily[] = data?.catalog || fallbackCatalog;
+  const catalog: MarketFinderFamily[] = useMemo(() => {
+    const raw = data?.catalog || fallbackCatalog;
+    return [
+      ...raw.filter((f) => f.isValidated !== false),
+      ...raw.filter((f) => f.isValidated === false),
+    ];
+  }, [data?.catalog, fallbackCatalog]);
 
   const activeFamily = useMemo(() => {
     return (
@@ -176,7 +242,54 @@ export default function MarketFinderPage() {
     );
   }, [catalog, fallbackCatalog, familyId]);
 
-  const activeVariants = activeFamily?.variants || [];
+  const activeVariants = useMemo(() => {
+    const raw = activeFamily?.variants || [];
+    return [
+      ...raw.filter((v) => v.isValidated !== false),
+      ...raw.filter((v) => v.isValidated === false),
+    ];
+  }, [activeFamily]);
+
+  const activeVariant = useMemo(() => {
+    return (
+      activeVariants.find((v) => v.marketCode === marketCode) ||
+      activeVariants[0]
+    );
+  }, [activeVariants, marketCode]);
+
+  const isSelectedMarketUnvalidated = useMemo(() => {
+    if (viewMode !== 'by_market') return false;
+    if (data && data.query.marketCode === marketCode && data.selectedMarketValidated === false) {
+      return true;
+    }
+    return activeVariant?.isValidated === false;
+  }, [viewMode, data, marketCode, activeVariant]);
+
+  const jumpSuggestions = useMemo(() => {
+    if (
+      data &&
+      data.query.marketCode === marketCode &&
+      Array.isArray(data.suggestedValidatedMarkets) &&
+      data.suggestedValidatedMarkets.length > 0
+    ) {
+      return data.suggestedValidatedMarkets.slice(0, 3);
+    }
+    return catalog
+      .filter((f) => f.isValidated !== false && f.id !== 'draw_no_bet')
+      .slice(0, 3)
+      .map((f) => {
+        const defVar =
+          f.variants.find((v) => v.marketCode === f.defaultMarketCode) || f.variants[0];
+        return {
+          familyId: f.id,
+          marketCode: defVar.marketCode,
+          label: defVar.label,
+          shortLabel: f.label,
+          qualifyingCount: 0,
+          bss: defVar.validationBss ?? 0,
+        };
+      });
+  }, [data, marketCode, catalog]);
 
   const handleViewModeChange = (nextMode: MarketFinderViewMode) => {
     setViewMode(nextMode);
@@ -197,6 +310,15 @@ export default function MarketFinderPage() {
     setMarketCode(
       nextFamily.defaultMarketCode || nextFamily.variants[0]?.marketCode || 'TOTAL_GOALS_O15'
     );
+    if (sort === 'lift') setSort('confidence');
+    setPage(1);
+    setShowExcluded(false);
+  };
+
+  const handleJumpToValidatedMarket = (nextFamilyId: string, nextMarketCode: string) => {
+    setViewMode('by_market');
+    setFamilyId(nextFamilyId);
+    setMarketCode(nextMarketCode);
     if (sort === 'lift') setSort('confidence');
     setPage(1);
     setShowExcluded(false);
@@ -343,8 +465,12 @@ export default function MarketFinderPage() {
   const qLower = searchInput.trim().toLowerCase();
   const rows = useMemo(() => {
     const serverRows = data?.rows || [];
-    if (!qLower) return serverRows;
-    return serverRows.filter((row) =>
+    const dateFiltered =
+      selectedDates.length > 0
+        ? serverRows.filter((row) => matchesAnyDate(row.kickoffTime, selectedDates, clientTz))
+        : serverRows;
+    if (!qLower) return dateFiltered;
+    return dateFiltered.filter((row) =>
       [
         row.homeTeamName,
         row.awayTeamName,
@@ -354,7 +480,7 @@ export default function MarketFinderPage() {
         row.competitionCode,
       ].some((v) => v.toLowerCase().includes(qLower))
     );
-  }, [data?.rows, qLower]);
+  }, [data?.rows, qLower, selectedDates, clientTz]);
   const excluded = data?.excluded || [];
   const pagination = data?.pagination || {
     page,
@@ -443,6 +569,10 @@ export default function MarketFinderPage() {
               {viewMode === 'top_picks' ? (
                 <span className="px-2.5 py-1 rounded-[9px] border text-[11px] font-semibold bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/35">
                   Top picks today
+                </span>
+              ) : isSelectedMarketUnvalidated ? (
+                <span className="px-2.5 py-1 rounded-[9px] border text-[11px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35">
+                  Not validated yet
                 </span>
               ) : (
                 data?.evidence && (
@@ -614,9 +744,14 @@ export default function MarketFinderPage() {
           <div className="space-y-1 min-w-0">
             <label
               htmlFor="mf-family"
-              className="block text-[11px] font-semibold text-[var(--text-2)]"
+              className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-2)]"
             >
-              Market family
+              <span>Market family</span>
+              {activeFamily?.isValidated === false && (
+                <span className="px-1.5 py-0.5 rounded-[6px] bg-[var(--medium-soft)] text-[var(--medium)] text-[10px] font-semibold">
+                  Not validated yet
+                </span>
+              )}
             </label>
             <select
               id="mf-family"
@@ -626,7 +761,11 @@ export default function MarketFinderPage() {
             >
               {catalog.map((fam) => (
                 <option key={fam.id} value={fam.id}>
-                  {cleanDisplayText(fam.label)}
+                  {cleanDisplayText(
+                    fam.isValidated === false
+                      ? `${fam.label} (Not validated yet)`
+                      : fam.label
+                  )}
                 </option>
               ))}
             </select>
@@ -636,9 +775,14 @@ export default function MarketFinderPage() {
           <div className="space-y-1 min-w-0">
             <label
               htmlFor="mf-variant"
-              className="block text-[11px] font-semibold text-[var(--text-2)]"
+              className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-2)]"
             >
-              Line or variant
+              <span>Line or variant</span>
+              {activeVariant?.isValidated === false && (
+                <span className="px-1.5 py-0.5 rounded-[6px] bg-[var(--medium-soft)] text-[var(--medium)] text-[10px] font-semibold">
+                  Not validated yet
+                </span>
+              )}
             </label>
             <select
               id="mf-variant"
@@ -654,7 +798,11 @@ export default function MarketFinderPage() {
             >
               {activeVariants.map((variant) => (
                 <option key={variant.marketCode} value={variant.marketCode}>
-                  {cleanDisplayText(variant.label)}
+                  {cleanDisplayText(
+                    variant.isValidated === false
+                      ? `${variant.label} (Not validated yet)`
+                      : variant.label
+                  )}
                 </option>
               ))}
             </select>
@@ -673,6 +821,7 @@ export default function MarketFinderPage() {
               value={day}
               onChange={(e) => {
                 setDay(e.target.value as MarketFinderDay);
+                setSelectedDates([]);
                 setLeague('ALL');
                 setPage(1);
                 setShowExcluded(false);
@@ -979,7 +1128,46 @@ export default function MarketFinderPage() {
               </div>
             ))}
           </div>
-        ) : planLocked ? null : rows.length === 0 ? (
+        ) : planLocked ? null : rows.length === 0 && isSelectedMarketUnvalidated ? (
+          <div
+            data-testid="market-not-validated-card"
+            className="rounded-[18px] border border-[var(--medium)]/40 bg-[var(--surface)] p-6 text-center space-y-3"
+          >
+            <div className="w-10 h-10 rounded-[12px] bg-[var(--medium-soft)] border border-[var(--medium)]/30 mx-auto flex items-center justify-center text-[var(--medium)]">
+              <Info className="w-5 h-5" />
+            </div>
+            <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
+              Not validated yet
+            </h2>
+            <p className="text-[12.5px] text-[var(--text-2)] max-w-md mx-auto leading-[1.5]">
+              This market hasn&apos;t passed our accuracy test yet, so we don&apos;t publish picks for it.
+            </p>
+            {jumpSuggestions.length > 0 && (
+              <div className="pt-1 space-y-2">
+                <div className="text-[11px] font-semibold text-[var(--text-2)]">
+                  Best validated markets for these fixtures
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {jumpSuggestions.map((s) => (
+                    <button
+                      key={`${s.familyId}:${s.marketCode}`}
+                      type="button"
+                      onClick={() => handleJumpToValidatedMarket(s.familyId, s.marketCode)}
+                      className="min-h-[44px] px-3.5 rounded-[11px] bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-[12.5px] font-semibold hover:opacity-90 inline-flex items-center gap-1.5 touch-press"
+                    >
+                      <span>{cleanDisplayText(s.label)}</span>
+                      {s.qualifyingCount > 0 && (
+                        <span className="text-[11px] opacity-80 tabular-nums">
+                          ({s.qualifyingCount})
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : rows.length === 0 ? (
           <div className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-6 text-center space-y-3">
             <div className="w-10 h-10 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] mx-auto flex items-center justify-center text-[var(--text-2)]">
               <ShieldCheck className="w-5 h-5" />

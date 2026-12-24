@@ -41,7 +41,7 @@ import { getLocalDatabase, isProductionRuntime, isSupabaseConfigured, persistenc
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
 import { sanitizeServerErrorMessage } from '@/lib/utils/sanitizeError';
 import { cleanDisplayText, displayName } from '@/lib/utils/formatText';
-import { findMarketFinderVariant, getMarketEvidenceSummary, getMarketFinderCatalog, isHiddenOrUnsupportedMarketCode, type MarketEvidenceSummary, type MarketFinderFamily, type MarketFinderVariant } from './marketFinderCatalog';
+import { findMarketFinderVariant, getMarketEvidenceSummary, getMarketFinderCatalog, isHiddenOrUnsupportedMarketCode, type MarketEvidenceSummary, type MarketFinderFamily, type MarketFinderSuggestedMarket, type MarketFinderVariant } from './marketFinderCatalog';
 import { demarginOdds } from '@/lib/prediction/marketPrimaryProbability';
 import { hydrateFootballPickItem, loadRawFootballPickAndFixtureRows } from '@/lib/prediction/footballForwardRecord';
 
@@ -220,6 +220,8 @@ export interface MarketFinderResponse {
   marketAgreementStats: MarketAgreementStats;
   exclusionCounts: Record<MarketFinderExclusionReasonCode, number>;
   dataFreshness: MarketFinderDataFreshness;
+  selectedMarketValidated: boolean;
+  suggestedValidatedMarkets: MarketFinderSuggestedMarket[];
   summaryLine: string;
   sameMarketRepetitionNote: string | null;
   rows: MarketFinderRow[];
@@ -1565,6 +1567,126 @@ function formatFreshnessTimestamp(iso: string | null, nowMs: number): string {
   return new Date(ts).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 }
 
+const REPRESENTATIVE_LEAGUE_CODES = ['E0', 'D1', 'USA'] as const;
+const NOT_VALIDATED_EMPTY_MESSAGE =
+  "This market hasn't passed our accuracy test yet, so we don't publish picks for it.";
+
+function evaluateVariantValidationAcrossGroups(variant: MarketFinderVariant): {
+  isValidated: boolean;
+  validationLabel?: string;
+  validationBss: number;
+} {
+  const fam = getMarketFamily(
+    variant.optionType as SupportedOptionType,
+    variant.marketCode,
+    variant.marketCategory as MarketCategory
+  );
+  let anyValidated = false;
+  let bestBss = -Infinity;
+
+  for (const repCode of REPRESENTATIVE_LEAGUE_CODES) {
+    const gate = checkMarketGating(fam, repCode, 30, variant.multiGoalsScope);
+    if (Number.isFinite(gate.bss) && gate.bss > bestBss) {
+      bestBss = gate.bss;
+    }
+    if (gate.isAllowed && gate.tierMode !== 'DISABLED' && gate.tierMode !== 'SPECULATIVE_ONLY') {
+      anyValidated = true;
+    }
+  }
+
+  return {
+    isValidated: anyValidated,
+    validationLabel: anyValidated ? undefined : 'Not validated yet',
+    validationBss: Number.isFinite(bestBss) ? Number(bestBss.toFixed(4)) : 0,
+  };
+}
+
+function enrichCatalogWithValidation(catalog: MarketFinderFamily[]): MarketFinderFamily[] {
+  const enriched = catalog.map((fam) => {
+    const annotatedVariants = fam.variants.map((v) => {
+      const val = evaluateVariantValidationAcrossGroups(v);
+      return {
+        ...v,
+        isValidated: val.isValidated,
+        validationLabel: val.validationLabel,
+        validationBss: val.validationBss,
+      };
+    });
+    const sortedVariants = [
+      ...annotatedVariants.filter((v) => v.isValidated !== false),
+      ...annotatedVariants.filter((v) => v.isValidated === false),
+    ];
+    const defaultVariant =
+      sortedVariants.find((v) => v.marketCode === fam.defaultMarketCode) || sortedVariants[0];
+    const famValidated = defaultVariant.isValidated !== false;
+
+    return {
+      ...fam,
+      defaultMarketCode: defaultVariant.marketCode,
+      isValidated: famValidated,
+      validationLabel: famValidated ? undefined : 'Not validated yet',
+      validationBss: defaultVariant.validationBss ?? 0,
+      variants: sortedVariants,
+    };
+  });
+
+  return [
+    ...enriched.filter((f) => f.isValidated !== false),
+    ...enriched.filter((f) => f.isValidated === false),
+  ];
+}
+
+function computeSuggestedValidatedMarkets(params: {
+  catalog: MarketFinderFamily[];
+  qualifyingCountsByCode?: Map<string, number>;
+  excludeMarketCode?: string;
+  limit?: number;
+}): MarketFinderSuggestedMarket[] {
+  const { catalog, qualifyingCountsByCode, excludeMarketCode, limit = 3 } = params;
+  const excludeUpper = String(excludeMarketCode || '').toUpperCase();
+
+  // Prefer one best validated variant per family (excluding Markets-only / DNB / draw-only fallbacks if stronger markets exist)
+  const candidates: MarketFinderSuggestedMarket[] = [];
+  for (const fam of catalog) {
+    if (fam.id === 'draw_no_bet') continue;
+    const validatedVars = fam.variants.filter(
+      (v) => v.isValidated !== false && v.marketCode.toUpperCase() !== excludeUpper
+    );
+    if (validatedVars.length === 0) continue;
+
+    // Pick variant with highest qualifying count on this window, falling back to default variant
+    let bestVar =
+      validatedVars.find((v) => v.marketCode === fam.defaultMarketCode) || validatedVars[0];
+    let bestCount = qualifyingCountsByCode?.get(canonicalizeMarketCode(bestVar.marketCode)) ?? 0;
+
+    if (qualifyingCountsByCode && qualifyingCountsByCode.size > 0) {
+      for (const v of validatedVars) {
+        const c = qualifyingCountsByCode.get(canonicalizeMarketCode(v.marketCode)) ?? 0;
+        if (c > bestCount) {
+          bestCount = c;
+          bestVar = v;
+        }
+      }
+    }
+
+    candidates.push({
+      familyId: fam.id,
+      marketCode: bestVar.marketCode,
+      label: bestVar.label,
+      shortLabel: fam.label,
+      qualifyingCount: bestCount,
+      bss: bestVar.validationBss ?? 0,
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (b.qualifyingCount !== a.qualifyingCount) return b.qualifyingCount - a.qualifyingCount;
+    return b.bss - a.bss;
+  });
+
+  return candidates.slice(0, limit);
+}
+
 function finalizeMarketFinderResponse(params: {
   view: MarketFinderViewMode;
   day: MarketFinderDay;
@@ -1586,6 +1708,7 @@ function finalizeMarketFinderResponse(params: {
   marketAgreementStats?: MarketAgreementStats;
   hasAnyStoredBoardData?: boolean;
   dataLastUpdatedAt?: string | null;
+  qualifyingCountsByCode?: Map<string, number>;
   nowMs: number;
 }): MarketFinderResponse {
   const {
@@ -1742,15 +1865,34 @@ function finalizeMarketFinderResponse(params: {
   const bttsBlockedEverywhere =
     selectedIsBttsFamily && bttsGateSample && (!bttsGateSample.isAllowed || bttsGateSample.tierMode === 'DISABLED');
 
+  const selectedFamilyEnriched =
+    catalog.find((f) => f.id === selectedFamily.id) || selectedFamily;
+  const selectedVariantEnriched =
+    selectedFamilyEnriched.variants.find(
+      (v) => v.marketCode.toUpperCase() === selectedVariant.marketCode.toUpperCase()
+    ) || selectedVariant;
+  const selectedMarketValidated =
+    view !== 'by_market' || selectedVariantEnriched.isValidated !== false;
+  const suggestedValidatedMarkets = !selectedMarketValidated
+    ? computeSuggestedValidatedMarkets({
+        catalog,
+        qualifyingCountsByCode: params.qualifyingCountsByCode,
+        excludeMarketCode: selectedVariantEnriched.marketCode,
+        limit: 3,
+      })
+    : [];
+
   const emptyMessage =
     totalRows === 0
-      ? cleanDisplayText(
+      ? view === 'by_market' && !selectedMarketValidated
+        ? NOT_VALIDATED_EMPTY_MESSAGE
+        : cleanDisplayText(
           qLower
             ? `No qualifying picks match "${searchQuery.trim()}". Try clearing the search or relaxing filters.`
             : isBehind && staleMessage
             ? staleMessage
             : view === 'by_market' && bttsBlockedEverywhere
-            ? `${selectedVariant.label} is currently blocked by the walk-forward evidence gate in all league groups (BTTS family 95% confidence interval crosses zero). No picks are shown until the model beats the baseline.`
+            ? NOT_VALIDATED_EMPTY_MESSAGE
             : view === 'by_market' && selectedIsShots && !hasAnyStoredBoardData
             ? selectedIsSot
               ? `No stored shots on target data or shadow predictions are available ${dayPhrase} yet. This Over only Experimental market shows real data only.`
@@ -1792,9 +1934,9 @@ function finalizeMarketFinderResponse(params: {
       sort,
       q: searchQuery.trim(),
     },
-    selectedFamily,
-    selectedVariant,
-    evidence: getMarketEvidenceSummary(selectedVariant.marketCode),
+    selectedFamily: selectedFamilyEnriched,
+    selectedVariant: selectedVariantEnriched,
+    evidence: getMarketEvidenceSummary(selectedVariantEnriched.marketCode),
     catalog,
     availableLeagues,
     tierPolicy,
@@ -1814,6 +1956,8 @@ function finalizeMarketFinderResponse(params: {
     marketAgreementStats: marketAgreementStats ?? emptyAgreementStats(),
     exclusionCounts,
     dataFreshness,
+    selectedMarketValidated,
+    suggestedValidatedMarkets,
     summaryLine,
     sameMarketRepetitionNote,
     rows: pagedRows,
@@ -1871,15 +2015,20 @@ export function evaluateMarketFinderSlate(params: {
   const page = Math.max(1, Math.floor(Number(params.query.page) || 1));
   const pageSize = Math.max(1, Math.min(50, Math.floor(Number(params.query.pageSize) || 20)));
 
-  const catalog = getMarketFinderCatalog();
+  const catalog = enrichCatalogWithValidation(getMarketFinderCatalog());
   const safeRequestedMarket =
     params.query.market && isHiddenOrUnsupportedMarketCode(params.query.market)
       ? undefined
       : params.query.market;
-  const { family: selectedFamily, variant: selectedVariant } = findMarketFinderVariant(
+  const { family: rawSelectedFamily, variant: rawSelectedVariant } = findMarketFinderVariant(
     safeRequestedMarket,
     params.query.family
   );
+  const selectedFamily = catalog.find((f) => f.id === rawSelectedFamily.id) || rawSelectedFamily;
+  const selectedVariant =
+    selectedFamily.variants.find(
+      (v) => v.marketCode.toUpperCase() === rawSelectedVariant.marketCode.toUpperCase()
+    ) || rawSelectedVariant;
 
   const leagueMap = new Map<string, MarketFinderLeagueOption>();
   for (const fx of params.fixtures) {
@@ -2742,19 +2891,23 @@ export async function queryMarketFinder(params: {
   const page = Math.max(1, Math.floor(Number(params.query.page) || 1));
   const pageSize = Math.max(1, Math.min(50, Math.floor(Number(params.query.pageSize) || 20)));
 
-  const catalog = getMarketFinderCatalog();
+  const catalog = enrichCatalogWithValidation(getMarketFinderCatalog());
   const safeRequestedMarket =
     params.query.market && isHiddenOrUnsupportedMarketCode(params.query.market)
       ? undefined
       : params.query.market;
-  const { family, variant } = findMarketFinderVariant(
+  const { family: rawFamily, variant: rawVariant } = findMarketFinderVariant(
     safeRequestedMarket,
     params.query.family
   );
+  const family = catalog.find((f) => f.id === rawFamily.id) || rawFamily;
+  const variant =
+    family.variants.find((v) => v.marketCode.toUpperCase() === rawVariant.marketCode.toUpperCase()) ||
+    rawVariant;
 
   const cacheKey = [
     'market_finder',
-    'v2',
+    'v3',
     view,
     family.id,
     variant.marketCode,
@@ -2835,6 +2988,7 @@ export async function queryMarketFinder(params: {
 
     const qualifyingByFixture = new Map<string, ScoredCandidateRow>();
     const qualifyingForMarket: ScoredCandidateRow[] = [];
+    const qualifyingFixturesByMarket = new Map<string, Set<string>>();
     const targetMarketCode = canonicalizeMarketCode(variant.marketCode);
     let hasAnyStoredBoardData = false;
 
@@ -2857,6 +3011,13 @@ export async function queryMarketFinder(params: {
       }
       if (!parsed || !parsed.row) continue;
       if (!tierMeetsMinimum(parsed.row.tier, minTier)) continue;
+
+      let codeFixtures = qualifyingFixturesByMarket.get(recCode);
+      if (!codeFixtures) {
+        codeFixtures = new Set<string>();
+        qualifyingFixturesByMarket.set(recCode, codeFixtures);
+      }
+      codeFixtures.add(rec.fixture_id);
 
       const cand: ScoredCandidateRow = {
         row: parsed.row,
@@ -2883,6 +3044,11 @@ export async function queryMarketFinder(params: {
       } else if (recCode === targetMarketCode) {
         qualifyingForMarket.push(cand);
       }
+    }
+
+    const qualifyingCountsByCode = new Map<string, number>();
+    for (const [code, fset] of qualifyingFixturesByMarket.entries()) {
+      qualifyingCountsByCode.set(code, fset.size);
     }
 
     const qualifyingCandidates =
@@ -3008,6 +3174,7 @@ export async function queryMarketFinder(params: {
       marketAgreementStats,
       hasAnyStoredBoardData,
       dataLastUpdatedAt: meta.lastUpdatedAt ?? metaRec?.computed_at ?? null,
+      qualifyingCountsByCode,
       nowMs,
     });
 

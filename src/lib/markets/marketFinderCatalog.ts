@@ -21,6 +21,9 @@ export interface MarketFinderVariant {
   period: string;
   multiGoalsScope?: 'full_match' | 'home' | 'away' | 'first_half';
   isExperimental?: boolean;
+  isValidated?: boolean;
+  validationLabel?: string;
+  validationBss?: number;
 }
 
 export interface MarketFinderFamily {
@@ -29,7 +32,19 @@ export interface MarketFinderFamily {
   description: string;
   defaultMarketCode: string;
   isExperimental?: boolean;
+  isValidated?: boolean;
+  validationLabel?: string;
+  validationBss?: number;
   variants: MarketFinderVariant[];
+}
+
+export interface MarketFinderSuggestedMarket {
+  familyId: string;
+  marketCode: string;
+  label: string;
+  shortLabel: string;
+  qualifyingCount: number;
+  bss: number;
 }
 
 export interface MarketEvidenceSummary {
@@ -628,6 +643,75 @@ const RAW_MARKET_FINDER_FAMILIES: MarketFinderFamily[] = [
   },
 ];
 
+/**
+ * Lightweight browser-safe fallback mirroring calibratedParams.json walk-forward status.
+ * Server responses in marketFinderService.ts always recompute this dynamically via checkMarketGating.
+ */
+function getFallbackVariantValidation(v: MarketFinderVariant): {
+  isValidated: boolean;
+  validationLabel?: string;
+  validationBss: number;
+} {
+  const code = v.marketCode.toUpperCase();
+  // Unvalidated in all 3 league groups (walk-forward CI crosses 0 or n < 30)
+  if (
+    v.optionType === 'both_teams_to_score' ||
+    code.startsWith('BTTS_') ||
+    code.startsWith('COMBO_BTTS_') ||
+    v.optionType === 'highest_scoring_half' ||
+    code.startsWith('HSH_') ||
+    v.optionType === 'goal_runs' ||
+    code.startsWith('GOAL_RUN_') ||
+    v.optionType === 'shots' ||
+    v.optionType === 'team_shots' ||
+    v.optionType === 'shots_on_target' ||
+    v.optionType === 'team_shots_on_target' ||
+    code.startsWith('SHOTS_') ||
+    code.startsWith('SOT_') ||
+    code.startsWith('TEAM_SOT_')
+  ) {
+    const bss =
+      v.optionType === 'both_teams_to_score'
+        ? 0.0046
+        : v.optionType === 'highest_scoring_half'
+        ? -0.001
+        : 0;
+    return {
+      isValidated: false,
+      validationLabel: 'Not validated yet',
+      validationBss: bss,
+    };
+  }
+
+  // Approximate max BSS across validated league groups for stable fallback ordering
+  const bss =
+    v.optionType === 'asian_handicap'
+      ? 0.1013
+      : v.optionType === 'win' || v.optionType === 'draw_no_bet'
+      ? 0.096
+      : v.optionType === 'double_chance'
+      ? 0.0709
+      : v.optionType === 'over_under_goals'
+      ? 0.0372
+      : v.optionType === 'second_half_result'
+      ? 0.0187
+      : v.optionType === 'bookings' || v.optionType === 'team_bookings'
+      ? 0.0156
+      : v.optionType === 'multi_goals' ||
+        v.optionType === 'team_multi_goals' ||
+        v.optionType === 'first_half_multi_goals'
+      ? 0.0127
+      : v.optionType === 'draw'
+      ? 0.0101
+      : v.optionType === 'corners'
+      ? 0.0082
+      : v.optionType === 'first_half_goals'
+      ? 0.0056
+      : 0;
+
+  return { isValidated: true, validationBss: bss };
+}
+
 export function getMarketFinderCatalog(): MarketFinderFamily[] {
   const result: MarketFinderFamily[] = [];
   for (const fam of RAW_MARKET_FINDER_FAMILIES) {
@@ -643,23 +727,49 @@ export function getMarketFinderCatalog(): MarketFinderFamily[] {
         })
     );
     if (filteredVariants.length === 0) continue;
-    const defaultCode = filteredVariants.some((v) => v.marketCode === fam.defaultMarketCode)
-      ? fam.defaultMarketCode
-      : filteredVariants[0].marketCode;
-    result.push({
-      ...fam,
-      label: cleanDisplayText(fam.label),
-      description: cleanDisplayText(fam.description),
-      defaultMarketCode: defaultCode,
-      variants: filteredVariants.map((v) => ({
+
+    const annotatedVariants = filteredVariants.map((v) => {
+      const val = getFallbackVariantValidation(v);
+      return {
         ...v,
         label: cleanDisplayText(v.label),
         shortLabel: cleanDisplayText(v.shortLabel),
         period: cleanDisplayText(v.period),
-      })),
+        isValidated: val.isValidated,
+        validationLabel: val.validationLabel,
+        validationBss: val.validationBss,
+      };
+    });
+
+    // Stable sort: validated variants first, non-validated last
+    const sortedVariants = [
+      ...annotatedVariants.filter((v) => v.isValidated !== false),
+      ...annotatedVariants.filter((v) => v.isValidated === false),
+    ];
+
+    const defaultVariant =
+      sortedVariants.find((v) => v.marketCode === fam.defaultMarketCode) ||
+      sortedVariants[0];
+
+    const familyValidated = defaultVariant.isValidated !== false;
+
+    result.push({
+      ...fam,
+      label: cleanDisplayText(fam.label),
+      description: cleanDisplayText(fam.description),
+      defaultMarketCode: defaultVariant.marketCode,
+      isValidated: familyValidated,
+      validationLabel: familyValidated ? undefined : 'Not validated yet',
+      validationBss: defaultVariant.validationBss ?? 0,
+      variants: sortedVariants,
     });
   }
-  return result;
+
+  // Stable sort: validated families first, non-validated families last
+  return [
+    ...result.filter((f) => f.isValidated !== false),
+    ...result.filter((f) => f.isValidated === false),
+  ];
 }
 
 export function findMarketFinderVariant(

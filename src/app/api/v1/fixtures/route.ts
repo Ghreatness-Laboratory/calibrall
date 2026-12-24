@@ -313,6 +313,7 @@ export async function GET(request: Request) {
               competitionId: footballIds && footballIds.length > 0 ? footballIds.join(',') : undefined,
               status,
               day,
+              timeZone: tz,
               view,
               page: 1,
               limit: windowLimit,
@@ -323,6 +324,7 @@ export async function GET(request: Request) {
               competitionId: bbIds && bbIds.length > 0 ? bbIds.join(',') : undefined,
               status,
               day,
+              timeZone: tz,
               view,
               page: 1,
               limit: windowLimit,
@@ -502,7 +504,7 @@ export async function GET(request: Request) {
 
     // Strictly DB-only paginated read via provider.getLiveFixtures()
     const provider = getFootballDataProvider();
-    const result = await provider.getLiveFixtures({ competitionId, status, day, view, page, limit });
+    const result = await provider.getLiveFixtures({ competitionId, status, day, timeZone: tz, view, page, limit });
 
     let fbSummaryIdx = (page - 1) * limit;
     const redactedFootballFixturesRaw = result.fixtures.map((f) => {

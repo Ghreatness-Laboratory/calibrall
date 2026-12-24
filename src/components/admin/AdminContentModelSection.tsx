@@ -168,6 +168,22 @@ export default function AdminContentModelSection() {
 
   return (
     <div className="space-y-4">
+      <div
+        data-testid="admin-market-validation-note"
+        className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] flex items-start justify-between gap-3 flex-wrap"
+      >
+        <div className="space-y-0.5 min-w-0">
+          <div className="text-[13px] font-semibold text-[var(--text)]">
+            Market validation evidence gates
+          </div>
+          <p className="text-[12px] text-[var(--text-2)] leading-[1.45]">
+            Retest when more settled matches are available. Unvalidated markets (Both teams to score, BTTS + Over 2.5, Highest scoring half, Goal runs, Shots) stay blocked until their 95% confidence interval clears zero.
+          </p>
+        </div>
+        <span className="text-[11px] font-mono text-[var(--text-3)] shrink-0">
+          Monthly job: npm run retest:markets
+        </span>
+      </div>
       <AdminH2HShadowPanel />
       {/* Sync Controls & Backfill Tool Card */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

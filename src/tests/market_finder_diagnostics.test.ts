@@ -3,6 +3,9 @@ import {
   evaluateMarketFinderSlate,
   MARKET_FINDER_EXCLUSION_CODES,
 } from '@/lib/markets/marketFinderService';
+import { getMarketFinderCatalog } from '@/lib/markets/marketFinderCatalog';
+import { checkMarketGating } from '@/lib/prediction/marketGating';
+import { getMarketFamily } from '@/lib/prediction/marketSelection';
 import type { StoredFootballPickBundle } from '@/lib/prediction/footballPickPersistence';
 import { getMarketFinderTierPolicy } from '@/lib/tiers';
 import type { Fixture } from '@/types';
@@ -164,10 +167,16 @@ const adminPolicy = getMarketFinderTierPolicy('premium', true);
 
   assert.equal(res.rows.length, 0, 'BTTS combo must remain blocked by walk-forward evidence gate');
   assert.equal(res.exclusionCounts.evidence_gate, 2, 'Both fixtures must be counted under evidence_gate');
-  assert.ok(
-    res.emptyMessage?.includes('evidence gate'),
-    `Expected honest evidence gate message, got: ${res.emptyMessage}`
+  assert.equal(res.selectedMarketValidated, false, 'COMBO_BTTS_YES_O25 must be marked unvalidated');
+  assert.equal(
+    res.emptyMessage,
+    "This market hasn't passed our accuracy test yet, so we don't publish picks for it.",
+    `Expected exact non-validated message, got: ${res.emptyMessage}`
   );
+  assert.equal(res.suggestedValidatedMarkets.length, 3, 'Must return 3 validated market jump buttons');
+  for (const s of res.suggestedValidatedMarkets) {
+    assert.notEqual(s.familyId, 'btts', 'Suggested market must not be unvalidated btts family');
+  }
 }
 
 // Test 3: All 7 exclusion reason codes exist and sum to excludedCount
@@ -256,6 +265,49 @@ const adminPolicy = getMarketFinderTierPolicy('premium', true);
     res.emptyMessage?.includes('sync is behind') && res.emptyMessage?.includes('Data last updated'),
     `Expected honest stale-sync message, got: ${res.emptyMessage}`
   );
+}
+
+// Test 5: Catalog sorts validated markets first and fallback matches checkMarketGating
+{
+  const cat = getMarketFinderCatalog();
+  let seenUnvalidatedFamily = false;
+  for (const fam of cat) {
+    if (fam.isValidated === false) {
+      seenUnvalidatedFamily = true;
+      assert.equal(fam.validationLabel, 'Not validated yet');
+    } else {
+      assert.equal(
+        seenUnvalidatedFamily,
+        false,
+        `Validated family ${fam.id} appeared after an unvalidated family`
+      );
+    }
+
+    let seenUnvalidatedVar = false;
+    for (const v of fam.variants) {
+      if (v.isValidated === false) {
+        seenUnvalidatedVar = true;
+        assert.equal(v.validationLabel, 'Not validated yet');
+      } else {
+        assert.equal(
+          seenUnvalidatedVar,
+          false,
+          `Validated variant ${v.marketCode} appeared after an unvalidated variant in ${fam.id}`
+        );
+      }
+
+      const mf = getMarketFamily(v.optionType, v.marketCode, v.marketCategory);
+      const anyLiveValidated = (['E0', 'D1', 'USA'] as const).some((code) => {
+        const g = checkMarketGating(mf, code, 30, v.multiGoalsScope);
+        return g.isAllowed && g.tierMode !== 'DISABLED' && g.tierMode !== 'SPECULATIVE_ONLY';
+      });
+      assert.equal(
+        v.isValidated !== false,
+        anyLiveValidated,
+        `Fallback catalog validation drifted for ${v.marketCode}: catalog=${v.isValidated}, checkMarketGating=${anyLiveValidated}`
+      );
+    }
+  }
 }
 
 console.log('market_finder_diagnostics: ALL TESTS PASSED');

@@ -16,6 +16,7 @@ import NBAGameCard, { BasketballMarketGroupFilter } from '@/components/nba/NBAGa
 import CompetitionFilter from '@/components/CompetitionFilter';
 import FilterBottomSheet from '@/components/FilterBottomSheet';
 import LeaguesBottomSheet from '@/components/LeaguesBottomSheet';
+import DateCalendarBottomSheet from '@/components/DateCalendarBottomSheet';
 import {
   CountryCompetitionGroup,
   UnmappedFixtureEntry,
@@ -25,7 +26,20 @@ import {
   getFixtureCanonicalCompetitionId,
   normalizeSelectedCompetitionIds,
 } from '@/lib/data/competitionSearch';
-import { matchesDayFilter, getClientTimeZone, DayFilterType } from '@/lib/utils/dateWindow';
+import {
+  DEFAULT_DISPLAY_TIME_ZONE,
+  matchesDayFilter,
+  getClientTimeZone,
+  formatDateInTimeZone,
+  formatDateSelectionParam,
+  formatSelectedDatesSummary,
+  formatStickyDateHeader,
+  getDateChipOptions,
+  getWeekendDates,
+  isPastIsoDate,
+  isSameDateSet,
+  parseSelectedDatesParam,
+} from '@/lib/utils/dateWindow';
 import {
   countBasketballByLeague,
   matchesBasketballFilters,
@@ -90,7 +104,7 @@ function MatchesPageInner() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState<string>('');
   const [selectedCompIds, setSelectedCompIds] = useState<string[]>([]);
-  const [selectedDay, setSelectedDay] = useState<DayFilterType>('ALL');
+  const [selectedDates, setSelectedDates] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<'main' | 'results'>('main');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [selectedFootballGroup, setSelectedFootballGroup] = useState<FootballMarketGroup>('ALL');
@@ -98,11 +112,13 @@ function MatchesPageInner() {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [apiCompGroups, setApiCompGroups] = useState<CountryCompetitionGroup[] | null>(null);
   const [apiTotalFixtures, setApiTotalFixtures] = useState<number | null>(null);
+  const [apiCountsByDate, setApiCountsByDate] = useState<Record<string, number>>({});
   const [unmappedFixtures, setUnmappedFixtures] = useState<UnmappedFixtureEntry[]>([]);
   const [showUnmappedDetails, setShowUnmappedDetails] = useState<boolean>(false);
   const [filtersSheetOpen, setFiltersSheetOpen] = useState<boolean>(false);
   const [leaguesSheetOpen, setLeaguesSheetOpen] = useState<boolean>(false);
-  const [clientTz, setClientTz] = useState<string>('UTC');
+  const [calendarSheetOpen, setCalendarSheetOpen] = useState<boolean>(false);
+  const [clientTz, setClientTz] = useState<string>(DEFAULT_DISPLAY_TIME_ZONE);
   const [tzHydrated, setTzHydrated] = useState<boolean>(false);
   const [nextGames, setNextGames] = useState<Fixture[]>([]);
   const [nextGamesEvals, setNextGamesEvals] = useState<Record<string, any>>({});
@@ -110,11 +126,32 @@ function MatchesPageInner() {
 
   const closeFiltersSheet = useCallback(() => setFiltersSheetOpen(false), []);
   const closeLeaguesSheet = useCallback(() => setLeaguesSheetOpen(false), []);
+  const closeCalendarSheet = useCallback(() => setCalendarSheetOpen(false), []);
 
   useEffect(() => {
     setClientTz(getClientTimeZone());
     setTzHydrated(true);
   }, []);
+
+  const selectedDay = useMemo(
+    () => formatDateSelectionParam(selectedDates) || 'ALL',
+    [selectedDates]
+  );
+
+  const selectedDatesSet = useMemo(() => new Set(selectedDates), [selectedDates]);
+  const nowMemo = useMemo(() => new Date(), [tzHydrated, clientTz]);
+  const todayIso = useMemo(() => formatDateInTimeZone(nowMemo, clientTz), [nowMemo, clientTz]);
+  const weekendDates = useMemo(() => getWeekendDates(nowMemo, clientTz), [nowMemo, clientTz]);
+  const dateChipOptions = useMemo(() => getDateChipOptions(nowMemo, clientTz, 7), [nowMemo, clientTz]);
+
+  const isWeekendActive = useMemo(
+    () => isSameDateSet(selectedDates, weekendDates),
+    [selectedDates, weekendDates]
+  );
+  const isOnlyTodayActive = useMemo(
+    () => selectedDates.length === 1 && selectedDates[0] === todayIso,
+    [selectedDates, todayIso]
+  );
 
   // Debounce top search input (immediate clear when empty)
   useEffect(() => {
@@ -128,9 +165,59 @@ function MatchesPageInner() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Sync competition filter from URL (?competition=...) or remembered choice in localStorage
+  // Helper to update URL query string with ?date=...&league=...
+  const replaceUrlParams = useCallback(
+    (updates: { league?: string[]; dates?: string[] }) => {
+      const nextParams = new URLSearchParams(Array.from(searchParams.entries()));
+      nextParams.delete('competition_id');
+      nextParams.delete('competition');
+      nextParams.delete('day');
+
+      const leagueIds = updates.league !== undefined ? updates.league : selectedCompIds;
+      const datesList = updates.dates !== undefined ? updates.dates : selectedDates;
+
+      if (leagueIds.length > 0) {
+        nextParams.set('league', leagueIds.join(','));
+      } else {
+        nextParams.delete('league');
+      }
+
+      const dateToken = formatDateSelectionParam(datesList);
+      if (dateToken) {
+        nextParams.set('date', dateToken);
+      } else {
+        nextParams.delete('date');
+      }
+
+      const currentQs = searchParams.toString();
+      const nextQs = nextParams.toString();
+      if (nextQs !== currentQs) {
+        router.replace(nextQs ? `${pathname}?${nextQs}` : pathname, { scroll: false });
+      }
+    },
+    [searchParams, pathname, router, selectedCompIds, selectedDates]
+  );
+
+  // Sync date filter from URL (?date=..., fallback ?day=...)
   useEffect(() => {
-    const urlComp = searchParams.get('competition') ?? searchParams.get('competition_id');
+    if (!tzHydrated) return;
+    const rawDate = searchParams.get('date') ?? searchParams.get('day');
+    if (rawDate === null) {
+      return;
+    }
+    const parsed = parseSelectedDatesParam(rawDate, clientTz, new Date());
+    setSelectedDates(parsed);
+    if (parsed.length > 0 && parsed.every((d) => isPastIsoDate(d, new Date(), clientTz))) {
+      setActiveTab('results');
+    }
+  }, [searchParams, tzHydrated, clientTz]);
+
+  // Sync competition filter from URL (?league=..., fallback ?competition=... / ?competition_id=...) or localStorage
+  useEffect(() => {
+    const urlComp =
+      searchParams.get('league') ??
+      searchParams.get('competition') ??
+      searchParams.get('competition_id');
     const storageKey = `${COMP_STORAGE_PREFIX}${sport}`;
 
     let hadForeignSportParam = false;
@@ -160,7 +247,9 @@ function MatchesPageInner() {
         if (restored.length > 0) {
           const currentQs = searchParams.toString();
           const nextParams = new URLSearchParams(Array.from(searchParams.entries()));
-          nextParams.set('competition', restored.join(','));
+          nextParams.delete('competition');
+          nextParams.delete('competition_id');
+          nextParams.set('league', restored.join(','));
           const nextQs = nextParams.toString();
           if (nextQs !== currentQs) {
             router.replace(`${pathname}?${nextQs}`, { scroll: false });
@@ -176,6 +265,7 @@ function MatchesPageInner() {
     if (hadForeignSportParam) {
       const currentQs = searchParams.toString();
       const nextParams = new URLSearchParams(Array.from(searchParams.entries()));
+      nextParams.delete('league');
       nextParams.delete('competition');
       nextParams.delete('competition_id');
       const nextQs = nextParams.toString();
@@ -197,38 +287,74 @@ function MatchesPageInner() {
         // ignore storage failures
       }
 
-      const nextParams = new URLSearchParams(Array.from(searchParams.entries()));
-      nextParams.delete('competition_id');
-      if (clean.length > 0) {
-        nextParams.set('competition', clean.join(','));
-      } else {
-        nextParams.delete('competition');
-      }
-      const qs = nextParams.toString();
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      replaceUrlParams({ league: clean });
     },
-    [sport, searchParams, pathname, router]
+    [sport, replaceUrlParams]
+  );
+
+  const applySelectedDates = useCallback(
+    (nextDates: string[], forceTab?: 'main' | 'results') => {
+      const clean = Array.from(new Set(nextDates)).sort();
+      setSelectedDates(clean);
+      if (forceTab) {
+        setActiveTab(forceTab);
+      } else if (clean.length > 0 && clean.every((d) => isPastIsoDate(d, new Date(), clientTz))) {
+        setActiveTab('results');
+      } else if (clean.length > 0 && activeTab === 'results') {
+        setActiveTab('main');
+      }
+      replaceUrlParams({ dates: clean });
+    },
+    [clientTz, activeTab, replaceUrlParams]
+  );
+
+  const handleToggleDateChip = useCallback(
+    (isoDate: string) => {
+      const next = new Set(selectedDates);
+      if (next.has(isoDate)) {
+        next.delete(isoDate);
+      } else {
+        next.add(isoDate);
+      }
+      applySelectedDates(Array.from(next).sort(), 'main');
+    },
+    [selectedDates, applySelectedDates]
+  );
+
+  const handleToggleWeekend = useCallback(() => {
+    if (isSameDateSet(selectedDates, weekendDates)) {
+      applySelectedDates([], 'main');
+    } else {
+      applySelectedDates([...weekendDates], 'main');
+    }
+  }, [selectedDates, weekendDates, applySelectedDates]);
+
+  const handleSelectPastDate = useCallback(
+    (isoDate: string) => {
+      applySelectedDates([isoDate], 'results');
+    },
+    [applySelectedDates]
   );
 
   const loadCompetitions = useCallback(async () => {
-    if (!tzHydrated && isBasketball) return;
+    if (!tzHydrated) return;
     try {
-      const effectiveDay = activeTab === 'results' ? 'ALL' : selectedDay;
       const params = new URLSearchParams();
       params.set('sport', sport);
       params.set('include_empty', 'true');
-      if (effectiveDay && effectiveDay !== 'ALL') {
-        params.set('day', effectiveDay);
+      params.set('tz', clientTz);
+      params.set('view', activeTab);
+      if (selectedDay && selectedDay !== 'ALL') {
+        params.set('day', selectedDay);
       }
-      if (isBasketball) {
-        params.set('tz', clientTz);
-        params.set('view', activeTab);
-        if (selectedStatus && selectedStatus !== 'ALL') {
-          params.set('status', selectedStatus);
-        }
-        if (debouncedSearchQuery.trim()) {
-          params.set('q', debouncedSearchQuery.trim());
-        }
+      if (selectedStatus && selectedStatus !== 'ALL') {
+        params.set('status', selectedStatus);
+      }
+      if (debouncedSearchQuery.trim()) {
+        params.set('q', debouncedSearchQuery.trim());
+      }
+      if (selectedCompIds.length > 0) {
+        params.set('league', selectedCompIds.join(','));
       }
 
       const res = await cachedFetchJson<any>(`/api/v1/competitions?${params.toString()}`, {
@@ -244,6 +370,11 @@ function MatchesPageInner() {
       if (typeof json.totalFixtures === 'number') {
         setApiTotalFixtures(json.totalFixtures);
       }
+      if (json.countsByDate && typeof json.countsByDate === 'object') {
+        setApiCountsByDate(json.countsByDate);
+      } else {
+        setApiCountsByDate({});
+      }
       if (Array.isArray(json.unmappedFixtures)) {
         setUnmappedFixtures(json.unmappedFixtures);
       } else {
@@ -254,7 +385,7 @@ function MatchesPageInner() {
       setApiCompGroups(null);
       setApiTotalFixtures(null);
     }
-  }, [sport, selectedDay, activeTab, selectedStatus, debouncedSearchQuery, clientTz, tzHydrated, isBasketball]);
+  }, [sport, selectedDay, activeTab, selectedStatus, debouncedSearchQuery, selectedCompIds, clientTz, tzHydrated]);
 
   useEffect(() => {
     loadCompetitions();
@@ -286,10 +417,10 @@ function MatchesPageInner() {
     selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
     selectedStatus,
     sport,
-    activeTab === 'results' ? 'ALL' : selectedDay,
+    selectedDay,
     50,
     activeTab,
-    isBasketball ? clientTz : undefined
+    tzHydrated ? clientTz : undefined
   );
 
   const buildFilterableBbItem = useCallback((f: Fixture) => {
@@ -418,11 +549,18 @@ function MatchesPageInner() {
   const handleClearFilters = () => {
     setSearchQuery('');
     setDebouncedSearchQuery('');
-    applyCompetitionIds([]);
-    setSelectedDay('ALL');
     setSelectedStatus('ALL');
     setSelectedFootballGroup('ALL');
     setSelectedBbGroup('ALL');
+    setSelectedCompIds([]);
+    setSelectedDates([]);
+    const storageKey = `${COMP_STORAGE_PREFIX}${sport}`;
+    try {
+      window.localStorage.setItem(storageKey, 'ALL');
+    } catch {
+      // ignore
+    }
+    replaceUrlParams({ league: [], dates: [] });
   };
 
   const matchesStatusFilter = (fixture: Fixture, statusFilter: string): boolean => {
@@ -543,7 +681,7 @@ function MatchesPageInner() {
         const fixtureCompId = getFixtureCanonicalCompetitionId(fixture);
         if (!selectedCompSet.has(fixtureCompId)) return false;
       }
-      if (selectedDay !== 'ALL' && !matchesDayFilter(fixture.kickoffTime, selectedDay)) {
+      if (selectedDay !== 'ALL' && !matchesDayFilter(fixture.kickoffTime, selectedDay, nowMemo, clientTz)) {
         return false;
       }
       if (!matchesStatusFilter(fixture, selectedStatus)) {
@@ -576,6 +714,8 @@ function MatchesPageInner() {
     selectedFootballGroup,
     isBasketball,
     isMultiSport,
+    clientTz,
+    nowMemo,
   ]);
 
   const filteredBasketball = useMemo(() => {
@@ -610,7 +750,7 @@ function MatchesPageInner() {
       !isBasketball ||
       !tzHydrated ||
       activeTab !== 'main' ||
-      selectedDay !== 'today' ||
+      !isOnlyTodayActive ||
       isLoading ||
       filteredBasketball.length > 0 ||
       !nextGameDate
@@ -651,7 +791,7 @@ function MatchesPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [isBasketball, tzHydrated, activeTab, selectedDay, isLoading, filteredBasketball.length, nextGameDate, clientTz]);
+  }, [isBasketball, tzHydrated, activeTab, isOnlyTodayActive, isLoading, filteredBasketball.length, nextGameDate, clientTz]);
 
   const filteredAllSports = useMemo(() => {
     if (!isMultiSport) return [];
@@ -660,7 +800,7 @@ function MatchesPageInner() {
         const fixtureCompId = getFixtureCanonicalCompetitionId(f);
         if (!selectedCompSet.has(fixtureCompId)) return false;
       }
-      if (selectedDay !== 'ALL' && !matchesDayFilter(f.kickoffTime, selectedDay)) {
+      if (selectedDay !== 'ALL' && !matchesDayFilter(f.kickoffTime, selectedDay, nowMemo, clientTz)) {
         return false;
       }
       if (!matchesStatusFilter(f, selectedStatus)) {
@@ -671,7 +811,7 @@ function MatchesPageInner() {
       }
       return true;
     });
-  }, [fixtures, isMultiSport, selectedCompSet, selectedDay, selectedStatus, debouncedSearchQuery]);
+  }, [fixtures, isMultiSport, selectedCompSet, selectedDay, selectedStatus, debouncedSearchQuery, clientTz, nowMemo]);
 
   const quickLeagueChips = useMemo(() => {
     const flat: { id: string; label: string; count: number }[] = [];
@@ -713,6 +853,16 @@ function MatchesPageInner() {
     { id: 'h1_total', label: '1st half' },
   ];
 
+  const sharedQueryParams = useMemo(() => {
+    const p = new URLSearchParams();
+    if (sport && sport !== 'football') p.set('sport', sport);
+    const dateParam = formatDateSelectionParam(selectedDates);
+    if (dateParam) p.set('date', dateParam);
+    if (selectedCompIds.length > 0) p.set('league', selectedCompIds.join(','));
+    const qs = p.toString();
+    return qs ? `?${qs}` : '';
+  }, [sport, selectedDates, selectedCompIds]);
+
   const sportQuery = sport && sport !== 'football' ? `?sport=${encodeURIComponent(sport)}` : '';
 
   const formattedNextBbDate = useMemo(() => {
@@ -737,9 +887,75 @@ function MatchesPageInner() {
       corners: 'corners',
       cards: 'bookings',
     };
-    if (selectedFootballGroup === 'ALL') return `/markets${sportQuery}`;
-    return `/markets?family=${encodeURIComponent(familyMap[selectedFootballGroup])}`;
-  }, [selectedFootballGroup, sportQuery]);
+    const p = new URLSearchParams();
+    if (sport && sport !== 'football') p.set('sport', sport);
+    const dateParam = formatDateSelectionParam(selectedDates);
+    if (dateParam) p.set('date', dateParam);
+    if (selectedCompIds.length > 0) p.set('league', selectedCompIds.join(','));
+    if (selectedFootballGroup !== 'ALL') p.set('family', familyMap[selectedFootballGroup]);
+    const qs = p.toString();
+    return qs ? `/markets?${qs}` : '/markets';
+  }, [selectedFootballGroup, sport, selectedDates, selectedCompIds]);
+
+  const displayedLeagueCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    const activeList = isBasketball
+      ? filteredBasketball
+      : isMultiSport
+      ? filteredAllSports
+      : filteredFootball.map((x) => x.fixture);
+    for (const f of activeList) {
+      const cid = getFixtureCanonicalCompetitionId(f);
+      if (cid) map.set(cid, (map.get(cid) || 0) + 1);
+    }
+    return map;
+  }, [isBasketball, isMultiSport, filteredBasketball, filteredAllSports, filteredFootball]);
+
+  const activeDateSummary = useMemo(
+    () => formatSelectedDatesSummary(selectedDates, nowMemo, clientTz),
+    [selectedDates, nowMemo, clientTz]
+  );
+
+  const activeLeagueNames = useMemo(() => {
+    return selectedCompIds.map(
+      (id) =>
+        compMetaById.get(id)?.name ||
+        CANONICAL_COMPETITIONS_CATALOG[id]?.name ||
+        id
+    );
+  }, [selectedCompIds, compMetaById]);
+
+  const emptyStateMessage = useMemo(() => {
+    const parts: string[] = [];
+    if (selectedDates.length > 0) {
+      parts.push(`on ${activeDateSummary}`);
+    }
+    if (activeLeagueNames.length > 0) {
+      parts.push(`in ${activeLeagueNames.join(', ')}`);
+    }
+    if (selectedStatus !== 'ALL') {
+      const statusLabel =
+        selectedStatus === 'TIMED'
+          ? 'Upcoming'
+          : selectedStatus === 'IN_PLAY'
+          ? 'Live now'
+          : selectedStatus === 'FINISHED'
+          ? 'Completed'
+          : selectedStatus;
+      parts.push(`(${statusLabel})`);
+    }
+    if (debouncedSearchQuery.trim()) {
+      parts.push(`matching "${debouncedSearchQuery.trim()}"`);
+    }
+    if (parts.length === 0) {
+      return activeTab === 'results'
+        ? 'No completed matches are available for this window.'
+        : 'No games matched your current filters.';
+    }
+    return activeTab === 'results'
+      ? `No results found ${parts.join(' ')}.`
+      : `No games scheduled ${parts.join(' ')}.`;
+  }, [selectedDates.length, activeDateSummary, activeLeagueNames, selectedStatus, debouncedSearchQuery, activeTab]);
 
   if (isSwitching) {
     return (
@@ -759,8 +975,9 @@ function MatchesPageInner() {
     ? filteredAllSports.length
     : filteredFootball.length;
 
+  const hasClientOnlyGroupFilter = isBasketball ? false : !isMultiSport && selectedFootballGroup !== 'ALL';
   const totalBadgeCount =
-    totalAvailableFixtures > displayedCount && !debouncedSearchQuery.trim() && selectedFootballGroup === 'ALL' && selectedBbGroup === 'ALL'
+    hasMore && totalAvailableFixtures > displayedCount && !debouncedSearchQuery.trim() && !hasClientOnlyGroupFilter
       ? `${displayedCount} of ${totalAvailableFixtures}`
       : `${displayedCount}`;
 
@@ -830,8 +1047,8 @@ function MatchesPageInner() {
             aria-selected={activeTab === 'results'}
             onClick={() => {
               setActiveTab('results');
-              if (selectedDay !== 'ALL') {
-                setSelectedDay('ALL');
+              if (selectedDates.length > 0 && selectedDates.some((d) => !isPastIsoDate(d, new Date(), clientTz))) {
+                applySelectedDates([], 'results');
               }
             }}
             className={`relative min-h-[44px] text-[14px] inline-flex items-center whitespace-nowrap shrink-0 transition-colors outline-none focus-visible:text-[var(--accent)] ${
@@ -850,7 +1067,7 @@ function MatchesPageInner() {
           </button>
 
           <Link
-            href={`/markets${sportQuery}`}
+            href={`/markets${sharedQueryParams}`}
             className="relative min-h-[44px] text-[14px] inline-flex items-center whitespace-nowrap shrink-0 font-medium text-[var(--text-2)] hover:text-[var(--text)] transition-colors outline-none focus-visible:text-[var(--accent)]"
           >
             <span>By market</span>
@@ -900,43 +1117,140 @@ function MatchesPageInner() {
           </button>
         </div>
 
-        {/* Date Chips Row (own full-width row, nowrap, scrollable with right-edge fade) */}
+        {/* Date Chips Row: Today, Tomorrow, Weekend, next 7 days + Calendar button */}
         {activeTab === 'main' ? (
-          <div className="relative pb-2.5">
-            <div
-              className="flex items-center gap-2 overflow-x-auto scrollbar-none flex-nowrap pr-10"
-              role="group"
-              aria-label="Date filter"
-            >
-              {(['today', 'tomorrow', 'weekend'] as const).map((day) => {
-                const isActive = selectedDay === day;
-                const label = day === 'today' ? 'Today' : day === 'tomorrow' ? 'Tomorrow' : 'Weekend';
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    aria-pressed={isActive}
-                    onClick={() => setSelectedDay(isActive ? 'ALL' : day)}
-                    className={`h-[36px] min-h-[36px] px-4 rounded-full text-[12.5px] whitespace-nowrap shrink-0 transition-colors touch-press outline-none focus-visible:border-[var(--accent-border)] border ${
-                      isActive
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
-                        : 'bg-transparent border-[var(--line)] text-[var(--text-2)] font-medium hover:text-[var(--text)]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
+          <div className="flex items-center gap-2 pb-2.5">
+            <div className="relative flex-1 min-w-0">
+              <div
+                className="flex items-center gap-2 overflow-x-auto scrollbar-none flex-nowrap pr-8"
+                role="group"
+                aria-label="Date filter"
+              >
+                {/* Today & Tomorrow */}
+                {dateChipOptions.slice(0, 2).map((chip) => {
+                  const isActive = selectedDatesSet.has(chip.isoDate);
+                  const count = apiCountsByDate[chip.isoDate] ?? 0;
+                  const isZero = count === 0;
+                  return (
+                    <button
+                      key={chip.isoDate}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => handleToggleDateChip(chip.isoDate)}
+                      className={`h-[36px] min-h-[36px] px-3.5 rounded-full text-[12.5px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors touch-press outline-none focus-visible:border-[var(--accent-border)] border ${
+                        isActive
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                          : isZero
+                          ? 'bg-transparent border-[var(--line)] text-[var(--text-3)] opacity-50 font-medium hover:opacity-80'
+                          : 'bg-transparent border-[var(--line)] text-[var(--text-2)] font-medium hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <span>{chip.label}</span>
+                      <span className="text-[11px] tabular-nums opacity-80">{count}</span>
+                    </button>
+                  );
+                })}
+
+                {/* Weekend shortcut (selects Sat & Sun; user can untap either day individually) */}
+                {(() => {
+                  const weekendCount =
+                    (apiCountsByDate[weekendDates[0]] ?? 0) +
+                    (apiCountsByDate[weekendDates[1]] ?? 0);
+                  const isZero = weekendCount === 0;
+                  return (
+                    <button
+                      type="button"
+                      aria-pressed={isWeekendActive}
+                      onClick={handleToggleWeekend}
+                      data-testid="date-chip-weekend"
+                      className={`h-[36px] min-h-[36px] px-3.5 rounded-full text-[12.5px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors touch-press outline-none focus-visible:border-[var(--accent-border)] border ${
+                        isWeekendActive
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                          : isZero
+                          ? 'bg-transparent border-[var(--line)] text-[var(--text-3)] opacity-50 font-medium hover:opacity-80'
+                          : 'bg-transparent border-[var(--line)] text-[var(--text-2)] font-medium hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <span>Weekend</span>
+                      <span className="text-[11px] tabular-nums opacity-80">{weekendCount}</span>
+                    </button>
+                  );
+                })()}
+
+                {/* Next 7 days as individual chips ("Sat 27", "Sun 28", ...) */}
+                {dateChipOptions.slice(2).map((chip) => {
+                  const isActive = selectedDatesSet.has(chip.isoDate);
+                  const count = apiCountsByDate[chip.isoDate] ?? 0;
+                  const isZero = count === 0;
+                  return (
+                    <button
+                      key={chip.isoDate}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => handleToggleDateChip(chip.isoDate)}
+                      data-testid={`date-chip-${chip.isoDate}`}
+                      className={`h-[36px] min-h-[36px] px-3 rounded-full text-[12.5px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors touch-press outline-none focus-visible:border-[var(--accent-border)] border ${
+                        isActive
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                          : isZero
+                          ? 'bg-transparent border-[var(--line)] text-[var(--text-3)] opacity-50 font-medium hover:opacity-80'
+                          : 'bg-transparent border-[var(--line)] text-[var(--text-2)] font-medium hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <span>{chip.label}</span>
+                      <span className="text-[11px] tabular-nums opacity-80">{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute right-0 top-0 bottom-0 w-8"
+                style={{ background: 'linear-gradient(to left, var(--bg), transparent)' }}
+              />
             </div>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute right-0 top-0 bottom-2.5 w-10"
-              style={{ background: 'linear-gradient(to left, var(--bg), transparent)' }}
-            />
+
+            <button
+              type="button"
+              onClick={() => setCalendarSheetOpen(true)}
+              aria-label="Open calendar"
+              data-testid="fixtures-calendar-button"
+              className={`h-[36px] min-h-[36px] w-[36px] min-w-[36px] rounded-full border flex items-center justify-center shrink-0 transition-colors touch-press outline-none focus-visible:border-[var(--accent-border)] ${
+                selectedDates.length > 0 && !isWeekendActive && !isOnlyTodayActive
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
+                  : 'bg-[var(--surface)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)] hover:border-[var(--accent-border)]'
+              }`}
+            >
+              <Calendar className="w-4 h-4" strokeWidth={2} />
+            </button>
           </div>
         ) : (
-          <div className="pb-2.5 text-[12px] text-[var(--text-2)] truncate">
-            Matches older than 24 hours
+          <div className="flex items-center justify-between gap-2 pb-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              {selectedDates.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => applySelectedDates([], 'results')}
+                  className="h-[32px] px-3 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <span>{activeDateSummary}</span>
+                  <X className="w-3.5 h-3.5" strokeWidth={2.2} />
+                </button>
+              ) : (
+                <span className="text-[12px] text-[var(--text-2)] truncate">
+                  Matches older than 24 hours
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setCalendarSheetOpen(true)}
+              aria-label="Pick results date"
+              data-testid="results-calendar-button"
+              className="h-[34px] min-h-[34px] w-[34px] min-w-[34px] rounded-full border border-[var(--line)] bg-[var(--surface)] text-[var(--text-2)] hover:text-[var(--text)] hover:border-[var(--accent-border)] flex items-center justify-center shrink-0 touch-press"
+            >
+              <Calendar className="w-4 h-4" strokeWidth={2} />
+            </button>
           </div>
         )}
       </div>
@@ -971,7 +1285,7 @@ function MatchesPageInner() {
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
             <Link
-              href={`/markets${sportQuery}`}
+              href={`/markets${sharedQueryParams}`}
               className="min-h-[44px] px-3 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[12px] font-semibold text-[var(--text)] hover:border-[var(--accent-border)] hover:text-[var(--accent)] flex items-center gap-1.5 transition-colors touch-press whitespace-nowrap"
             >
               <Search className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={2} />
@@ -1056,31 +1370,50 @@ function MatchesPageInner() {
           <div className="space-y-1.5">
             <div className="text-[11.5px] text-[var(--text-2)] font-medium">Date</div>
             <div className="flex items-center gap-2 overflow-x-auto scrollbar-none flex-nowrap">
-              {(['ALL', 'today', 'tomorrow', 'weekend'] as const).map((day) => {
-                const isActive = selectedDay === day;
-                const label =
-                  day === 'ALL'
-                    ? 'All days'
-                    : day === 'today'
-                    ? 'Today'
-                    : day === 'tomorrow'
-                    ? 'Tomorrow'
-                    : 'Weekend';
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    onClick={() => setSelectedDay(day)}
-                    className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 border transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
-                      isActive
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
-                        : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
+              <button
+                type="button"
+                onClick={() => applySelectedDates([], 'main')}
+                className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 border transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
+                  selectedDates.length === 0
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                }`}
+              >
+                All days
+              </button>
+              <button
+                type="button"
+                onClick={() => applySelectedDates([todayIso], 'main')}
+                className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 border transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
+                  isOnlyTodayActive
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                }`}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => applySelectedDates([dateChipOptions[1]?.isoDate || todayIso], 'main')}
+                className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 border transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
+                  selectedDates.length === 1 && selectedDates[0] === dateChipOptions[1]?.isoDate
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                }`}
+              >
+                Tomorrow
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleWeekend}
+                className={`min-h-[38px] px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 border transition-colors touch-press outline-none focus-visible:border-[var(--accent)] ${
+                  isWeekendActive
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                    : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)] hover:text-[var(--text)]'
+                }`}
+              >
+                Weekend
+              </button>
             </div>
           </div>
         )}
@@ -1236,6 +1569,17 @@ function MatchesPageInner() {
         onApply={applyCompetitionIds}
       />
 
+      {/* Calendar Bottom Sheet */}
+      <DateCalendarBottomSheet
+        open={calendarSheetOpen}
+        selectedDates={activeTab === 'results' ? [] : selectedDates}
+        countsByDate={apiCountsByDate}
+        timeZone={clientTz}
+        onClose={closeCalendarSheet}
+        onApplyDates={(dates) => applySelectedDates(dates, 'main')}
+        onSelectPastDate={handleSelectPastDate}
+      />
+
       {/* Selected Competition Removable Chips Above the List */}
       {selectedCompIds.length > 0 && (
         <div
@@ -1247,7 +1591,13 @@ function MatchesPageInner() {
             const meta = compMetaById.get(id);
             const fallbackName = CANONICAL_COMPETITIONS_CATALOG[id]?.name || id;
             const label = cleanDisplayText(meta?.name || fallbackName);
-            const count = meta?.count;
+            // Guarantee league chip count matches the displayed list/filters identically
+            const count =
+              !isLoading && (!hasMore || hasClientOnlyGroupFilter)
+                ? displayedLeagueCounts.get(id) ?? 0
+                : selectedCompIds.length === 1 && !hasClientOnlyGroupFilter && !debouncedSearchQuery.trim()
+                ? totalAvailableFixtures
+                : meta?.count;
             return (
               <button
                 key={id}
@@ -1376,8 +1726,9 @@ function MatchesPageInner() {
         </div>
       ) : isMultiSport ? (
         filteredAllSports.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {filteredAllSports.map((f) => {
+          (() => {
+            const shouldGroup = selectedDates.length > 1;
+            const renderCard = (f: Fixture) => {
               if (f.sport === 'basketball') {
                 return (
                   <NBAGameCard
@@ -1397,8 +1748,39 @@ function MatchesPageInner() {
                   writtenExplanation={ev?.writtenExplanation}
                 />
               );
-            })}
-          </div>
+            };
+            if (!shouldGroup) {
+              return <div className="grid grid-cols-1 md:grid-cols-2 gap-3">{filteredAllSports.map(renderCard)}</div>;
+            }
+            const byDate = new Map<string, Fixture[]>();
+            for (const f of filteredAllSports) {
+              const dt = new Date(f.kickoffTime);
+              const iso = Number.isNaN(dt.getTime()) ? 'TBD' : formatDateInTimeZone(dt, clientTz);
+              const arr = byDate.get(iso) || [];
+              arr.push(f);
+              byDate.set(iso, arr);
+            }
+            return (
+              <div className="space-y-4">
+                {Array.from(byDate.entries()).map(([iso, items]) => (
+                  <section key={iso} className="space-y-2.5">
+                    <div
+                      className="sticky z-10 -mx-4 px-4 py-2 bg-[var(--bg-sticky)] backdrop-blur-sm border-b border-[var(--line)] flex items-center justify-between"
+                      style={{ top: 'calc(var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px))) + 150px)' }}
+                    >
+                      <span className="font-display text-[13px] font-semibold text-[var(--text)]">
+                        {iso === 'TBD' ? 'Unscheduled' : formatStickyDateHeader(iso, nowMemo, clientTz)}
+                      </span>
+                      <span className="text-[11.5px] font-semibold text-[var(--text-2)] tabular-nums">
+                        {items.length}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">{items.map(renderCard)}</div>
+                  </section>
+                ))}
+              </div>
+            );
+          })()
         ) : (
           <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] rounded-[18px] p-6 text-center space-y-3">
             <div className="w-[46px] h-[46px] rounded-full bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-2)] mx-auto">
@@ -1408,7 +1790,7 @@ function MatchesPageInner() {
               No games scheduled
             </div>
             <p className="text-[12.5px] text-[var(--text-2)] max-w-xs mx-auto leading-[1.5]">
-              No fixtures matched your active search and competition filters.
+              {emptyStateMessage}
             </p>
             {hasActiveFilters && (
               <div>
@@ -1425,16 +1807,48 @@ function MatchesPageInner() {
         )
       ) : isBasketball ? (
         filteredBasketball.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {filteredBasketball.map((f) => (
+          (() => {
+            const shouldGroup = selectedDates.length > 1;
+            const renderCard = (f: Fixture) => (
               <NBAGameCard
                 key={f.id}
                 fixture={f}
                 evaluation={evaluations?.[f.id]}
                 marketGroupFilter={selectedBbGroup}
               />
-            ))}
-          </div>
+            );
+            if (!shouldGroup) {
+              return <div className="grid grid-cols-1 md:grid-cols-2 gap-3">{filteredBasketball.map(renderCard)}</div>;
+            }
+            const byDate = new Map<string, Fixture[]>();
+            for (const f of filteredBasketball) {
+              const dt = new Date(f.kickoffTime);
+              const iso = Number.isNaN(dt.getTime()) ? 'TBD' : formatDateInTimeZone(dt, clientTz);
+              const arr = byDate.get(iso) || [];
+              arr.push(f);
+              byDate.set(iso, arr);
+            }
+            return (
+              <div className="space-y-4">
+                {Array.from(byDate.entries()).map(([iso, items]) => (
+                  <section key={iso} className="space-y-2.5">
+                    <div
+                      className="sticky z-10 -mx-4 px-4 py-2 bg-[var(--bg-sticky)] backdrop-blur-sm border-b border-[var(--line)] flex items-center justify-between"
+                      style={{ top: 'calc(var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px))) + 150px)' }}
+                    >
+                      <span className="font-display text-[13px] font-semibold text-[var(--text)]">
+                        {iso === 'TBD' ? 'Unscheduled' : formatStickyDateHeader(iso, nowMemo, clientTz)}
+                      </span>
+                      <span className="text-[11.5px] font-semibold text-[var(--text-2)] tabular-nums">
+                        {items.length}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">{items.map(renderCard)}</div>
+                  </section>
+                ))}
+              </div>
+            );
+          })()
         ) : (
           <div className="space-y-4">
             <div
@@ -1445,61 +1859,19 @@ function MatchesPageInner() {
                 <Calendar className="w-5 h-5" strokeWidth={2} />
               </div>
               <div className="font-display text-[15px] font-semibold text-[var(--text)]">
-                {selectedDay === 'today'
+                {isOnlyTodayActive
                   ? formattedNextBbDate
                     ? `No basketball games today. Next games on ${formattedNextBbDate}`
                     : 'No basketball games today.'
                   : 'No games matched these filters'}
               </div>
               <p className="text-[12.5px] text-[var(--text-2)] max-w-sm mx-auto leading-[1.5]">
-                {(() => {
-                  const causes: string[] = [];
-                  if (activeTab === 'results') {
-                    causes.push('View: Results');
-                  } else if (selectedDay !== 'ALL') {
-                    const dayLabel =
-                      selectedDay === 'today'
-                        ? `Today (${clientTz})`
-                        : selectedDay === 'tomorrow'
-                        ? `Tomorrow (${clientTz})`
-                        : selectedDay === 'weekend'
-                        ? `Weekend (${clientTz})`
-                        : selectedDay;
-                    causes.push(`Date: ${dayLabel}`);
-                  }
-                  if (selectedCompIds.length > 0) {
-                    const names = selectedCompIds.map(
-                      (id) =>
-                        compMetaById.get(id)?.name ||
-                        CANONICAL_COMPETITIONS_CATALOG[id]?.name ||
-                        id
-                    );
-                    causes.push(`League: ${names.join(', ')}`);
-                  }
-                  if (selectedStatus !== 'ALL') {
-                    const statusLabel =
-                      selectedStatus === 'TIMED'
-                        ? 'Upcoming'
-                        : selectedStatus === 'IN_PLAY'
-                        ? 'Live now'
-                        : selectedStatus === 'FINISHED'
-                        ? 'Completed'
-                        : selectedStatus;
-                    causes.push(`Status: ${statusLabel}`);
-                  }
-                  if (debouncedSearchQuery.trim()) {
-                    causes.push(`Search: "${debouncedSearchQuery.trim()}"`);
-                  }
-                  if (causes.length === 0) {
-                    return 'No basketball games are currently available in this window.';
-                  }
-                  return `Active filters: ${causes.join(' · ')}`;
-                })()}
+                {emptyStateMessage}
               </p>
               <div className="flex items-center justify-center gap-2 flex-wrap">
-                {selectedDay !== 'ALL' && (
+                {selectedDates.length > 0 && (
                   <button
-                    onClick={() => setSelectedDay('ALL')}
+                    onClick={() => applySelectedDates([], activeTab)}
                     type="button"
                     className="min-h-[44px] px-4 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12.5px] font-bold transition-opacity touch-press"
                   >
@@ -1518,7 +1890,7 @@ function MatchesPageInner() {
               </div>
             </div>
 
-            {selectedDay === 'today' && formattedNextBbDate && (
+            {isOnlyTodayActive && formattedNextBbDate && (
               <section
                 aria-label={`Next games on ${formattedNextBbDate}`}
                 data-testid="basketball-next-games"
@@ -1532,7 +1904,7 @@ function MatchesPageInner() {
                     type="button"
                     onClick={() => {
                       if (selectedCompIds.length > 0) applyCompetitionIds([]);
-                      setSelectedDay('ALL');
+                      applySelectedDates([], 'main');
                     }}
                     className="text-[12px] font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
                   >
@@ -1562,8 +1934,16 @@ function MatchesPageInner() {
           </div>
         )
       ) : filteredFootball.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {filteredFootball.map(({ fixture, context, topPick, predictions, noRecommendationReason, writtenExplanation }) => {
+        (() => {
+          const shouldGroup = selectedDates.length > 1;
+          const renderCard = ({
+            fixture,
+            context,
+            topPick,
+            predictions,
+            noRecommendationReason,
+            writtenExplanation,
+          }: (typeof filteredFootball)[number]) => {
             const focusedPick =
               selectedFootballGroup === 'multi_goals' && topPick?.marketCategory !== 'multi_goals'
                 ? predictions.find(
@@ -1626,8 +2006,42 @@ function MatchesPageInner() {
                 writtenExplanation={syncedWrittenExplanation}
               />
             );
-          })}
-        </div>
+          };
+
+          if (!shouldGroup) {
+            return <div className="grid grid-cols-1 md:grid-cols-2 gap-3">{filteredFootball.map(renderCard)}</div>;
+          }
+
+          const byDate = new Map<string, (typeof filteredFootball)[number][]>();
+          for (const item of filteredFootball) {
+            const dt = new Date(item.fixture.kickoffTime);
+            const iso = Number.isNaN(dt.getTime()) ? 'TBD' : formatDateInTimeZone(dt, clientTz);
+            const arr = byDate.get(iso) || [];
+            arr.push(item);
+            byDate.set(iso, arr);
+          }
+
+          return (
+            <div className="space-y-4">
+              {Array.from(byDate.entries()).map(([iso, items]) => (
+                <section key={iso} className="space-y-2.5">
+                  <div
+                    className="sticky z-10 -mx-4 px-4 py-2 bg-[var(--bg-sticky)] backdrop-blur-sm border-b border-[var(--line)] flex items-center justify-between"
+                    style={{ top: 'calc(var(--app-header-offset, calc(56px + env(safe-area-inset-top, 0px))) + 150px)' }}
+                  >
+                    <span className="font-display text-[13px] font-semibold text-[var(--text)]">
+                      {iso === 'TBD' ? 'Unscheduled' : formatStickyDateHeader(iso, nowMemo, clientTz)}
+                    </span>
+                    <span className="text-[11.5px] font-semibold text-[var(--text-2)] tabular-nums">
+                      {items.length}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">{items.map(renderCard)}</div>
+                </section>
+              ))}
+            </div>
+          );
+        })()
       ) : !storedHistoryMode && (error || !liveDataAvailable) && fixtures.length === 0 ? (
         <div className="border border-[var(--line)] bg-[var(--danger-soft)] rounded-[18px] p-6 text-center space-y-3">
           <div className="w-[46px] h-[46px] rounded-full bg-[var(--danger-soft)] text-[var(--danger)] flex items-center justify-center mx-auto">
@@ -1669,7 +2083,7 @@ function MatchesPageInner() {
             No games scheduled
           </div>
           <p className="text-[12.5px] text-[var(--text-2)] max-w-xs mx-auto leading-[1.5]">
-            No football matches matched your current search and filter parameters.
+            {emptyStateMessage}
           </p>
           {hasActiveFilters && (
             <div>

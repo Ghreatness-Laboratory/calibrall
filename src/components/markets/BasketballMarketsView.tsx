@@ -19,6 +19,15 @@ import ChangePlanSheet from '@/components/ChangePlanSheet';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import {
+  DEFAULT_DISPLAY_TIME_ZONE,
+  addDaysToIsoDate,
+  formatDateInTimeZone,
+  formatDateSelectionParam,
+  formatMatchDateTime,
+  getClientTimeZone,
+  parseSelectedDatesParam,
+} from '@/lib/utils/dateWindow';
+import {
   resolveBasketballTeamDisplayName,
   resolveBasketballTeamShortName,
 } from '@/lib/basketball/teamDisplay';
@@ -86,28 +95,8 @@ function formatShortDate(isoDate: string | null | undefined): string | null {
 }
 
 function formatKickoff(iso: string): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return 'Scheduled';
-  const d = new Date(ts);
-  const now = new Date();
-  const isToday = d.toDateString() === now.toDateString();
-  const tomorrow = new Date(now.getTime() + 86_400_000);
-  const isTomorrow = d.toDateString() === tomorrow.toDateString();
-  const timeStr = d.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-  if (isToday) return `Today ${timeStr}`;
-  if (isTomorrow) return `Tomorrow ${timeStr}`;
-  const dayStr = d.toDateString() === now.toDateString()
-    ? 'Today'
-    : d.toLocaleDateString('en-GB', {
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-      });
-  return `${dayStr}, ${timeStr}`;
+  const formatted = formatMatchDateTime(iso);
+  return formatted === 'TBD' ? 'Scheduled' : formatted;
 }
 
 function tierBadgeClass(tier: BasketballPickCandidate['tier'], isExperimental?: boolean): string {
@@ -126,8 +115,10 @@ function tierLabel(tier: BasketballPickCandidate['tier'], isExperimental?: boole
 }
 
 export default function BasketballMarketsView() {
-  const [day, setDay] = useState<'today' | 'tomorrow' | 'ALL'>('today');
+  const [day, setDay] = useState<string>('today');
   const [league, setLeague] = useState<'ALL' | 'comp_nba' | 'comp_ncaab' | 'comp_euroleague'>('ALL');
+  const [clientTz, setClientTz] = useState<string>(DEFAULT_DISPLAY_TIME_ZONE);
+  const [urlHydrated, setUrlHydrated] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<ViewMode>('top');
   const [activeFamily, setActiveFamily] = useState<SelectedFamily>('ALL');
   const [selectedLadderByCard, setSelectedLadderByCard] = useState<Record<string, string>>({});
@@ -140,7 +131,65 @@ export default function BasketballMarketsView() {
     setSavedIds(new Set(getStoredSavedFixtures()));
     const legs = getStoredManualSlipLegs();
     setAddedSlipKeys(new Set(legs.map((l) => `${l.matchId}::${l.marketCode}`)));
+
+    const tz = getClientTimeZone();
+    setClientTz(tz);
+
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const rawLeague = params.get('league') || params.get('competition') || '';
+      const firstLeague = rawLeague.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)[0];
+      if (firstLeague === 'comp_nba' || firstLeague === 'comp_ncaab' || firstLeague === 'comp_euroleague') {
+        setLeague(firstLeague);
+      }
+
+      const rawDate = params.get('date') || params.get('day');
+      if (rawDate) {
+        const lower = rawDate.trim().toLowerCase();
+        if (lower === 'all') {
+          setDay('ALL');
+        } else if (lower === 'today' || lower === 'tomorrow') {
+          setDay(lower);
+        } else {
+          const parsed = parseSelectedDatesParam(rawDate, tz, new Date());
+          const token = formatDateSelectionParam(parsed);
+          if (token) setDay(token);
+        }
+      }
+      setUrlHydrated(true);
+    }
   }, []);
+
+  useEffect(() => {
+    if (!urlHydrated || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const todayIso = formatDateInTimeZone(new Date(), clientTz);
+    params.delete('day');
+    params.delete('competition');
+    params.delete('competition_id');
+    params.set('sport', 'basketball');
+
+    if (day === 'ALL') {
+      params.delete('date');
+    } else if (day === 'today') {
+      params.set('date', todayIso);
+    } else if (day === 'tomorrow') {
+      params.set('date', addDaysToIsoDate(todayIso, 1));
+    } else {
+      params.set('date', day);
+    }
+
+    if (league !== 'ALL') {
+      params.set('league', league);
+    } else {
+      params.delete('league');
+    }
+    const qs = params.toString();
+    const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [urlHydrated, day, league, clientTz]);
 
   const {
     fixtures,
@@ -154,7 +203,8 @@ export default function BasketballMarketsView() {
     'basketball',
     day,
     50,
-    'main'
+    'main',
+    urlHydrated ? clientTz : undefined
   );
 
   const qLower = searchInput.trim().toLowerCase();
