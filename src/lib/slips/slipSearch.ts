@@ -536,6 +536,37 @@ export function searchSlipsWithStats(
   rawCandidates: SlipCandidateLeg[],
   options: SlipSearchOptions
 ): SlipSearchResultWithStats {
+  const target = Number(options.targetOdds) || 0;
+  const wantsTight =
+    options.toleranceRatio === undefined &&
+    target >= SLIP_BUILDER_GLOBAL_BOUNDS.tightToleranceMinTarget;
+  if (!wantsTight) return searchSlipsOnce(rawCandidates, options);
+
+  // Big targets: first look for slips that land close to the target (about +/-5%),
+  // then fall back to the normal +/-15% band only if nothing close exists.
+  const total =
+    typeof options.timeBudgetMs === 'number' && options.timeBudgetMs > 0
+      ? Math.min(4_000, options.timeBudgetMs)
+      : 3_500;
+  const tight = searchSlipsOnce(rawCandidates, {
+    ...options,
+    toleranceRatio: SLIP_BUILDER_GLOBAL_BOUNDS.tightToleranceRatio,
+    timeBudgetMs: Math.max(800, Math.round(total * 0.55)),
+  });
+  if (tight.slips.length > 0 && !tight.cannotReachTarget) return tight;
+  const wide = searchSlipsOnce(rawCandidates, {
+    ...options,
+    timeBudgetMs: Math.max(800, Math.round(total * 0.45)),
+  });
+  if (wide.slips.length > 0 && !wide.cannotReachTarget) return wide;
+  // Neither band reached the target: report the better closest-fallback result.
+  return wide.slips.length > 0 || tight.slips.length === 0 ? wide : tight;
+}
+
+function searchSlipsOnce(
+  rawCandidates: SlipCandidateLeg[],
+  options: SlipSearchOptions
+): SlipSearchResultWithStats {
   const targetOdds = Math.max(
     SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds,
     Math.min(SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds, Number(options.targetOdds) || 2.0)
@@ -675,7 +706,7 @@ export function searchSlipsWithStats(
       cannotReachTarget: true,
       maxReachableOdds: null,
       maxReachableLegs: eligibleMatches,
-      maxReachableMessage: `Cannot reach ${formatOddsNumber(targetOdds)} odds. 0 eligible legs exist.`,
+      maxReachableMessage: `Not enough games to reach ${formatOddsNumber(targetOdds)} odds. 0 eligible legs exist.`,
       boldCandidates,
       timedOut: false,
     };
@@ -733,7 +764,7 @@ export function searchSlipsWithStats(
       cannotReachTarget: true,
       maxReachableOdds: singleMax,
       maxReachableLegs: eligibleMatches,
-      maxReachableMessage: `Cannot reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
+      maxReachableMessage: `Not enough games to reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
         eligibleLegs === 1 ? 'leg exists' : 'legs exist'
       }; maximum reachable is ${formatOddsNumber(singleMax)} odds.`,
       boldCandidates,
@@ -799,7 +830,7 @@ export function searchSlipsWithStats(
 
   const maxReachableMessage =
     reachable.maxReachableOdds !== null && reachable.maxReachableOdds < lowerBound
-      ? `Cannot reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
+      ? `Not enough games to reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
           eligibleLegs === 1 ? 'leg exists' : 'legs exist'
         }; maximum reachable is ${formatOddsNumber(reachable.maxReachableOdds)} odds.`
       : null;
@@ -1592,7 +1623,11 @@ export function searchSlipsWithStats(
   };
 
   if (completedInBand.length > 0) {
+    const closeBand = 0.03;
     completedInBand.sort((a, b) => {
+      const devA = Math.abs(a.state.combinedOdds / targetOdds - 1) <= closeBand ? 0 : 1;
+      const devB = Math.abs(b.state.combinedOdds / targetOdds - 1) <= closeBand ? 0 : 1;
+      if (devA !== devB) return devA - devB;
       if (a.state.legs.length !== b.state.legs.length) {
         return a.state.legs.length - b.state.legs.length;
       }
@@ -1653,10 +1688,10 @@ export function searchSlipsWithStats(
   const cannotReachMsg =
     maxReachableMessage ||
     (reachable.maxReachableOdds !== null
-      ? `Cannot reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
+      ? `Not enough games to reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
           eligibleLegs === 1 ? 'leg exists' : 'legs exist'
         }; maximum reachable is ${formatOddsNumber(reachable.maxReachableOdds)} odds.`
-      : `Cannot reach ${formatOddsNumber(targetOdds)} odds with ${eligibleLegs} eligible ${
+      : `Not enough games to reach ${formatOddsNumber(targetOdds)} odds with ${eligibleLegs} eligible ${
           eligibleLegs === 1 ? 'leg' : 'legs'
         }.`);
 
@@ -1667,7 +1702,7 @@ export function searchSlipsWithStats(
     const closestWarningText =
       preOdds < lowerBound
         ? cleanDisplayText(
-            `Cannot reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
+            `Not enough games to reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
               eligibleLegs === 1 ? 'leg exists' : 'legs exist'
             }; closest available is ${formatOddsNumber(
               preOdds

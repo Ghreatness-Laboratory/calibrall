@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
+import LoadCountdown from '@/components/LoadCountdown';
 import {
   Layers,
   SlidersHorizontal,
@@ -60,7 +61,7 @@ import SlipCard from './SlipCard';
 import SlipFiltersSheet from './SlipFiltersSheet';
 import ChangePlanSheet from '@/components/ChangePlanSheet';
 
-const TARGET_CHIPS = [1.5, 2, 3, 4, 5, 10, 20, 50, 100, 500, 1000, 10000] as const;
+const TARGET_CHIPS = [1.5, 2, 3, 4, 5, 10, 20, 50, 100, 500, 1000, 2000] as const;
 const MAX_LEGS_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20] as const;
 
 function parseTargetInput(raw: string): number {
@@ -903,7 +904,7 @@ export default function SlipBuilderView() {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] font-semibold text-[var(--text)]">
-                Target odds (&plusmn;15%) &middot;{' '}
+                Target odds ({targetOdds >= 50 ? '\u00b15% where possible' : '\u00b115%'}) &middot;{' '}
                 {exactLegs !== null
                   ? `exact ${exactLegs} ${exactLegs === 1 ? 'leg' : 'legs'}`
                   : `Auto 1\u2013${effectiveMaxLegs} legs`}
@@ -1342,19 +1343,12 @@ export default function SlipBuilderView() {
         )}
 
         {isBuilding ? (
-          <div
-            aria-live="polite"
-            className="border border-[var(--line)] rounded-[18px] bg-[var(--surface)] p-5 space-y-3"
-          >
-            <div className="flex items-center gap-2.5 text-[13.5px] font-semibold text-[var(--text)]">
-              <Loader2 className="w-4 h-4 text-[var(--accent)] animate-spin shrink-0" />
-              <span>Searching calibrated slate and stored prices...</span>
-            </div>
-            <div className="space-y-2 animate-pulse">
-              <div className="h-14 rounded-[12px] bg-[var(--surface-2)]" />
-              <div className="h-14 rounded-[12px] bg-[var(--surface-2)]" />
-            </div>
-          </div>
+          <LoadCountdown
+            active={isBuilding}
+            storageKey="slipBuild"
+            title="Searching calibrated slate and stored prices..."
+            defaultEstimateMs={9000}
+          />
         ) : result ? (
           result.slips.length > 0 ? (
             <div className="space-y-3">
@@ -1461,7 +1455,7 @@ export default function SlipBuilderView() {
                     <span className="leading-[1.45]">
                       {cleanDisplayText(
                         result.diagnostics.maxReachableMessage ||
-                          `Cannot reach ${formatOddsNumber(result.request.targetOdds)} odds with ${
+                          `Not enough games to reach ${formatOddsNumber(result.request.targetOdds)} odds with ${
                             result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs
                           } eligible legs.`
                       )}
@@ -1832,7 +1826,7 @@ export default function SlipBuilderView() {
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-                Cannot reach {formatOddsNumber(result.request.targetOdds)} odds
+                Not enough games for {formatOddsNumber(result.request.targetOdds)} odds
               </h2>
               <p className="text-[12.5px] leading-[1.55] text-[var(--text-2)] max-w-md mx-auto">
                 {cleanDisplayText(

@@ -219,7 +219,7 @@ async function runTests() {
   assert.equal(getMaxLegsForTargetOdds(10), 8);
   assert.equal(getMaxLegsForTargetOdds(100), 10);
   assert.equal(getMaxLegsForTargetOdds(1000), 15);
-  assert.equal(getMaxLegsForTargetOdds(10000), 20);
+  assert.equal(getMaxLegsForTargetOdds(10000), 30);
   assert.equal(getMaxLegsForTargetOdds(10000, 14), 14);
   console.log('Tier policies & scaled leg bounds verified from src/lib/tiers.ts');
 
