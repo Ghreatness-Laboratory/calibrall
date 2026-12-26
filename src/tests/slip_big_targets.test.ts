@@ -36,6 +36,14 @@ const few: any = searchSlipsWithStats(legs.slice(0, 4), { targetOdds: 500, riskL
 assert.ok(few.cannotReachTarget, 'few games must be reported as unreachable');
 assert.match(few.maxReachableMessage, /Not enough games/);
 
+// When the target is out of reach, the closest slip must be near the maximum reachable, not far below it.
+const lowLegs = legs.slice(0, 13).map((l: any, i: number) => ({ ...l, decimalOdds: 1.15 + (i % 3) * 0.05, odds: 1.15 + (i % 3) * 0.05, calibratedProbability: 0.8, modelProbability: 0.8, confidenceTier: 'HIGH' }));
+const small: any = searchSlipsWithStats(lowLegs, { targetOdds: 10, riskLevel: 'safe', style: 'safe', minTier: 'MEDIUM', nowIso: new Date(now).toISOString(), selectionScope: 'builder' } as any);
+assert.ok(small.cannotReachTarget, 'slate must be unreachable');
+assert.ok(small.slips[0], 'expected a closest slip');
+assert.ok(small.slips[0].combinedOdds >= small.maxReachableOdds * 0.8, `closest ${small.slips[0].combinedOdds} too far below max ${small.maxReachableOdds}`);
+console.log('closest vs max:', small.slips[0].combinedOdds, small.maxReachableOdds);
+
 assert.equal(medianMs([], 9000), 9000);
 assert.equal(medianMs([4000, 8000, 6000], 9000), 6000);
 assert.equal(countdownLabel(2000, 9000), 'About 7s left');
