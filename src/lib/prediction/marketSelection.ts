@@ -2593,9 +2593,14 @@ export interface SlatePickCandidate {
 export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
   items: T[],
   maxFamilyShare: number = 0.30,
-  options?: { minSlateActiveCount?: number }
+  options?: {
+    minSlateActiveCount?: number;
+    enforceDiversityCap?: boolean;
+    maxIdenticalPerLeague?: number;
+  }
 ): T[] {
-  const MAX_IDENTICAL_PER_LEAGUE = 2;
+  const enforceDiversityCap = options?.enforceDiversityCap !== false;
+  const MAX_IDENTICAL_PER_LEAGUE = options?.maxIdenticalPerLeague ?? 2;
   const MAX_ROUTED_MARKET_SHARE = 0.40;
   const isConflictRoutedPick = (p: MarketPrediction | null): boolean =>
     Boolean(p?.headlineSelectionReason && p.headlineSelectionReason.includes('Pick moved from'));
@@ -2620,9 +2625,13 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
         ...p,
         isTopPick: cleanTop ? p.marketCode === cleanTop.marketCode : false,
       })),
-      noRecommendationReason: reason,
+      noRecommendationReason: cleanTop ? undefined : reason,
     };
   });
+
+  if (!enforceDiversityCap) {
+    return result;
+  }
 
   const getFamily = (p: MarketPrediction): MarketFamily =>
     (p.marketFamily as MarketFamily) || getMarketFamily(p.optionType, p.marketCode, p.marketCategory);
@@ -2884,10 +2893,10 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
       weakest.topPick = null;
       weakest.noRecommendationReason =
         worst.kind === 'routedMarket'
-          ? 'Withheld by 40% conflict routed market variety cap because no alternate cleared full gates'
+          ? 'also qualifies, not featured to keep variety'
           : worst.kind === 'leagueMarket'
-          ? `Withheld by league limit and diversity cap of ${MAX_IDENTICAL_PER_LEAGUE} identical picks per competition`
-          : `Withheld by ${Math.round(maxFamilyShare * 100)}% market diversity cap across slate`;
+          ? 'also qualifies, not featured to keep variety'
+          : 'also qualifies, not featured to keep variety';
     }
   }
 

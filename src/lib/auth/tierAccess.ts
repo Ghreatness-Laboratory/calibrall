@@ -129,20 +129,30 @@ export function getFreeTierUnlockedIds<T extends { id?: string; fixtureId?: stri
   evaluationsById?: Record<string, any>,
   limitPerLeague: number = FREE_PREDICTIONS_PER_LEAGUE
 ): Set<string> {
-  const byLeague = new Map<string, Array<{ id: string; score: number }>>();
+  const byLeague = new Map<string, Array<{ id: string; score: number; qualified: boolean }>>();
   for (const item of items) {
     const id = String((item as any).id ?? (item as any).fixtureId ?? '');
     if (!id) continue;
     const ev = evaluationsById?.[id];
     const score = Math.max(getItemConfidenceScore(item), getItemConfidenceScore(ev));
+    const qualified = Boolean(
+      (item as any)?.topPick ||
+        ev?.topPick ||
+        (item as any)?.writtenExplanation?.activePickMarketCode ||
+        (item as any)?.rawWrittenExplanation?.activePickMarketCode ||
+        score > 0
+    );
     const league = getLeagueKeyForItem(item);
     const bucket = byLeague.get(league) || [];
-    bucket.push({ id, score });
+    bucket.push({ id, score, qualified });
     byLeague.set(league, bucket);
   }
   const unlocked = new Set<string>();
   for (const bucket of Array.from(byLeague.values())) {
-    bucket.sort((a, b) => b.score - a.score);
+    bucket.sort((a, b) => {
+      if (a.qualified !== b.qualified) return a.qualified ? -1 : 1;
+      return b.score - a.score;
+    });
     for (const entry of bucket.slice(0, limitPerLeague)) {
       unlocked.add(entry.id);
     }

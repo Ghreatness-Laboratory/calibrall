@@ -957,6 +957,7 @@ export async function runFootballRecomputeBatch(options?: {
 
       const diversified = selectDiversifiedSlatePicks(slateCandidates, 0.30, {
         minSlateActiveCount: Math.max(1, Math.round(preKickoffFixtures.length * 0.8)),
+        enforceDiversityCap: false,
       });
       const divById = new Map(diversified.map((d) => [d.fixtureId, d]));
 

@@ -22,6 +22,7 @@ import {
 } from '@/lib/utils/formatText';
 import { settleMarketPrediction, extractMatchStats } from '@/lib/prediction/settlementEngine';
 import { getMarketEvidenceFamily } from '@/lib/prediction/explanationValidator';
+import { classifyNoPickReason } from '@/lib/prediction/noPickReason';
 import WhyThisPickSheet from '@/components/WhyThisPickSheet';
 import ChangePlanSheet from '@/components/ChangePlanSheet';
 import { UPGRADE_TO_SEE_ALL_LABEL } from '@/lib/tiers';
@@ -571,36 +572,45 @@ export default function FixtureCard({
           ) : null}
         </div>
       ) : (
-        <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="px-2 py-0.5 rounded-full bg-[var(--medium-soft)] text-[var(--medium)] text-[10.5px] font-semibold border border-[var(--medium)]/30">
-              {activeExplanation?.reasoning?.abstainCategory === 'stale_data' ||
-              (noRecommendationReason && /^data out of date/i.test(noRecommendationReason))
-                ? 'Data out of date'
-                : fixture.insufficientData
-                ? 'Abstained'
-                : 'No recommendation'}
-            </span>
-            {!isFinished && <LineupChip lineupState={lineupState} isPastKickoff={isPastKickoff} />}
-          </div>
-          <p className="text-[12.5px] leading-[1.5] text-[var(--text-2)]">
-            {cleanDisplayText(
-              activeExplanation?.oneLineSummary ||
-                (noRecommendationReason && noRecommendationReason !== 'Not enough data'
-                  ? noRecommendationReason
-                  : `${homeName} and ${awayName} lack qualifying predictive edge above the 70.0% calibration threshold.`)
-            )}
-          </p>
-          {activeExplanation && (
-            <button
-              type="button"
-              onClick={() => setWhySheetOpen(true)}
-              className="min-h-[44px] inline-flex items-center text-[12px] font-semibold text-[var(--accent)] touch-press -my-2"
-            >
-              Why this pick
-            </button>
-          )}
-        </div>
+        (() => {
+          const noPickInfo = classifyNoPickReason({
+            fixture,
+            explanation: activeExplanation,
+            rawReason: noRecommendationReason,
+            hasPredictionRow: Boolean(
+              activeExplanation || (Array.isArray(fixture.predictions) && fixture.predictions.length > 0)
+            ),
+          });
+          return (
+            <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--medium-soft)] text-[var(--medium)] text-[10.5px] font-semibold border border-[var(--medium)]/30">
+                    {noPickInfo.isTrueAbstention
+                      ? 'Model abstained: not enough evidence'
+                      : noPickInfo.code === 'stale_data'
+                      ? 'Data out of date'
+                      : 'No recommendation'}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--text-3)] text-[10px] font-mono border border-[var(--line)]">
+                    {noPickInfo.code}
+                  </span>
+                </div>
+                {!isFinished && <LineupChip lineupState={lineupState} isPastKickoff={isPastKickoff} />}
+              </div>
+              <p className="text-[12.5px] leading-[1.5] text-[var(--text-2)]">
+                {cleanDisplayText(activeExplanation?.oneLineSummary || noPickInfo.explanation)}
+              </p>
+              <button
+                type="button"
+                onClick={() => setWhySheetOpen(true)}
+                className="min-h-[44px] inline-flex items-center text-[12px] font-semibold text-[var(--accent)] touch-press -my-2"
+              >
+                Why no pick
+              </button>
+            </div>
+          );
+        })()
       )}
 
       {/* View full analysis row */}
@@ -612,13 +622,32 @@ export default function FixtureCard({
         <ChevronRight className="w-4 h-4 shrink-0" strokeWidth={2.2} />
       </Link>
 
-      <WhyThisPickSheet
-        open={whySheetOpen}
-        onClose={() => setWhySheetOpen(false)}
-        matchTitle={`${homeName} vs ${awayName}`}
-        pickLabel={scopedPickTitle}
-        explanation={activeExplanation}
-      />
+      {(() => {
+        const hasPick = Boolean(topPrediction);
+        const noPickInfo = hasPick
+          ? null
+          : classifyNoPickReason({
+              fixture,
+              explanation: activeExplanation,
+              rawReason: noRecommendationReason,
+              hasPredictionRow: Boolean(
+                activeExplanation || (Array.isArray(fixture.predictions) && fixture.predictions.length > 0)
+              ),
+            });
+        return (
+          <WhyThisPickSheet
+            open={whySheetOpen}
+            onClose={() => setWhySheetOpen(false)}
+            matchTitle={`${homeName} vs ${awayName}`}
+            pickLabel={hasPick ? scopedPickTitle : undefined}
+            explanation={activeExplanation}
+            isNoPick={!hasPick}
+            exclusionCode={noPickInfo?.code}
+            exclusionLabel={noPickInfo?.badgeLabel}
+            exclusionSummary={noPickInfo?.explanation}
+          />
+        );
+      })()}
       <ChangePlanSheet
         open={upgradeSheetOpen}
         onClose={() => setUpgradeSheetOpen(false)}

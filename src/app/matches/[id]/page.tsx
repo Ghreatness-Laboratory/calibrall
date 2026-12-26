@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation';
 import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
+import { classifyNoPickReason } from '@/lib/prediction/noPickReason';
 import {
   generateFootballExplanation,
   generateBasketballExplanationForPick,
@@ -1179,26 +1180,36 @@ export default function MatchAnalysisPage() {
 
       {/* 2. Model Pick Card */}
       {isDataInsufficient || !topPick ? (
-        <section className="rounded-[18px] p-4 border border-[var(--medium)]/30 bg-[var(--medium-soft)] space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--medium)]">
-            <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={2} />
-            <span>
-              {noRecommendationReason?.startsWith('Data out of date') ||
-              syncedFootballExplanation?.reasoning?.abstainCategory === 'stale_data'
-                ? 'Data out of date'
-                : isDataInsufficient
-                ? 'Abstained'
-                : 'No recommendation'}
-            </span>
-          </div>
-          <p className="text-[12.5px] text-[var(--text)] leading-[1.5]">
-            {cleanDisplayText(
-              syncedFootballExplanation?.oneLineSummary ||
-                noRecommendationReason ||
-                `Model pick withheld: ${homeName} vs ${awayName} did not clear calibrated probability and value gates.`
-            )}
-          </p>
-        </section>
+        (() => {
+          const noPickInfo = classifyNoPickReason({
+            fixture,
+            explanation: syncedFootballExplanation,
+            rawReason: noRecommendationReason,
+            hasPredictionRow: Boolean(syncedFootballExplanation || (Array.isArray(fixture.predictions) && fixture.predictions.length > 0)),
+          });
+          return (
+            <section className="rounded-[18px] p-4 border border-[var(--medium)]/30 bg-[var(--medium-soft)] space-y-1.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--medium)]">
+                  <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={2} />
+                  <span>
+                    {noPickInfo.isTrueAbstention
+                      ? 'Model abstained: not enough evidence'
+                      : noPickInfo.code === 'stale_data'
+                      ? 'Data out of date'
+                      : 'Why no pick'}
+                  </span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--surface)] text-[var(--text-3)] text-[10.5px] font-mono border border-[var(--line)]">
+                  {noPickInfo.code}
+                </span>
+              </div>
+              <p className="text-[12.5px] text-[var(--text)] leading-[1.5]">
+                {cleanDisplayText(syncedFootballExplanation?.oneLineSummary || noPickInfo.explanation)}
+              </p>
+            </section>
+          );
+        })()
       ) : (
         <section className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">

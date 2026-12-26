@@ -1,85 +1,42 @@
-import { makeFieldConfidence, type RawExtractedLeg } from './scannerTypes';
-
-export interface ParsedTextSlipResult {
-  bookmakerName: string | null;
-  totalOddsRead: number | null;
-  stake: number | null;
-  containsBookingCodeNotice: boolean;
-  bookingCodeMessage: string | null;
-  legs: RawExtractedLeg[];
-}
-
-export function parseTextSlipLegs(rawText: string): ParsedTextSlipResult {
-  const text = String(rawText || '').trim();
-  if (!text) {
-    return {
-      bookmakerName: null,
-      totalOddsRead: null,
-      stake: null,
-      containsBookingCodeNotice: false,
-      bookingCodeMessage: null,
-      legs: [],
-    };
-  }
-
-  const lines = text
+export function parseTextSlipLegs(rawText: string): Array<{
+  rawLine: string;
+  homeTeam?: string;
+  awayTeam?: string;
+  matchLabel: string;
+  selection: string;
+  odds: number | null;
+}> {
+  if (!rawText || typeof rawText !== 'string') return [];
+  const lines = rawText
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter(Boolean);
+    .filter((l) => l.length >= 4);
 
-  const isBookingCodeOnly =
-    lines.length === 1 && /^[A-Za-z0-9-]{4,12}$/.test(lines[0]) && !/\bvs\b| - /i.test(lines[0]);
+  const out: Array<{
+    rawLine: string;
+    homeTeam?: string;
+    awayTeam?: string;
+    matchLabel: string;
+    selection: string;
+    odds: number | null;
+  }> = [];
 
-  if (isBookingCodeOnly) {
-    return {
-      bookmakerName: null,
-      totalOddsRead: null,
-      stake: null,
-      containsBookingCodeNotice: true,
-      bookingCodeMessage: 'Booking codes alone cannot be decoded. Please paste the match selections or upload a screenshot.',
-      legs: [],
-    };
-  }
-
-  const legs: RawExtractedLeg[] = [];
   for (const line of lines) {
-    const matchParts = line.split(/\s*(?:\||;|—|–)\s*/).filter(Boolean);
-    const teamsChunk = matchParts[0] || line;
-    const vsMatch = teamsChunk.match(/^(.+?)\s+(?:vs\.?|v\.?|at|-)\s+(.+?)$/i);
-    if (!vsMatch) continue;
-
-    const homeTeam = vsMatch[1].trim();
-    const awayTeam = vsMatch[2].trim();
-    const marketText = matchParts[1] ? matchParts[1].trim() : null;
-    const selectionText = matchParts[2] ? matchParts[2].trim() : matchParts[1] ? matchParts[1].trim() : 'TBD';
-    const oddsMatch = line.match(/@?\s*(\d+\.\d{1,3})\b/);
+    const oddsMatch = line.match(/@\s*(\d+(?:\.\d{1,3})?)\b/);
     const odds = oddsMatch ? Number(oddsMatch[1]) : null;
-
-    legs.push({
-      rawText: line,
-      homeTeam,
-      awayTeam,
-      marketText,
-      selectionText,
-      odds: odds && Number.isFinite(odds) && odds > 1 ? odds : null,
-      kickoffText: null,
-      leagueText: null,
-      confidences: {
-        homeTeam: makeFieldConfidence(0.85, 'text'),
-        awayTeam: makeFieldConfidence(0.85, 'text'),
-        marketText: makeFieldConfidence(marketText ? 0.8 : 0.4, 'text'),
-        selectionText: makeFieldConfidence(0.8, 'text'),
-        odds: makeFieldConfidence(odds ? 0.9 : 0.2, 'text'),
-      },
-    } as unknown as RawExtractedLeg);
+    const withoutOdds = line.replace(/@\s*\d+(?:\.\d{1,3})?\b/, '').trim();
+    const parts = withoutOdds.split(/\s*[|–—-]\s*/).map((p) => p.trim()).filter(Boolean);
+    const matchLabel = parts[0] || withoutOdds;
+    const selection = parts.slice(1).join(' - ') || 'Unknown selection';
+    const vsParts = matchLabel.split(/\s+(?:vs\.?|v\.?)\s+/i).map((s) => s.trim());
+    out.push({
+      rawLine: line,
+      homeTeam: vsParts.length === 2 ? vsParts[0] : undefined,
+      awayTeam: vsParts.length === 2 ? vsParts[1] : undefined,
+      matchLabel,
+      selection,
+      odds: Number.isFinite(odds as number) ? odds : null,
+    });
   }
-
-  return {
-    bookmakerName: null,
-    totalOddsRead: null,
-    stake: null,
-    containsBookingCodeNotice: false,
-    bookingCodeMessage: null,
-    legs,
-  };
+  return out;
 }

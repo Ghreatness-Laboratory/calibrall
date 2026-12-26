@@ -1,39 +1,37 @@
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function isValidUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_RE.test(value.trim());
 }
 
-function hash32(input: string, seed: number): string {
+function hashSegment(input: string, seed: number): string {
   let h = seed >>> 0;
-  for (let i = 0; i < input.length; i += 1) {
+  for (let i = 0; i < input.length; i++) {
     h ^= input.charCodeAt(i);
     h = Math.imul(h, 0x01000193) >>> 0;
   }
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x85ebca6b) >>> 0;
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35) >>> 0;
-  h ^= h >>> 16;
-  return (h >>> 0).toString(16).padStart(8, '0');
+  return h.toString(16).padStart(8, '0');
 }
 
-export function buildOddsSnapshotUuid(
-  ...parts: Array<string | number | null | undefined | Record<string, any>>
-): string {
-  const key = parts
-    .map((p) => (p && typeof p === 'object' ? JSON.stringify(p) : String(p ?? '')))
-    .join('|');
-  const hash =
-    hash32(key, 0x811c9dc5) +
-    hash32(`1:${key}`, 0x9e3779b1) +
-    hash32(`2:${key}`, 0x85ebca6b) +
-    hash32(`3:${key}`, 0xc2b2ae35);
-  return [
-    hash.slice(0, 8),
-    hash.slice(8, 12),
-    `5${hash.slice(13, 16)}`,
-    `${((parseInt(hash.slice(16, 18), 16) & 0x3f) | 0x80).toString(16).padStart(2, '0')}${hash.slice(18, 20)}`,
-    hash.slice(20, 32),
-  ].join('-');
+export function buildOddsSnapshotUuid(input: {
+  match_id?: string | null;
+  market_code?: string | null;
+  selection?: string | null;
+  bookmaker?: string | null;
+  captured_at?: string | null;
+  [key: string]: any;
+}): string {
+  const key = [
+    input.match_id ?? '',
+    input.market_code ?? '',
+    input.selection ?? '',
+    input.bookmaker ?? '',
+    input.captured_at ?? '',
+  ].join('|');
+  const h1 = hashSegment(key, 0x811c9dc5);
+  const h2 = hashSegment(key, 0x01000193);
+  const h3 = hashSegment(key, 0x9e3779b9);
+  const h4 = hashSegment(key, 0x85ebca6b);
+  const hex = (h1 + h2 + h3 + h4).slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }

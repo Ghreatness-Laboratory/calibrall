@@ -19,6 +19,10 @@ interface Props {
   matchTitle: string;
   pickLabel?: string;
   explanation?: WrittenMatchExplanation;
+  isNoPick?: boolean;
+  exclusionCode?: string;
+  exclusionLabel?: string;
+  exclusionSummary?: string;
 }
 
 const FOCUSABLE_SELECTOR =
@@ -259,7 +263,11 @@ export default function WhyThisPickSheet({
   onClose,
   matchTitle,
   pickLabel,
-  explanation,
+  explanation: explanationProp,
+  isNoPick,
+  exclusionCode,
+  exclusionLabel,
+  exclusionSummary,
 }: Props) {
   const [mounted, setMounted] = useState(false);
   const [dragOffsetY, setDragOffsetY] = useState(0);
@@ -336,8 +344,12 @@ export default function WhyThisPickSheet({
     };
   }, [open, onClose]);
 
-  if (!mounted || !open || !explanation) return null;
+  if (!mounted || !open || (!explanationProp && !isNoPick)) return null;
 
+  const explanation: WrittenMatchExplanation = explanationProp || {
+    oneLineSummary: exclusionSummary || exclusionLabel || 'No pick was issued for this fixture.',
+  };
+  const activeExplanation = explanation;
   const drivers = resolveDriverTiles(explanation);
   const rawProb =
     typeof explanation.rawProbability === 'number'
@@ -463,8 +475,13 @@ export default function WhyThisPickSheet({
               <div className="flex items-center gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--accent)]">
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>Model explanation</span>
+                  <span>{isNoPick ? 'Why no pick' : 'Model explanation'}</span>
                 </div>
+                {isNoPick && exclusionCode && (
+                  <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold bg-[var(--medium-soft)] text-[var(--medium)] border border-[var(--medium)]/30">
+                    {exclusionCode}
+                  </span>
+                )}
                 {isExperimentalPick && (
                   <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--medium-soft)] text-[var(--medium)] border border-[var(--medium)]/30">
                     Experimental
@@ -525,20 +542,25 @@ export default function WhyThisPickSheet({
           }
         >
           <div className="bg-[var(--surface-2)] border border-[var(--line)] rounded-[12px] p-3.5 space-y-2 text-[13px] leading-[1.55] text-[var(--text)]">
+            {isNoPick && exclusionLabel && (
+              <p className="text-[12px] font-semibold text-[var(--medium)]">
+                {cleanDisplayText(exclusionLabel)}
+              </p>
+            )}
             <p>
               {repairObjectObjectText(
-                (explanation.tierLocked
-                  ? explanation.oneLineSummary
-                  : explanation.fullSummary || explanation.oneLineSummary) || '',
+                (activeExplanation.tierLocked
+                  ? activeExplanation.oneLineSummary
+                  : activeExplanation.fullSummary || activeExplanation.oneLineSummary || exclusionSummary) || '',
                 sheetHome,
                 sheetAway,
                 sheetSide
               )}
             </p>
-            {explanation.headlineSelectionReason && (
+            {activeExplanation.headlineSelectionReason && (
               <p className="text-[11.5px] text-[var(--text-2)] leading-[1.45]">
                 {repairObjectObjectText(
-                  explanation.headlineSelectionReason,
+                  activeExplanation.headlineSelectionReason,
                   sheetHome,
                   sheetAway,
                   sheetSide

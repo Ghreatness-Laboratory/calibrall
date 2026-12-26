@@ -147,16 +147,31 @@ export function applyCanonicalTopPick<T extends CanonicalPickContainer>(
   );
 
   if (writtenExplanation && isAbstainWrittenExplanation(writtenExplanation)) {
-    const abstainReason =
-      writtenExplanation.reasoning?.reason ||
-      evaluation.noRecommendationReason ||
-      'No qualified pick';
-    return {
-      ...evaluation,
-      topPick: null,
-      predictions: cleanPredictions.map((p) => ({ ...p, isTopPick: false })),
-      noRecommendationReason: cleanDisplayText(String(abstainReason)),
-    };
+    const hasQualifiedFallback = cleanPredictions.some(
+      (p) => p.isValidated && !p.sanityTripwire && (p.rankingScore ?? 0) > 0
+    );
+    const rawReason = String(
+      writtenExplanation.reasoning?.reason || evaluation.noRecommendationReason || ''
+    ).trim();
+    const isWithheldByCap = /withheld by .* (?:league limit|diversity cap|variety cap)/i.test(rawReason);
+    if (!hasQualifiedFallback || !isWithheldByCap) {
+      const isRealAbstain =
+        writtenExplanation.reasoning?.abstainCategory === 'no_team_history' ||
+        writtenExplanation.reasoning?.abstainCategory === 'thin_history' ||
+        writtenExplanation.reasoning?.abstainCategory === 'evidence_gate' ||
+        writtenExplanation.reasoning?.status === 'abstain';
+      const abstainReason =
+        rawReason ||
+        (isRealAbstain
+          ? 'Model abstained: not enough evidence'
+          : 'No recommendation cleared qualification gates');
+      return {
+        ...evaluation,
+        topPick: null,
+        predictions: cleanPredictions.map((p) => ({ ...p, isTopPick: false })),
+        noRecommendationReason: cleanDisplayText(abstainReason),
+      };
+    }
   }
 
   const targetCode = writtenExplanation?.activePickMarketCode;
@@ -306,7 +321,11 @@ export function evaluateCanonicalFootballSlate(
     };
   });
 
-  const diversified = selectDiversifiedSlatePicks(preLockedActive, maxFamilyShare);
+  // Fixtures slate shows EVERY qualified pick (no 2-identical-picks-per-competition cap).
+  // Diversity caps apply ONLY to Daily best / featured picks and auto-built slips.
+  const diversified = selectDiversifiedSlatePicks(preLockedActive, maxFamilyShare, {
+    enforceDiversityCap: false,
+  });
   const diversifiedById = new Map<string, (typeof diversified)[number]>();
   for (const d of diversified) {
     diversifiedById.set(d.fixtureId, d);

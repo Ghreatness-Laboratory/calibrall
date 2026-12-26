@@ -177,12 +177,46 @@ export function buildDailyBestFromCandidates(
     return Date.parse(a.leg.kickoffTime) - Date.parse(b.leg.kickoffTime);
   });
 
+  const MAX_IDENTICAL_PER_LEAGUE = 2;
+  const leagueMarketCounts = new Map<string, number>();
+  const featured: Array<{ leg: SlipCandidateLeg; lift: number }> = [];
+  const skippedForVariety: Array<{
+    matchId: string;
+    matchLabel: string;
+    competitionCode: string;
+    marketCode: string;
+    selection: string;
+    note: string;
+  }> = [];
+
+  for (const entry of bestPerFixture) {
+    const leagueKey = String(entry.leg.competitionCode || entry.leg.competitionId || '').trim().toUpperCase();
+    const lmKey = `${leagueKey}::${entry.leg.marketCode}`;
+    const currentCount = leagueMarketCounts.get(lmKey) || 0;
+    if (leagueKey && currentCount >= MAX_IDENTICAL_PER_LEAGUE) {
+      skippedForVariety.push({
+        matchId: entry.leg.matchId,
+        matchLabel: cleanDisplayText(entry.leg.matchLabel),
+        competitionCode: cleanDisplayText(entry.leg.competitionCode),
+        marketCode: entry.leg.marketCode,
+        selection: cleanDisplayText(entry.leg.selection),
+        note: 'also qualifies, not featured to keep variety',
+      });
+      continue;
+    }
+    featured.push(entry);
+    if (leagueKey) {
+      leagueMarketCounts.set(lmKey, currentCount + 1);
+    }
+    if (featured.length >= selectedN) break;
+  }
+
   const totalQualifyingToday = bestPerFixture.length;
   const totalTodayPoolCount = Math.max(
     upcomingMatchIds.size,
     options?.upcomingFixturesToday ?? 0
   );
-  const sliced = bestPerFixture.slice(0, selectedN); // Never pad
+  const sliced = featured; // Never pad
 
   const picks: DailyBestPick[] = sliced.map(({ leg, lift }) => ({
     matchId: leg.matchId,
@@ -219,6 +253,11 @@ export function buildDailyBestFromCandidates(
     bestN: summary.bestN,
     totalQualifyingToday,
     picks,
+    skippedForVariety,
+    varietyCapNote:
+      skippedForVariety.length > 0
+        ? `${skippedForVariety.length} more ${skippedForVariety.length === 1 ? 'pick' : 'picks'} also qualifies, not featured to keep variety.`
+        : null,
     backtestRows: visibleRows,
     oosWindowLabel: `${summary.oosStartDate} onwards`,
     oosMatchdays: summary.oosMatchdays,

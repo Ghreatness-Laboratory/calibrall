@@ -20,6 +20,7 @@ import {
   type BasketballMarketFilterGroup,
 } from '@/lib/basketball/markets';
 import { generateBasketballExplanationForPick } from '@/lib/prediction/explanationGenerator';
+import { classifyNoPickReason } from '@/lib/prediction/noPickReason';
 import WhyThisPickSheet from '../WhyThisPickSheet';
 import ChangePlanSheet from '../ChangePlanSheet';
 import { UPGRADE_TO_SEE_ALL_LABEL } from '@/lib/tiers';
@@ -708,7 +709,7 @@ export default function NBAGameCard({
             onClick={() => setWhySheetOpen(true)}
             className="min-h-[44px] inline-flex items-center text-[12px] font-semibold text-[var(--accent)] touch-press -my-1"
           >
-            Why this pick
+            {displayPick ? 'Why this pick' : 'Why no pick'}
           </button>
         </div>
       )}
@@ -721,13 +722,29 @@ export default function NBAGameCard({
         <ChevronRight className="w-4 h-4" strokeWidth={2} />
       </Link>
 
-      <WhyThisPickSheet
-        open={whySheetOpen}
-        onClose={() => setWhySheetOpen(false)}
-        matchTitle={`${homeName} vs ${awayName}`}
-        pickLabel={displayPick ? formatBbSelection(displayPick.selection, displayPick.marketCategory) : undefined}
-        explanation={writtenExplanation}
-      />
+      {(() => {
+        const noPickInfo = displayPick
+          ? null
+          : classifyNoPickReason({
+              fixture,
+              explanation: writtenExplanation,
+              rawReason: evaluation?.abstentionReason || undefined,
+              hasPredictionRow: Boolean(evaluation || writtenExplanation),
+            });
+        return (
+          <WhyThisPickSheet
+            open={whySheetOpen}
+            onClose={() => setWhySheetOpen(false)}
+            matchTitle={`${homeName} vs ${awayName}`}
+            pickLabel={displayPick ? formatBbSelection(displayPick.selection, displayPick.marketCategory) : undefined}
+            explanation={writtenExplanation}
+            isNoPick={!displayPick}
+            exclusionCode={noPickInfo?.code}
+            exclusionLabel={noPickInfo?.badgeLabel}
+            exclusionSummary={noPickInfo?.explanation}
+          />
+        );
+      })()}
       <ChangePlanSheet
         open={upgradeSheetOpen}
         onClose={() => setUpgradeSheetOpen(false)}
