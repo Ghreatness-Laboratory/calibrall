@@ -16,8 +16,7 @@ import { getBasketballFixturesAndEvaluations } from '@/lib/basketball/readServic
 import {
   resolveTierFromSession,
   redactExplanationForTier,
-  applyFreeTierLeagueCapToRecommendations,
-  FREE_PREDICTIONS_PER_LEAGUE,
+  applyFreeTierCapToRecommendations,
 } from '@/lib/auth/tierAccess';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import { displayName } from '@/lib/utils/formatText';
@@ -34,6 +33,7 @@ export async function GET(request: Request) {
     return auth.errorResponse;
   }
   const tier = resolveTierFromSession(auth.session);
+  const isAdmin = Boolean(auth.session.isAdmin);
   const { searchParams } = new URL(request.url);
   const sport = searchParams.get('sport')?.toLowerCase() || 'football';
 
@@ -80,31 +80,42 @@ export async function GET(request: Request) {
       }
     }
 
-    const bbCapped = applyFreeTierLeagueCapToRecommendations(
-      bbCached.items,
-      tier,
-      FREE_PREDICTIONS_PER_LEAGUE
+    const bbCapped = applyFreeTierCapToRecommendations(bbCached.items, tier, { isAdmin });
+    const recommendations = bbCapped.items.map((item, idx) =>
+      item.predictionLocked
+        ? {
+            fixtureId: item.fixtureId,
+            league: item.league,
+            match: item.match,
+            competition: item.competition,
+            kickoff: item.kickoff,
+            predictionLocked: true,
+            lockedLabel: item.lockedLabel,
+          }
+        : {
+            fixtureId: item.fixtureId,
+            league: item.league,
+            match: item.match,
+            competition: item.competition,
+            kickoff: item.kickoff,
+            topPick: item.topPick,
+            picks: item.picks,
+            predictionLocked: false,
+            writtenExplanation: redactExplanationForTier(
+              item.rawWrittenExplanation,
+              tier,
+              idx,
+              isAdmin
+            ),
+          }
     );
-    const recommendations = bbCapped.items.map((item, idx) => ({
-      fixtureId: item.fixtureId,
-      league: item.league,
-      match: item.match,
-      competition: item.competition,
-      kickoff: item.kickoff,
-      topPick: item.predictionLocked ? null : item.topPick,
-      picks: item.predictionLocked ? [] : item.picks,
-      predictionLocked: item.predictionLocked,
-      lockedLabel: item.lockedLabel,
-      writtenExplanation: item.predictionLocked
-        ? undefined
-        : redactExplanationForTier(item.rawWrittenExplanation, tier, idx),
-    }));
 
     return NextResponse.json(
       {
         sport: 'basketball',
         tier,
-        freeLimitPerLeague: tier === 'free' ? FREE_PREDICTIONS_PER_LEAGUE : null,
+        freeVisibleLimit: bbCapped.visibleLimit,
+        freeTotalGames: bbCapped.totalGames,
         lockedCount: bbCapped.lockedCount,
         totalQualified: recommendations.length,
         recommendations,
@@ -211,28 +222,38 @@ export async function GET(request: Request) {
     await serverCache.set(fbCacheKey, fbCached, 120);
   }
 
-  const fbCapped = applyFreeTierLeagueCapToRecommendations(
-    fbCached.items,
-    tier,
-    FREE_PREDICTIONS_PER_LEAGUE
+  const fbCapped = applyFreeTierCapToRecommendations(fbCached.items, tier, { isAdmin });
+  const qualified = fbCapped.items.map((item, idx) =>
+    item.predictionLocked
+      ? {
+          fixtureId: item.fixtureId,
+          match: item.match,
+          competition: item.competition,
+          kickoff: item.kickoff,
+          predictionLocked: true,
+          lockedLabel: item.lockedLabel,
+        }
+      : {
+          fixtureId: item.fixtureId,
+          match: item.match,
+          competition: item.competition,
+          kickoff: item.kickoff,
+          topPick: item.topPick,
+          predictionLocked: false,
+          writtenExplanation: redactExplanationForTier(
+            item.rawWrittenExplanation,
+            tier,
+            idx,
+            isAdmin
+          ),
+        }
   );
-  const qualified = fbCapped.items.map((item, idx) => ({
-    fixtureId: item.fixtureId,
-    match: item.match,
-    competition: item.competition,
-    kickoff: item.kickoff,
-    topPick: item.predictionLocked ? null : item.topPick,
-    predictionLocked: item.predictionLocked,
-    lockedLabel: item.lockedLabel,
-    writtenExplanation: item.predictionLocked
-      ? undefined
-      : redactExplanationForTier(item.rawWrittenExplanation, tier, idx),
-  }));
 
   return NextResponse.json(
     {
       tier,
-      freeLimitPerLeague: tier === 'free' ? FREE_PREDICTIONS_PER_LEAGUE : null,
+      freeVisibleLimit: fbCapped.visibleLimit,
+      freeTotalGames: fbCapped.totalGames,
       lockedCount: fbCapped.lockedCount,
       totalQualified: qualified.length,
       recommendations: qualified,

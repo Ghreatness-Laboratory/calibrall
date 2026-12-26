@@ -1419,6 +1419,34 @@ export default function SlipBuilderView() {
                 </div>
               )}
 
+              {(result.lockedCount ?? 0) > 0 && typeof result.freeVisibleLimit === 'number' && (
+                <div
+                  data-testid="free-plan-banner"
+                  className="rounded-[12px] px-3.5 py-2.5 bg-[var(--surface)] border border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-[12px]"
+                >
+                  <span className="flex items-center gap-2 text-[var(--text-2)]">
+                    <Lock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                    <span>
+                      Free plan: showing{' '}
+                      <strong className="text-[var(--text)] tabular-nums">
+                        {result.freeVisibleLimit}
+                      </strong>{' '}
+                      of{' '}
+                      <strong className="text-[var(--text)] tabular-nums">
+                        {result.freeTotalGames ?? result.slips.length}
+                      </strong>{' '}
+                      predictions today.
+                    </span>
+                  </span>
+                  <Link
+                    href="/pricing"
+                    className="min-h-[34px] px-3 rounded-[9px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold inline-flex items-center shrink-0 hover:opacity-95"
+                  >
+                    Upgrade to unlock
+                  </Link>
+                </div>
+              )}
+
               {(result.noticeMessage || result.emptyMessage) && (
                 <div className="rounded-[12px] p-3 bg-[var(--medium-soft)] border border-[var(--line)] flex items-start gap-2 text-[12px] text-[var(--text)]">
                   <Info className="w-4 h-4 text-[var(--medium)] shrink-0 mt-0.5" />
@@ -1649,6 +1677,55 @@ export default function SlipBuilderView() {
                     );
                   }
                   const activeSlip = activeTabEntry.slip;
+                  if (activeSlip.predictionLocked) {
+                    return (
+                      <div
+                        key={`locked_${activeSlip.slipId}_${activeTabEntry.variant}`}
+                        data-testid="locked-slip-card"
+                        className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-4 space-y-3"
+                      >
+                        <div className="space-y-1">
+                          {Array.isArray(activeSlip.legs) &&
+                            activeSlip.legs.map((leg, i) => (
+                              <div
+                                key={`${leg.matchId || i}`}
+                                className="flex items-center justify-between gap-2 text-[12px] text-[var(--text)]"
+                              >
+                                <span className="truncate font-semibold">{cleanDisplayText(leg.matchLabel || '')}</span>
+                                <span className="text-[11px] text-[var(--text-3)] shrink-0">
+                                  {cleanDisplayText(leg.competitionName || '')}
+                                </span>
+                              </div>
+                            ))}
+                        </div>
+                        <div className="relative rounded-[12px] bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] p-3.5 space-y-2.5 overflow-hidden">
+                          <div aria-hidden="true" className="space-y-2 blur-[5px] opacity-45 select-none pointer-events-none">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="h-3.5 w-28 rounded bg-[var(--text-3)]/40" />
+                              <span className="h-3.5 w-10 rounded bg-[var(--accent)]/40" />
+                            </div>
+                            <div className="w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+                              <div className="h-full w-3/5 rounded-full bg-[var(--accent-fill)]" />
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 pt-0.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                              <span className="text-[12.5px] font-semibold text-[var(--text)]">
+                                {activeSlip.lockedLabel || 'Upgrade to unlock'}
+                              </span>
+                            </div>
+                            <Link
+                              href="/pricing"
+                              className="min-h-[38px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold inline-flex items-center shrink-0 hover:opacity-95"
+                            >
+                              Upgrade to unlock
+                            </Link>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
                   const activeSig = getSlipLegSig(activeSlip);
                   return (
                     <SlipCard
@@ -1676,6 +1753,55 @@ export default function SlipBuilderView() {
                     : result.slips;
 
                 return list.map((slip) => {
+                  if (slip.predictionLocked) {
+                    return (
+                      <div
+                        key={`locked_${slip.slipId}`}
+                        data-testid="locked-slip-card"
+                        className="rounded-[16px] bg-[var(--surface)] border border-[var(--line)] p-4 space-y-3"
+                      >
+                        <div className="space-y-1">
+                          {Array.isArray(slip.legs) &&
+                            slip.legs.map((leg, i) => (
+                              <div
+                                key={`${leg.matchId || i}`}
+                                className="flex items-center justify-between gap-2 text-[12px] text-[var(--text)]"
+                              >
+                                <span className="truncate font-semibold">{cleanDisplayText(leg.matchLabel || '')}</span>
+                                <span className="text-[11px] text-[var(--text-3)] shrink-0">
+                                  {cleanDisplayText(leg.competitionName || '')}
+                                </span>
+                              </div>
+                            ))}
+                        </div>
+                        <div className="relative rounded-[12px] bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] p-3.5 space-y-2.5 overflow-hidden">
+                          <div aria-hidden="true" className="space-y-2 blur-[5px] opacity-45 select-none pointer-events-none">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="h-3.5 w-28 rounded bg-[var(--text-3)]/40" />
+                              <span className="h-3.5 w-10 rounded bg-[var(--accent)]/40" />
+                            </div>
+                            <div className="w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+                              <div className="h-full w-3/5 rounded-full bg-[var(--accent-fill)]" />
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 pt-0.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                              <span className="text-[12.5px] font-semibold text-[var(--text)]">
+                                {slip.lockedLabel || 'Upgrade to unlock'}
+                              </span>
+                            </div>
+                            <Link
+                              href="/pricing"
+                              className="min-h-[38px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold inline-flex items-center shrink-0 hover:opacity-95"
+                            >
+                              Upgrade to unlock
+                            </Link>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
                   const sig = getSlipLegSig(slip);
                   return (
                     <SlipCard

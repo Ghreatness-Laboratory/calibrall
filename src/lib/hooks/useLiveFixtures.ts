@@ -37,7 +37,8 @@ export interface LiveFixturesHookResult {
   quotaHeaders?: Record<string, string>;
   skippedLeagues?: SkippedLeagueDiagnostic[];
   evaluations?: Record<string, BasketballGameEvaluation>;
-  freeLimitPerLeague?: number | null;
+  freeVisibleLimit?: number | null;
+  freeTotalGames?: number | null;
   lockedCount?: number;
   nextGameDate?: string | null;
   refetch: () => Promise<void>;
@@ -256,7 +257,8 @@ export function useLiveFixtures(
   const [quotaHeaders, setQuotaHeaders] = useState<Record<string, string> | undefined>();
   const [skippedLeagues, setSkippedLeagues] = useState<SkippedLeagueDiagnostic[]>([]);
   const [evaluations, setEvaluations] = useState<Record<string, BasketballGameEvaluation>>({});
-  const [freeLimitPerLeague, setFreeLimitPerLeague] = useState<number | null>(null);
+  const [freeVisibleLimit, setFreeVisibleLimit] = useState<number | null>(null);
+  const [freeTotalGames, setFreeTotalGames] = useState<number | null>(null);
   const [lockedCount, setLockedCount] = useState<number>(0);
   const [nextGameDate, setNextGameDate] = useState<string | null>(null);
   const fixturesRef = useRef<Fixture[]>([]);
@@ -436,7 +438,8 @@ export function useLiveFixtures(
         setFailedProvider(json.failedProvider);
         setQuotaHeaders(json.quotaHeaders);
         setSkippedLeagues(Array.isArray(json.skippedLeagues) ? json.skippedLeagues : []);
-        setFreeLimitPerLeague(typeof json.freeLimitPerLeague === 'number' ? json.freeLimitPerLeague : null);
+        setFreeVisibleLimit(typeof json.freeVisibleLimit === 'number' ? json.freeVisibleLimit : null);
+        setFreeTotalGames(typeof json.freeTotalGames === 'number' ? json.freeTotalGames : null);
         setLockedCount(typeof json.lockedCount === 'number' ? json.lockedCount : 0);
         setNextGameDate(typeof json.nextGameDate === 'string' ? json.nextGameDate : null);
         if (json.lastUpdated) {
@@ -569,7 +572,8 @@ export function useLiveFixtures(
     quotaHeaders,
     skippedLeagues,
     evaluations,
-    freeLimitPerLeague,
+    freeVisibleLimit,
+    freeTotalGames,
     lockedCount,
     nextGameDate,
     refetch: forceRefetch,

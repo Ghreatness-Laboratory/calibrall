@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server';
 import { getEvaluatedFixture, getFootballDataProvider } from '@/lib/data/provider';
 import {
   resolveTierFromSession,
+  isUnlockedTier,
   redactExplanationForTier,
   getFreeTierUnlockedIds,
-  FREE_PREDICTIONS_PER_LEAGUE,
-  UPGRADE_TO_SEE_ALL_LABEL,
+  getFreeVisibleCount,
+  FREE_LOCKED_LABEL,
 } from '@/lib/auth/tierAccess';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 
@@ -21,6 +22,8 @@ export async function GET(
     return auth.errorResponse;
   }
   const tier = resolveTierFromSession(auth.session);
+  const isAdmin = Boolean(auth.session.isAdmin);
+  const unlockedTier = isUnlockedTier(tier, isAdmin);
   const result = await getEvaluatedFixture(params.id);
 
   if (!result) {
@@ -31,18 +34,20 @@ export async function GET(
   }
 
   let isLockedForFree = false;
-  if (tier === 'free') {
+  if (!unlockedTier) {
     const provider = getFootballDataProvider();
-    const leagueId = result.fixture.competition?.id || result.fixture.competitionId;
+    const { searchParams } = new URL(request.url);
+    const day = searchParams.get('day') || undefined;
+    const tz = searchParams.get('tz') || undefined;
+    const leagueId = searchParams.get('competition_id') || searchParams.get('league') || result.fixture.competition?.id || result.fixture.competitionId;
     const leagueResult = await provider.getLiveFixtures({
       competitionId: leagueId,
-      limit: 100,
+      day,
+      timeZone: tz,
+      limit: 200,
     });
-    const unlockedIds = getFreeTierUnlockedIds(
-      leagueResult.fixtures,
-      undefined,
-      FREE_PREDICTIONS_PER_LEAGUE
-    );
+    const visibleLimit = getFreeVisibleCount(Math.max(leagueResult.fixtures.length, leagueResult.total ?? 0));
+    const unlockedIds = getFreeTierUnlockedIds(leagueResult.fixtures, undefined, visibleLimit);
     isLockedForFree = !unlockedIds.has(result.fixture.id);
   }
 
@@ -52,25 +57,21 @@ export async function GET(
         fixtureId: params.id,
         tier,
         predictionLocked: true,
-        lockedLabel: UPGRADE_TO_SEE_ALL_LABEL,
+        lockedLabel: FREE_LOCKED_LABEL,
         matchName: `${result.fixture.homeTeam.name} vs ${result.fixture.awayTeam.name}`,
         competition: result.fixture.competition.name,
-        context: null,
-        writtenExplanation: undefined,
-        topRecommendation: null,
-        noRecommendationReason: UPGRADE_TO_SEE_ALL_LABEL,
-        allPredictions: [],
+        kickoffTime: result.fixture.kickoffTime,
         timestamp: new Date().toISOString(),
       },
       {
         headers: {
-          'Cache-Control': 'no-store, max-age=0',
+          'Cache-Control': 'private, no-store, max-age=0',
         },
       }
     );
   }
 
-  const redactedExplanation = redactExplanationForTier(result.writtenExplanation, tier, 0);
+  const redactedExplanation = redactExplanationForTier(result.writtenExplanation, tier, 0, isAdmin);
   const topRecommendation = result.topPick
     ? { ...result.topPick, writtenExplanation: redactedExplanation }
     : null;
@@ -95,12 +96,12 @@ export async function GET(
       writtenExplanation: redactedExplanation,
       topRecommendation,
       noRecommendationReason: result.noRecommendationReason,
-      allPredictions: tier === 'free' ? (result.topPick ? [result.topPick] : []) : result.predictions,
+      allPredictions: unlockedTier ? result.predictions : (result.topPick ? [result.topPick] : []),
       timestamp: new Date().toISOString(),
     },
     {
       headers: {
-        'Cache-Control': 'no-store, max-age=0',
+        'Cache-Control': 'private, no-store, max-age=0',
       },
     }
   );

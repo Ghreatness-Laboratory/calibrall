@@ -896,13 +896,13 @@ export default function BasketballMarketsView() {
                           {lockedLabel || UPGRADE_TO_SEE_ALL_LABEL}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setUpgradeSheetOpen(true)}
-                        className="min-h-[38px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold shrink-0"
+                      <Link
+                        href="/pricing"
+                        onClick={(e) => e.stopPropagation()}
+                        className="min-h-[38px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold inline-flex items-center shrink-0 hover:opacity-95 transition-opacity"
                       >
-                        Upgrade
-                      </button>
+                        Upgrade to unlock
+                      </Link>
                     </div>
                   </div>
                 ) : pick ? (

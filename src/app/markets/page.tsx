@@ -1083,20 +1083,29 @@ export default function MarketFinderPage() {
           )}
 
           {data.counts.hiddenByTierCap > 0 && (
-            <div className="rounded-[14px] p-3 bg-[var(--surface)] border border-[var(--line)] flex items-center justify-between gap-3 flex-wrap text-[12px]">
+            <div
+              data-testid="free-plan-banner"
+              className="rounded-[14px] p-3 bg-[var(--surface)] border border-[var(--line)] flex items-center justify-between gap-3 flex-wrap text-[12px]"
+            >
               <span className="text-[var(--text-2)] flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-[var(--medium)] shrink-0" />
+                <Lock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
                 <span>
-                  Free plan shows up to {data.tierPolicy.maxPerLeague} qualifying games per league.{' '}
-                  {data.counts.hiddenByTierCap} additional qualifying{' '}
-                  {data.counts.hiddenByTierCap === 1 ? 'game is' : 'games are'} hidden.
+                  Free plan: showing{' '}
+                  <strong className="text-[var(--text)] tabular-nums">
+                    {data.counts.freeVisibleLimit ?? Math.max(0, (data.counts.freeTotalGames ?? data.counts.qualifyingTotal) - data.counts.hiddenByTierCap)}
+                  </strong>{' '}
+                  of{' '}
+                  <strong className="text-[var(--text)] tabular-nums">
+                    {data.counts.freeTotalGames ?? data.counts.qualifyingTotal}
+                  </strong>{' '}
+                  predictions today.
                 </span>
               </span>
               <Link
                 href="/pricing"
                 className="min-h-[38px] px-3 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold inline-flex items-center shrink-0"
               >
-                Upgrade plan
+                Upgrade to unlock
               </Link>
             </div>
           )}
@@ -1196,15 +1205,86 @@ export default function MarketFinderPage() {
           </div>
         ) : (
           rows.map((row) => {
-            const tierMeta = tierBadgeStyle(row.tier);
+            if (row.predictionLocked) {
+              return (
+                <article
+                  key={`${row.fixtureId}_locked`}
+                  data-testid="locked-market-row"
+                  className="rounded-[18px] bg-[var(--surface)] border border-[var(--line)] p-3.5 sm:p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-2)]">
+                    <span className="font-semibold text-[var(--text)] truncate">
+                      {cleanDisplayText(row.competitionName)}
+                    </span>
+                    <span className="tabular-nums whitespace-nowrap">
+                      {formatKickoffDisplay(row.kickoffTime)}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <TeamCrest
+                        crestUrl={row.homeCrestUrl}
+                        teamName={row.homeTeamName}
+                        teamAbbr={row.homeTeamAbbr}
+                        canonicalTeamId={row.homeTeamId}
+                        size={24}
+                      />
+                      <span className="text-[14px] font-bold text-[var(--text)] truncate">
+                        {cleanDisplayText(row.homeTeamName)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <TeamCrest
+                        crestUrl={row.awayCrestUrl}
+                        teamName={row.awayTeamName}
+                        teamAbbr={row.awayTeamAbbr}
+                        canonicalTeamId={row.awayTeamId}
+                        size={24}
+                      />
+                      <span className="text-[14px] font-bold text-[var(--text)] truncate">
+                        {cleanDisplayText(row.awayTeamName)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="relative rounded-[12px] bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] p-3.5 space-y-2.5 overflow-hidden">
+                    <div aria-hidden="true" className="space-y-2 blur-[5px] opacity-45 select-none pointer-events-none">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="h-3.5 w-28 rounded bg-[var(--text-3)]/40" />
+                        <span className="h-3.5 w-10 rounded bg-[var(--accent)]/40" />
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+                        <div className="h-full w-3/5 rounded-full bg-[var(--accent-fill)]" />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 pt-0.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                        <span className="text-[12.5px] font-semibold text-[var(--text)]">
+                          {row.lockedLabel || 'Upgrade to unlock'}
+                        </span>
+                      </div>
+                      <Link
+                        href="/pricing"
+                        className="min-h-[38px] px-3.5 rounded-[10px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[12px] font-bold inline-flex items-center shrink-0 hover:opacity-95"
+                      >
+                        Upgrade to unlock
+                      </Link>
+                    </div>
+                  </div>
+                </article>
+              );
+            }
+
+            const marketCode = row.marketCode || '';
+            const tierMeta = tierBadgeStyle(row.tier || 'MEDIUM');
             const isSaved = savedFixtureIds.has(row.fixtureId);
-            const slipKey = `${row.fixtureId}::${row.marketCode}`;
+            const slipKey = `${row.fixtureId}::${marketCode}`;
             const isAdded = addedSlipKeys.has(slipKey);
             const scorecardOpen = Boolean(expandedScorecards[row.fixtureId]);
 
             return (
               <article
-                key={`${row.fixtureId}_${row.marketCode}`}
+                key={`${row.fixtureId}_${marketCode}`}
                 onClick={(e) => {
                   const target = e.target as HTMLElement;
                   if (target.closest('button, a')) return;
@@ -1289,7 +1369,7 @@ export default function MarketFinderPage() {
                   <div className="flex items-baseline justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2 flex-wrap min-w-0">
                       <span className="text-[13.5px] font-bold text-[var(--text)]">
-                        {cleanDisplayText(row.selectionPlain)}
+                        {cleanDisplayText(row.selectionPlain || '')}
                       </span>
                       {row.isExperimental && (
                         <span className="px-2 py-0.5 rounded-[7px] bg-[var(--medium-soft)] border border-[var(--medium)]/35 text-[10.5px] font-semibold text-[var(--medium)]">
@@ -1298,15 +1378,15 @@ export default function MarketFinderPage() {
                       )}
                       {viewMode === 'top_picks' && (
                         <span className="px-2 py-0.5 rounded-[7px] bg-[var(--surface)] border border-[var(--line)] text-[10.5px] font-semibold text-[var(--text-2)]">
-                          {cleanDisplayText(row.marketName)}
+                          {cleanDisplayText(row.marketName || '')}
                         </span>
                       )}
                     </div>
                     <span className="text-[13px] font-bold text-[var(--accent)] tabular-nums">
-                      {(row.calibratedProbability * 100).toFixed(1)}%{' '}
+                      {((row.calibratedProbability ?? 0) * 100).toFixed(1)}%{' '}
                       <span className="text-[11px] font-medium text-[var(--text-2)]">
-                        ({Math.round(row.uncertaintyLow * 100)}% to{' '}
-                        {Math.round(row.uncertaintyHigh * 100)}%)
+                        ({Math.round((row.uncertaintyLow ?? 0) * 100)}% to{' '}
+                        {Math.round((row.uncertaintyHigh ?? 0) * 100)}%)
                       </span>
                     </span>
                   </div>
@@ -1451,9 +1531,9 @@ export default function MarketFinderPage() {
                   </button>
 
                   {row.isExperimental &&
-                  (row.marketCode.startsWith('SHOTS_') ||
-                    row.marketCode.startsWith('SOT_') ||
-                    row.marketCode.startsWith('TEAM_SOT_')) ? (
+                  (marketCode.startsWith('SHOTS_') ||
+                    marketCode.startsWith('SOT_') ||
+                    marketCode.startsWith('TEAM_SOT_')) ? (
                     <button
                       type="button"
                       disabled
@@ -1462,11 +1542,11 @@ export default function MarketFinderPage() {
                       <Lock className="w-3.5 h-3.5 shrink-0" />
                       <span>Market finder only (awaiting 40 picks)</span>
                     </button>
-                  ) : row.marketCode === '1X2_DRAW' ||
-                    row.marketCode === '2H_RESULT_DRAW' ||
-                    row.marketCode === 'CORNERS_1X2_DRAW' ||
-                    row.marketCode.startsWith('DNB_') ||
-                    row.marketCode.startsWith('CORRECT_SCORE') ? (
+                  ) : marketCode === '1X2_DRAW' ||
+                    marketCode === '2H_RESULT_DRAW' ||
+                    marketCode === 'CORNERS_1X2_DRAW' ||
+                    marketCode.startsWith('DNB_') ||
+                    marketCode.startsWith('CORRECT_SCORE') ? (
                     <button
                       type="button"
                       disabled

@@ -9,6 +9,11 @@ import {
   SLIP_BUILDER_GLOBAL_BOUNDS,
   type SlipRiskLevel,
 } from '@/lib/tiers';
+import {
+  applyFreeTierCapToSlips,
+  redactLockedSlip,
+  redactSlipAlternativesForFree,
+} from '@/lib/auth/tierAccess';
 import { loadAndBuildSlipCandidates } from '@/lib/slips/candidateBuilder';
 import { searchSlipsWithStats } from '@/lib/slips/slipSearch';
 import {
@@ -412,6 +417,39 @@ export async function POST(request: Request) {
           )
         : null;
 
+    const cappedSlips = applyFreeTierCapToSlips(
+      searchResult.slips,
+      auth.session.effectiveTier,
+      { isAdmin: Boolean(auth.session.isAdmin) }
+    );
+    const unlockedMatchIds = new Set<string>();
+    for (const s of cappedSlips.slips) {
+      if (s.predictionLocked || !Array.isArray(s.legs)) continue;
+      for (const leg of s.legs) {
+        if (leg?.matchId) unlockedMatchIds.add(String(leg.matchId));
+      }
+    }
+    const safeVariantSlips = (searchResult.variantSlips || []).map((v: any) => {
+      if (!policy.capByVisibleFormula || !v?.slip) return v;
+      if (cappedSlips.unlockedIds.has(String(v.slip.slipId || ''))) {
+        return { ...v, slip: { ...v.slip, predictionLocked: false } };
+      }
+      return { ...v, slip: redactLockedSlip(v.slip) };
+    });
+    const safeBestByLegCount = (searchResult.bestByLegCount || []).map((opt: any) => {
+      if (!policy.capByVisibleFormula || !opt?.slip) return opt;
+      if (cappedSlips.unlockedIds.has(String(opt.slip.slipId || ''))) {
+        return { ...opt, slip: { ...opt.slip, predictionLocked: false } };
+      }
+      return { ...opt, slip: redactLockedSlip(opt.slip) };
+    });
+    const safeFixtureAlternatives = policy.capByVisibleFormula
+      ? redactSlipAlternativesForFree(
+          buildFixtureAlternativesMap(candidateOut.candidates),
+          unlockedMatchIds
+        )
+      : buildFixtureAlternativesMap(candidateOut.candidates);
+
     const response: SlipBuildResponse = {
       ok: true,
       request: {
@@ -430,17 +468,20 @@ export async function POST(request: Request) {
         selectionMode,
       },
       quota: buildQuotaPayload(policy, updatedUsedToday),
-      slips: searchResult.slips,
-      slip: searchResult.slips[0] ?? null,
-      variantSlips: searchResult.variantSlips || [],
-      variants: searchResult.variantSlips || [],
-      bestByLegCount: searchResult.bestByLegCount || [],
+      freeVisibleLimit: cappedSlips.visibleLimit,
+      freeTotalGames: policy.capByVisibleFormula ? cappedSlips.totalCount : null,
+      lockedCount: cappedSlips.lockedCount,
+      slips: cappedSlips.slips as any,
+      slip: (cappedSlips.slips[0] ?? null) as any,
+      variantSlips: safeVariantSlips,
+      variants: safeVariantSlips,
+      bestByLegCount: safeBestByLegCount,
       bandTradeoffText: searchResult.bandTradeoffText ?? null,
       cannotReachTarget: searchResult.cannotReachTarget,
       dayAutoExpandedFrom,
       abComparison,
       abGate,
-      fixtureAlternatives: buildFixtureAlternativesMap(candidateOut.candidates),
+      fixtureAlternatives: safeFixtureAlternatives,
       emptyMessage,
       diagnostics: {
         ...candidateOut.diagnostics,

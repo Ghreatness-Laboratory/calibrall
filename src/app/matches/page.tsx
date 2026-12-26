@@ -48,7 +48,7 @@ import {
 import { resolveBasketballTeamDisplayName } from '@/lib/basketball/teamDisplay';
 import { Fixture, MarketPrediction } from '@/types';
 import Link from 'next/link';
-import { RotateCw, Info, Search, Calendar, X, AlertCircle, AlertTriangle, Layers, ChevronRight, SlidersHorizontal, ListFilter } from 'lucide-react';
+import { RotateCw, Info, Search, Calendar, X, AlertCircle, AlertTriangle, Layers, ChevronRight, SlidersHorizontal, ListFilter, Lock } from 'lucide-react';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 
@@ -410,6 +410,9 @@ function MatchesPageInner() {
     failedProvider,
     quotaHeaders,
     evaluations,
+    freeVisibleLimit,
+    freeTotalGames,
+    lockedCount,
     nextGameDate,
     refetch,
     loadMore,
@@ -1694,6 +1697,31 @@ function MatchesPageInner() {
                 : `Stored fixtures are older than ${staleWindowLabel} (last updated ${lastUpdated || 'never'}).`}
             </span>
           </div>
+        </div>
+      )}
+
+      {(lockedCount ?? 0) > 0 && typeof freeVisibleLimit === 'number' && (
+        <div
+          data-testid="free-plan-banner"
+          className="px-3.5 py-2.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-[12px]"
+        >
+          <div className="flex items-center gap-2 text-[var(--text-2)]">
+            <Lock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            <span>
+              Free plan: showing{' '}
+              <strong className="text-[var(--text)] tabular-nums">{freeVisibleLimit}</strong> of{' '}
+              <strong className="text-[var(--text)] tabular-nums">
+                {freeTotalGames ?? totalAvailableFixtures}
+              </strong>{' '}
+              predictions today.
+            </span>
+          </div>
+          <Link
+            href="/pricing"
+            className="min-h-[34px] px-3 rounded-[9px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold inline-flex items-center shrink-0 hover:opacity-95"
+          >
+            Upgrade to unlock
+          </Link>
         </div>
       )}
 

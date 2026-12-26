@@ -32,10 +32,12 @@ import {
 import { getFlaggedExplanationFixtureIds } from '@/lib/slips/storage';
 import { serverCache } from '@/lib/cache/serverCache';
 import {
+  getFreeVisibleCount,
   getMarketFinderTierPolicy,
   SLIP_BUILDER_GLOBAL_BOUNDS,
   type MarketFinderTierPolicy,
 } from '@/lib/tiers';
+import { getItemKickoffMs, redactLockedMarketRow } from '@/lib/auth/tierAccess';
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 import { getLocalDatabase, isProductionRuntime, isSupabaseConfigured, persistenceBackendInfo } from '@/lib/supabase/client';
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
@@ -81,30 +83,32 @@ export interface MarketFinderRow {
   competitionCode: string;
   competitionName: string;
   kickoffTime: string;
-  marketCode: string;
-  marketName: string;
-  selectionPlain: string;
-  calibratedProbability: number;
+  marketCode?: string;
+  marketName?: string;
+  selectionPlain?: string;
+  calibratedProbability?: number;
   baseRate?: number;
   liftOverBaseRate?: number;
   demarginedMarketProbability?: number | null;
   marketAgreement?: MarketAgreementKind | null;
   marketAgreementLabel?: 'Market agrees' | 'Market disagrees' | null;
-  uncertaintyLow: number;
-  uncertaintyHigh: number;
-  tier: ConfidenceTier;
-  checksPassed: number | null;
-  totalChecks: number;
+  uncertaintyLow?: number;
+  uncertaintyHigh?: number;
+  tier?: ConfidenceTier;
+  checksPassed?: number | null;
+  totalChecks?: number;
   scorecardChecks?: ScorecardCheck[];
   oneLineWhy?: string;
-  priceStatus: 'priced' | 'probability_only' | 'tier_locked';
-  priceDisplay: string;
+  priceStatus?: 'priced' | 'probability_only' | 'tier_locked';
+  priceDisplay?: string;
   primaryPrice?: MarketFinderBookmakerPrice;
   bestOdds?: MarketFinderBookmakerPrice[];
   alternatives?: MarketFinderAlternativeRow[];
-  isTopPick: boolean;
+  isTopPick?: boolean;
   isExperimental?: boolean;
   experimentalLabel?: string;
+  predictionLocked?: boolean;
+  lockedLabel?: string;
 }
 
 function isShotsMarketCode(marketCode: string): boolean {
@@ -210,6 +214,9 @@ export interface MarketFinderResponse {
     qualifyingShown: number;
     excludedCount: number;
     hiddenByTierCap: number;
+    freeVisibleLimit?: number | null;
+    freeTotalGames?: number | null;
+    lockedCount?: number;
   };
   pagination: {
     page: number;
@@ -1793,25 +1800,32 @@ function finalizeMarketFinderResponse(params: {
 
   let selectedAfterCaps: ScoredCandidateRow[] = [];
   let hiddenByTierCap = 0;
+  let freeVisibleLimit: number | null = null;
+  let freeTotalGames: number | null = null;
+  let unlockedMarketRowIds: Set<string> | null = null;
 
   if (view === 'top_picks') {
     const capped = applyTopPicksDiversityCaps(matchedCandidates);
     selectedAfterCaps = capped.kept;
-    hiddenByTierCap = 0;
   } else {
-    const maxPerLeague = tierPolicy.maxPerLeague;
-    const perLeagueCounter = new Map<string, number>();
-    for (const item of matchedCandidates) {
-      if (maxPerLeague !== null) {
-        const count = perLeagueCounter.get(item.row.competitionId) ?? 0;
-        if (count >= maxPerLeague) {
-          hiddenByTierCap += 1;
-          continue;
-        }
-        perLeagueCounter.set(item.row.competitionId, count + 1);
-      }
-      selectedAfterCaps.push(item);
-    }
+    selectedAfterCaps = [...matchedCandidates];
+  }
+
+  if (tierPolicy.capByVisibleFormula) {
+    freeTotalGames = selectedAfterCaps.length;
+    freeVisibleLimit = getFreeVisibleCount(freeTotalGames);
+    const rankedForFree = [...selectedAfterCaps].sort((a, b) => {
+      if (b.sortWeight !== a.sortWeight) return b.sortWeight - a.sortWeight;
+      const probDiff = (b.row.calibratedProbability ?? 0) - (a.row.calibratedProbability ?? 0);
+      if (probDiff !== 0) return probDiff;
+      const kickDiff = getItemKickoffMs(a.row) - getItemKickoffMs(b.row);
+      if (kickDiff !== 0) return kickDiff;
+      return String(a.row.fixtureId || '').localeCompare(String(b.row.fixtureId || ''));
+    });
+    unlockedMarketRowIds = new Set(
+      rankedForFree.slice(0, freeVisibleLimit).map((item) => String(item.row.fixtureId))
+    );
+    hiddenByTierCap = Math.max(0, freeTotalGames - unlockedMarketRowIds.size);
   }
 
   const totalRows = selectedAfterCaps.length;
@@ -1820,7 +1834,15 @@ function finalizeMarketFinderResponse(params: {
   const start = (page - 1) * pageSize;
   const pagedRows = selectedAfterCaps
     .slice(start, start + pageSize)
-    .map((item) => redactRowForTier(item.row, tierPolicy));
+    .map((item) => {
+      if (unlockedMarketRowIds && !unlockedMarketRowIds.has(String(item.row.fixtureId))) {
+        return redactLockedMarketRow(item.row) as MarketFinderRow;
+      }
+      return {
+        ...redactRowForTier(item.row, tierPolicy),
+        predictionLocked: false,
+      };
+    });
 
   const dayPhrase = formatDayWindowLabel(day);
   const excludedCount = filteredExcluded.length;
@@ -1946,6 +1968,9 @@ function finalizeMarketFinderResponse(params: {
       qualifyingShown: selectedAfterCaps.length,
       excludedCount,
       hiddenByTierCap,
+      freeVisibleLimit,
+      freeTotalGames,
+      lockedCount: hiddenByTierCap,
     },
     pagination: {
       page,

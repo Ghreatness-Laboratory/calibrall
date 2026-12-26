@@ -1,7 +1,10 @@
 import {
   ADMIN_OVERRIDE_RULE,
   FREE_DAILY_SUMMARY_LIMIT,
-  FREE_PREDICTIONS_PER_LEAGUE,
+  FREE_PLAN_VISIBLE_LIMITS,
+  FREE_VISIBLE_DIVISOR,
+  FREE_VISIBLE_MAX,
+  FREE_VISIBLE_MIN,
   MS_PER_DAY,
   PAID_PLAN_ORDER,
   PLANS,
@@ -9,6 +12,7 @@ import {
   PLAN_PERIOD_DAYS,
   formatMonthlyPrice,
   formatNaira,
+  getFreeVisibleCount,
   getPlanRank,
   isPaidPlanId,
   type PaidPlanId,
@@ -24,17 +28,22 @@ export type { PaidPlanId, PlanConfig, PlanId, PlanLimits };
 export {
   ADMIN_OVERRIDE_RULE,
   FREE_DAILY_SUMMARY_LIMIT,
-  FREE_PREDICTIONS_PER_LEAGUE,
+  FREE_PLAN_VISIBLE_LIMITS,
+  FREE_VISIBLE_DIVISOR,
+  FREE_VISIBLE_MAX,
+  FREE_VISIBLE_MIN,
   MS_PER_DAY,
   PLAN_PERIOD_DAYS,
   formatMonthlyPrice,
   formatNaira,
+  getFreeVisibleCount,
   isPaidPlanId,
 };
 
 export const TIER_ORDER: AccountTierId[] = PLAN_ORDER;
 export const TIER_RULES: Record<AccountTierId, PlanConfig> = PLANS;
-export const UPGRADE_TO_SEE_ALL_LABEL = 'Upgrade to see all picks and full analysis';
+export const FREE_LOCKED_LABEL = 'Upgrade to unlock';
+export const UPGRADE_TO_SEE_ALL_LABEL = FREE_LOCKED_LABEL;
 
 export function getTierRank(tier: AccountTierId | string | null | undefined): number {
   return getPlanRank(tier);
@@ -106,6 +115,7 @@ export const SLIP_BUILDER_GLOBAL_BOUNDS = {
   maxTargetOdds: 500,
   minLegs: 2,
   maxLegs: 20,
+  maxPriceAgeMinutes: 180,
 };
 
 export const BOLD_LEG_CONFIG = {
@@ -149,6 +159,13 @@ export interface MarketFinderTierPolicy {
   specialsEnabled: boolean;
   dailyLimit: number;
   maxResultsPerPage: number;
+  maxPerLeague: number | null;
+  showPrices: boolean;
+  showBestOdds: boolean;
+  showOneLineWhy: boolean;
+  showScorecard: boolean;
+  showAlternatives: boolean;
+  capByVisibleFormula: boolean;
   isAdmin: boolean;
 }
 
@@ -163,17 +180,32 @@ export function getMarketFinderTierPolicy(
       specialsEnabled: true,
       dailyLimit: PLANS.premium.marketFinderDailyLimit,
       maxResultsPerPage: 50,
+      maxPerLeague: null,
+      showPrices: true,
+      showBestOdds: true,
+      showOneLineWhy: true,
+      showScorecard: true,
+      showAlternatives: true,
+      capByVisibleFormula: false,
       isAdmin: true,
     };
   }
   const key = (String(tier || 'free').toLowerCase() as AccountTierId);
   const plan = PLANS[key] || PLANS.free;
+  const isPaid = plan.allFixturesPredictions;
   return {
     tier: plan.id,
-    enabled: plan.marketFinderEnabled,
+    enabled: true,
     specialsEnabled: plan.marketFinderSpecials,
     dailyLimit: plan.marketFinderDailyLimit,
-    maxResultsPerPage: plan.marketFinderEnabled ? 20 : 5,
+    maxResultsPerPage: isPaid ? 20 : FREE_VISIBLE_MAX,
+    maxPerLeague: null,
+    showPrices: isPaid,
+    showBestOdds: plan.id === 'pro' || plan.id === 'premium',
+    showOneLineWhy: isPaid,
+    showScorecard: isPaid,
+    showAlternatives: isPaid,
+    capByVisibleFormula: !isPaid,
     isAdmin: false,
   };
 }
@@ -186,6 +218,10 @@ export function getSlipBuilderTierPolicy(
     return {
       tier: 'premium' as AccountTierId,
       enabled: true,
+      allowBold: true,
+      allowMultiSport: true,
+      bestPriceComparison: true,
+      capByVisibleFormula: false,
       dailyBuildLimit: 999,
       allowedStyles: ['safe', 'balanced', 'bold'] as SlipRiskLevel[],
       maxTargetOdds: SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds,
@@ -195,19 +231,24 @@ export function getSlipBuilderTierPolicy(
   }
   const key = (String(tier || 'free').toLowerCase() as AccountTierId);
   const plan = PLANS[key] || PLANS.free;
+  const isPaid = plan.allFixturesPredictions;
   const allowedStyles: SlipRiskLevel[] =
     plan.id === 'free'
-      ? []
+      ? ['safe']
       : plan.id === 'basic'
       ? ['safe', 'balanced']
       : ['safe', 'balanced', 'bold'];
   return {
     tier: plan.id,
-    enabled: plan.slipBuilderDailyLimit > 0,
-    dailyBuildLimit: plan.slipBuilderDailyLimit,
+    enabled: isPaid || plan.id === 'free',
+    allowBold: plan.id === 'pro' || plan.id === 'premium',
+    allowMultiSport: plan.id === 'pro' || plan.id === 'premium',
+    bestPriceComparison: plan.id === 'pro' || plan.id === 'premium',
+    capByVisibleFormula: !isPaid,
+    dailyBuildLimit: isPaid ? plan.slipBuilderDailyLimit : FREE_VISIBLE_MIN,
     allowedStyles,
-    maxTargetOdds: plan.id === 'premium' ? 500 : plan.id === 'pro' ? 100 : plan.id === 'basic' ? 25 : 0,
-    maxLegs: plan.id === 'premium' ? 20 : plan.id === 'pro' ? 15 : plan.id === 'basic' ? 8 : 0,
+    maxTargetOdds: plan.id === 'premium' ? 500 : plan.id === 'pro' ? 100 : plan.id === 'basic' ? 25 : 5,
+    maxLegs: plan.id === 'premium' ? 20 : plan.id === 'pro' ? 15 : plan.id === 'basic' ? 8 : FREE_VISIBLE_MAX,
     isAdmin: false,
   };
 }

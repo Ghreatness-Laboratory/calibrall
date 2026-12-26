@@ -8,10 +8,13 @@ import {
 } from '@/lib/basketball/readService';
 import {
   resolveTierFromSession,
+  isUnlockedTier,
   redactExplanationForTier,
-  applyFreeTierLeagueCapToFixtures,
+  redactLockedFixture,
+  redactLockedEvaluation,
+  applyFreeTierCapToFixtures,
   getFreeTierUnlockedIds,
-  FREE_PREDICTIONS_PER_LEAGUE,
+  getFreeVisibleCount,
 } from '@/lib/auth/tierAccess';
 import { requireApiUser } from '@/lib/supabase/serverAuth';
 import { logApiResponseTime } from '@/lib/data/apiResponseLogger';
@@ -78,56 +81,47 @@ export async function GET(request: Request) {
     }
 
     const tier = resolveTierFromSession(auth.session);
+    const isAdmin = Boolean(auth.session.isAdmin);
+    const unlockedTier = isUnlockedTier(tier, isAdmin);
 
     // Single-fixture fast path (never scans paginated lists)
     if (fixtureId) {
       if (sport === 'basketball') {
         const single = await getBasketballFixtureByIdFromDb(fixtureId);
         let lockedForFree = false;
-        if (single && tier === 'free') {
+        let visibleLimit: number | null = null;
+        let totalGames = single ? 1 : 0;
+        if (single && !unlockedTier) {
           const leagueKey = single.fixture.competition?.id || single.fixture.competitionId || single.evaluation?.league;
           const leagueRes = await getBasketballFixturesAndEvaluations({
             league: leagueKey,
             competitionId: leagueKey,
+            day,
+            timeZone: tz,
             limit: 100,
           });
+          totalGames = Math.max(leagueRes.fixtures.length, leagueRes.total ?? 0);
+          visibleLimit = getFreeVisibleCount(totalGames);
           const unlockedIds = getFreeTierUnlockedIds(
             leagueRes.fixtures,
             leagueRes.evaluationsById,
-            FREE_PREDICTIONS_PER_LEAGUE
+            visibleLimit
           );
           lockedForFree = !unlockedIds.has(single.fixture.id);
         }
         const list = single ? [single.fixture] : [];
         const redactedList = lockedForFree
-          ? list.map((f) => ({
-              ...f,
-              topPick: null,
-              predictions: [],
-              writtenExplanation: undefined,
-              serverStats: undefined,
-              predictionLocked: true,
-              lockedLabel: 'Upgrade to see all',
-            }))
+          ? list.map((f) => redactLockedFixture(f))
           : list.map((f) => ({
               ...(f.writtenExplanation
-                ? { ...f, writtenExplanation: redactExplanationForTier(f.writtenExplanation, tier, 0) }
+                ? { ...f, writtenExplanation: redactExplanationForTier(f.writtenExplanation, tier, 0, isAdmin) }
                 : f),
               predictionLocked: false,
             }));
         const evaluationsById: Record<string, any> = {};
         if (single) {
           if (lockedForFree) {
-            evaluationsById[fixtureId] = {
-              fixtureId,
-              league: single.evaluation.league,
-              needsHistory: Boolean(single.evaluation.needsHistory),
-              abstentionReason: single.evaluation.abstentionReason,
-              topPick: null,
-              picks: [],
-              predictionLocked: true,
-              lockedLabel: 'Upgrade to see all',
-            };
+            evaluationsById[fixtureId] = redactLockedEvaluation(single.evaluation, single.fixture);
           } else {
             evaluationsById[fixtureId] = single.evaluation.writtenExplanation
               ? {
@@ -135,7 +129,7 @@ export async function GET(request: Request) {
                   predictionLocked: false,
                   writtenExplanation:
                     redactedList[0]?.writtenExplanation ??
-                    redactExplanationForTier(single.evaluation.writtenExplanation, tier, 0),
+                    redactExplanationForTier(single.evaluation.writtenExplanation, tier, 0, isAdmin),
                 }
               : { ...single.evaluation, predictionLocked: false };
           }
@@ -144,7 +138,8 @@ export async function GET(request: Request) {
           {
             sport: 'basketball',
             tier,
-            freeLimitPerLeague: tier === 'free' ? FREE_PREDICTIONS_PER_LEAGUE : null,
+            freeVisibleLimit: unlockedTier ? null : visibleLimit,
+            freeTotalGames: unlockedTier ? null : totalGames,
             lockedCount: lockedForFree ? 1 : 0,
             data: redactedList,
             evaluations: evaluationsById,
@@ -175,29 +170,39 @@ export async function GET(request: Request) {
       }
 
       let lockedForFree = false;
-      if (single && tier === 'free') {
+      let visibleLimit: number | null = null;
+      let totalGames = single ? 1 : 0;
+      if (single && !unlockedTier) {
         const leagueKey = single.competition?.id || single.competitionId;
         if (bbSingle) {
           const leagueRes = await getBasketballFixturesAndEvaluations({
             league: leagueKey,
             competitionId: leagueKey,
+            day,
+            timeZone: tz,
             limit: 100,
           });
+          totalGames = Math.max(leagueRes.fixtures.length, leagueRes.total ?? 0);
+          visibleLimit = getFreeVisibleCount(totalGames);
           const unlockedIds = getFreeTierUnlockedIds(
             leagueRes.fixtures,
             leagueRes.evaluationsById,
-            FREE_PREDICTIONS_PER_LEAGUE
+            visibleLimit
           );
           lockedForFree = !unlockedIds.has(single.id);
         } else {
           const leagueRes = await provider.getLiveFixtures({
             competitionId: leagueKey,
+            day,
+            timeZone: tz,
             limit: 100,
           });
+          totalGames = Math.max(leagueRes.fixtures.length, leagueRes.total ?? 0);
+          visibleLimit = getFreeVisibleCount(totalGames);
           const unlockedIds = getFreeTierUnlockedIds(
             leagueRes.fixtures,
             undefined,
-            FREE_PREDICTIONS_PER_LEAGUE
+            visibleLimit
           );
           lockedForFree = !unlockedIds.has(single.id);
         }
@@ -205,34 +210,17 @@ export async function GET(request: Request) {
 
       const list = single ? [single] : [];
       const redactedList = lockedForFree
-        ? list.map((f) => ({
-            ...f,
-            topPick: null,
-            predictions: [],
-            writtenExplanation: undefined,
-            serverStats: undefined,
-            predictionLocked: true,
-            lockedLabel: 'Upgrade to see all',
-          }))
+        ? list.map((f) => redactLockedFixture(f))
         : list.map((f) => ({
             ...(f.writtenExplanation
-              ? { ...f, writtenExplanation: redactExplanationForTier(f.writtenExplanation, tier, 0) }
+              ? { ...f, writtenExplanation: redactExplanationForTier(f.writtenExplanation, tier, 0, isAdmin) }
               : f),
             predictionLocked: false,
           }));
       const evaluationsById: Record<string, any> = {};
       if (bbSingle) {
         if (lockedForFree) {
-          evaluationsById[fixtureId] = {
-            fixtureId,
-            league: bbSingle.evaluation.league,
-            needsHistory: Boolean(bbSingle.evaluation.needsHistory),
-            abstentionReason: bbSingle.evaluation.abstentionReason,
-            topPick: null,
-            picks: [],
-            predictionLocked: true,
-            lockedLabel: 'Upgrade to see all',
-          };
+          evaluationsById[fixtureId] = redactLockedEvaluation(bbSingle.evaluation, bbSingle.fixture);
         } else {
           evaluationsById[fixtureId] = bbSingle.evaluation.writtenExplanation
             ? {
@@ -240,7 +228,7 @@ export async function GET(request: Request) {
                 predictionLocked: false,
                 writtenExplanation:
                   redactedList[0]?.writtenExplanation ??
-                  redactExplanationForTier(bbSingle.evaluation.writtenExplanation, tier, 0),
+                  redactExplanationForTier(bbSingle.evaluation.writtenExplanation, tier, 0, isAdmin),
               }
             : { ...bbSingle.evaluation, predictionLocked: false };
         }
@@ -250,7 +238,8 @@ export async function GET(request: Request) {
         {
           sport,
           tier,
-          freeLimitPerLeague: tier === 'free' ? FREE_PREDICTIONS_PER_LEAGUE : null,
+          freeVisibleLimit: unlockedTier ? null : visibleLimit,
+          freeTotalGames: unlockedTier ? null : totalGames,
           lockedCount: lockedForFree ? 1 : 0,
           data: redactedList,
           ...(sport === 'all' ? { evaluations: evaluationsById } : {}),
@@ -305,7 +294,9 @@ export async function GET(request: Request) {
         (id) => id === 'comp_nba' || id === 'comp_ncaab' || id === 'comp_euroleague'
       );
 
-      const windowLimit = Math.min(200, page * limit);
+      // For free users, fetch the full filtered window so the dynamic visible cap & ranking
+      // reflect the ENTIRE current filtered list (selected day(s), leagues, sport).
+      const windowLimit = unlockedTier ? Math.min(200, page * limit) : 200;
       const provider = getFootballDataProvider();
       const [fbResult, bbResult] = await Promise.all([
         !filterIds || (footballIds && footballIds.length > 0)
@@ -341,20 +332,21 @@ export async function GET(request: Request) {
           : new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime()
       );
 
-      const combinedAllUnlocked =
-        tier === 'free'
-          ? getFreeTierUnlockedIds(combined, bbResult?.evaluationsById, FREE_PREDICTIONS_PER_LEAGUE)
-          : undefined;
-      const pagedCombined = combined.slice((page - 1) * limit, page * limit);
       const totalCount =
         (fbResult?.total ?? fbResult?.fixtures.length ?? 0) +
         (bbResult?.total ?? bbResult?.fixtures.length ?? 0);
+      const effectiveTotal = Math.max(totalCount, combined.length);
+      const visibleLimit = unlockedTier ? null : getFreeVisibleCount(effectiveTotal);
+      const combinedAllUnlocked = unlockedTier
+        ? undefined
+        : getFreeTierUnlockedIds(combined, bbResult?.evaluationsById, visibleLimit ?? undefined);
+      const pagedCombined = combined.slice((page - 1) * limit, page * limit);
       const totalPages = Math.max(1, Math.ceil(totalCount / limit));
 
       let summaryIdx = (page - 1) * limit;
       const redactedAllRaw = pagedCombined.map((f) => {
         if (!f.writtenExplanation) return f;
-        const redacted = redactExplanationForTier(f.writtenExplanation, tier, summaryIdx++);
+        const redacted = redactExplanationForTier(f.writtenExplanation, tier, summaryIdx++, isAdmin);
         return { ...f, writtenExplanation: redacted };
       });
 
@@ -366,26 +358,37 @@ export async function GET(request: Request) {
           const ev = rawEv as any;
           const matched = redactedAllRaw.find((f) => f.id === k);
           evaluationsByIdRaw[k] = ev?.writtenExplanation
-            ? { ...ev, writtenExplanation: matched?.writtenExplanation ?? redactExplanationForTier(ev.writtenExplanation, tier, 0) }
+            ? {
+                ...ev,
+                writtenExplanation:
+                  matched?.writtenExplanation ??
+                  redactExplanationForTier(ev.writtenExplanation, tier, 0, isAdmin),
+              }
             : ev;
         }
       }
 
-      const cappedAll = applyFreeTierLeagueCapToFixtures(
+      const cappedAll = applyFreeTierCapToFixtures(
         redactedAllRaw,
         evaluationsByIdRaw,
         tier,
-        combinedAllUnlocked
+        combinedAllUnlocked,
+        { isAdmin, totalGames: effectiveTotal, visibleLimit: visibleLimit ?? undefined }
       );
       const redactedAll = cappedAll.fixtures;
       const evaluationsById = cappedAll.evaluationsById;
+      const totalLocked =
+        unlockedTier
+          ? 0
+          : Math.max(0, effectiveTotal - (combinedAllUnlocked?.size ?? visibleLimit ?? 0));
 
       return logAndReturn(
         {
           sport: 'all',
           tier,
-          freeLimitPerLeague: tier === 'free' ? FREE_PREDICTIONS_PER_LEAGUE : null,
-          lockedCount: cappedAll.lockedCount,
+          freeVisibleLimit: unlockedTier ? null : visibleLimit,
+          freeTotalGames: unlockedTier ? null : effectiveTotal,
+          lockedCount: unlockedTier ? 0 : Math.max(cappedAll.lockedCount, totalLocked),
           data: redactedAll,
           evaluations: evaluationsById,
           total: totalCount,
@@ -413,6 +416,8 @@ export async function GET(request: Request) {
     }
 
     if (sport === 'basketball') {
+      const fetchPage = unlockedTier ? page : 1;
+      const fetchLimit = unlockedTier ? limit : 200;
       const result = await getBasketballFixturesAndEvaluations({
         league: rawCompetitionId,
         competitionId: rawCompetitionId,
@@ -420,45 +425,70 @@ export async function GET(request: Request) {
         day,
         view,
         timeZone: tz,
-        page,
-        limit,
+        page: fetchPage,
+        limit: fetchLimit,
       });
 
+      const effectiveTotal = Math.max(result.total ?? 0, result.fixtures.length);
+      const visibleLimit = unlockedTier ? null : getFreeVisibleCount(effectiveTotal);
+      const allUnlockedIds = unlockedTier
+        ? undefined
+        : getFreeTierUnlockedIds(result.fixtures, result.evaluationsById, visibleLimit ?? undefined);
+
+      const pageSlice = unlockedTier
+        ? result.fixtures
+        : result.fixtures.slice((page - 1) * limit, page * limit);
+
       let bbSummaryIdx = (page - 1) * limit;
-      const redactedBbFixturesRaw = result.fixtures.map((f) => {
+      const redactedBbFixturesRaw = pageSlice.map((f) => {
         if (!f.writtenExplanation) return f;
-        const redacted = redactExplanationForTier(f.writtenExplanation, tier, bbSummaryIdx++);
+        const redacted = redactExplanationForTier(f.writtenExplanation, tier, bbSummaryIdx++, isAdmin);
         return { ...f, writtenExplanation: redacted };
       });
       const redactedEvalsRaw: typeof result.evaluationsById = {};
+      const pageIds = new Set(redactedBbFixturesRaw.map((f) => f.id));
       for (const [k, ev] of Object.entries(result.evaluationsById)) {
+        if (!unlockedTier && !pageIds.has(k)) continue;
         const matchedFix = redactedBbFixturesRaw.find((f) => f.id === k);
         redactedEvalsRaw[k] = ev.writtenExplanation
-          ? { ...ev, writtenExplanation: matchedFix?.writtenExplanation ?? redactExplanationForTier(ev.writtenExplanation, tier, 0) }
+          ? {
+              ...ev,
+              writtenExplanation:
+                matchedFix?.writtenExplanation ??
+                redactExplanationForTier(ev.writtenExplanation, tier, 0, isAdmin),
+            }
           : ev;
       }
 
-      const cappedBb = applyFreeTierLeagueCapToFixtures(
+      const cappedBb = applyFreeTierCapToFixtures(
         redactedBbFixturesRaw,
         redactedEvalsRaw,
-        tier
+        tier,
+        allUnlockedIds,
+        { isAdmin, totalGames: effectiveTotal, visibleLimit: visibleLimit ?? undefined }
       );
       const redactedBbFixtures = cappedBb.fixtures;
       const redactedEvals = cappedBb.evaluationsById;
+      const totalLocked =
+        unlockedTier
+          ? 0
+          : Math.max(0, effectiveTotal - (allUnlockedIds?.size ?? visibleLimit ?? 0));
+      const totalPages = Math.max(1, Math.ceil(effectiveTotal / limit));
 
       return logAndReturn(
         {
           sport: 'basketball',
           tier,
-          freeLimitPerLeague: tier === 'free' ? FREE_PREDICTIONS_PER_LEAGUE : null,
-          lockedCount: cappedBb.lockedCount,
+          freeVisibleLimit: unlockedTier ? null : visibleLimit,
+          freeTotalGames: unlockedTier ? null : effectiveTotal,
+          lockedCount: unlockedTier ? 0 : Math.max(cappedBb.lockedCount, totalLocked),
           data: redactedBbFixtures,
           evaluations: redactedEvals,
-          total: result.total,
-          page: result.page,
-          limit: result.limit,
-          totalPages: result.totalPages,
-          hasMore: result.hasMore,
+          total: effectiveTotal,
+          page,
+          limit,
+          totalPages,
+          hasMore: page * limit < effectiveTotal,
           nextGameDate: result.nextGameDate ?? null,
           liveDataAvailable: result.liveDataAvailable,
           lastUpdated: result.lastUpdated,
@@ -473,7 +503,7 @@ export async function GET(request: Request) {
         },
         200,
         redactedBbFixtures.length,
-        { totalCount: result.total }
+        { totalCount: effectiveTotal }
       );
     }
 
@@ -503,37 +533,64 @@ export async function GET(request: Request) {
     const competitionId = filterIds ? filterIds.join(',') : undefined;
 
     // Strictly DB-only paginated read via provider.getLiveFixtures()
+    // For free users, fetch the full filtered list so ranking & visible count cover all games in the filter.
     const provider = getFootballDataProvider();
-    const result = await provider.getLiveFixtures({ competitionId, status, day, timeZone: tz, view, page, limit });
+    const fetchPage = unlockedTier ? page : 1;
+    const fetchLimit = unlockedTier ? limit : 200;
+    const result = await provider.getLiveFixtures({
+      competitionId,
+      status,
+      day,
+      timeZone: tz,
+      view,
+      page: fetchPage,
+      limit: fetchLimit,
+    });
+
+    const totalCount = Math.max(result.total ?? 0, result.fixtures.length);
+    const visibleLimit = unlockedTier ? null : getFreeVisibleCount(totalCount);
+    const allUnlockedIds = unlockedTier
+      ? undefined
+      : getFreeTierUnlockedIds(result.fixtures, undefined, visibleLimit ?? undefined);
+
+    const pageSlice = unlockedTier
+      ? result.fixtures
+      : result.fixtures.slice((page - 1) * limit, page * limit);
 
     let fbSummaryIdx = (page - 1) * limit;
-    const redactedFootballFixturesRaw = result.fixtures.map((f) => {
+    const redactedFootballFixturesRaw = pageSlice.map((f) => {
       if (!f.writtenExplanation) return f;
-      const redacted = redactExplanationForTier(f.writtenExplanation, tier, fbSummaryIdx++);
+      const redacted = redactExplanationForTier(f.writtenExplanation, tier, fbSummaryIdx++, isAdmin);
       return { ...f, writtenExplanation: redacted };
     });
 
-    const cappedFb = applyFreeTierLeagueCapToFixtures(
+    const cappedFb = applyFreeTierCapToFixtures(
       redactedFootballFixturesRaw,
       undefined,
-      tier
+      tier,
+      allUnlockedIds,
+      { isAdmin, totalGames: totalCount, visibleLimit: visibleLimit ?? undefined }
     );
     const redactedFootballFixtures = cappedFb.fixtures;
+    const totalLocked =
+      unlockedTier
+        ? 0
+        : Math.max(0, totalCount - (allUnlockedIds?.size ?? visibleLimit ?? 0));
 
-    const totalCount = result.total ?? redactedFootballFixtures.length;
-    const totalPages = result.totalPages ?? Math.max(1, Math.ceil(totalCount / limit));
-    const hasMore = result.hasMore ?? page * limit < totalCount;
+    const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+    const hasMore = page * limit < totalCount;
 
     return logAndReturn(
       {
         sport: 'football',
         tier,
-        freeLimitPerLeague: tier === 'free' ? FREE_PREDICTIONS_PER_LEAGUE : null,
-        lockedCount: cappedFb.lockedCount,
+        freeVisibleLimit: unlockedTier ? null : visibleLimit,
+        freeTotalGames: unlockedTier ? null : totalCount,
+        lockedCount: unlockedTier ? 0 : Math.max(cappedFb.lockedCount, totalLocked),
         data: redactedFootballFixtures,
         total: totalCount,
-        page: result.page ?? page,
-        limit: result.limit ?? limit,
+        page,
+        limit,
         totalPages,
         hasMore,
         liveDataAvailable: result.liveDataAvailable,

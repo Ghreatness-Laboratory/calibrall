@@ -195,7 +195,8 @@ export default function PredictionsPage() {
     isOffline,
     isSavedCopy,
     evaluations,
-    freeLimitPerLeague,
+    freeVisibleLimit,
+    freeTotalGames,
     lockedCount,
   } = useLiveFixtures(
     selectedCompIds.length > 0 ? selectedCompIds : 'ALL',
@@ -1420,21 +1421,29 @@ export default function PredictionsPage() {
 
       {!isBasketball && lockedFootballFixtures.length > 0 && (
         <div className="space-y-2" data-testid="locked-predictions-section">
-          <div className="px-3.5 py-2.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+          <div
+            data-testid="free-plan-banner"
+            className="px-3.5 py-2.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-[12px]"
+          >
             <div className="flex items-center gap-2 text-[var(--text-2)]">
-              <Lock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <Lock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" aria-hidden="true" />
               <span>
-                Free plan shows top {freeLimitPerLeague ?? 5} predictions per league by model confidence.{' '}
-                <strong className="text-[var(--text)]">
-                  {lockedCount || lockedFootballFixtures.length} locked.
-                </strong>
+                Free plan: showing{' '}
+                <strong className="text-[var(--text)] tabular-nums">
+                  {freeVisibleLimit ?? Math.max(0, (freeTotalGames ?? lockedFootballFixtures.length) - (lockedCount || lockedFootballFixtures.length))}
+                </strong>{' '}
+                of{' '}
+                <strong className="text-[var(--text)] tabular-nums">
+                  {freeTotalGames ?? (lockedCount || lockedFootballFixtures.length)}
+                </strong>{' '}
+                predictions today.
               </span>
             </div>
             <Link
               href="/pricing"
               className="text-[var(--accent)] font-semibold hover:underline shrink-0"
             >
-              Upgrade to see all
+              Upgrade to unlock
             </Link>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1458,17 +1467,28 @@ export default function PredictionsPage() {
                   <div className="text-[14px] font-display font-semibold text-[var(--text)]">
                     {homeName} vs {awayName}
                   </div>
-                  <div className="bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] rounded-[12px] p-3 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text)]">
-                      <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                      <span>{fixture.lockedLabel || 'Upgrade to see all'}</span>
+                  <div className="relative bg-[var(--surface-2)] border border-dashed border-[var(--border-strong)] rounded-[12px] p-3.5 space-y-2.5 overflow-hidden">
+                    <div aria-hidden="true" className="space-y-2 blur-[5px] opacity-45 select-none pointer-events-none">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="h-3.5 w-28 rounded bg-[var(--text-3)]/40" />
+                        <span className="h-3.5 w-10 rounded bg-[var(--accent)]/40" />
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+                        <div className="h-full w-3/5 rounded-full bg-[var(--accent-fill)]" />
+                      </div>
                     </div>
-                    <Link
-                      href="/pricing"
-                      className="min-h-[34px] px-3 rounded-[9px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold inline-flex items-center shrink-0 hover:opacity-95"
-                    >
-                      View plans
-                    </Link>
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text)]">
+                        <Lock className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                        <span>{fixture.lockedLabel || 'Upgrade to unlock'}</span>
+                      </div>
+                      <Link
+                        href="/pricing"
+                        className="min-h-[34px] px-3 rounded-[9px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[11.5px] font-bold inline-flex items-center shrink-0 hover:opacity-95"
+                      >
+                        Upgrade to unlock
+                      </Link>
+                    </div>
                   </div>
                 </div>
               );

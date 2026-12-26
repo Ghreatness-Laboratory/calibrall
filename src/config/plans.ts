@@ -6,8 +6,29 @@ export const NAIRA_SYMBOL = '\u20A6';
 export const PLAN_PERIOD_DAYS = 30;
 export const MS_PER_DAY = 86_400_000;
 export const UPGRADE_MIN_CHARGE_NGN = 100;
-export const FREE_PREDICTIONS_PER_LEAGUE = 5;
+export const FREE_VISIBLE_DIVISOR = 6;
+export const FREE_VISIBLE_MIN = 2;
+export const FREE_VISIBLE_MAX = 8;
+export const FREE_PLAN_VISIBLE_LIMITS = {
+  divisor: FREE_VISIBLE_DIVISOR,
+  min: FREE_VISIBLE_MIN,
+  max: FREE_VISIBLE_MAX,
+} as const;
 export const FREE_DAILY_SUMMARY_LIMIT = 5;
+
+/**
+ * Single source of truth for the Free plan visible prediction count:
+ * clamp(ceil(totalGames / FREE_VISIBLE_DIVISOR), FREE_VISIBLE_MIN, FREE_VISIBLE_MAX).
+ * Returns 0 when there are no games in the filtered list.
+ */
+export function getFreeVisibleCount(totalGames: number): number {
+  const n = Math.floor(Number(totalGames));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(
+    FREE_VISIBLE_MAX,
+    Math.max(FREE_VISIBLE_MIN, Math.ceil(n / FREE_VISIBLE_DIVISOR))
+  );
+}
 
 export const PLAN_ORDER: PlanId[] = ['free', 'basic', 'pro', 'premium'];
 export const PAID_PLAN_ORDER: PaidPlanId[] = ['basic', 'pro', 'premium'];
@@ -27,6 +48,9 @@ export interface PlanLimits {
   slipScannerEnabled: boolean;
   marketFinderEnabled: boolean;
   marketFinderDailyLimit: number;
+  visibleDivisor: number | null;
+  visibleMin: number | null;
+  visibleMax: number | null;
 }
 
 export interface PlanConfig extends PlanLimits {
@@ -70,6 +94,9 @@ const PLAN_LIMITS = {
     slipScannerEnabled: false,
     marketFinderEnabled: false,
     marketFinderDailyLimit: 10,
+    visibleDivisor: FREE_VISIBLE_DIVISOR,
+    visibleMin: FREE_VISIBLE_MIN,
+    visibleMax: FREE_VISIBLE_MAX,
   },
   basic: {
     allFixturesPredictions: true,
@@ -86,6 +113,9 @@ const PLAN_LIMITS = {
     slipScannerEnabled: true,
     marketFinderEnabled: true,
     marketFinderDailyLimit: 50,
+    visibleDivisor: null,
+    visibleMin: null,
+    visibleMax: null,
   },
   pro: {
     allFixturesPredictions: true,
@@ -102,6 +132,9 @@ const PLAN_LIMITS = {
     slipScannerEnabled: true,
     marketFinderEnabled: true,
     marketFinderDailyLimit: 200,
+    visibleDivisor: null,
+    visibleMin: null,
+    visibleMax: null,
   },
   premium: {
     allFixturesPredictions: true,
@@ -118,6 +151,9 @@ const PLAN_LIMITS = {
     slipScannerEnabled: true,
     marketFinderEnabled: true,
     marketFinderDailyLimit: 1000,
+    visibleDivisor: null,
+    visibleMin: null,
+    visibleMax: null,
   },
 } as const satisfies Record<PlanId, PlanLimits>;
 
@@ -131,15 +167,15 @@ export const PLANS: Record<PlanId, PlanConfig> = {
   free: {
     id: 'free',
     name: 'Free',
-    tagline: 'Core record & top picks per league',
-    summary: `Top ${FREE_PREDICTIONS_PER_LEAGUE} predictions per league by confidence and full public record.`,
+    tagline: 'Core record & top confidence picks',
+    summary: `Top ${FREE_VISIBLE_MIN}–${FREE_VISIBLE_MAX} predictions per filtered slate by confidence and full public record.`,
     periodDays: 0,
     monthlyPriceNgn: 0,
     amountKobo: 0,
     paystackPlanCodeEnv: null,
     billingLabel: formatPlanPriceLabel(0, 0),
     features: [
-      `Top ${FREE_PREDICTIONS_PER_LEAGUE} predictions per league by confidence`,
+      `Top ${FREE_VISIBLE_MIN}–${FREE_VISIBLE_MAX} predictions per filtered list (1 per ${FREE_VISIBLE_DIVISOR} games) by confidence`,
       'Full public track record & settlement ledger',
       'Basic fixture schedule and team profiles',
     ],
