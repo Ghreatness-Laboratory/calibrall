@@ -185,6 +185,7 @@ export function getSlipBuilderTierPolicy(
   if (isAdmin) {
     return {
       tier: 'premium' as AccountTierId,
+      enabled: true,
       dailyBuildLimit: 999,
       allowedStyles: ['safe', 'balanced', 'bold'] as SlipRiskLevel[],
       maxTargetOdds: SLIP_BUILDER_GLOBAL_BOUNDS.maxTargetOdds,
@@ -202,6 +203,7 @@ export function getSlipBuilderTierPolicy(
       : ['safe', 'balanced', 'bold'];
   return {
     tier: plan.id,
+    enabled: plan.slipBuilderDailyLimit > 0,
     dailyBuildLimit: plan.slipBuilderDailyLimit,
     allowedStyles,
     maxTargetOdds: plan.id === 'premium' ? 500 : plan.id === 'pro' ? 100 : plan.id === 'basic' ? 25 : 0,
