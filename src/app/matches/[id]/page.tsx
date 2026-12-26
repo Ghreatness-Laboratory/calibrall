@@ -9,6 +9,11 @@ import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import { classifyNoPickReason } from '@/lib/prediction/noPickReason';
 import {
+  EXTRA_GOALS_ONLY_MARKET_DESCRIPTION,
+  EXTRA_GOALS_ONLY_MARKET_LABEL,
+  isExtraGoalsOnlyLeagueCode,
+} from '@/lib/prediction/leagueMarketScope';
+import {
   generateFootballExplanation,
   generateBasketballExplanationForPick,
 } from '@/lib/prediction/explanationGenerator';
@@ -1027,6 +1032,14 @@ export default function MatchAnalysisPage() {
             </span>
             <span className="text-[var(--text-3)]">·</span>
             <span className="tabular-nums shrink-0">Matchday {fixture.matchday}</span>
+            {!isBasketball && isExtraGoalsOnlyLeagueCode(fixture.competition?.code) && (
+              <span
+                title={EXTRA_GOALS_ONLY_MARKET_DESCRIPTION}
+                className="px-2 py-0.5 rounded-full bg-[var(--surface-2)] text-[var(--text-2)] text-[10.5px] font-medium border border-[var(--line)] shrink-0"
+              >
+                {EXTRA_GOALS_ONLY_MARKET_LABEL}
+              </span>
+            )}
           </div>
 
           {!isPastKickoff && fixture.status !== 'FINISHED' && (

@@ -5,6 +5,14 @@ export interface PlatformFeatureFlags {
   team_news_enabled: boolean;
   dixon_coles_v25: boolean;
   multi_goals_enabled: boolean;
+  // Phase 2 model upgrade flags (keep live behaviour unchanged until passing acceptance rule)
+  phase2_expanded_history_enabled: boolean;
+  phase2_time_decay_enabled: boolean;
+  phase2_elo_blend_enabled: boolean;
+  phase2_recalibration_enabled: boolean;
+  phase2_rest_congestion_enabled: boolean;
+  phase2_odds_input_approved: boolean;
+  drop_highest_scoring_half: boolean;
 }
 
 export const FEATURE_FLAGS: PlatformFeatureFlags = {
@@ -18,6 +26,15 @@ export const FEATURE_FLAGS: PlatformFeatureFlags = {
   dixon_coles_v25: true,
   // Walk-forward backtest validated (BSS +0.0103, 31 passing leagues enabled; 7 failing leagues gated SPECULATIVE_ONLY).
   multi_goals_enabled: true,
+  phase2_expanded_history_enabled: false,
+  phase2_time_decay_enabled: false,
+  phase2_elo_blend_enabled: false,
+  phase2_recalibration_enabled: false,
+  phase2_rest_congestion_enabled: false,
+  // Strictly forbidden as model input until licence review approved
+  phase2_odds_input_approved: false,
+  // Explicitly dropped due to negative/unvalidated walk-forward BSS
+  drop_highest_scoring_half: true,
 };
 
 export const isTeamNewsEnabled = (): boolean => FEATURE_FLAGS.team_news_enabled;
@@ -34,3 +51,10 @@ export const isMultiGoalsEnabled = (): boolean => FEATURE_FLAGS.multi_goals_enab
 export const setMultiGoalsEnabled = (enabled: boolean): void => {
   FEATURE_FLAGS.multi_goals_enabled = enabled;
 };
+
+export const isPhase2ExpandedHistoryEnabled = (): boolean =>
+  FEATURE_FLAGS.phase2_expanded_history_enabled;
+export const isHighestScoringHalfDropped = (): boolean =>
+  FEATURE_FLAGS.drop_highest_scoring_half;
+export const isPhase2OddsInputApproved = (): boolean =>
+  FEATURE_FLAGS.phase2_odds_input_approved;

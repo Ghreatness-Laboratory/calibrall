@@ -1,0 +1,611 @@
+{
+  "generatedAt": "2026-12-26T11:22:36.770Z",
+  "step": "phase2a_expanded_history",
+  "oddsUsedAsInput": false,
+  "droppedMarkets": [
+    "highest_scoring_half"
+  ],
+  "baselineSeasons": [
+    "2324",
+    "2425",
+    "2526"
+  ],
+  "expandedSeasons": [
+    "1819",
+    "1920",
+    "2021",
+    "2122",
+    "2223"
+  ],
+  "testStartSeason": "2425",
+  "seasonCounts": {
+    "1819": {
+      "UK_WITH_REF": 3356,
+      "EURO_NO_REF": 4333
+    },
+    "1920": {
+      "UK_WITH_REF": 2815,
+      "EURO_NO_REF": 4089
+    },
+    "2021": {
+      "UK_WITH_REF": 3096,
+      "EURO_NO_REF": 4552
+    },
+    "2122": {
+      "UK_WITH_REF": 3310,
+      "EURO_NO_REF": 4512
+    },
+    "2223": {
+      "UK_WITH_REF": 3356,
+      "EURO_NO_REF": 4474
+    },
+    "2324": {
+      "UK_WITH_REF": 3356,
+      "EURO_NO_REF": 4443
+    },
+    "2425": {
+      "UK_WITH_REF": 3356,
+      "EURO_NO_REF": 4325
+    },
+    "2526": {
+      "UK_WITH_REF": 3356,
+      "EURO_NO_REF": 4290
+    }
+  },
+  "comparison": {
+    "UK_WITH_REF": {
+      "result": {
+        "before": {
+          "matches": 6131,
+          "n": 12262,
+          "modelBrier": 0.2152,
+          "baseBrier": 0.22947,
+          "bss": 0.0622,
+          "ci95Lower": 0.0538,
+          "ci95Upper": 0.0707,
+          "ece": 0.01953
+        },
+        "after": {
+          "matches": 6131,
+          "n": 12262,
+          "modelBrier": 0.215,
+          "baseBrier": 0.22928,
+          "bss": 0.0623,
+          "ci95Lower": 0.0538,
+          "ci95Upper": 0.0708,
+          "ece": 0.01851
+        },
+        "deltaBss": 0.0001,
+        "deltaBrier": -0.0002,
+        "pass": true
+      },
+      "draw": {
+        "before": {
+          "matches": 6131,
+          "n": 6131,
+          "modelBrier": 0.19242,
+          "baseBrier": 0.19302,
+          "bss": 0.0031,
+          "ci95Lower": -0.0011,
+          "ci95Upper": 0.0073,
+          "ece": 0.01648
+        },
+        "after": {
+          "matches": 6131,
+          "n": 6131,
+          "modelBrier": 0.1924,
+          "baseBrier": 0.19267,
+          "bss": 0.0014,
+          "ci95Lower": -0.0026,
+          "ci95Upper": 0.0052,
+          "ece": 0.01516
+        },
+        "deltaBss": -0.0017,
+        "deltaBrier": -0.00002,
+        "pass": false
+      },
+      "double_chance": {
+        "before": {
+          "matches": 6131,
+          "n": 18393,
+          "modelBrier": 0.20761,
+          "baseBrier": 0.21732,
+          "bss": 0.0447,
+          "ci95Lower": 0.0384,
+          "ci95Upper": 0.0509,
+          "ece": 0.01608
+        },
+        "after": {
+          "matches": 6131,
+          "n": 18393,
+          "modelBrier": 0.20747,
+          "baseBrier": 0.21708,
+          "bss": 0.0443,
+          "ci95Lower": 0.038,
+          "ci95Upper": 0.0506,
+          "ece": 0.01459
+        },
+        "deltaBss": -0.0004,
+        "deltaBrier": -0.00014,
+        "pass": false
+      },
+      "goals_over_under": {
+        "before": {
+          "matches": 6131,
+          "n": 67441,
+          "modelBrier": 0.17157,
+          "baseBrier": 0.1751,
+          "bss": 0.0201,
+          "ci95Lower": 0.0159,
+          "ci95Upper": 0.0244,
+          "ece": 0.00432
+        },
+        "after": {
+          "matches": 6131,
+          "n": 67441,
+          "modelBrier": 0.17158,
+          "baseBrier": 0.17457,
+          "bss": 0.0171,
+          "ci95Lower": 0.0128,
+          "ci95Upper": 0.0215,
+          "ece": 0.00439
+        },
+        "deltaBss": -0.003,
+        "deltaBrier": 0.00001,
+        "pass": false
+      },
+      "both_teams_to_score": {
+        "before": {
+          "matches": 6131,
+          "n": 6131,
+          "modelBrier": 0.24845,
+          "baseBrier": 0.24956,
+          "bss": 0.0045,
+          "ci95Lower": -0.0009,
+          "ci95Upper": 0.0097,
+          "ece": 0.01737
+        },
+        "after": {
+          "matches": 6131,
+          "n": 6131,
+          "modelBrier": 0.24856,
+          "baseBrier": 0.24928,
+          "bss": 0.0029,
+          "ci95Lower": -0.0037,
+          "ci95Upper": 0.0088,
+          "ece": 0.01841
+        },
+        "deltaBss": -0.0016,
+        "deltaBrier": 0.00011,
+        "pass": false
+      },
+      "handicap": {
+        "before": {
+          "matches": 6131,
+          "n": 79703,
+          "modelBrier": 0.1599,
+          "baseBrier": 0.1712,
+          "bss": 0.066,
+          "ci95Lower": 0.0577,
+          "ci95Upper": 0.0746,
+          "ece": 0.00761
+        },
+        "after": {
+          "matches": 6131,
+          "n": 79703,
+          "modelBrier": 0.15975,
+          "baseBrier": 0.17104,
+          "bss": 0.066,
+          "ci95Lower": 0.0577,
+          "ci95Upper": 0.0749,
+          "ece": 0.00852
+        },
+        "deltaBss": 0,
+        "deltaBrier": -0.00015,
+        "pass": false
+      },
+      "first_half_goals": {
+        "before": {
+          "matches": 6131,
+          "n": 12262,
+          "modelBrier": 0.21507,
+          "baseBrier": 0.21604,
+          "bss": 0.0045,
+          "ci95Lower": 0.0013,
+          "ci95Upper": 0.0075,
+          "ece": 0.00879
+        },
+        "after": {
+          "matches": 6131,
+          "n": 12262,
+          "modelBrier": 0.21481,
+          "baseBrier": 0.21536,
+          "bss": 0.0026,
+          "ci95Lower": -0.0006,
+          "ci95Upper": 0.0055,
+          "ece": 0.00788
+        },
+        "deltaBss": -0.0019,
+        "deltaBrier": -0.00026,
+        "pass": false
+      },
+      "second_half_result": {
+        "before": {
+          "matches": 6131,
+          "n": 18393,
+          "modelBrier": 0.21818,
+          "baseBrier": 0.22147,
+          "bss": 0.0149,
+          "ci95Lower": 0.0117,
+          "ci95Upper": 0.0178,
+          "ece": 0.00755
+        },
+        "after": {
+          "matches": 6131,
+          "n": 18393,
+          "modelBrier": 0.21805,
+          "baseBrier": 0.22118,
+          "bss": 0.0141,
+          "ci95Lower": 0.0111,
+          "ci95Upper": 0.017,
+          "ece": 0.00877
+        },
+        "deltaBss": -0.0008,
+        "deltaBrier": -0.00013,
+        "pass": false
+      },
+      "corners": {
+        "before": {
+          "matches": 5124,
+          "n": 25620,
+          "modelBrier": 0.22152,
+          "baseBrier": 0.22347,
+          "bss": 0.0088,
+          "ci95Lower": 0.0012,
+          "ci95Upper": 0.0157,
+          "ece": 0.00589
+        },
+        "after": {
+          "matches": 5124,
+          "n": 25620,
+          "modelBrier": 0.22174,
+          "baseBrier": 0.22323,
+          "bss": 0.0067,
+          "ci95Lower": -0.0007,
+          "ci95Upper": 0.0141,
+          "ece": 0.00964
+        },
+        "deltaBss": -0.0021,
+        "deltaBrier": 0.00022,
+        "pass": false
+      },
+      "bookings": {
+        "before": {
+          "matches": 6131,
+          "n": 24524,
+          "modelBrier": 0.20561,
+          "baseBrier": 0.20904,
+          "bss": 0.0164,
+          "ci95Lower": 0.0138,
+          "ci95Upper": 0.0192,
+          "ece": 0.00731
+        },
+        "after": {
+          "matches": 6131,
+          "n": 24524,
+          "modelBrier": 0.20673,
+          "baseBrier": 0.21234,
+          "bss": 0.0264,
+          "ci95Lower": 0.0231,
+          "ci95Upper": 0.0298,
+          "ece": 0.03164
+        },
+        "deltaBss": 0.01,
+        "deltaBrier": 0.00112,
+        "pass": true
+      },
+      "multi_goals": {
+        "before": {
+          "matches": 6131,
+          "n": 134882,
+          "modelBrier": 0.21859,
+          "baseBrier": 0.22007,
+          "bss": 0.0067,
+          "ci95Lower": 0.0044,
+          "ci95Upper": 0.009,
+          "ece": 0.01077
+        },
+        "after": {
+          "matches": 6131,
+          "n": 134882,
+          "modelBrier": 0.21856,
+          "baseBrier": 0.21974,
+          "bss": 0.0053,
+          "ci95Lower": 0.0032,
+          "ci95Upper": 0.0075,
+          "ece": 0.0102
+        },
+        "deltaBss": -0.0014,
+        "deltaBrier": -0.00003,
+        "pass": false
+      }
+    },
+    "EURO_NO_REF": {
+      "result": {
+        "before": {
+          "matches": 7870,
+          "n": 15740,
+          "modelBrier": 0.20659,
+          "baseBrier": 0.22837,
+          "bss": 0.0954,
+          "ci95Lower": 0.087,
+          "ci95Upper": 0.104,
+          "ece": 0.02842
+        },
+        "after": {
+          "matches": 7870,
+          "n": 15740,
+          "modelBrier": 0.20616,
+          "baseBrier": 0.22811,
+          "bss": 0.0962,
+          "ci95Lower": 0.088,
+          "ci95Upper": 0.105,
+          "ece": 0.02693
+        },
+        "deltaBss": 0.0008,
+        "deltaBrier": -0.00043,
+        "pass": true
+      },
+      "draw": {
+        "before": {
+          "matches": 7870,
+          "n": 7870,
+          "modelBrier": 0.19205,
+          "baseBrier": 0.19369,
+          "bss": 0.0085,
+          "ci95Lower": 0.0051,
+          "ci95Upper": 0.0116,
+          "ece": 0.00867
+        },
+        "after": {
+          "matches": 7870,
+          "n": 7870,
+          "modelBrier": 0.19198,
+          "baseBrier": 0.19381,
+          "bss": 0.0095,
+          "ci95Lower": 0.0061,
+          "ci95Upper": 0.0127,
+          "ece": 0.00788
+        },
+        "deltaBss": 0.001,
+        "deltaBrier": -0.00007,
+        "pass": true
+      },
+      "double_chance": {
+        "before": {
+          "matches": 7870,
+          "n": 23610,
+          "modelBrier": 0.20174,
+          "baseBrier": 0.21681,
+          "bss": 0.0695,
+          "ci95Lower": 0.063,
+          "ci95Upper": 0.076,
+          "ece": 0.02184
+        },
+        "after": {
+          "matches": 7870,
+          "n": 23610,
+          "modelBrier": 0.20144,
+          "baseBrier": 0.21668,
+          "bss": 0.0703,
+          "ci95Lower": 0.0639,
+          "ci95Upper": 0.0768,
+          "ece": 0.02058
+        },
+        "deltaBss": 0.0008,
+        "deltaBrier": -0.0003,
+        "pass": true
+      },
+      "goals_over_under": {
+        "before": {
+          "matches": 7870,
+          "n": 86570,
+          "modelBrier": 0.17099,
+          "baseBrier": 0.17713,
+          "bss": 0.0347,
+          "ci95Lower": 0.0307,
+          "ci95Upper": 0.0387,
+          "ece": 0.00509
+        },
+        "after": {
+          "matches": 7870,
+          "n": 86570,
+          "modelBrier": 0.17086,
+          "baseBrier": 0.17736,
+          "bss": 0.0367,
+          "ci95Lower": 0.0322,
+          "ci95Upper": 0.0412,
+          "ece": 0.0049
+        },
+        "deltaBss": 0.002,
+        "deltaBrier": -0.00013,
+        "pass": true
+      },
+      "both_teams_to_score": {
+        "before": {
+          "matches": 7870,
+          "n": 7870,
+          "modelBrier": 0.24772,
+          "baseBrier": 0.24813,
+          "bss": 0.0016,
+          "ci95Lower": -0.003,
+          "ci95Upper": 0.0065,
+          "ece": 0.02208
+        },
+        "after": {
+          "matches": 7870,
+          "n": 7870,
+          "modelBrier": 0.24759,
+          "baseBrier": 0.24865,
+          "bss": 0.0043,
+          "ci95Lower": -0.0011,
+          "ci95Upper": 0.0095,
+          "ece": 0.02254
+        },
+        "deltaBss": 0.0027,
+        "deltaBrier": -0.00013,
+        "pass": false
+      },
+      "handicap": {
+        "before": {
+          "matches": 7870,
+          "n": 102310,
+          "modelBrier": 0.15289,
+          "baseBrier": 0.17008,
+          "bss": 0.1011,
+          "ci95Lower": 0.0926,
+          "ci95Upper": 0.1097,
+          "ece": 0.01579
+        },
+        "after": {
+          "matches": 7870,
+          "n": 102310,
+          "modelBrier": 0.15256,
+          "baseBrier": 0.16992,
+          "bss": 0.1022,
+          "ci95Lower": 0.0936,
+          "ci95Upper": 0.111,
+          "ece": 0.01615
+        },
+        "deltaBss": 0.0011,
+        "deltaBrier": -0.00033,
+        "pass": true
+      },
+      "first_half_goals": {
+        "before": {
+          "matches": 7867,
+          "n": 15734,
+          "modelBrier": 0.21459,
+          "baseBrier": 0.21554,
+          "bss": 0.0044,
+          "ci95Lower": 0.0018,
+          "ci95Upper": 0.0071,
+          "ece": 0.00529
+        },
+        "after": {
+          "matches": 7867,
+          "n": 15734,
+          "modelBrier": 0.2145,
+          "baseBrier": 0.21554,
+          "bss": 0.0048,
+          "ci95Lower": 0.0019,
+          "ci95Upper": 0.0077,
+          "ece": 0.00938
+        },
+        "deltaBss": 0.0004,
+        "deltaBrier": -0.00009,
+        "pass": true
+      },
+      "second_half_result": {
+        "before": {
+          "matches": 7867,
+          "n": 23601,
+          "modelBrier": 0.21597,
+          "baseBrier": 0.2205,
+          "bss": 0.0205,
+          "ci95Lower": 0.018,
+          "ci95Upper": 0.0234,
+          "ece": 0.0094
+        },
+        "after": {
+          "matches": 7867,
+          "n": 23601,
+          "modelBrier": 0.21584,
+          "baseBrier": 0.22058,
+          "bss": 0.0215,
+          "ci95Lower": 0.0189,
+          "ci95Upper": 0.0243,
+          "ece": 0.01045
+        },
+        "deltaBss": 0.001,
+        "deltaBrier": -0.00013,
+        "pass": true
+      },
+      "corners": {
+        "before": {
+          "matches": 7867,
+          "n": 39335,
+          "modelBrier": 0.22167,
+          "baseBrier": 0.22339,
+          "bss": 0.0077,
+          "ci95Lower": 0.0027,
+          "ci95Upper": 0.0129,
+          "ece": 0.00669
+        },
+        "after": {
+          "matches": 7867,
+          "n": 39335,
+          "modelBrier": 0.22173,
+          "baseBrier": 0.22398,
+          "bss": 0.01,
+          "ci95Lower": 0.004,
+          "ci95Upper": 0.0161,
+          "ece": 0.00651
+        },
+        "deltaBss": 0.0023,
+        "deltaBrier": 0.00006,
+        "pass": true
+      },
+      "bookings": {
+        "before": {
+          "matches": 7867,
+          "n": 31468,
+          "modelBrier": 0.20507,
+          "baseBrier": 0.20651,
+          "bss": 0.007,
+          "ci95Lower": 0.0058,
+          "ci95Upper": 0.0082,
+          "ece": 0.00657
+        },
+        "after": {
+          "matches": 7867,
+          "n": 31468,
+          "modelBrier": 0.20598,
+          "baseBrier": 0.20781,
+          "bss": 0.0088,
+          "ci95Lower": 0.0076,
+          "ci95Upper": 0.01,
+          "ece": 0.01617
+        },
+        "deltaBss": 0.0018,
+        "deltaBrier": 0.00091,
+        "pass": true
+      },
+      "multi_goals": {
+        "before": {
+          "matches": 7870,
+          "n": 173134,
+          "modelBrier": 0.21929,
+          "baseBrier": 0.22196,
+          "bss": 0.012,
+          "ci95Lower": 0.0099,
+          "ci95Upper": 0.0141,
+          "ece": 0.00609
+        },
+        "after": {
+          "matches": 7870,
+          "n": 173136,
+          "modelBrier": 0.21923,
+          "baseBrier": 0.222,
+          "bss": 0.0125,
+          "ci95Lower": 0.0102,
+          "ci95Upper": 0.0148,
+          "ece": 0.0059
+        },
+        "deltaBss": 0.0005,
+        "deltaBrier": -0.00006,
+        "pass": true
+      }
+    }
+  }
+}

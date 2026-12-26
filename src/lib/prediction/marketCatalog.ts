@@ -288,7 +288,7 @@ export const SUPPORTED_OPTIONS_CATALOGUE: Record<SupportedOptionType, OptionType
       minEv: 0.05,
       minEdge: 0.035,
     },
-    isEnabled: true,
+    isEnabled: false,
   },
   first_half_goals: {
     type: 'first_half_goals',

@@ -22,6 +22,7 @@ import {
   resolveBasketballMarketLabelAndScope,
   resolveFootballMarketLabelAndScope,
 } from './marketCatalog';
+import { isHighestScoringHalfDropped } from './featureFlags';
 import {
   compareFootballPicksByRank,
   getAlternatePickFamily,
@@ -413,15 +414,17 @@ export function buildFootballMarketBoard(params: {
     calibratedProbability: null,
     reasonWhenNoData: cap.hasCards ? 'not enough history' : 'no data for this market',
   });
-  ensureFallbackMarket((p) => p.optionType === 'highest_scoring_half', {
-    marketCode: 'HSH_2ND',
-    marketName: 'Highest scoring half',
-    optionType: 'highest_scoring_half',
-    selection: 'Highest scoring half: 2nd half',
-    marketCategory: 'half_time',
-    calibratedProbability: null,
-    reasonWhenNoData: cap.hasHalfTimeGoals ? 'not enough history' : 'no data for this market',
-  });
+  if (!isHighestScoringHalfDropped()) {
+    ensureFallbackMarket((p) => p.optionType === 'highest_scoring_half', {
+      marketCode: 'HSH_2ND',
+      marketName: 'Highest scoring half',
+      optionType: 'highest_scoring_half',
+      selection: 'Highest scoring half: 2nd half',
+      marketCategory: 'half_time',
+      calibratedProbability: null,
+      reasonWhenNoData: cap.hasHalfTimeGoals ? 'not enough history' : 'no data for this market',
+    });
+  }
   ensureFallbackMarket((p) => p.optionType === 'first_half_goals', {
     marketCode: 'FH_GOALS_O05',
     marketName: '1st half goals',

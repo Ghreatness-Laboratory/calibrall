@@ -39,19 +39,21 @@ export function formatDateInTimeZone(date: Date | string | number, tz = DEFAULT_
 }
 
 export function addDaysToIsoDate(isoDate: string, days: number): string {
-  const d = new Date(`${isoDate.slice(0, 10)}T12:00:00Z`);
-  if (Number.isNaN(d.getTime())) return isoDate;
+  const safeIso = typeof isoDate === 'string' ? isoDate : '';
+  const d = new Date(`${safeIso.slice(0, 10)}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return safeIso;
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
-export function expandIsoDateRange(startIso: string, endIso: string): string[] {
+export function expandIsoDateRange(startIso: string, endIso: string, maxDays = 366): string[] {
   const out: string[] = [];
   if (!startIso || !endIso) return out;
-  let curr = startIso.slice(0, 10);
-  const end = endIso.slice(0, 10);
+  let curr = String(startIso).slice(0, 10);
+  const end = String(endIso).slice(0, 10);
+  const limit = Math.max(1, Math.min(366, maxDays));
   let guard = 0;
-  while (curr <= end && guard < 366) {
+  while (curr <= end && guard < limit) {
     out.push(curr);
     curr = addDaysToIsoDate(curr, 1);
     guard += 1;
@@ -75,12 +77,28 @@ export function formatMatchDateTime(iso?: string | null, tz?: string): string {
   });
 }
 
-export function formatStickyDateHeader(isoDate: string, todayIso?: string): string {
-  const today = todayIso || formatDateInTimeZone(new Date(), getClientTimeZone());
-  if (isoDate === today) return 'Today';
-  if (isoDate === addDaysToIsoDate(today, 1)) return 'Tomorrow';
-  const d = new Date(`${isoDate.slice(0, 10)}T12:00:00Z`);
-  if (Number.isNaN(d.getTime())) return isoDate;
+function resolveTodayIso(todayOrNow?: string | Date, tz?: string): string {
+  const safeTz = sanitizeTimeZone(tz || getClientTimeZone());
+  if (todayOrNow instanceof Date) {
+    return formatDateInTimeZone(todayOrNow, safeTz);
+  }
+  if (typeof todayOrNow === 'string' && todayOrNow.trim()) {
+    return todayOrNow.trim().slice(0, 10);
+  }
+  return formatDateInTimeZone(new Date(), safeTz);
+}
+
+export function formatStickyDateHeader(
+  isoDate: string,
+  todayOrNow?: string | Date,
+  tz?: string
+): string {
+  const safeIso = typeof isoDate === 'string' ? isoDate.slice(0, 10) : '';
+  const today = resolveTodayIso(todayOrNow, tz);
+  if (safeIso === today) return 'Today';
+  if (safeIso === addDaysToIsoDate(today, 1)) return 'Tomorrow';
+  const d = new Date(`${safeIso}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return safeIso || String(isoDate ?? '');
   return d.toLocaleDateString(undefined, {
     weekday: 'short',
     month: 'short',
@@ -110,13 +128,18 @@ export function getDateChipOptions(now = new Date(), tz = DEFAULT_DISPLAY_TIME_Z
         : idx === 1
         ? 'Tomorrow'
         : d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
-    return { iso, label, shortLabel: label, isToday: idx === 0, isTomorrow: idx === 1 };
+    return { iso, isoDate: iso, label, shortLabel: label, isToday: idx === 0, isTomorrow: idx === 1 };
   });
 }
 
-export function isPastIsoDate(isoDate: string, todayIso?: string): boolean {
-  const today = todayIso || formatDateInTimeZone(new Date(), DEFAULT_DISPLAY_TIME_ZONE);
-  return isoDate.slice(0, 10) < today;
+export function isPastIsoDate(
+  isoDate: string,
+  todayOrNow?: string | Date,
+  tz?: string
+): boolean {
+  const today = resolveTodayIso(todayOrNow, tz || DEFAULT_DISPLAY_TIME_ZONE);
+  const safeIso = typeof isoDate === 'string' ? isoDate.slice(0, 10) : '';
+  return safeIso < today;
 }
 
 export function isSameDateSet(a: string[], b: string[]): boolean {
@@ -150,9 +173,13 @@ export function parseSelectedDatesParam(
     .filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s));
 }
 
-export function formatSelectedDatesSummary(dates: string[], todayIso?: string): string {
+export function formatSelectedDatesSummary(
+  dates: string[],
+  todayOrNow?: string | Date,
+  tz?: string
+): string {
   if (!dates.length) return 'All dates';
-  const today = todayIso || formatDateInTimeZone(new Date(), DEFAULT_DISPLAY_TIME_ZONE);
+  const today = resolveTodayIso(todayOrNow, tz || DEFAULT_DISPLAY_TIME_ZONE);
   if (dates.length === 1) return formatStickyDateHeader(dates[0], today);
   return `${dates.length} dates`;
 }
@@ -171,13 +198,18 @@ export function matchesAnyDate(
 export function matchesDayFilter(
   isoTimestamp: string | null | undefined,
   dayFilter: DayFilterType,
-  tz = DEFAULT_DISPLAY_TIME_ZONE
+  tzOrNow: string | Date = DEFAULT_DISPLAY_TIME_ZONE,
+  tz?: string
 ): boolean {
   const token = String(dayFilter || 'ALL').trim().toLowerCase();
   if (!token || token === 'all') return true;
-  const dates = parseSelectedDatesParam(token, tz);
+  const now = tzOrNow instanceof Date ? tzOrNow : new Date();
+  const safeTz = sanitizeTimeZone(
+    tzOrNow instanceof Date ? tz || DEFAULT_DISPLAY_TIME_ZONE : tzOrNow
+  );
+  const dates = parseSelectedDatesParam(token, safeTz, now);
   if (!dates.length) return true;
-  return matchesAnyDate(isoTimestamp, dates, tz);
+  return matchesAnyDate(isoTimestamp, dates, safeTz);
 }
 
 export function getPaddedUtcBoundsForDayFilter(

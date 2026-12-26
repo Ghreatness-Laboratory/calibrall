@@ -18,6 +18,7 @@ import {
   ShotsMarketFamilyKey,
   ShotsWalkForwardFamilyReport,
 } from './shotsModel';
+import { isHighestScoringHalfDropped } from './featureFlags';
 
 export interface FamilyValidationStatus {
   family: MarketFamily;
@@ -223,6 +224,20 @@ export function checkMarketGating(
   const effectiveMinSample = typeof competitionCodeOrMinSample === 'number'
     ? competitionCodeOrMinSample
     : minSample;
+
+  if (family === 'highest_scoring_half' && isHighestScoringHalfDropped()) {
+    return {
+      isAllowed: false,
+      leagueGroup,
+      matches: 0,
+      bss: 0,
+      ciLower: -1,
+      ciUpper: 1,
+      statusText: 'Disabled: highest scoring half market has been dropped',
+      cannotBeTopPick: true,
+      tierMode: 'DISABLED',
+    };
+  }
 
   if (family === 'goal_runs') {
     return {

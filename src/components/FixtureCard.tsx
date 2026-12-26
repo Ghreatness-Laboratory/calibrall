@@ -23,6 +23,11 @@ import {
 import { settleMarketPrediction, extractMatchStats } from '@/lib/prediction/settlementEngine';
 import { getMarketEvidenceFamily } from '@/lib/prediction/explanationValidator';
 import { classifyNoPickReason } from '@/lib/prediction/noPickReason';
+import {
+  EXTRA_GOALS_ONLY_MARKET_DESCRIPTION,
+  EXTRA_GOALS_ONLY_MARKET_LABEL,
+  isExtraGoalsOnlyLeagueCode,
+} from '@/lib/prediction/leagueMarketScope';
 import WhyThisPickSheet from '@/components/WhyThisPickSheet';
 import ChangePlanSheet from '@/components/ChangePlanSheet';
 import { UPGRADE_TO_SEE_ALL_LABEL } from '@/lib/tiers';
@@ -253,6 +258,14 @@ export default function FixtureCard({
           </span>
           <span className="text-[var(--text-3)]">·</span>
           <span className="tabular-nums shrink-0">Matchday {fixture.matchday}</span>
+          {fixture.sport !== 'basketball' && isExtraGoalsOnlyLeagueCode(fixture.competition?.code) && (
+            <span
+              title={EXTRA_GOALS_ONLY_MARKET_DESCRIPTION}
+              className="px-2 py-0.5 rounded-full bg-[var(--surface-2)] text-[var(--text-2)] text-[10px] font-medium border border-[var(--line)] shrink-0"
+            >
+              {EXTRA_GOALS_ONLY_MARKET_LABEL}
+            </span>
+          )}
 
           {staleDays && (
             <span className="px-2 py-0.5 rounded-full bg-[var(--medium-soft)] text-[var(--medium)] text-[10.5px] font-medium border border-[var(--medium)]/30">
