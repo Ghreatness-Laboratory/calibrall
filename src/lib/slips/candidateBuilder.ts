@@ -1971,7 +1971,10 @@ export async function loadAndBuildSlipCandidates(
     candidateDate,
     oddsBasis: input.oddsBasis,
     bestPriceComparison: false,
-    maxStalenessMinutes: 20,
+    // Match the per-leg price age limit (3 hours). Legs with older prices are still
+    // rejected in filterPrecomputedCandidates, so this only avoids rebuilding the whole
+    // pool on every request when the hourly sync is a little late.
+    maxStalenessMinutes: SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes,
     nowMs,
   });
 
