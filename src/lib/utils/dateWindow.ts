@@ -55,21 +55,26 @@ export function formatDateInTimeZone(date: Date, timeZone: string = DEFAULT_DISP
 }
 
 export function addDaysToIsoDate(isoDate: string, days: number): string {
-  const [y, m, d] = String(isoDate).slice(0, 10).split('-').map(Number);
-  const dt = new Date(Date.UTC(y || 1970, (m || 1) - 1, (d || 1) + days));
-  return dt.toISOString().slice(0, 10);
+  const safeIso = typeof isoDate === 'string' ? isoDate : '';
+  const d = new Date(`${safeIso.slice(0, 10)}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return safeIso;
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }
 
-export function isValidIsoDate(value?: string | null): value is string {
-  if (!value || !ISO_DATE_RE.test(value.trim())) return false;
-  const [y, m, d] = value.trim().split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return (
-    !Number.isNaN(dt.getTime()) &&
-    dt.getUTCFullYear() === y &&
-    dt.getUTCMonth() === m - 1 &&
-    dt.getUTCDate() === d
-  );
+export function expandIsoDateRange(startIso: string, endIso: string, maxDays = 366): string[] {
+  const out: string[] = [];
+  if (!startIso || !endIso) return out;
+  let curr = String(startIso).slice(0, 10);
+  const end = String(endIso).slice(0, 10);
+  const limit = Math.max(1, Math.min(366, maxDays));
+  let guard = 0;
+  while (curr <= end && guard < limit) {
+    out.push(curr);
+    curr = addDaysToIsoDate(curr, 1);
+    guard += 1;
+  }
+  return out;
 }
 
 export function getWeekdayForIsoDate(isoDate: string): number {
@@ -77,19 +82,34 @@ export function getWeekdayForIsoDate(isoDate: string): number {
   return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay();
 }
 
-export function expandIsoDateRange(startIso: string, endIso: string, maxSpanDays: number = 62): string[] {
-  if (!isValidIsoDate(startIso) || !isValidIsoDate(endIso)) return [];
-  const a = startIso <= endIso ? startIso : endIso;
-  const b = startIso <= endIso ? endIso : startIso;
-  const dates: string[] = [];
-  let curr = a;
-  let guard = 0;
-  while (curr <= b && guard <= maxSpanDays) {
-    dates.push(curr);
-    curr = addDaysToIsoDate(curr, 1);
-    guard++;
+function resolveTodayIso(todayOrNow?: string | Date, tz?: string): string {
+  const safeTz = sanitizeTimeZone(tz || getClientTimeZone());
+  if (todayOrNow instanceof Date) {
+    return formatDateInTimeZone(todayOrNow, safeTz);
   }
-  return dates;
+  if (typeof todayOrNow === 'string' && todayOrNow.trim()) {
+    return todayOrNow.trim().slice(0, 10);
+  }
+  return formatDateInTimeZone(new Date(), safeTz);
+}
+
+export function formatStickyDateHeader(
+  isoDate: string,
+  todayOrNow?: string | Date,
+  tz?: string
+): string {
+  const safeIso = typeof isoDate === 'string' ? isoDate.slice(0, 10) : '';
+  const today = resolveTodayIso(todayOrNow, tz);
+  if (safeIso === today) return 'Today';
+  if (safeIso === addDaysToIsoDate(today, 1)) return 'Tomorrow';
+  const d = new Date(`${safeIso}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return safeIso || String(isoDate ?? '');
+  return d.toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
 }
 
 /**
@@ -140,71 +160,27 @@ export function parseSelectedDatesParam(
 
   const tz = sanitizeTimeZone(timeZone, DEFAULT_DISPLAY_TIME_ZONE);
   const todayIso = formatDateInTimeZone(now, tz);
-  const lower = trimmed.toLowerCase();
-
-  if (lower === 'today') return [todayIso];
-  if (lower === 'tomorrow') return [addDaysToIsoDate(todayIso, 1)];
-  if (lower === 'yesterday') return [addDaysToIsoDate(todayIso, -1)];
-  if (lower === 'next_3_days' || lower === '3d') {
-    return [todayIso, addDaysToIsoDate(todayIso, 1), addDaysToIsoDate(todayIso, 2)];
-  }
-  if (lower === 'next7' || lower === 'next_7_days' || lower === '7d') {
-    return expandIsoDateRange(todayIso, addDaysToIsoDate(todayIso, 6));
-  }
-  if (lower === 'weekend') {
-    return getWeekendDates(now, tz);
-  }
-
-  const out = new Set<string>();
-  const segments = trimmed.split(',').map((s) => s.trim()).filter(Boolean);
-  for (const seg of segments) {
-    if (seg.includes('..')) {
-      const [start, end] = seg.split('..').map((s) => s.trim());
-      for (const iso of expandIsoDateRange(start, end)) {
-        out.add(iso);
-      }
-      continue;
-    }
-    const segLower = seg.toLowerCase();
-    if (segLower === 'today') {
-      out.add(todayIso);
-    } else if (segLower === 'tomorrow') {
-      out.add(addDaysToIsoDate(todayIso, 1));
-    } else if (segLower === 'weekend') {
-      const [sat, sun] = getWeekendDates(now, tz);
-      out.add(sat);
-      out.add(sun);
-    } else if (isValidIsoDate(seg)) {
-      out.add(seg);
-    }
-  }
-  return Array.from(out).sort();
+  return Array.from({ length: count }, (_, idx) => {
+    const iso = addDaysToIsoDate(todayIso, idx);
+    const d = new Date(`${iso}T12:00:00Z`);
+    const label =
+      idx === 0
+        ? 'Today'
+        : idx === 1
+        ? 'Tomorrow'
+        : d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
+    return { iso, isoDate: iso, label, shortLabel: label, isToday: idx === 0, isTomorrow: idx === 1 };
+  });
 }
 
-/**
- * Formats a selected ISO date array into a compact URL parameter string.
- * - [] -> ''
- * - ['2026-12-27'] -> '2026-12-27'
- * - 3+ consecutive days -> '2026-12-27..2026-12-29'
- * - otherwise -> '2026-12-27,2026-12-28'
- */
-export function formatDateSelectionParam(dates: string[]): string {
-  const unique = Array.from(new Set(dates.filter(isValidIsoDate))).sort();
-  if (unique.length === 0) return '';
-  if (unique.length === 1) return unique[0];
-  if (unique.length >= 3) {
-    let consecutive = true;
-    for (let i = 1; i < unique.length; i++) {
-      if (addDaysToIsoDate(unique[i - 1], 1) !== unique[i]) {
-        consecutive = false;
-        break;
-      }
-    }
-    if (consecutive) {
-      return `${unique[0]}..${unique[unique.length - 1]}`;
-    }
-  }
-  return unique.join(',');
+export function isPastIsoDate(
+  isoDate: string,
+  todayOrNow?: string | Date,
+  tz?: string
+): boolean {
+  const today = resolveTodayIso(todayOrNow, tz || DEFAULT_DISPLAY_TIME_ZONE);
+  const safeIso = typeof isoDate === 'string' ? isoDate.slice(0, 10) : '';
+  return safeIso < today;
 }
 
 export function isSameDateSet(a: string[], b: string[]): boolean {
@@ -257,41 +233,15 @@ export function getDateChipOptions(
   return options;
 }
 
-/**
- * Formats an ISO kickoff timestamp as "Sat 27 Dec · 13:30" in the user's local timezone
- * (defaults to Africa/Lagos when timezone is unavailable).
- */
-export function formatMatchDateTime(
-  iso?: string | null,
-  timeZone?: string
+export function formatSelectedDatesSummary(
+  dates: string[],
+  todayOrNow?: string | Date,
+  tz?: string
 ): string {
-  if (!iso) return 'TBD';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'TBD';
-  const tz = sanitizeTimeZone(timeZone || getClientTimeZone(), DEFAULT_DISPLAY_TIME_ZONE);
-  try {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: tz,
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).formatToParts(d);
-    const weekday = parts.find((p) => p.type === 'weekday')?.value || '';
-    const day = parts.find((p) => p.type === 'day')?.value || '';
-    const month = parts.find((p) => p.type === 'month')?.value || '';
-    const hourRaw = parts.find((p) => p.type === 'hour')?.value || '00';
-    const hour = hourRaw === '24' ? '00' : hourRaw;
-    const minute = parts.find((p) => p.type === 'minute')?.value || '00';
-    if (weekday && day && month) {
-      return `${weekday} ${day} ${month} · ${hour}:${minute}`;
-    }
-  } catch {
-    // fallback below
-  }
-  return d.toISOString().slice(0, 16).replace('T', ' · ');
+  if (!dates.length) return 'All dates';
+  const today = resolveTodayIso(todayOrNow, tz || DEFAULT_DISPLAY_TIME_ZONE);
+  if (dates.length === 1) return formatStickyDateHeader(dates[0], today);
+  return `${dates.length} dates`;
 }
 
 export function formatShortIsoDateLabel(isoDate: string): string {
@@ -306,69 +256,21 @@ export function formatShortIsoDateLabel(isoDate: string): string {
   });
 }
 
-export function formatStickyDateHeader(
-  isoDate: string,
-  now: Date = new Date(),
-  timeZone: string = DEFAULT_DISPLAY_TIME_ZONE
-): string {
-  if (!isValidIsoDate(isoDate)) return isoDate;
-  const tz = sanitizeTimeZone(timeZone, DEFAULT_DISPLAY_TIME_ZONE);
-  const todayIso = formatDateInTimeZone(now, tz);
-  const tomorrowIso = addDaysToIsoDate(todayIso, 1);
-  const full = formatShortIsoDateLabel(isoDate);
-  if (isoDate === todayIso) return `Today · ${full}`;
-  if (isoDate === tomorrowIso) return `Tomorrow · ${full}`;
-  return full;
-}
-
-export function formatSelectedDatesSummary(
-  selectedDates: string[],
-  now: Date = new Date(),
-  timeZone: string = DEFAULT_DISPLAY_TIME_ZONE
-): string {
-  const unique = Array.from(new Set(selectedDates.filter(isValidIsoDate))).sort();
-  if (unique.length === 0) return 'All days';
-  const tz = sanitizeTimeZone(timeZone, DEFAULT_DISPLAY_TIME_ZONE);
-  const todayIso = formatDateInTimeZone(now, tz);
-  const tomorrowIso = addDaysToIsoDate(todayIso, 1);
-  const weekend = getWeekendDates(now, tz);
-
-  if (unique.length === 1) {
-    if (unique[0] === todayIso) return 'Today';
-    if (unique[0] === tomorrowIso) return 'Tomorrow';
-    return formatShortIsoDateLabel(unique[0]);
-  }
-  if (isSameDateSet(unique, weekend)) {
-    return 'Weekend';
-  }
-  if (unique.length === 2) {
-    return `${formatShortIsoDateLabel(unique[0])} & ${formatShortIsoDateLabel(unique[1])}`;
-  }
-  let consecutive = true;
-  for (let i = 1; i < unique.length; i++) {
-    if (addDaysToIsoDate(unique[i - 1], 1) !== unique[i]) {
-      consecutive = false;
-      break;
-    }
-  }
-  if (consecutive) {
-    return `${formatShortIsoDateLabel(unique[0])} – ${formatShortIsoDateLabel(unique[unique.length - 1])}`;
-  }
-  return `${unique.length} days selected`;
-}
-
-export function matchesAnyDate(
-  kickoffIso?: string | null,
-  selectedDates: string[] = [],
-  timeZone?: string
+export function matchesDayFilter(
+  isoTimestamp: string | null | undefined,
+  dayFilter: DayFilterType,
+  tzOrNow: string | Date = DEFAULT_DISPLAY_TIME_ZONE,
+  tz?: string
 ): boolean {
-  if (!selectedDates || selectedDates.length === 0) return true;
-  if (!kickoffIso) return false;
-  const d = new Date(kickoffIso);
-  if (Number.isNaN(d.getTime())) return false;
-  const tz = sanitizeTimeZone(timeZone || getClientTimeZone(), DEFAULT_DISPLAY_TIME_ZONE);
-  const fixtureDate = formatDateInTimeZone(d, tz);
-  return selectedDates.includes(fixtureDate);
+  const token = String(dayFilter || 'ALL').trim().toLowerCase();
+  if (!token || token === 'all') return true;
+  const now = tzOrNow instanceof Date ? tzOrNow : new Date();
+  const safeTz = sanitizeTimeZone(
+    tzOrNow instanceof Date ? tz || DEFAULT_DISPLAY_TIME_ZONE : tzOrNow
+  );
+  const dates = parseSelectedDatesParam(token, safeTz, now);
+  if (!dates.length) return true;
+  return matchesAnyDate(isoTimestamp, dates, safeTz);
 }
 
 /**

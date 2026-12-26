@@ -1,4 +1,4 @@
-export const DISABLED_RECOMMENDATIONS = ['cards_under'] as const;
+export const DISABLED_RECOMMENDATIONS = ['cards_under', 'highest_scoring_half'] as const;
 
 export type DisabledRecommendationKey = (typeof DISABLED_RECOMMENDATIONS)[number];
 
@@ -72,12 +72,28 @@ function isCardsUnderMarket(input: MarketDisabilityCheckInput | string | null | 
   return false;
 }
 
+function isHighestScoringHalfMarket(input: MarketDisabilityCheckInput | string | null | undefined): boolean {
+  if (!input) return false;
+  if (typeof input === 'string') {
+    const code = input.trim().toUpperCase();
+    return code === 'HIGHEST_SCORING_HALF' || code.startsWith('HSH_');
+  }
+  const code = String(input.marketCode ?? '').trim().toUpperCase();
+  if (code === 'HIGHEST_SCORING_HALF' || code.startsWith('HSH_')) return true;
+  const opt = String(input.optionType ?? '').toLowerCase();
+  const fam = String(input.marketFamily ?? '').toLowerCase();
+  return opt === 'highest_scoring_half' || fam === 'highest_scoring_half';
+}
+
 export function isDisabledRecommendationMarket(
   input: MarketDisabilityCheckInput | string | null | undefined
 ): boolean {
   if (!input) return false;
   const disabledSet = new Set<string>(DISABLED_RECOMMENDATIONS);
   if (disabledSet.has('cards_under') && isCardsUnderMarket(input)) {
+    return true;
+  }
+  if (disabledSet.has('highest_scoring_half') && isHighestScoringHalfMarket(input)) {
     return true;
   }
   return false;

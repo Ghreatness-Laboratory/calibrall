@@ -22,7 +22,7 @@ import { ConfidenceEngine } from './confidenceEngine';
 import { WhyPanelGenerator } from './whyPanel';
 import { cleanDisplayText, displayName, getTeamName } from '@/lib/utils/formatText';
 import { formatSelectionName, isOptionTypeEnabled, resolveFootballMarketLabelAndScope } from '../marketCatalog';
-import { isMultiGoalsEnabled } from './featureFlags';
+import { isHighestScoringHalfDropped, isMultiGoalsEnabled } from './featureFlags';
 import { getMarketBaseline } from '../baselines';
 import { marketMonitor, getEquivalentCanonicalKey } from '../marketMonitor';
 import { getMarketFamily, getAlternatePickFamily } from '../marketSelection';
@@ -2540,42 +2540,44 @@ export class DixonColesV25Evaluator {
       const h1Share = getLeagueCalibratedConfig(context.competitionCode)?.halves?.firstHalfGoalShare ?? 0.439;
       const h1SharePct = Math.round(h1Share * 100);
       const h2SharePct = 100 - h1SharePct;
-      list.push({
-        marketCode: 'HSH_2ND',
-        optionType: 'highest_scoring_half',
-        marketCategory: 'half_time',
-        marketName: 'Highest Scoring Half: 2nd Half',
-        selection: 'Highest scoring half: 2nd half',
-        period: 'FULL_TIME',
-        settlementRule: '2nd half goals exceed 1st half goals.',
-        rawProb: matrix.highestScoringHalf.secondHalf,
-        marketOdds: undefined,
-        plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${(matrix.highestScoringHalf.secondHalf * 100).toFixed(1)}% probability of more goals after the interval).`,
-      });
-      list.push({
-        marketCode: 'HSH_1ST',
-        optionType: 'highest_scoring_half',
-        marketCategory: 'half_time',
-        marketName: 'Highest Scoring Half: 1st Half',
-        selection: 'Highest scoring half: 1st half',
-        period: 'FULL_TIME',
-        settlementRule: '1st half goals exceed 2nd half goals.',
-        rawProb: matrix.highestScoringHalf.firstHalf,
-        marketOdds: undefined,
-        plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half in this league (${(matrix.highestScoringHalf.firstHalf * 100).toFixed(1)}% probability of a higher scoring first half).`,
-      });
-      list.push({
-        marketCode: 'HSH_EQUAL',
-        optionType: 'highest_scoring_half',
-        marketCategory: 'half_time',
-        marketName: 'Highest Scoring Half: Equal',
-        selection: 'Highest scoring half: Equal',
-        period: 'FULL_TIME',
-        settlementRule: 'Equal goals scored in 1st and 2nd halves.',
-        rawProb: matrix.highestScoringHalf.equal,
-        marketOdds: undefined,
-        plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half and ${h2SharePct} percent in the 2nd half (${(matrix.highestScoringHalf.equal * 100).toFixed(1)}% equal half tally).`,
-      });
+      if (!isHighestScoringHalfDropped()) {
+        list.push({
+          marketCode: 'HSH_2ND',
+          optionType: 'highest_scoring_half',
+          marketCategory: 'half_time',
+          marketName: 'Highest Scoring Half: 2nd Half',
+          selection: 'Highest scoring half: 2nd half',
+          period: 'FULL_TIME',
+          settlementRule: '2nd half goals exceed 1st half goals.',
+          rawProb: matrix.highestScoringHalf.secondHalf,
+          marketOdds: undefined,
+          plainEnglishReason: `Model expects ${h2SharePct} percent of goals in the 2nd half in this league (${(matrix.highestScoringHalf.secondHalf * 100).toFixed(1)}% probability of more goals after the interval).`,
+        });
+        list.push({
+          marketCode: 'HSH_1ST',
+          optionType: 'highest_scoring_half',
+          marketCategory: 'half_time',
+          marketName: 'Highest Scoring Half: 1st Half',
+          selection: 'Highest scoring half: 1st half',
+          period: 'FULL_TIME',
+          settlementRule: '1st half goals exceed 2nd half goals.',
+          rawProb: matrix.highestScoringHalf.firstHalf,
+          marketOdds: undefined,
+          plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half in this league (${(matrix.highestScoringHalf.firstHalf * 100).toFixed(1)}% probability of a higher scoring first half).`,
+        });
+        list.push({
+          marketCode: 'HSH_EQUAL',
+          optionType: 'highest_scoring_half',
+          marketCategory: 'half_time',
+          marketName: 'Highest Scoring Half: Equal',
+          selection: 'Highest scoring half: Equal',
+          period: 'FULL_TIME',
+          settlementRule: 'Equal goals scored in 1st and 2nd halves.',
+          rawProb: matrix.highestScoringHalf.equal,
+          marketOdds: undefined,
+          plainEnglishReason: `Model expects ${h1SharePct} percent of goals in the 1st half and ${h2SharePct} percent in the 2nd half (${(matrix.highestScoringHalf.equal * 100).toFixed(1)}% equal half tally).`,
+        });
+      }
 
       [0.5, 1.5].forEach(fhLine => {
         const fh = matrix.firstHalfGoals[fhLine];

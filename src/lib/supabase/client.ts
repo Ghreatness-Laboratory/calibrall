@@ -13,7 +13,12 @@ export const isSupabaseConfigured = Boolean(supabaseUrl && (supabaseServiceKey |
 
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseServiceKey || supabaseAnonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+        storageKey: 'calibrall-stateless-client',
+      },
     })
   : null;
 
