@@ -112,16 +112,19 @@ export function normalizeSlipRiskLevel(raw: string | null | undefined): SlipRisk
 
 export const SLIP_BUILDER_GLOBAL_BOUNDS = {
   minLegs: 2,
-  maxLegs: 20,
+  maxLegs: 30,
   defaultAutoMaxLegs: 15,
   minTargetOdds: 1.5,
-  maxTargetOdds: 500,
+  maxTargetOdds: 10000,
   minLegOdds: 1.08,
   ultraShortOddsThreshold: 1.2,
   minCalibratedProbability: 0.35,
   maxPriceAgeMinutes: 180,
   maxSameLeagueLegs: 3,
   targetToleranceRatio: 0.15,
+  /** Tight band tried first for big targets so 500 lands near 500 (e.g. 475-525). */
+  tightToleranceRatio: 0.05,
+  tightToleranceMinTarget: 50,
 };
 
 export const BOLD_LEG_CONFIG = {
@@ -253,8 +256,8 @@ export function getSlipBuilderTierPolicy(
     capByVisibleFormula: !isPaid,
     dailyBuildLimit: isPaid ? plan.slipBuilderDailyLimit : FREE_VISIBLE_MIN,
     allowedStyles,
-    maxTargetOdds: plan.id === 'premium' ? 500 : plan.id === 'pro' ? 100 : plan.id === 'basic' ? 25 : 5,
-    maxLegs: plan.id === 'premium' ? 20 : plan.id === 'pro' ? 15 : plan.id === 'basic' ? 8 : FREE_VISIBLE_MAX,
+    maxTargetOdds: plan.id === 'premium' ? 10000 : plan.id === 'pro' ? 100 : plan.id === 'basic' ? 25 : 5,
+    maxLegs: plan.id === 'premium' ? 30 : plan.id === 'pro' ? 15 : plan.id === 'basic' ? 8 : FREE_VISIBLE_MAX,
     isAdmin: false,
   };
 }
