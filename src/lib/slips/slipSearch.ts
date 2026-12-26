@@ -998,8 +998,13 @@ function searchSlipsOnce(
       return;
     }
     const gap = Math.abs(s.logOdds - logTarget);
-    const fallbackScore =
-      risk === 'bold'
+    // Target cannot be reached: "closest" must mean the highest odds we can build,
+    // not a safe 2-leg slip far below the maximum.
+    const targetUnreachable =
+      reachable.maxReachableOdds !== null && reachable.maxReachableOdds < lowerBound;
+    const fallbackScore = targetUnreachable
+      ? -gap * 6 + s.logProb * 0.1
+      : risk === 'bold'
         ? -gap * 2.5 + s.logProb * 0.25
         : scoreCompletedState(s, risk, targetOdds) - gap * 1.45;
     if (fallbackScore > bestClosestScore + 1e-9) {
