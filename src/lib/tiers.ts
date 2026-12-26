@@ -111,11 +111,17 @@ export function normalizeSlipRiskLevel(raw: string | null | undefined): SlipRisk
 }
 
 export const SLIP_BUILDER_GLOBAL_BOUNDS = {
-  minTargetOdds: 1.5,
-  maxTargetOdds: 500,
   minLegs: 2,
   maxLegs: 20,
+  defaultAutoMaxLegs: 15,
+  minTargetOdds: 1.5,
+  maxTargetOdds: 500,
+  minLegOdds: 1.08,
+  ultraShortOddsThreshold: 1.2,
+  minCalibratedProbability: 0.35,
   maxPriceAgeMinutes: 180,
+  maxSameLeagueLegs: 3,
+  targetToleranceRatio: 0.15,
 };
 
 export const BOLD_LEG_CONFIG = {
