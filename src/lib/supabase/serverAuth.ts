@@ -7,6 +7,7 @@ import {
   isLocalAuthAllowed,
   verifyLocalSessionToken,
 } from '@/lib/auth/localSession';
+import { isLegacyTrialProfile } from '@/lib/auth/legacyTrial';
 
 export type AccountRole = 'user' | 'admin';
 export type AccountTier = 'free' | 'basic' | 'pro' | 'premium';
@@ -177,6 +178,25 @@ export function getEntitlements(
   const baseTier = due.due ? due.nextTier : normalizeTier(profile.tier);
   const expMs = profile.tierExpiresAt ? new Date(profile.tierExpiresAt).getTime() : 0;
   const hasFuturePaidExpiry = expMs > nowMs;
+
+  // The free trial was removed. Accounts that only have a trial (paid tier, no paid expiry,
+  // trial_ends_at set) are Free until they actually pay.
+  if (!due.due && isLegacyTrialProfile({ tier: baseTier, tierExpiresAt: profile.tierExpiresAt, trialEndsAt: profile.trialEndsAt })) {
+    return {
+      effectiveTier: 'free',
+      isExpired: false,
+      isAdmin: false,
+      entitlements: {
+        status: 'free',
+        hasModelAccess: true,
+        trialStartedAt: null,
+        trialEndsAt: null,
+        trialDaysRemaining: null,
+        emailConfirmed,
+      },
+    };
+  }
+
   if (baseTier !== 'free' && expMs > 0 && !hasFuturePaidExpiry) {
     return {
       effectiveTier: 'free',
@@ -258,6 +278,33 @@ export async function fetchOrProvisionProfile(
       .maybeSingle();
 
     if (existing) {
+      // Removed free trial: a paid tier with no paid expiry and a trial_ends_at is a leftover trial.
+      const leftoverTrial =
+        normalizeRole(existing.role) !== 'admin' &&
+        isLegacyTrialProfile({
+          tier: existing.tier,
+          tierExpiresAt: existing.tier_expires_at,
+          trialEndsAt: existing.trial_ends_at,
+        });
+      if (leftoverTrial) {
+        return {
+          id: existing.id,
+          email: existing.email || email,
+          displayName: existing.display_name ?? fallbackDisplayName ?? null,
+          role: normalizeRole(existing.role),
+          tier: 'free',
+          storedTier: 'free',
+          tierExpiresAt: null,
+          pendingTier: null,
+          pendingTierEffectiveAt: null,
+          cancelAtPeriodEnd: false,
+          trialStartedAt: null,
+          trialEndsAt: null,
+          suspended: Boolean(existing.suspended),
+          createdAt: existing.created_at || nowIso,
+          updatedAt: existing.updated_at || nowIso,
+        };
+      }
       return {
         id: existing.id,
         email: existing.email || email,
