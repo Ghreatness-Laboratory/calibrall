@@ -16,6 +16,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   ShieldCheck,
   Sparkles,
   X,
@@ -144,6 +145,10 @@ export default function MarketFinderPage() {
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [urlHydrated, setUrlHydrated] = useState<boolean>(false);
+  // 'pick' = choose a market. 'results' = its own screen with that market's games.
+  const [screen, setScreen] = useState<'pick' | 'results'>('pick');
+  const [showFilters, setShowFilters] = useState<boolean>(false);
+  const pushedResultsRef = useRef<boolean>(false);
 
   const [data, setData] = useState<MarketFinderResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -181,6 +186,14 @@ export default function MarketFinderPage() {
       const requestedView = (params.get('view') || '').toLowerCase();
       const requestedFamily = params.get('family');
       const requestedMarket = params.get('market');
+      if (
+        params.get('screen') === 'results' ||
+        requestedView === 'correct_score' ||
+        Boolean(requestedFamily) ||
+        Boolean(requestedMarket)
+      ) {
+        setScreen('results');
+      }
       if (
         requestedView === 'correct_score' ||
         requestedFamily?.toLowerCase() === 'correct_score' ||
@@ -247,6 +260,20 @@ export default function MarketFinderPage() {
       setUrlHydrated(true);
     }
   }, [fallbackCatalog]);
+
+  // Browser back/forward moves between the market list and a market's results screen.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPop = () => {
+      const isResults = new URLSearchParams(window.location.search).get('screen') === 'results';
+      if (!isResults) pushedResultsRef.current = false;
+      setScreen(isResults ? 'results' : 'pick');
+      setShowFilters(false);
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   // Keep ?date= and ?league= in sync with the URL for refresh & sharing
   useEffect(() => {
@@ -349,6 +376,76 @@ export default function MarketFinderPage() {
       });
   }, [data, marketCode, catalog]);
 
+  const buildResultsUrl = (
+    nextView: 'by_market' | 'correct_score',
+    nextFamily?: string,
+    nextMarket?: string
+  ) => {
+    const params = new URLSearchParams(window.location.search);
+    params.set('screen', 'results');
+    params.delete('view');
+    params.delete('family');
+    params.delete('market');
+    if (nextView === 'correct_score') {
+      params.set('view', 'correct_score');
+    } else {
+      if (nextFamily) params.set('family', nextFamily);
+      if (nextMarket) params.set('market', nextMarket);
+    }
+    return `${window.location.pathname}?${params.toString()}`;
+  };
+
+  // Opens the market's games as their own screen (a real history entry, so Back returns to the list).
+  const openResults = (
+    nextView: 'by_market' | 'correct_score',
+    nextFamily?: string,
+    nextMarket?: string
+  ) => {
+    setScreen('results');
+    setShowFilters(false);
+    if (typeof window === 'undefined') return;
+    window.history.pushState(
+      { marketsScreen: 'results' },
+      '',
+      buildResultsUrl(nextView, nextFamily, nextMarket)
+    );
+    pushedResultsRef.current = true;
+    window.scrollTo({ top: 0 });
+  };
+
+  const closeResults = () => {
+    if (typeof window !== 'undefined' && pushedResultsRef.current) {
+      window.history.back();
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      params.delete('screen');
+      params.delete('view');
+      params.delete('family');
+      params.delete('market');
+      const qs = params.toString();
+      window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+    }
+    setScreen('pick');
+    setShowFilters(false);
+  };
+
+  // Switching variant while already on the results screen keeps the same screen.
+  const selectVariantOnResults = (nextMarket: string) => {
+    setMarketCode(nextMarket);
+    if (sort === 'lift') setSort('confidence');
+    setPage(1);
+    setShowExcluded(false);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        buildResultsUrl('by_market', familyId, nextMarket)
+      );
+    }
+  };
+
   const handleViewModeChange = (nextMode: MarketsPageMode) => {
     setViewMode(nextMode);
     setPage(1);
@@ -364,19 +461,21 @@ export default function MarketFinderPage() {
   const handleFamilyChange = (nextFamilyId: string) => {
     if (nextFamilyId === '__correct_score__') {
       handleViewModeChange('correct_score');
+      openResults('correct_score');
       return;
     }
     const nextFamily =
       catalog.find((f) => f.id === nextFamilyId) || fallbackCatalog[0];
+    const nextMarketCode =
+      nextFamily.defaultMarketCode || nextFamily.variants[0]?.marketCode || 'TOTAL_GOALS_O15';
     setViewMode('by_market');
     setFamilyId(nextFamily.id);
-    setMarketCode(
-      nextFamily.defaultMarketCode || nextFamily.variants[0]?.marketCode || 'TOTAL_GOALS_O15'
-    );
+    setMarketCode(nextMarketCode);
     if (sort === 'lift') setSort('confidence');
     setPage(1);
     setShowExcluded(false);
     setSelectedCsMatch(null);
+    openResults('by_market', nextFamily.id, nextMarketCode);
   };
 
   const handleJumpToValidatedMarket = (nextFamilyId: string, nextMarketCode: string) => {
@@ -386,6 +485,7 @@ export default function MarketFinderPage() {
     if (sort === 'lift') setSort('confidence');
     setPage(1);
     setShowExcluded(false);
+    openResults('by_market', nextFamilyId, nextMarketCode);
   };
 
   const fetchMarketFinder = useCallback(async () => {
@@ -645,16 +745,16 @@ export default function MarketFinderPage() {
     ? csData?.availableLeagues || []
     : data?.availableLeagues || [];
   const activeError = isCorrectScore ? csError : errorMessage;
+  // Top picks lists inline. A chosen market (or Correct score) gets its own results screen.
+  const onResults = screen === 'results' && viewMode !== 'top_picks';
+  const hideResults = !onResults && viewMode !== 'top_picks';
 
   const sportQuery = sport && sport !== 'football' ? `?sport=${encodeURIComponent(sport)}` : '';
 
   if (isSwitching) {
     return (
-      <div className="space-y-4 py-2 max-w-4xl mx-auto animate-pulse">
-        <div className="h-11 bg-[var(--surface)] rounded-[12px]" />
-        <div className="h-8 w-44 bg-[var(--surface)] rounded-[8px]" />
-        <div className="h-36 bg-[var(--surface)] rounded-[18px]" />
-        <div className="h-36 bg-[var(--surface)] rounded-[18px]" />
+      <div className="py-2 max-w-4xl mx-auto">
+        <LogoLoader size={56} noun="Markets" subtitle="Switching sport." />
       </div>
     );
   }
@@ -713,8 +813,79 @@ export default function MarketFinderPage() {
             </div>
           )}
 
+      {/* Results screen bar: back, market name, filters, variants */}
+      {onResults && (
+        <div
+          data-testid="markets-results-bar"
+          className="rounded-[18px] bg-[var(--surface)] border border-[var(--line)] p-3 space-y-2.5"
+        >
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={closeResults}
+              aria-label="Back to markets"
+              className="w-11 h-11 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)] flex items-center justify-center shrink-0 touch-press"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <div className="min-w-0 flex-1">
+              <h1 className="font-display text-[18px] font-bold leading-[1.2] text-[var(--text)] truncate">
+                {cleanDisplayText(isCorrectScore ? 'Correct score' : activeVariant?.label || 'Market')}
+              </h1>
+              <p className="text-[11.5px] text-[var(--text-2)] truncate">
+                {cleanDisplayText(
+                  isCorrectScore
+                    ? 'Likeliest scorelines for each game'
+                    : `${activeFamily?.label || 'Market'} · ${
+                        day === 'today' ? 'Today' : day === 'tomorrow' ? 'Tomorrow' : 'Next 7 days'
+                      }`
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-expanded={showFilters}
+              onClick={() => setShowFilters((v) => !v)}
+              className={`min-h-[44px] px-3 rounded-[12px] border text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 touch-press ${
+                showFilters
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                  : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text)]'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4 shrink-0" />
+              <span>Filters</span>
+            </button>
+          </div>
+          {!isCorrectScore && activeVariants.length > 1 && (
+            <div
+              aria-label="Lines and variants"
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-0.5 px-0.5"
+            >
+              {activeVariants.map((variant) => {
+                const selected = marketCode === variant.marketCode;
+                return (
+                  <button
+                    key={variant.marketCode}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => selectVariantOnResults(variant.marketCode)}
+                    className={`min-h-[34px] px-2.5 rounded-[9px] border text-[11.5px] font-semibold whitespace-nowrap shrink-0 touch-press ${
+                      selected
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)]'
+                        : 'bg-[var(--surface-2)] border-[var(--line)] text-[var(--text-2)]'
+                    }`}
+                  >
+                    {cleanDisplayText(variant.shortLabel)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Header */}
-      <header className="space-y-2 pt-1">
+      <header className={`space-y-2 pt-1 ${onResults ? 'hidden' : ''}`}>
         <div className="flex items-start justify-between gap-2.5 flex-wrap">
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
@@ -780,7 +951,9 @@ export default function MarketFinderPage() {
       {/* View Switch & Search + Filters */}
       <section
         aria-label="Market finder filters"
-        className="bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 space-y-3"
+        className={`bg-[var(--surface)] border border-[var(--line)] rounded-[18px] p-3.5 space-y-3 ${
+          onResults && !showFilters ? 'hidden' : ''
+        }`}
       >
         {/* Top Picks Today | By Market | Correct score Mode + Search Box */}
         <div className="flex flex-col md:flex-row gap-2.5">
@@ -820,7 +993,10 @@ export default function MarketFinderPage() {
               type="button"
               role="tab"
               aria-selected={isCorrectScore}
-              onClick={() => handleViewModeChange('correct_score')}
+              onClick={() => {
+                handleViewModeChange('correct_score');
+                openResults('correct_score');
+              }}
               className={`min-h-[38px] px-1.5 sm:px-2 min-w-0 rounded-[9px] text-[11.5px] sm:text-[12px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
                 isCorrectScore
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
@@ -906,6 +1082,7 @@ export default function MarketFinderPage() {
                     if (sort === 'lift') setSort('confidence');
                     setPage(1);
                     setShowExcluded(false);
+                    openResults('by_market', familyId, variant.marketCode);
                   }}
                   className={`min-h-[30px] px-2 rounded-[8px] border text-[11px] font-medium transition-colors whitespace-nowrap touch-press ${
                     isVarSelected
@@ -980,6 +1157,7 @@ export default function MarketFinderPage() {
                   if (sort === 'lift') setSort('confidence');
                   setPage(1);
                   setShowExcluded(false);
+                  openResults('by_market', familyId, e.target.value);
                 }}
                 className="w-full max-w-full min-w-0 min-h-[44px] px-3 rounded-[11px] bg-[var(--surface-2)] border border-[var(--line)] text-[13px] font-semibold text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
               >
@@ -1114,6 +1292,32 @@ export default function MarketFinderPage() {
         </div>
       </section>
 
+      {hideResults && (
+        <div
+          data-testid="markets-pick-hint"
+          className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-5 text-center space-y-3"
+        >
+          <p className="text-[12.5px] text-[var(--text-2)] max-w-md mx-auto leading-[1.5]">
+            Pick a market above and its games open on their own screen.
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              isCorrectScore
+                ? openResults('correct_score')
+                : openResults('by_market', familyId, marketCode)
+            }
+            className="min-h-[46px] px-5 rounded-[12px] bg-[var(--accent-fill)] text-[var(--accent-ink)] text-[13px] font-bold touch-press"
+          >
+            {cleanDisplayText(
+              isCorrectScore
+                ? 'Show Correct score games'
+                : `Show games for ${activeVariant?.shortLabel || 'this market'}`
+            )}
+          </button>
+        </div>
+      )}
+
       {/* Pro Plan Required Lock */}
       {planLocked && (
         <div
@@ -1141,6 +1345,8 @@ export default function MarketFinderPage() {
         </div>
       )}
 
+      {!hideResults && (
+        <>
       {/* Error State */}
       {activeError && !planLocked && (
         <div className="rounded-[16px] p-3.5 bg-[var(--medium-soft)] border border-[var(--medium)]/40 text-[12.5px] text-[var(--text)] flex items-center justify-between gap-2">
@@ -1591,28 +1797,12 @@ export default function MarketFinderPage() {
       {/* Results List */}
       <section aria-label="Qualifying games" className="space-y-3 pb-6">
         {isLoading ? (
-          <div className="space-y-3" aria-busy="true" aria-label="Loading market finder results">
-            {[1, 2, 3].map((idx) => (
-              <div
-                key={idx}
-                className="rounded-[18px] bg-[var(--surface)] border border-[var(--line)] p-4 space-y-3 animate-pulse"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="h-3.5 w-36 rounded bg-[var(--surface-2)]" />
-                  <div className="h-5 w-16 rounded-full bg-[var(--surface-2)]" />
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="w-7 h-7 rounded-full bg-[var(--surface-2)]" />
-                  <div className="h-4 w-48 rounded bg-[var(--surface-2)]" />
-                </div>
-                <div className="h-10 rounded-[10px] bg-[var(--surface-2)]" />
-                <div className="flex gap-2">
-                  <div className="h-11 flex-1 rounded-[11px] bg-[var(--surface-2)]" />
-                  <div className="h-11 flex-1 rounded-[11px] bg-[var(--surface-2)]" />
-                </div>
-              </div>
-            ))}
-          </div>
+          <LogoLoader
+            size={56}
+            noun="Markets"
+            subtitle="Finding qualifying games for each market."
+            onRetry={fetchMarketFinder}
+          />
         ) : planLocked ? null : rows.length === 0 && isSelectedMarketUnvalidated ? (
           <div
             data-testid="market-not-validated-card"
@@ -2150,6 +2340,8 @@ export default function MarketFinderPage() {
           </nav>
         )}
       </section>
+        </>
+      )}
         </>
       )}
 
