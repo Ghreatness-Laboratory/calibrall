@@ -10,7 +10,7 @@ import {
 
 export type AccountRole = 'user' | 'admin';
 export type AccountTier = 'free' | 'basic' | 'pro' | 'premium';
-export type EntitlementStatus = 'active' | 'trial' | 'free' | 'expired' | 'admin' | 'suspended';
+export type EntitlementStatus = 'admin' | 'paid' | 'trial' | 'free' | 'expired' | 'suspended';
 
 export interface ServerProfileRecord {
   id: string;
@@ -200,7 +200,7 @@ export function getEntitlements(
       isExpired: false,
       isAdmin: false,
       entitlements: {
-        status: 'active',
+        status: 'paid',
         hasModelAccess: true,
         trialStartedAt: profile.trialStartedAt ?? null,
         trialEndsAt: profile.trialEndsAt ?? null,
