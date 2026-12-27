@@ -35,7 +35,11 @@ import {
   type MarketEvidenceFamily,
 } from './explanationValidator';
 import type { BasketballGameEvaluation, BasketballPickCandidate } from '@/lib/basketball/picker';
-import { isDisabledRecommendationMarket } from '@/lib/markets';
+import {
+  HSH_EXPERIMENTAL_MIN_PROBABILITY,
+  isDisabledRecommendationMarket,
+  isHighestScoringHalfMarket,
+} from '@/lib/markets';
 
 function isFiniteNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
@@ -90,6 +94,23 @@ function classifyPredictionBoardReason(
   experimentalLabel?: string;
   reasonNotRecommended?: MarketBoardReason;
 } {
+  if (isHighestScoringHalfMarket(p)) {
+    // Never recommended or a top pick. Shown on Markets only, as Experimental and not validated.
+    const hshProb = getEffectiveFootballProb(p);
+    return {
+      recommended: false,
+      isTopPick: false,
+      isExperimental: true,
+      experimentalLabel: 'Experimental, not validated',
+      reasonNotRecommended:
+        isThinHistory
+          ? 'not enough history'
+          : hshProb < HSH_EXPERIMENTAL_MIN_PROBABILITY
+          ? 'below the confidence threshold'
+          : 'experimental, not validated',
+    };
+  }
+
   if (isDisabledRecommendationMarket(p)) {
     return {
       recommended: false,

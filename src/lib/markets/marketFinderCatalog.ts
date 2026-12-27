@@ -1,5 +1,5 @@
 import { MarketCategory, SupportedOptionType } from '@/types';
-import { isDisabledRecommendationMarket } from '@/lib/markets';
+import { isDisabledForMarketFinder } from '@/lib/markets';
 import { isOptionTypeEnabled } from '@/lib/prediction/marketCatalog';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import {
@@ -70,7 +70,7 @@ const HIDDEN_MARKET_PATTERNS = [
 export function isHiddenOrUnsupportedMarketCode(marketCode: string): boolean {
   const code = String(marketCode || '').trim().toUpperCase();
   if (!code) return true;
-  if (isDisabledRecommendationMarket({ marketCode: code })) return true;
+  if (isDisabledForMarketFinder({ marketCode: code })) return true;
   if (HIDDEN_MARKET_PATTERNS.some((re) => re.test(code))) return true;
   return false;
 }
@@ -719,7 +719,7 @@ export function getMarketFinderCatalog(): MarketFinderFamily[] {
       (v) =>
         isOptionTypeEnabled(v.optionType) &&
         !isHiddenOrUnsupportedMarketCode(v.marketCode) &&
-        !isDisabledRecommendationMarket({
+        !isDisabledForMarketFinder({
           marketCode: v.marketCode,
           optionType: v.optionType,
           marketCategory: v.marketCategory,

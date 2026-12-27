@@ -33,8 +33,10 @@ export const FEATURE_FLAGS: PlatformFeatureFlags = {
   phase2_rest_congestion_enabled: false,
   // Strictly forbidden as model input until licence review approved
   phase2_odds_input_approved: false,
-  // Explicitly dropped due to negative/unvalidated walk-forward BSS
-  drop_highest_scoring_half: true,
+  // Highest scoring half failed walk-forward validation. It is generated only as an
+  // Experimental, not validated market for the Markets page; it can never be a pick,
+  // headline, slip leg or alternate (see DISABLED_RECOMMENDATIONS and checkMarketGating).
+  drop_highest_scoring_half: false,
 };
 
 export const isTeamNewsEnabled = (): boolean => FEATURE_FLAGS.team_news_enabled;

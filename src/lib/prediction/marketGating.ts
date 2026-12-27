@@ -239,6 +239,20 @@ export function checkMarketGating(
     };
   }
 
+  if (family === 'highest_scoring_half') {
+    return {
+      isAllowed: true,
+      leagueGroup,
+      matches: 0,
+      bss: 0,
+      ciLower: -1,
+      ciUpper: 1,
+      statusText: 'Experimental (Highest scoring half): not validated, failed walk forward testing; shown on Markets only',
+      cannotBeTopPick: true,
+      tierMode: 'SPECULATIVE_ONLY',
+    };
+  }
+
   if (family === 'goal_runs') {
     return {
       isAllowed: true,

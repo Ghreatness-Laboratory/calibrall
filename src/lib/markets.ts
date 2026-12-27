@@ -72,7 +72,7 @@ function isCardsUnderMarket(input: MarketDisabilityCheckInput | string | null | 
   return false;
 }
 
-function isHighestScoringHalfMarket(input: MarketDisabilityCheckInput | string | null | undefined): boolean {
+export function isHighestScoringHalfMarket(input: MarketDisabilityCheckInput | string | null | undefined): boolean {
   if (!input) return false;
   if (typeof input === 'string') {
     const code = input.trim().toUpperCase();
@@ -97,4 +97,21 @@ export function isDisabledRecommendationMarket(
     return true;
   }
   return false;
+}
+
+/** Minimum calibrated probability before an experimental Highest scoring half row is shown on Markets. */
+export const HSH_EXPERIMENTAL_MIN_PROBABILITY = 0.7;
+
+/**
+ * Same as isDisabledRecommendationMarket, except Highest scoring half is allowed.
+ * Used ONLY by the Markets page (Market Finder), where Highest scoring half is shown as an
+ * Experimental, not validated market. Every pick, headline, slip and prediction path keeps
+ * using isDisabledRecommendationMarket, which still blocks it.
+ */
+export function isDisabledForMarketFinder(
+  input: MarketDisabilityCheckInput | string | null | undefined
+): boolean {
+  if (!input) return false;
+  if (isHighestScoringHalfMarket(input)) return false;
+  return isDisabledRecommendationMarket(input);
 }

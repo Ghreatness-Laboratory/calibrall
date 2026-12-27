@@ -38,7 +38,11 @@ import {
   type MarketFinderTierPolicy,
 } from '@/lib/tiers';
 import { getItemKickoffMs, redactLockedMarketRow } from '@/lib/auth/tierAccess';
-import { isDisabledRecommendationMarket } from '@/lib/markets';
+import {
+  HSH_EXPERIMENTAL_MIN_PROBABILITY,
+  isDisabledForMarketFinder,
+  isHighestScoringHalfMarket,
+} from '@/lib/markets';
 import { getLocalDatabase, isProductionRuntime, isSupabaseConfigured, persistenceBackendInfo } from '@/lib/supabase/client';
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
 import { sanitizeServerErrorMessage } from '@/lib/utils/sanitizeError';
@@ -1084,7 +1088,7 @@ function evaluateFixtureMarketCandidate(params: {
   }
 
   if (
-    isDisabledRecommendationMarket({
+    isDisabledForMarketFinder({
       marketCode: boardEntry.marketCode,
       optionType: boardEntry.optionType,
       marketCategory: boardEntry.marketCategory,
@@ -1120,7 +1124,24 @@ function evaluateFixtureMarketCandidate(params: {
 
   // Unpromoted Experimental shots markets are shown as shadow previews on /markets only,
   // even when marked recommended: false on the stored board.
-  if (boardEntry.recommended === false && !isUnpromotedShots) {
+  const isExperimentalHsh = isHighestScoringHalfMarket({
+    marketCode: boardEntry.marketCode,
+    optionType: boardEntry.optionType,
+  });
+  if (
+    isExperimentalHsh &&
+    Number(boardEntry.calibratedProbability) < HSH_EXPERIMENTAL_MIN_PROBABILITY
+  ) {
+    return {
+      hasStoredBoardEntry: true,
+      exclusionReasonCode: 'evidence_gate',
+      exclusionReason: cleanDisplayText(
+        `Below confidence threshold (${(Number(boardEntry.calibratedProbability) * 100).toFixed(1)}%, needs 70%)`
+      ),
+    };
+  }
+
+  if (boardEntry.recommended === false && !isUnpromotedShots && !isExperimentalHsh) {
     return {
       hasStoredBoardEntry: true,
       exclusionReasonCode: 'evidence_gate',
@@ -1255,7 +1276,7 @@ function evaluateFixtureMarketCandidate(params: {
       : 'LOW';
 
   let effectiveTier: ConfidenceTier = minTierOf(storedTier, scorecard.recommendedTier);
-  if (entryGate.tierMode === 'SPECULATIVE_ONLY' || isUnpromotedShots) {
+  if (entryGate.tierMode === 'SPECULATIVE_ONLY' || isUnpromotedShots || isExperimentalHsh) {
     effectiveTier = 'LOW';
   }
 
@@ -1305,7 +1326,7 @@ function evaluateFixtureMarketCandidate(params: {
           canonicalizeMarketCode(variant.marketCode) &&
         Boolean(m.recommended) &&
         Number.isFinite(Number(m.calibratedProbability)) &&
-        !isDisabledRecommendationMarket(m)
+        !isDisabledForMarketFinder(m)
     )
     .sort((a, b) => Number(b.calibratedProbability || 0) - Number(a.calibratedProbability || 0))
     .slice(0, 3)
@@ -1363,9 +1384,9 @@ function evaluateFixtureMarketCandidate(params: {
     bestOdds: freshQuotes.length > 0 ? freshQuotes : undefined,
     alternatives: alts,
     isTopPick: Boolean(boardEntry.isTopPick),
-    isExperimental: Boolean(variant.isExperimental || boardEntry.isExperimental || isUnpromotedShots),
+    isExperimental: Boolean(variant.isExperimental || boardEntry.isExperimental || isUnpromotedShots || isExperimentalHsh),
     experimentalLabel:
-      variant.isExperimental || boardEntry.isExperimental || isUnpromotedShots
+      variant.isExperimental || boardEntry.isExperimental || isUnpromotedShots || isExperimentalHsh
         ? 'Experimental'
         : undefined,
   };

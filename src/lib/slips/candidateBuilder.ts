@@ -1521,6 +1521,8 @@ export function reconstructFootballEvalFromStoredBundle(
   const predictions: MarketPrediction[] = [];
   for (const entry of board) {
     if (!entry || !entry.marketCode) continue;
+    // Disabled markets (incl. Experimental Highest scoring half, Markets page only) never become slip candidates.
+    if (isDisabledRecommendationMarket(entry)) continue;
     const calProb = Number(entry.calibratedProbability);
     if (!Number.isFinite(calProb) || calProb <= 0) continue;
 
