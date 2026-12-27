@@ -547,7 +547,9 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
     if (
       normalizeRole(data.role) !== 'admin' &&
       isPaidPlanId(normalizeTier(data.tier)) &&
-      (!Number.isFinite(expMsSupa) || expMsSupa <= nowMs)
+      // Only a real, passed expiry date downgrades. No expiry date means a manual grant: keep it.
+      Number.isFinite(expMsSupa) &&
+      expMsSupa <= nowMs
     ) {
       const { error: expErr } = await storage.serviceClient
         .from('profiles')
@@ -616,7 +618,8 @@ export async function getRawProfileSubscriptionState(userId: string): Promise<{
   if (
     normalizeRole(row.role) !== 'admin' &&
     isPaidPlanId(normalizeTier(row.tier)) &&
-    (!Number.isFinite(expMsLite) || expMsLite <= nowMs)
+    Number.isFinite(expMsLite) &&
+    expMsLite <= nowMs
   ) {
     storage.db
       .prepare(
@@ -887,6 +890,8 @@ export async function applyPaystackPaymentRecord(params: {
         .update({
           tier: effectivePlan,
           tier_expires_at: tierExpiresAt,
+          trial_started_at: null,
+          trial_ends_at: null,
           pending_tier: null,
           pending_tier_effective_at: null,
           cancel_at_period_end: false,
