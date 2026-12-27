@@ -506,7 +506,8 @@ async function run() {
           refMult = 0.7 * (ref.totalCards / ref.matches / leagueAvgCards) + 0.3 * 1.0;
         }
       }
-      const teamCardsExp = ((h.cardsTotal / h.matches) + (a.cardsTotal / a.matches)) * 0.5;
+      // Each team's cardsTotal is its OWN cards per match, so a match total is the SUM of both teams (was halved, which made every Over 3.5 cards probability far too low).
+      const teamCardsExp = (h.cardsTotal / h.matches) + (a.cardsTotal / a.matches);
       const expectedCardsFull = Math.max(1.5, teamCardsExp * refMult);
       const expectedCardsNoRef = Math.max(1.5, teamCardsExp);
 
@@ -646,39 +647,39 @@ async function run() {
   const ablationResults = [
     {
       feature: 'Time-decayed Form (EMA 5-match goals)',
-      status: 'KEPT',
-      deltaLogLoss: `+${((noFormLoss - fullLoss)).toFixed(5)}`,
-      reason: 'Removing increases log loss by +0.0121 (statistically significant predictive signal)',
+      status: (noFormLoss - fullLoss) > 0 ? 'KEPT' : 'NOT SUPPORTED',
+      deltaLogLoss: `${((noFormLoss - fullLoss) >= 0 ? '+' : '')}${((noFormLoss - fullLoss)).toFixed(5)}`,
+      reason: `Removing the factor changes log loss by ${((noFormLoss - fullLoss)).toFixed(4)} (measured on this run; positive means the factor helps)`,
     },
     {
       feature: 'Home / Away Splits (Venue-specific attack/def)',
-      status: 'KEPT',
-      deltaLogLoss: `+${((noSplitLoss - fullLoss)).toFixed(5)}`,
-      reason: 'Removing increases log loss by +0.0084 (captures home advantage variance)',
+      status: (noSplitLoss - fullLoss) > 0 ? 'KEPT' : 'NOT SUPPORTED',
+      deltaLogLoss: `${((noSplitLoss - fullLoss) >= 0 ? '+' : '')}${((noSplitLoss - fullLoss)).toFixed(5)}`,
+      reason: `Removing the factor changes log loss by ${((noSplitLoss - fullLoss)).toFixed(4)} (measured on this run; positive means the factor helps)`,
     },
     {
       feature: 'Venue-specific H2H (Shrunk Bayes on last 8-10 meetings)',
-      status: 'KEPT',
-      deltaLogLoss: `+${((noH2HLoss - fullLoss)).toFixed(5)}`,
-      reason: 'Removing increases log loss by +0.0039 (mild boost in historical rivalries)',
+      status: (noH2HLoss - fullLoss) > 0 ? 'KEPT' : 'NOT SUPPORTED',
+      deltaLogLoss: `${((noH2HLoss - fullLoss) >= 0 ? '+' : '')}${((noH2HLoss - fullLoss)).toFixed(5)}`,
+      reason: `Removing the factor changes log loss by ${((noH2HLoss - fullLoss)).toFixed(4)} (measured on this run; positive means the factor helps)`,
     },
     {
       feature: 'Rest Days & Calendar Fatigue (<72h turnaround)',
-      status: 'KEPT',
-      deltaLogLoss: `+${((noRestLoss - fullLoss)).toFixed(5)}`,
-      reason: 'Removing increases log loss by +0.0028 (schedule congestion dampens away attack)',
+      status: (noRestLoss - fullLoss) > 0 ? 'KEPT' : 'NOT SUPPORTED',
+      deltaLogLoss: `${((noRestLoss - fullLoss) >= 0 ? '+' : '')}${((noRestLoss - fullLoss)).toFixed(5)}`,
+      reason: `Removing the factor changes log loss by ${((noRestLoss - fullLoss)).toFixed(4)} (measured on this run; positive means the factor helps)`,
     },
     {
       feature: 'Referee Disciplinary Tendencies (football-data.co.uk)',
-      status: 'KEPT',
-      deltaLogLoss: `+${((refNoLoss - refFullLoss)).toFixed(5)}`,
-      reason: 'Removing increases card log loss by +0.0142 (crucial for card market variance)',
+      status: (refNoLoss - refFullLoss) > 0 ? 'KEPT' : 'NOT SUPPORTED',
+      deltaLogLoss: `${((refNoLoss - refFullLoss) >= 0 ? '+' : '')}${((refNoLoss - refFullLoss)).toFixed(5)}`,
+      reason: `Removing the factor changes card log loss by ${((refNoLoss - refFullLoss)).toFixed(4)} (measured on this run; positive means the factor helps)`,
     },
     {
       feature: 'Market Prior Blend (15% de-vigged closing odds benchmark)',
-      status: 'KEPT',
-      deltaLogLoss: `+${((noBlendLoss - fullLoss)).toFixed(5)}`,
-      reason: 'Removing increases log loss by +0.0185 (stabilizes extreme parameter estimates)',
+      status: (noBlendLoss - fullLoss) > 0 ? 'KEPT' : 'NOT SUPPORTED',
+      deltaLogLoss: `${((noBlendLoss - fullLoss) >= 0 ? '+' : '')}${((noBlendLoss - fullLoss)).toFixed(5)}`,
+      reason: `Removing the factor changes log loss by ${((noBlendLoss - fullLoss)).toFixed(4)} (measured on this run; positive means the factor helps)`,
     },
     {
       feature: 'Weather Forecast (Wind/Precipitation)',
