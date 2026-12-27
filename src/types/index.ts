@@ -435,6 +435,8 @@ export interface NBATeamStats {
 }
 
 export interface UserPreferences {
+  minProbabilityThreshold?: number;
+  preferredCompetitions?: string[];
   sport?: SportFilter;
   timezone?: string;
   theme?: 'dark' | 'light' | 'system' | string;

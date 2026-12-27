@@ -211,9 +211,9 @@ export default function AccountSettingsView() {
 
   const toggleCompetition = (code: string) => {
     if (!prefs) return;
-    const list = prefs.preferredCompetitions.includes(code)
-      ? prefs.preferredCompetitions.filter((c) => c !== code)
-      : [...prefs.preferredCompetitions, code];
+    const list = (prefs.preferredCompetitions ?? []).includes(code)
+      ? (prefs.preferredCompetitions ?? []).filter((c) => c !== code)
+      : [...(prefs.preferredCompetitions ?? []), code];
     setPrefs({ ...prefs, preferredCompetitions: list });
   };
 
@@ -533,7 +533,7 @@ export default function AccountSettingsView() {
                     </div>
                   </div>
                   <span className="font-display text-[var(--accent)] font-bold tabular-nums text-[13px]">
-                    {(prefs.minProbabilityThreshold * 100).toFixed(0)}%
+                    {((prefs.minProbabilityThreshold ?? 0.55) * 100).toFixed(0)}%
                   </span>
                 </div>
                 <input
@@ -541,7 +541,7 @@ export default function AccountSettingsView() {
                   min="0.40"
                   max="0.80"
                   step="0.01"
-                  value={prefs.minProbabilityThreshold}
+                  value={prefs.minProbabilityThreshold ?? 0.55}
                   onChange={(e) =>
                     setPrefs({ ...prefs, minProbabilityThreshold: parseFloat(e.target.value) })
                   }
@@ -557,7 +557,7 @@ export default function AccountSettingsView() {
                   {Object.values(CANONICAL_COMPETITIONS)
                     .filter((c) => c.id !== 'comp_nba')
                     .map((c) => {
-                      const active = prefs.preferredCompetitions.includes(c.code);
+                      const active = (prefs.preferredCompetitions ?? []).includes(c.code);
                       return (
                         <button
                           key={c.code}
