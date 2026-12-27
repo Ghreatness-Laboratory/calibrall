@@ -120,8 +120,22 @@ export function clearManualSlipLegs(): void {
   writeJson(MANUAL_SLIP_LEGS_KEY, []);
 }
 
+export const DEFAULT_PREFERENCES = {
+  minProbabilityThreshold: 0.55,
+  preferredCompetitions: [] as string[],
+};
+
 export function getStoredPreferences(): UserPreferences {
-  return readJson<UserPreferences>(PREFERENCES_KEY, {});
+  const raw = readJson<Partial<UserPreferences> | null>(PREFERENCES_KEY, null);
+  const base: Partial<UserPreferences> = raw && typeof raw === 'object' ? raw : {};
+  const minProb =
+    typeof base.minProbabilityThreshold === 'number' && Number.isFinite(base.minProbabilityThreshold)
+      ? Math.min(0.8, Math.max(0.4, base.minProbabilityThreshold))
+      : DEFAULT_PREFERENCES.minProbabilityThreshold;
+  const preferredCompetitions = Array.isArray(base.preferredCompetitions)
+    ? base.preferredCompetitions.filter((c): c is string => typeof c === 'string')
+    : [];
+  return { ...base, minProbabilityThreshold: minProb, preferredCompetitions };
 }
 
 export function setStoredPreferences(prefs: UserPreferences): UserPreferences {
