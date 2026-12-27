@@ -361,8 +361,8 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
             Tier and subscription expiry
           </h2>
 
-          <div className="grid grid-cols-3 gap-2">
-            {(['free', 'pro', 'premium'] as const).map((tierOption) => (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {(['free', 'basic', 'pro', 'premium'] as const).map((tierOption) => (
               <button
                 key={tierOption}
                 type="button"
@@ -493,7 +493,7 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
                   value={pendingTierInput}
                   onChange={(e) =>
                     setPendingTierInput(
-                      e.target.value === 'pro' || e.target.value === 'premium'
+                      e.target.value === 'basic' || e.target.value === 'pro' || e.target.value === 'premium'
                         ? e.target.value
                         : ''
                     )
@@ -502,6 +502,7 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
                   className="w-full h-9 px-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] text-[12.5px] text-[var(--text)] disabled:opacity-50"
                 >
                   <option value="">None</option>
+                  <option value="basic">Basic</option>
                   <option value="pro">Pro</option>
                   <option value="premium">Premium</option>
                 </select>

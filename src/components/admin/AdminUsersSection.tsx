@@ -136,6 +136,7 @@ export default function AdminUsersSection() {
           >
             <option value="all">All tiers</option>
             <option value="free">Free</option>
+            <option value="basic">Basic</option>
             <option value="pro">Pro</option>
             <option value="premium">Premium</option>
           </select>
