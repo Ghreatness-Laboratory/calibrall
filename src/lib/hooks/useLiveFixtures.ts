@@ -313,9 +313,16 @@ export function useLiveFixtures(
     []
   );
 
+  // Only the newest filter set may write results: an older request that finishes late
+  // (for example the first request before the timezone/date settled) must not overwrite them.
+  const latestFilterKeyRef = useRef<string>('');
+
   const fetchPage = useCallback(
     async (targetPage: number, append: boolean, force = false) => {
       const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day, view, timeZone);
+      const filterKey = `${sport}|${normalizedCompId}|${status}|${day}|${view}|${timeZone}`;
+      latestFilterKeyRef.current = filterKey;
+      let isStale = false;
       const browserOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
 
       try {
@@ -340,6 +347,10 @@ export function useLiveFixtures(
         else if (!hasFreshCache && fixturesRef.current.length === 0) setIsLoading(true);
 
         const res = await fetchFixturesDeduplicated(requestUrl, force || append);
+        if (latestFilterKeyRef.current !== filterKey) {
+          isStale = true;
+          return;
+        }
         const { json, text, swSavedCopyHeader, swServerError, swServerStatus } = res;
         lastFetchedAtRef.current = Date.now();
 
@@ -465,6 +476,10 @@ export function useLiveFixtures(
           }
         }
       } catch (err: any) {
+        if (latestFilterKeyRef.current !== filterKey) {
+          isStale = true;
+          return;
+        }
         if (!append) {
           const offlineFlag = typeof navigator !== 'undefined' && navigator.onLine === false;
           let reason = 'Offline';
@@ -477,8 +492,10 @@ export function useLiveFixtures(
           applySavedFallback(storageKey, reason, offlineFlag ? 503 : undefined, offlineFlag);
         }
       } finally {
-        setIsLoading(false);
-        setIsLoadingMore(false);
+        if (!isStale) {
+          setIsLoading(false);
+          setIsLoadingMore(false);
+        }
       }
     },
     [normalizedCompId, status, sport, day, view, timeZone, safeLimit, applySavedFallback]
