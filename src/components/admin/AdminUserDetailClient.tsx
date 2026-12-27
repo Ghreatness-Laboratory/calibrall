@@ -125,7 +125,15 @@ export default function AdminUserDetailClient({ userId }: { userId: string }) {
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(res.error || 'Update failed.');
-      setNotice({ type: 'ok', text: successMessage });
+      const savedUser = res.data?.user;
+      setNotice({
+        type: 'ok',
+        text: savedUser
+          ? `${successMessage} Now ${String(savedUser.tier).toUpperCase()}${
+              savedUser.tierExpiresAt ? `, expires ${new Date(savedUser.tierExpiresAt).toUTCString()}` : ', no expiry'
+            }. The user must refresh the app to see it.`
+          : successMessage,
+      });
       setPendingRoleChange(null);
       setRoleConfirmed(false);
       await loadDetail();
