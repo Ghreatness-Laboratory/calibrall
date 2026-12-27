@@ -1486,6 +1486,21 @@ export async function updateAdminUser(
   }
 
   const updatedDetail = await getAdminUserDetail(targetUserId);
+  if (payload.action === 'change_tier') {
+    const wanted = normalizeTier(payload.tier);
+    if (updatedDetail.user.tier !== wanted) {
+      throw new AdminServiceError(
+        `The save went through but the profile still shows ${updatedDetail.user.tier.toUpperCase()} instead of ${wanted.toUpperCase()}. A database rule or another process reverted it. Check that SUPABASE_SERVICE_ROLE_KEY on Render is the service_role key.`,
+        500
+      );
+    }
+    if (wanted !== 'free' && updatedDetail.user.accessStatus === 'expired') {
+      throw new AdminServiceError(
+        `Saved as ${wanted.toUpperCase()} but the plan reads as expired (expiry ${updatedDetail.user.tierExpiresAt ?? 'none'}). Pick a future expiry or clear it.`,
+        400
+      );
+    }
+  }
   const afterState = {
     role: updatedDetail.user.role,
     tier: updatedDetail.user.tier,
