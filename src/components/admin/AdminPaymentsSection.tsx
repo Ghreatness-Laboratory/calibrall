@@ -33,7 +33,7 @@ export default function AdminPaymentsSection() {
   // Manual Grant Form State
   const [showGrantForm, setShowGrantForm] = useState(false);
   const [grantUserInput, setGrantUserInput] = useState('');
-  const [grantPlan, setGrantPlan] = useState<'pro' | 'premium'>('pro');
+  const [grantPlan, setGrantPlan] = useState<'basic' | 'pro' | 'premium'>('pro');
   const [grantDays, setGrantDays] = useState<string>('30');
   const [grantCustomDate, setGrantCustomDate] = useState('');
   const [grantNote, setGrantNote] = useState('');
@@ -166,9 +166,10 @@ export default function AdminPaymentsSection() {
                   <label className="block text-[11.5px] text-[var(--text-2)] mb-1">Plan</label>
                   <select
                     value={grantPlan}
-                    onChange={(e) => setGrantPlan(e.target.value === 'premium' ? 'premium' : 'pro')}
+                    onChange={(e) => setGrantPlan(e.target.value === 'premium' ? 'premium' : e.target.value === 'basic' ? 'basic' : 'pro')}
                     className="w-full h-9 px-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] text-[13px] text-[var(--text)]"
                   >
+                    <option value="basic">Basic</option>
                     <option value="pro">Pro</option>
                     <option value="premium">Premium</option>
                   </select>

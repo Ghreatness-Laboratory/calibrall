@@ -542,7 +542,7 @@ export async function getAdminOverview() {
         .from('profiles')
         .select('id', { count: 'exact', head: true })
         .eq('role', 'user')
-        .in('tier', ['pro', 'premium'])
+        .in('tier', ['basic', 'pro', 'premium'])
         .eq('suspended', false)
         .or(`tier_expires_at.gt.${nowIso},and(tier_expires_at.is.null,trial_ends_at.is.null)`),
       serviceClient
@@ -554,7 +554,7 @@ export async function getAdminOverview() {
       serviceClient
         .from('profiles')
         .select('id', { count: 'exact', head: true })
-        .in('tier', ['pro', 'premium'])
+        .in('tier', ['basic', 'pro', 'premium'])
         .eq('role', 'user')
         .eq('suspended', false)
         .gt('tier_expires_at', nowIso)
@@ -651,7 +651,7 @@ export async function getAdminOverview() {
           SUM(CASE WHEN COALESCE(suspended, 0) = 1 THEN 1 ELSE 0 END) AS suspendedCount,
           SUM(CASE
             WHEN LOWER(role) = 'user'
-              AND LOWER(tier) IN ('pro', 'premium')
+              AND LOWER(tier) IN ('basic', 'pro', 'premium')
               AND COALESCE(suspended, 0) = 0
               AND ((tier_expires_at IS NOT NULL AND tier_expires_at > ?) OR (tier_expires_at IS NULL AND trial_ends_at IS NULL))
             THEN 1 ELSE 0 END) AS activeSubscriptions,
@@ -659,14 +659,14 @@ export async function getAdminOverview() {
             WHEN LOWER(role) = 'user'
               AND COALESCE(suspended, 0) = 0
               AND (
-                (tier_expires_at IS NOT NULL AND (LOWER(tier) NOT IN ('pro', 'premium') OR tier_expires_at <= ?))
+                (tier_expires_at IS NOT NULL AND (LOWER(tier) NOT IN ('basic', 'pro', 'premium') OR tier_expires_at <= ?))
                 OR
                 (tier_expires_at IS NULL AND trial_ends_at IS NOT NULL AND trial_ends_at <= ?)
               )
             THEN 1 ELSE 0 END) AS usersExpired,
           SUM(CASE
             WHEN LOWER(role) = 'user'
-              AND LOWER(tier) IN ('pro', 'premium')
+              AND LOWER(tier) IN ('basic', 'pro', 'premium')
               AND COALESCE(suspended, 0) = 0
               AND tier_expires_at IS NOT NULL
               AND tier_expires_at > ?
@@ -983,7 +983,7 @@ export async function listAdminUsers(options: {
     if (status === 'paid') {
       query = query
         .eq('role', 'user')
-        .in('tier', ['pro', 'premium'])
+        .in('tier', ['basic', 'pro', 'premium'])
         .eq('suspended', false)
         .or(`tier_expires_at.gt.${nowIso},and(tier_expires_at.is.null,trial_ends_at.is.null)`);
     }
@@ -997,7 +997,7 @@ export async function listAdminUsers(options: {
     }
     if (status === 'expiring') {
       query = query
-        .in('tier', ['pro', 'premium'])
+        .in('tier', ['basic', 'pro', 'premium'])
         .eq('role', 'user')
         .eq('suspended', false)
         .gt('tier_expires_at', nowIso)
@@ -1037,7 +1037,7 @@ export async function listAdminUsers(options: {
     );
     params.push(pat, pat, pat);
   }
-  if (tier !== 'all' && ['free', 'pro', 'premium'].includes(tier)) {
+  if (tier !== 'all' && ['free', 'basic', 'pro', 'premium'].includes(tier)) {
     where.push(`LOWER(tier) = ?`);
     params.push(tier);
   }
@@ -1055,17 +1055,17 @@ export async function listAdminUsers(options: {
     where.push(`1 = 0`);
   } else if (status === 'paid') {
     where.push(
-      `LOWER(role) = 'user' AND LOWER(tier) IN ('pro', 'premium') AND COALESCE(suspended, 0) = 0 AND ((tier_expires_at IS NOT NULL AND tier_expires_at > ?) OR (tier_expires_at IS NULL AND trial_ends_at IS NULL))`
+      `LOWER(role) = 'user' AND LOWER(tier) IN ('basic', 'pro', 'premium') AND COALESCE(suspended, 0) = 0 AND ((tier_expires_at IS NOT NULL AND tier_expires_at > ?) OR (tier_expires_at IS NULL AND trial_ends_at IS NULL))`
     );
     params.push(nowIso);
   } else if (status === 'expired') {
     where.push(
-      `LOWER(role) = 'user' AND COALESCE(suspended, 0) = 0 AND ((tier_expires_at IS NOT NULL AND (LOWER(tier) NOT IN ('pro', 'premium') OR tier_expires_at <= ?)) OR (tier_expires_at IS NULL AND trial_ends_at IS NOT NULL AND trial_ends_at <= ?))`
+      `LOWER(role) = 'user' AND COALESCE(suspended, 0) = 0 AND ((tier_expires_at IS NOT NULL AND (LOWER(tier) NOT IN ('basic', 'pro', 'premium') OR tier_expires_at <= ?)) OR (tier_expires_at IS NULL AND trial_ends_at IS NOT NULL AND trial_ends_at <= ?))`
     );
     params.push(nowIso, nowIso);
   } else if (status === 'expiring') {
     where.push(
-      `LOWER(role) = 'user' AND LOWER(tier) IN ('pro', 'premium') AND COALESCE(suspended, 0) = 0 AND tier_expires_at IS NOT NULL AND tier_expires_at > ? AND tier_expires_at <= ?`
+      `LOWER(role) = 'user' AND LOWER(tier) IN ('basic', 'pro', 'premium') AND COALESCE(suspended, 0) = 0 AND tier_expires_at IS NOT NULL AND tier_expires_at > ? AND tier_expires_at <= ?`
     );
     params.push(nowIso, plus7dIso);
   }
@@ -1322,8 +1322,8 @@ export async function updateAdminUser(
 
   if (payload.action === 'change_tier') {
     const nextTier = normalizeTier(payload.tier);
-    if (!payload.tier || !['free', 'pro', 'premium'].includes(String(payload.tier).toLowerCase())) {
-      throw new AdminServiceError('Tier must be free, pro, or premium.', 400);
+    if (!payload.tier || !['free', 'basic', 'pro', 'premium'].includes(String(payload.tier).toLowerCase())) {
+      throw new AdminServiceError('Tier must be free, basic, pro, or premium.', 400);
     }
     updateFields.tier = nextTier;
     if (nextTier !== 'free') {
@@ -1790,7 +1790,7 @@ export async function recordManualGrant(
   adminSession: ServerAuthSession,
   payload: {
     userIdOrEmail: string;
-    plan: 'pro' | 'premium';
+    plan: 'basic' | 'pro' | 'premium';
     expiryDays?: number;
     customDate?: string | null;
     grantNote: string;
@@ -1804,8 +1804,8 @@ export async function recordManualGrant(
   if (!targetInput) {
     throw new AdminServiceError('Target user email or user ID is required.', 400);
   }
-  if (plan !== 'pro' && plan !== 'premium') {
-    throw new AdminServiceError('Manual grant plan must be pro or premium.', 400);
+  if (plan !== 'basic' && plan !== 'pro' && plan !== 'premium') {
+    throw new AdminServiceError('Manual grant plan must be basic, pro, or premium.', 400);
   }
   if (!grantNote) {
     throw new AdminServiceError('A note is required when recording a manual grant.', 400);
