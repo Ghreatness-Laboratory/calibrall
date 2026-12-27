@@ -12,7 +12,11 @@ SELECT
   MAX(p.recorded_at)                                                AS last_pick
 FROM public.football_picks p
 LEFT JOIN public.matches m
-  ON (m.id = p.fixture_id OR m.provider_id = p.fixture_id)
+  ON (m.id = p.fixture_id
+       OR m.provider_id = p.fixture_id
+       OR m.provider_id = regexp_replace(p.fixture_id, '^fix_', '')
+       OR m.id = regexp_replace(p.fixture_id, '^fix_', '')
+       OR m.id = 'fd_' || regexp_replace(p.fixture_id, '^fix_', ''))
  AND m.status = 'FINISHED'
 WHERE COALESCE(p.is_hidden, false) = false
   AND p.voided_reason IS NULL;
@@ -42,7 +46,11 @@ SELECT
   m.away_red_cards
 FROM public.football_picks p
 JOIN public.matches m
-  ON (m.id = p.fixture_id OR m.provider_id = p.fixture_id)
+  ON (m.id = p.fixture_id
+       OR m.provider_id = p.fixture_id
+       OR m.provider_id = regexp_replace(p.fixture_id, '^fix_', '')
+       OR m.id = regexp_replace(p.fixture_id, '^fix_', '')
+       OR m.id = 'fd_' || regexp_replace(p.fixture_id, '^fix_', ''))
  AND m.status = 'FINISHED'
 WHERE COALESCE(p.is_hidden, false) = false
   AND p.voided_reason IS NULL
