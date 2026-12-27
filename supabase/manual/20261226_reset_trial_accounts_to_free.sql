@@ -1,5 +1,8 @@
 -- ====================================================================
 -- CALIBRALL: move leftover TRIAL accounts back to FREE (run by hand).
+-- WARNING: an account you upgraded BY HAND (admin panel, no Paystack payment row) before
+-- 27 Dec 2026 can look like a trial here. Read the PREVIEW list carefully and remove
+-- any such person (or give them Pro again in the admin panel after running this).
 -- Run the sections ONE AT A TIME in the Supabase SQL editor, in order:
 --   1) PREVIEW   (read only)  -> check the lists
 --   2) BACKUP    (creates a copy of the rows that will change)

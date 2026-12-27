@@ -1326,6 +1326,11 @@ export async function updateAdminUser(
       throw new AdminServiceError('Tier must be free, pro, or premium.', 400);
     }
     updateFields.tier = nextTier;
+    if (nextTier !== 'free') {
+      // A hand-set paid plan is never a leftover trial.
+      updateFields.trial_started_at = null;
+      updateFields.trial_ends_at = null;
+    }
     if (nextTier === 'free') {
       updateFields.tier_expires_at = null;
       updateFields.pending_tier = null;
