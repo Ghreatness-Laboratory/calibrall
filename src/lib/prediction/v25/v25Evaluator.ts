@@ -32,7 +32,7 @@ import { calculateFragilityScore } from '../fragilityAndSubstitutes';
 import { getCalibratedParams, getLeagueCalibratedConfig, getLeagueCapabilities } from '../calibratedParams';
 import { checkMarketGating } from '../marketGating';
 import { devigCompleteMarket } from '../oddsEngine';
-import { isDisabledRecommendationMarket } from '@/lib/markets';
+import { isDisabledRecommendationMarket, isHighestScoringHalfMarket } from '@/lib/markets';
 import {
   isLeagueShotsEnabled,
   evaluateShotsMarketsForFixture,
@@ -752,6 +752,7 @@ export class DixonColesV25Evaluator {
       const passesMultiGoalsTightness = !isMultiGoalsCand || (mgSpan <= 3 || (mgSpan === 4 && calProb > 0.80));
       const isSpeculativeOnlyLeague = isMultiGoalsCand && gate.tierMode === 'SPECULATIVE_ONLY';
       const isSpeculativeOnlyGoalRuns = isGoalRunsCand && gate.tierMode === 'SPECULATIVE_ONLY';
+      const isExperimentalHsh = cand.optionType === 'highest_scoring_half';
 
       if (isSpeculativeOnlyLeague) {
         confAssessment.confidenceTier = 'LOW';
@@ -761,6 +762,9 @@ export class DixonColesV25Evaluator {
           confAssessment.confidenceTier = 'MEDIUM';
         }
         confAssessment.confidenceReasons.unshift('shadow mode until 40 settled picks with positive 95% interval');
+      } else if (isExperimentalHsh) {
+        confAssessment.confidenceTier = 'LOW';
+        confAssessment.confidenceReasons.unshift('experimental: highest scoring half is not validated');
       } else if (isSpeculativeOnlyGoalRuns) {
         if (confAssessment.confidenceTier === 'HIGH') {
           confAssessment.confidenceTier = 'MEDIUM';
@@ -865,7 +869,7 @@ export class DixonColesV25Evaluator {
         qualStatus = 'NO_RECOMMENDATION';
       } else if (sanityTripwire || !passesMultiGoalsTightness) {
         qualStatus = 'UNQUALIFIED_MARGINAL';
-      } else if (isSpeculativeOnlyLeague || isSpeculativeOnlyGoalRuns || isShadowShotsCand) {
+      } else if (isExperimentalHsh || isSpeculativeOnlyLeague || isSpeculativeOnlyGoalRuns || isShadowShotsCand) {
         qualStatus = 'PROBABILITY_ANALYSIS_ONLY';
       } else if (hasNonPositiveSkillVsMarket || (cand.marketOdds && (ev ?? 0) <= 0)) {
         qualStatus = 'PROBABILITY_ANALYSIS_ONLY';
@@ -893,6 +897,7 @@ export class DixonColesV25Evaluator {
         hasNonPositiveSkillVsMarket ||
         calProb < candThreshold ||
         !passesMultiGoalsTightness ||
+        isExperimentalHsh ||
         isSpeculativeOnlyLeague ||
         isSpeculativeOnlyGoalRuns ||
         isShadowShotsCand
@@ -1188,7 +1193,7 @@ export class DixonColesV25Evaluator {
         rankingScore,
         isTopPick: false,
         settlementStatus: 'PENDING',
-        evidenceTier: isSpeculativeOnlyGoalRuns
+        evidenceTier: isExperimentalHsh || isSpeculativeOnlyGoalRuns
           ? 'Experimental (Speculative)'
           : isShadowShotsCand
           ? 'Shadow (Staged Promotion)'
@@ -1234,10 +1239,10 @@ export class DixonColesV25Evaluator {
         homeAdvantageUnit: candHaUnit,
         edgeOverBaseline,
         isGenericPick,
-        isValidated: gate.isAllowed && !isSpeculativeOnlyLeague && !isSpeculativeOnlyGoalRuns && !isShadowShotsCand,
-        isSpeculative: isSpeculativeOnlyLeague || isSpeculativeOnlyGoalRuns || isShadowShotsCand,
+        isValidated: gate.isAllowed && !isExperimentalHsh && !isSpeculativeOnlyLeague && !isSpeculativeOnlyGoalRuns && !isShadowShotsCand,
+        isSpeculative: isExperimentalHsh || isSpeculativeOnlyLeague || isSpeculativeOnlyGoalRuns || isShadowShotsCand,
         experimentalLabel: isGoalRunsCand ? 'Experimental' : isShadowShotsCand ? 'Shadow' : undefined,
-        validationStatus: gate.isAllowed && !isSpeculativeOnlyLeague && !isSpeculativeOnlyGoalRuns && !isShadowShotsCand ? 'validated' : 'unvalidated',
+        validationStatus: gate.isAllowed && !isExperimentalHsh && !isSpeculativeOnlyLeague && !isSpeculativeOnlyGoalRuns && !isShadowShotsCand ? 'validated' : 'unvalidated',
         brierSkillScore: gate.bss,
         sanityTripwire,
         tripwireReason: tripwireReason ? cleanDisplayText(tripwireReason) : undefined,
@@ -2926,6 +2931,8 @@ export class DixonColesV25Evaluator {
       }
     }
 
-    return list.filter(candidate => !isDisabledRecommendationMarket(candidate));
+    // Highest scoring half is kept (as Experimental) so the Markets page can show it; it is
+    // blocked from picks by the isDisabledRecommendationMarket filters downstream.
+    return list.filter(candidate => isHighestScoringHalfMarket(candidate) || !isDisabledRecommendationMarket(candidate));
   }
 }
