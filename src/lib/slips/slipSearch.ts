@@ -286,13 +286,15 @@ function scoreCompletedState(
   }
   const scorecardBonus = (scorecardScoreSum / Math.max(1, legCount)) * 0.03;
 
-  // Maximize correlation-adjusted joint hit chance for target odds, without favoring Fixtures headline picks
+  // Maximize correlation-adjusted joint hit chance for the target odds; when two slips are
+  // close, prefer the one with fewer legs (fewer things can go wrong). Does not favour
+  // Fixtures headline picks.
   if (risk === 'safe') {
     return (
       corrAdjustedLogProb +
       realOddsBonus +
       scorecardBonus -
-      0.015 * Math.max(0, legCount - 1) -
+      0.03 * Math.max(0, legCount - 1) -
       overroundPenalty -
       ultraShortPenalty -
       logGap * 0.12
@@ -303,7 +305,7 @@ function scoreCompletedState(
       corrAdjustedLogProb +
       realOddsBonus +
       scorecardBonus -
-      0.012 * Math.max(0, legCount - 1) -
+      0.025 * Math.max(0, legCount - 1) -
       overroundPenalty -
       ultraShortPenalty -
       logGap * 0.16
@@ -313,7 +315,7 @@ function scoreCompletedState(
     corrAdjustedLogProb +
     realOddsBonus +
     scorecardBonus -
-    0.008 * Math.max(0, legCount - 1) -
+    0.02 * Math.max(0, legCount - 1) -
     overroundPenalty -
     ultraShortPenalty -
     logGap * 0.22

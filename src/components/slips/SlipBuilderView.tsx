@@ -1377,32 +1377,34 @@ export default function SlipBuilderView() {
                           : 'bg-[var(--medium-soft)] border-[var(--medium)]/40 text-[var(--medium)]'
                       }`}
                     >
-                      {result.abGate.passesGate ? 'Builder default' : 'Not yet proven better'}
+                      {result.abGate.servedVariant === 'control'
+                        ? 'Fixtures picks'
+                        : result.abGate.passesGate
+                        ? 'Builder (proven)'
+                        : 'Builder (not yet proven better)'}
                     </span>
                     <span className="text-[var(--text-2)]">
-                      {result.abGate.passesGate
-                        ? `Band ${result.abGate.bandLabel} (${result.abGate.sampleSize} settled): Builder picks active.`
-                        : result.abGate.servedVariant === 'builder'
-                        ? `Previewing Builder picks for band ${result.abGate.bandLabel} (default stays Fixtures picks).`
-                        : `Band ${result.abGate.bandLabel} (${result.abGate.sampleSize} of 30 settled): default uses Fixtures picks.`}
+                      {result.abGate.servedVariant === 'control'
+                        ? 'Showing only the Fixtures headline picks.'
+                        : result.abGate.passesGate
+                        ? `Band ${result.abGate.bandLabel} (${result.abGate.sampleSize} settled): Builder picks beat Fixtures picks.`
+                        : `Chosen from all qualified markets for the best hit chance at your odds. Not yet proven better than Fixtures picks (${result.abGate.sampleSize} of 30 settled in band ${result.abGate.bandLabel}).`}
                     </span>
                   </div>
-                  {!result.abGate.passesGate && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleBuild({
-                          selectionMode:
-                            result.abGate?.servedVariant === 'builder' ? 'auto' : 'builder',
-                        })
-                      }
-                      className="text-[11px] font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
-                    >
-                      {result.abGate.servedVariant === 'builder'
-                        ? 'Back to Fixtures default'
-                        : 'Preview Builder picks'}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleBuild({
+                        selectionMode:
+                          result.abGate?.servedVariant === 'control' ? 'auto' : 'fixtures',
+                      })
+                    }
+                    className="text-[11px] font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
+                  >
+                    {result.abGate.servedVariant === 'control'
+                      ? 'Use Builder picks'
+                      : 'Use Fixtures picks only'}
+                  </button>
                 </div>
               )}
 
