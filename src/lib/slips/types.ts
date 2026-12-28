@@ -1,6 +1,12 @@
 export type SlipSportFilter = 'football' | 'basketball' | 'all';
 export type SlipDayFilter = 'today' | 'tomorrow' | 'weekend' | 'next7' | 'all' | string;
-export type SlipLegCountOption = number | 'auto';
+export interface SlipLegCountOption {
+  legsCount: number;
+  slip: BuiltSlip | null;
+  isBest?: boolean;
+  reasonIfUnavailable?: string;
+  [key: string]: any;
+}
 export type SlipMinTierFilter = 'ALL' | 'LOW' | 'MEDIUM' | 'HIGH' | 'VERY_HIGH' | string;
 export type SlipOddsBasis = 'market' | 'model' | 'blended' | string;
 export type SlipProbabilitySourceType = 'market' | 'model' | 'calibrated' | 'blended' | string;

@@ -94,6 +94,7 @@ function normalizeMinTier(raw: unknown): SlipMinTierFilter {
 function normalizeSelectionMode(raw: unknown): SlipSelectionMode {
   const s = String(raw || 'auto').trim().toLowerCase();
   if (s === 'builder') return 'builder';
+  if (s === 'fixtures') return 'fixtures';
   if (s === 'manual') return 'manual';
   return 'auto';
 }
@@ -313,13 +314,18 @@ export async function POST(request: Request) {
 
     const abPairs = await listSlipAbPairRows(500).catch(() => []);
     const abComparison = evaluateSlipAbComparison(abPairs);
-    const abGate = getGateStatusForTargetOdds(rawTarget, abComparison);
-    const effectiveSelectionScope =
-      selectionMode === 'builder'
-        ? 'builder'
-        : abGate.passesGate
-        ? 'builder'
-        : 'fixtures_only';
+    const provenGate = getGateStatusForTargetOdds(rawTarget, abComparison);
+    // The Builder searches all qualified markets for the best hit chance at the target odds.
+    // It is the default. Users can switch to Fixtures headline picks only ('fixtures' mode).
+    // 'passesGate' stays an honest statement of whether the A/B data proves it better.
+    const effectiveSelectionScope = selectionMode === 'fixtures' ? 'fixtures_only' : 'builder';
+    const abGate = {
+      ...provenGate,
+      servedVariant: (effectiveSelectionScope === 'builder' ? 'builder' : 'control') as
+        | 'builder'
+        | 'control',
+      statusLabel: provenGate.passesGate ? 'Default (proven)' : 'Not yet proven better',
+    };
 
     let searchResult = searchSlipsWithStats(candidateOut.candidates, {
       targetOdds: rawTarget,

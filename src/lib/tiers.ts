@@ -73,6 +73,10 @@ export interface SlipRiskRule {
   minLegProbability: number;
   maxTargetOdds: number;
   maxLegs: number;
+  /** Lowest calibrated probability any single leg may have in this risk level. */
+  minCalibratedProbability: number;
+  /** How many legs under 60% calibrated probability a slip may contain. */
+  maxUnder60Legs: number;
 }
 
 export const SLIP_RISK_RULES: Record<SlipRiskLevel, SlipRiskRule> = {
@@ -84,6 +88,8 @@ export const SLIP_RISK_RULES: Record<SlipRiskLevel, SlipRiskRule> = {
     minLegProbability: 0.62,
     maxTargetOdds: 5,
     maxLegs: 6,
+    minCalibratedProbability: 0.62,
+    maxUnder60Legs: 0,
   },
   balanced: {
     key: 'balanced',
@@ -93,6 +99,8 @@ export const SLIP_RISK_RULES: Record<SlipRiskLevel, SlipRiskRule> = {
     minLegProbability: 0.5,
     maxTargetOdds: 15,
     maxLegs: 10,
+    minCalibratedProbability: 0.5,
+    maxUnder60Legs: 1,
   },
   bold: {
     key: 'bold',
@@ -102,6 +110,8 @@ export const SLIP_RISK_RULES: Record<SlipRiskLevel, SlipRiskRule> = {
     minLegProbability: 0.35,
     maxTargetOdds: 50,
     maxLegs: 15,
+    minCalibratedProbability: 0.35,
+    maxUnder60Legs: 4,
   },
 };
 
@@ -135,6 +145,9 @@ export const BOLD_LEG_CONFIG = {
   minProbability: 0.25,
   maxBoldLegs: 3,
   badgeLabel: 'Bold leg',
+  minCalibratedProbability: 0.3,
+  maxCalibratedProbability: 0.78,
+  maxAddedBoldLegs: 3,
 };
 
 /**
