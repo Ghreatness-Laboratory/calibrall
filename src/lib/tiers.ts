@@ -160,8 +160,11 @@ export const SLIP_SCANNER_STAGE2_CONFIG = {
 };
 
 export const SLIP_SCANNER_CONFIG = {
-  maxImageBytes: 8 * 1024 * 1024,
-  maxTextLength: 6000,
+  // Client compresses screenshots to <= 1.5 MB; server rejects anything over 2.5 MB.
+  maxImageBytesClient: 1_500_000,
+  maxImageBytesServer: 2_500_000,
+  maxImageBytes: 2_500_000,
+  maxTextLength: 12_000,
   maxExtractedLegs: 30,
   supportedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
 };
