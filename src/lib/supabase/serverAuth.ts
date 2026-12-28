@@ -30,6 +30,8 @@ export interface ServerProfileRecord {
   updatedAt?: string;
 }
 
+export type EntitlementSummary = ServerEntitlements;
+
 export interface ServerEntitlements {
   status: EntitlementStatus;
   hasModelAccess: boolean;
@@ -185,7 +187,8 @@ export function getEntitlements(
       isAdmin: false,
       entitlements: {
         status: 'expired',
-        hasModelAccess: false,
+        // Expired paid users fall back to the Free plan; they are not locked out.
+        hasModelAccess: true,
         trialStartedAt: profile.trialStartedAt ?? null,
         trialEndsAt: profile.trialEndsAt ?? null,
         trialDaysRemaining: 0,
@@ -418,6 +421,15 @@ export async function requireApiUser(request: Request): Promise<
       errorResponse: NextResponse.json(
         { error: 'Unauthorized: Authentication required.', code: 'AUTH_REQUIRED' },
         { status: 401, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      ),
+    };
+  }
+  if (session.profile.suspended) {
+    return {
+      authorized: false,
+      errorResponse: NextResponse.json(
+        { error: 'Account suspended.', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } }
       ),
     };
   }
