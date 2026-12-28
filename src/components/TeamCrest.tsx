@@ -113,20 +113,19 @@ export default function TeamCrest({
       teamAbbr && typeof teamAbbr === 'string'
         ? teamAbbr.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
         : '';
-    const initials = cleanAbbr || getTeamInitials(resolvedName);
-    const fontSizeClass =
-      initials.length >= 5
-        ? 'text-[8px]'
-        : initials.length === 4
-        ? 'text-[9px]'
-        : 'text-[10.5px]';
+    // Provider abbreviations are sometimes the whole team name (e.g. TAMWORTH);
+    // only trust short ones, otherwise derive 2-3 letter initials from the name.
+    const initials = cleanAbbr && cleanAbbr.length <= 4 ? cleanAbbr : getTeamInitials(resolvedName);
+    const fontPx = Math.max(7, Math.round(size * (initials.length >= 4 ? 0.28 : 0.34)));
     return (
       <div
         style={{
           ...styleDimension,
           backgroundColor: badgeBg,
+          fontSize: `${fontPx}px`,
+          lineHeight: 1,
         }}
-        className={`shrink-0 rounded-full border border-[var(--line)] flex items-center justify-center ${fontSizeClass} font-bold text-[#EEF2F0] select-none tracking-tight ${className}`}
+        className={`shrink-0 rounded-full overflow-hidden border border-[var(--line)] flex items-center justify-center font-bold text-[#EEF2F0] select-none tracking-tight ${className}`}
         title={`${resolvedName} logo`}
         aria-label={`${resolvedName} logo fallback`}
       >
