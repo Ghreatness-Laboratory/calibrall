@@ -23,6 +23,8 @@ import {
 
 export type AccountTierId = PlanId;
 export type MarketFinderTierId = PlanId;
+export type SlipBuildStyle = 'safest' | 'safer' | 'balanced' | 'bold' | 'safe' | 'lower_risk';
+export type TierRuleConfig = PlanConfig;
 export type { PaidPlanId, PlanConfig, PlanId, PlanLimits };
 
 export {
@@ -133,6 +135,28 @@ export const BOLD_LEG_CONFIG = {
   minProbability: 0.25,
   maxBoldLegs: 3,
   badgeLabel: 'Bold leg',
+};
+
+/**
+ * Stage 2 slip scanner thresholds (restored from before the faulty sync removed them).
+ * slipStage2Analyzer.ts and slipStage2Summary.ts read these at runtime.
+ */
+export const SLIP_SCANNER_STAGE2_CONFIG = {
+  maxSwaps: 5,
+  maxAlternativeLegs: 4,
+  minSwapDeltaProb: 0.03,
+  minCombinedProbGain: 0.02,
+  highRiskLegProbThreshold: 0.45,
+  lowOddsEfficiencyThreshold: 1.15,
+  maxRecommendedLegs: 6,
+  maxPriceAgeMinutes: 180,
+  minProbability: 0.5,
+  keepMinProbability: 0.58,
+  keepMinLift: 0.02,
+  changeMinAltLift: 0.04,
+  minHistoryMatches: 5,
+  staleMaxDays: 14,
+  highAbstentionRatio: 0.4,
 };
 
 export const SLIP_SCANNER_CONFIG = {

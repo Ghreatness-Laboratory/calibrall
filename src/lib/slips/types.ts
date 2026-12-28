@@ -217,3 +217,79 @@ export interface SlipRecordSummary {
   calibrationOverTime?: SlipCalibrationOverTimePoint[];
   [key: string]: any;
 }
+
+// Types restored from before the faulty sync removed them (type-only, no runtime effect).
+export interface SlipAbBandStats {
+  bandId: SlipOddsBandId;
+  bandLabel?: string;
+  minOdds?: number;
+  maxOdds?: number;
+  sampleSize?: any;
+  builderWon?: number;
+  passesGate?: boolean;
+  servedVariant?: string;
+  status?: string;
+  count?: number;
+  aHits?: number;
+  bHits?: number;
+  aBrier?: number | null;
+  bBrier?: number | null;
+  [key: string]: any;
+}
+
+export interface SlipAbGateStatus {
+  bandId: string;
+  bandLabel: string;
+  sampleSize: any;
+  passesGate: boolean;
+  servedVariant: string;
+  statusLabel: string;
+  [key: string]: any;
+}
+
+export interface SlipCalibrationBandRow {
+  band?: string;
+  probBandLabel?: string;
+  bandId?: SlipOddsBandId;
+  legsCount?: number;
+  sampleSlips?: number;
+  distinctDates?: number;
+  predictedHitRatePct?: number;
+  actualHitRatePct?: number;
+  low?: number;
+  high?: number;
+  count?: number;
+  predictedMean?: number;
+  actualRate?: number;
+  brierScore?: number | null;
+  [key: string]: any;
+}
+
+export type SlipCalibrationStatus = 'calibrated' | 'provisional' | 'insufficient_data' | string;
+
+export interface SlipCalibrationTable {
+  status?: SlipCalibrationStatus;
+  generatedAt?: string;
+  method?: string;
+  minSampleThreshold?: number;
+  minDaysThreshold?: number;
+  totalSettledPicksUsed?: number;
+  totalSimulatedSlips?: number;
+  sampleSize?: number;
+  bands?: SlipCalibrationBandRow[];
+  legs?: SlipCalibrationLegRow[];
+  overTime?: SlipCalibrationOverTimePoint[];
+  [key: string]: any;
+}
+
+export type SlipOddsBandId = string;
+
+export interface SlipVariantTabEntry {
+  key?: SlipVariantKey;
+  variant?: SlipVariantKey;
+  label: string;
+  slip: BuiltSlip | null;
+  unavailableReason?: string;
+  description?: string;
+  [key: string]: any;
+}
