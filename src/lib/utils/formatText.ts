@@ -2,10 +2,31 @@ export function containsObjectObject(text: unknown): boolean {
   return typeof text === 'string' && text.includes('[object Object]');
 }
 
-export function repairObjectObjectText(text: unknown, fallback = ''): string {
-  if (typeof text !== 'string') return fallback;
-  const repaired = text.replace(/\[object Object\]/g, '').replace(/\s{2,}/g, ' ').trim();
-  return repaired || fallback;
+/**
+ * Replaces "[object Object]" artifacts in generated text with real team names.
+ * Original signature (text, homeTeam, awayTeam, preferSide) restored; it had been
+ * reduced to (text, fallback), which made callers print the home team name as the fallback.
+ */
+export function repairObjectObjectText(
+  text: unknown,
+  homeTeam?: unknown,
+  awayTeam?: unknown,
+  preferSide?: 'home' | 'away'
+): string {
+  if (typeof text !== 'string' || !text) return '';
+  if (!text.includes('[object Object]')) return cleanDisplayText(text);
+  const home = getTeamName(homeTeam, 'Home');
+  const away = getTeamName(awayTeam, 'Away');
+  const fallbackTeam = preferSide === 'away' ? away : home;
+  let repaired = text;
+  if (/\[object Object\]\s+vs\s+\[object Object\]/i.test(repaired)) {
+    repaired = repaired.replace(/\[object Object\]\s+vs\s+\[object Object\]/gi, `${home} vs ${away}`);
+  } else {
+    repaired = repaired
+      .replace(/\[object Object\](\s+vs\s+)/gi, `${home}$1`)
+      .replace(/(\s+vs\s+)\[object Object\]/gi, `$1${away}`);
+  }
+  return cleanDisplayText(repaired.replace(/\[object Object\]/g, fallbackTeam));
 }
 
 export function cleanDisplayText(text: unknown, fallback = ''): string {
