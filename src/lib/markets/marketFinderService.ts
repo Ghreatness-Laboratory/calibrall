@@ -2292,19 +2292,34 @@ async function fetchUpcomingWindowFootballFixturesUncached(
 
   const serviceClient = getSupabaseServiceClient();
   if (serviceClient && isRemote) {
-    const { data, error } = await serviceClient
-      .from('fixtures')
-      .select(FIXTURE_READ_COLUMNS)
-      .neq('competition_id', 'comp_nba')
-      .gte('kickoff_time', bounds.startIso)
-      .lt('kickoff_time', bounds.endIso)
-      .gt('kickoff_time', nowIso)
-      .in('status', ['TIMED', 'SCHEDULED'])
-      .order('kickoff_time', { ascending: true })
-      .limit(250);
+    const runQuery = () =>
+      serviceClient
+        .from('fixtures')
+        .select(FIXTURE_READ_COLUMNS)
+        .neq('competition_id', 'comp_nba')
+        .gte('kickoff_time', bounds.startIso)
+        .lt('kickoff_time', bounds.endIso)
+        .gt('kickoff_time', nowIso)
+        .in('status', ['TIMED', 'SCHEDULED'])
+        .order('kickoff_time', { ascending: true })
+        .limit(250);
+
+    let { data, error } = await runQuery();
+    // The database gateway sometimes answers with an HTML error page (timeout or
+    // upstream hiccup). Retry a couple of times before giving up.
+    for (let attempt = 0; error && attempt < 2; attempt++) {
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      ({ data, error } = await runQuery());
+    }
 
     if (error) {
-      throw new Error(`Database error loading Market Finder fixtures: ${error.message}`);
+      const raw = String(error.message || '');
+      const looksLikeHtml = /<\s*(!doctype|html|head|body)/i.test(raw);
+      const detail = looksLikeHtml
+        ? 'the database gateway returned an error page (temporary, please retry)'
+        : raw.replace(/\s+/g, ' ').slice(0, 200);
+      console.error('[MarketFinder] fixtures query failed:', detail);
+      throw new Error(`Database error loading Market Finder fixtures: ${detail}`);
     }
 
     const rows = data || [];
