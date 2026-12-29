@@ -11,7 +11,7 @@
  *   - Selects the winning calibrator per (league, market) strictly by out-of-sample log loss.
  *   - Updates src/lib/basketball/calibratedParams.json with a deterministic calibratorVersion.
  *   - Leagues with < 1,000 finished games keep their existing calibratedParams.json entry untouched.
- *   - When Supabase is configured, persists the refit summary/version to sync_step_state.
+ *   - When Supabase is configured, persists the refit summary/version to calibration_state.
  */
 
 import fs from 'fs';
@@ -213,7 +213,7 @@ async function main() {
 
   const backend = persistenceBackendInfo();
   if (backend.isRemoteSupabase && supabase) {
-    const { error: paramsErr } = await supabase.from('sync_step_state').upsert(
+    const { error: paramsErr } = await supabase.from('calibration_state').upsert(
       {
         step_key: BASKETBALL_CALIBRATION_PARAMS_STEP_KEY,
         status: 'COMPLETED',
@@ -224,16 +224,16 @@ async function main() {
       { onConflict: 'step_key' }
     );
     if (paramsErr) {
-      const msg = `Failed to persist full basketball calibrator params to sync_step_state (${BASKETBALL_CALIBRATION_PARAMS_STEP_KEY}): ${paramsErr.message}`;
+      const msg = `Failed to persist full basketball calibrator params to calibration_state (${BASKETBALL_CALIBRATION_PARAMS_STEP_KEY}): ${paramsErr.message}`;
       if (isProductionRuntime()) throw new Error(msg);
       console.warn(`[bb-cal] ${msg}`);
     } else {
       console.log(
-        `[bb-cal] Persisted full calibrator params (platt/beta/isotonic/stats) to Supabase sync_step_state (${BASKETBALL_CALIBRATION_PARAMS_STEP_KEY}).`
+        `[bb-cal] Persisted full calibrator params (platt/beta/isotonic/stats) to Supabase calibration_state (${BASKETBALL_CALIBRATION_PARAMS_STEP_KEY}).`
       );
     }
 
-    const { error } = await supabase.from('sync_step_state').upsert(
+    const { error } = await supabase.from('calibration_state').upsert(
       {
         step_key: CALIBRATION_STEP_KEY,
         status: 'COMPLETED',
@@ -251,9 +251,9 @@ async function main() {
       { onConflict: 'step_key' }
     );
     if (error) {
-      console.warn(`[bb-cal] sync_step_state upsert warning: ${error.message}`);
+      console.warn(`[bb-cal] calibration_state upsert warning: ${error.message}`);
     } else {
-      console.log(`[bb-cal] Recorded calibration summary in Supabase sync_step_state (${CALIBRATION_STEP_KEY}).`);
+      console.log(`[bb-cal] Recorded calibration summary in Supabase calibration_state (${CALIBRATION_STEP_KEY}).`);
     }
   } else if (isProductionRuntime()) {
     throw new Error('SUPABASE_SERVICE_ROLE_KEY not set — refusing to write calibrator params locally in production.');

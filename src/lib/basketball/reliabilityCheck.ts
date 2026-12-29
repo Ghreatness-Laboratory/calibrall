@@ -102,7 +102,7 @@ async function loadSettledBasketballSamples(): Promise<{
 
     try {
       const { data: paramRow } = await supabase
-        .from('sync_step_state')
+        .from('calibration_state')
         .select('metadata, updated_at')
         .eq('step_key', BASKETBALL_CALIBRATION_PARAMS_STEP_KEY)
         .maybeSingle();
