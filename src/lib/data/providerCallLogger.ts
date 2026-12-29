@@ -899,7 +899,39 @@ export function formatUtcTimeStamp(isoString: string | null | undefined): string
  * Never returns synthetic fixtures; flags `isStaleBeyondLimit` only when stored fixtures
  * are empty or older than `FIXTURE_STALE_LIMIT_MINUTES` (120 minutes).
  */
-export async function getStoredSportFreshness(sport: 'football' | 'basketball'): Promise<{
+type StoredSportFreshness = {
+  fixtureCount: number;
+  newestUpdatedAt: string | null;
+  lastUpdatedFormatted: string;
+  ageMinutes: number | null;
+  isStaleBeyondLimit: boolean;
+  syncState: ProviderSyncStateRecord | null;
+};
+
+// The freshness check runs an exact row count over the whole fixtures table, and every
+// fixtures request used to do it (sometimes twice). Share one result for a short time.
+const FRESHNESS_CACHE_TTL_MS = 60_000;
+const freshnessCache = new Map<string, { at: number; value: StoredSportFreshness }>();
+const freshnessInFlight = new Map<string, Promise<StoredSportFreshness>>();
+
+export async function getStoredSportFreshness(
+  sport: 'football' | 'basketball'
+): Promise<StoredSportFreshness> {
+  const hit = freshnessCache.get(sport);
+  if (hit && Date.now() - hit.at < FRESHNESS_CACHE_TTL_MS) return hit.value;
+  const running = freshnessInFlight.get(sport);
+  if (running) return running;
+  const p = computeStoredSportFreshness(sport)
+    .then((value) => {
+      freshnessCache.set(sport, { at: Date.now(), value });
+      return value;
+    })
+    .finally(() => freshnessInFlight.delete(sport));
+  freshnessInFlight.set(sport, p);
+  return p;
+}
+
+async function computeStoredSportFreshness(sport: 'football' | 'basketball'): Promise<{
   fixtureCount: number;
   newestUpdatedAt: string | null;
   lastUpdatedFormatted: string;
