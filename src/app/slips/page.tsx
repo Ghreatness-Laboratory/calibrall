@@ -1,14 +1,11 @@
 import React from 'react';
 import dynamic from 'next/dynamic';
-import { RecordSkeleton } from '@/components/RouteSkeletons';
+import LogoLoader from '@/components/LogoLoader';
 
 const SlipBuilderView = dynamic(() => import('@/components/slips/SlipBuilderView'), {
   ssr: false,
   loading: () => (
-    <div className="space-y-4 py-2">
-      <div className="h-8 w-48 bg-[var(--surface)] rounded-[10px] animate-pulse" />
-      <RecordSkeleton rows={3} />
-    </div>
+    <LogoLoader size={56} noun="Bet Builder" />
   ),
 });
 

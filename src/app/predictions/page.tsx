@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
+import LogoLoader from '@/components/LogoLoader';
 import { evaluateFixtureMarkets, compareFootballPicksByRank } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import { MarketPrediction, Team } from '@/types';
@@ -765,19 +766,7 @@ export default function PredictionsPage() {
   };
 
   if (isSwitching || isLoading) {
-    return (
-      <div className="space-y-2.5 py-1 animate-pulse">
-        <div className="grid grid-cols-2 gap-2">
-          <div className="h-[44px] bg-[var(--surface)] rounded-[12px]" />
-          <div className="h-[44px] bg-[var(--surface)] rounded-[12px]" />
-        </div>
-        <div className="h-7 w-44 bg-[var(--surface)] rounded-[8px]" />
-        <div className="h-4 w-60 bg-[var(--surface)] rounded-[8px]" />
-        <div className="h-[40px] bg-[var(--surface)] rounded-[12px]" />
-        <div className="h-[36px] w-72 bg-[var(--surface)] rounded-full" />
-        <div className="h-48 bg-[var(--surface)] rounded-[18px] border border-[var(--line)]" />
-      </div>
-    );
+    return <LogoLoader size={56} noun="Analysis" subtitle="Preparing the calibrated picks." />;
   }
 
   const visibleGameCount = isBasketball
