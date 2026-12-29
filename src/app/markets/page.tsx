@@ -29,6 +29,7 @@ import CardsEvidenceRow from '@/components/CardsEvidenceRow';
 import CorrectScoreDetailModal from '@/components/CorrectScoreDetailModal';
 import LogoLoader, { InlineUpdatingLoader } from '@/components/LogoLoader';
 import { cleanDisplayText } from '@/lib/utils/formatText';
+import { useScrollRestoration } from '@/lib/hooks/useScrollRestoration';
 import { cachedFetchJson } from '@/lib/utils/clientFetchCache';
 import {
   DEFAULT_DISPLAY_TIME_ZONE,
@@ -67,6 +68,10 @@ import {
 type MarketsPageMode = MarketFinderViewMode | 'correct_score';
 
 const CLIENT_CACHE_TTL_MS = 120_000;
+// An expired result is still shown straight away on return, then refreshed quietly.
+const CLIENT_STALE_SHOW_MS = 30 * 60_000;
+const marketFinderClientCache = new Map<string, { data: MarketFinderResponse; expiresAt: number }>();
+const correctScoreClientCache = new Map<string, { data: CorrectScoreResponse; expiresAt: number }>();
 const PAGE_SIZE = 20;
 
 function formatKickoffDisplay(iso: string): string {
@@ -166,12 +171,14 @@ export default function MarketFinderPage() {
   const [savedFixtureIds, setSavedFixtureIds] = useState<Set<string>>(new Set());
   const [addedSlipKeys, setAddedSlipKeys] = useState<Set<string>>(new Set());
 
-  const clientCacheRef = useRef<
-    Map<string, { data: MarketFinderResponse; expiresAt: number }>
-  >(new Map());
-  const csClientCacheRef = useRef<
-    Map<string, { data: CorrectScoreResponse; expiresAt: number }>
-  >(new Map());
+  // Module-level maps (not per-mount) so results survive opening a match and coming back.
+  const clientCacheRef = useRef(marketFinderClientCache);
+  const csClientCacheRef = useRef(correctScoreClientCache);
+
+  useScrollRestoration(
+    `markets|${screen}|${viewMode}|${familyId}|${marketCode}|${day}|${league}|${page}`,
+    !isLoading && !csLoading && (Boolean(data) || Boolean(csData))
+  );
 
   useEffect(() => {
     setSavedFixtureIds(new Set(getStoredSavedFixtures()));
@@ -517,7 +524,12 @@ export default function MarketFinderPage() {
       return;
     }
 
-    setIsLoading(true);
+    if (cached && cached.expiresAt + CLIENT_STALE_SHOW_MS > now) {
+      setData(cached.data);
+      setIsLoading(false);
+    } else {
+      setIsLoading(true);
+    }
     setErrorMessage(null);
     try {
       const res = await cachedFetchJson<MarketFinderResponse | { error?: string }>(
@@ -575,7 +587,12 @@ export default function MarketFinderPage() {
       return;
     }
 
-    setCsLoading(true);
+    if (cached && cached.expiresAt + CLIENT_STALE_SHOW_MS > now) {
+      setCsData(cached.data);
+      setCsLoading(false);
+    } else {
+      setCsLoading(true);
+    }
     setCsError(null);
     try {
       const res = await cachedFetchJson<CorrectScoreResponse | { error?: string }>(

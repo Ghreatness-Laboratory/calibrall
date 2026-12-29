@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
+import { useScrollRestoration } from '@/lib/hooks/useScrollRestoration';
 import { evaluateFixtureMarkets, compareFootballPicksByRank } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import { MarketPrediction, Team } from '@/types';
@@ -203,6 +204,11 @@ export default function PredictionsPage() {
     'ALL',
     sport,
     selectedDay
+  );
+
+  useScrollRestoration(
+    `analysis|${sport}|${selectedDay}|${selectedCompIds.join(',')}|${selectedMarketGroup}|${selectedRiskTier}`,
+    !isLoading && fixtures.length > 0
   );
 
   useEffect(() => {
