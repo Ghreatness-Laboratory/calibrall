@@ -90,7 +90,7 @@ export async function loadCalibratedBasketballParamsFromSupabase(): Promise<Cali
     const backend = persistenceBackendInfo();
     if (!backend.isRemoteSupabase || !supabase) return null;
     const { data, error } = await supabase
-      .from('sync_step_state')
+      .from('calibration_state')
       .select('metadata')
       .eq('step_key', BASKETBALL_CALIBRATION_PARAMS_STEP_KEY)
       .maybeSingle();
