@@ -1,6 +1,9 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
+
+// useLayoutEffect warns during server rendering; use it only in the browser.
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import { Fixture, Sport } from '@/types';
 import type { BasketballGameEvaluation } from '@/lib/basketball/picker';
 
@@ -57,13 +60,15 @@ interface SavedFixturesPayload {
 
 const SAVED_FIXTURES_PREFIX = 'calibrall_saved_fixtures_v1:';
 const LIVE_FIXTURES_CLIENT_TTL_MS = 120_000;
+// A cached list older than the TTL is still shown instantly on return (then refreshed quietly).
+const LIVE_FIXTURES_STALE_SHOW_MS = 30 * 60_000;
 const inFlightLiveFixtureRequests = new Map<
   string,
   Promise<{ status: number; ok: boolean; json: any; text: string; swSavedCopyHeader: boolean; swServerError?: string; swServerStatus: number }>
 >();
 const recentLiveFixtureResponses = new Map<
   string,
-  { expiresAt: number; payload: { status: number; ok: boolean; json: any; text: string; swSavedCopyHeader: boolean; swServerError?: string; swServerStatus: number } }
+  { expiresAt: number; staleUntil: number; payload: { status: number; ok: boolean; json: any; text: string; swSavedCopyHeader: boolean; swServerError?: string; swServerStatus: number } }
 >();
 
 async function fetchFixturesDeduplicated(url: string, force: boolean) {
@@ -112,6 +117,7 @@ async function fetchFixturesDeduplicated(url: string, force: boolean) {
         }
         recentLiveFixtureResponses.set(url, {
           expiresAt: Date.now() + LIVE_FIXTURES_CLIENT_TTL_MS,
+          staleUntil: Date.now() + LIVE_FIXTURES_STALE_SHOW_MS,
           payload,
         });
       }
@@ -514,7 +520,7 @@ export function useLiveFixtures(
     await fetchPage(pageRef.current + 1, true, true);
   }, [fetchPage, hasMore, isLoadingMore]);
 
-  useEffect(() => {
+  useIsoLayoutEffect(() => {
     const query = new URLSearchParams();
     query.set('sport', sport);
     query.set('page', '1');
@@ -528,7 +534,9 @@ export function useLiveFixtures(
     if (timeZone) query.set('tz', timeZone);
     const requestUrl = `/api/v1/fixtures?${query.toString()}`;
     const cachedEntry = recentLiveFixtureResponses.get(requestUrl);
-    const hasFreshCache = Boolean(cachedEntry && cachedEntry.expiresAt > Date.now());
+    // Show any recent list straight away (stale-while-revalidate): coming back from a match
+    // analysis must not start from a blank skeleton. load() below refreshes it quietly.
+    const hasFreshCache = Boolean(cachedEntry && cachedEntry.staleUntil > Date.now());
 
     const storageKey = getSavedFixturesKey(sport, normalizedCompId, status, day, view, timeZone);
     const stored = !hasFreshCache ? readSavedFixturesFromStorage(storageKey) : null;
