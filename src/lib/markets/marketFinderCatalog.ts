@@ -717,7 +717,9 @@ export function getMarketFinderCatalog(): MarketFinderFamily[] {
   for (const fam of RAW_MARKET_FINDER_FAMILIES) {
     const filteredVariants = fam.variants.filter(
       (v) =>
-        isOptionTypeEnabled(v.optionType) &&
+        // Highest scoring half is catalogued as disabled for recommendations, but it is shown
+        // in Market Finder as an Experimental market (never as a pick or in slips).
+        (isOptionTypeEnabled(v.optionType) || v.optionType === 'highest_scoring_half') &&
         !isHiddenOrUnsupportedMarketCode(v.marketCode) &&
         !isDisabledForMarketFinder({
           marketCode: v.marketCode,

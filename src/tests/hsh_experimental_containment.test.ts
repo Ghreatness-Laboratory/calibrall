@@ -28,3 +28,11 @@ assert.equal(g.cannotBeTopPick, true);
 
 assert.equal(HSH_EXPERIMENTAL_MIN_PROBABILITY, 0.7);
 console.log('hsh_experimental_containment: ok');
+
+// Market Finder catalogue must list the Highest scoring half pills.
+import { getMarketFinderCatalog } from '../lib/markets/marketFinderCatalog';
+{
+  const codes = getMarketFinderCatalog().flatMap((f) => f.variants.map((v) => v.marketCode));
+  for (const c of ['HSH_1ST', 'HSH_2ND', 'HSH_EQUAL']) assert.ok(codes.includes(c), `${c} must be in the finder catalogue`);
+  console.log('hsh finder catalogue: ok');
+}
