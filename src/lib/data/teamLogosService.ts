@@ -496,7 +496,13 @@ declare global {
     | undefined;
 }
 
-const TEAM_LOGO_CACHE_TTL_MS = 60_000;
+const TEAM_LOGO_CACHE_TTL_MS = 10 * 60_000;
+// Past the TTL the old map is still returned at once while a fresh one loads in the background.
+const TEAM_LOGO_STALE_MAX_MS = 6 * 60 * 60_000;
+let teamLogoLoadInFlight: Promise<{
+  map: Map<string, string>;
+  resolutionMap: Map<string, TeamLogoResolution>;
+}> | null = null;
 
 export function invalidateTeamLogoCache(): void {
   globalThis.__calibrallTeamLogoCache = undefined;
@@ -550,6 +556,24 @@ export function getPreviousVerifiedCrestUrl(teamId: string | null | undefined): 
   return null;
 }
 
+let crestDirListing: { at: number; names: Set<string> } | null = null;
+const CREST_DIR_LISTING_TTL_MS = 5 * 60_000;
+
+async function getCrestDirNames(crestsDir: string): Promise<Set<string>> {
+  if (crestDirListing && Date.now() - crestDirListing.at < CREST_DIR_LISTING_TTL_MS) {
+    return crestDirListing.names;
+  }
+  let names = new Set<string>();
+  try {
+    const entries = await fs.readdir(crestsDir, { withFileTypes: true });
+    names = new Set(entries.filter((e) => e.isFile()).map((e) => e.name));
+  } catch {
+    // directory missing: nothing exists locally
+  }
+  crestDirListing = { at: Date.now(), names };
+  return names;
+}
+
 async function localCrestFileExistsOnDisk(crestPath: string): Promise<boolean> {
   if (!crestPath.startsWith(`/${CRESTS_BUCKET}/`)) return false;
   const relName = crestPath.slice(`/${CRESTS_BUCKET}/`.length).split('?')[0].trim();
@@ -557,16 +581,8 @@ async function localCrestFileExistsOnDisk(crestPath: string): Promise<boolean> {
     return false;
   }
   const crestsDir = path.resolve(process.cwd(), 'public', CRESTS_BUCKET);
-  const fullPath = path.resolve(crestsDir, relName);
-  if (!fullPath.startsWith(crestsDir + path.sep)) {
-    return false;
-  }
-  try {
-    const stat = await fs.stat(fullPath);
-    return stat.isFile() && stat.size > 0;
-  } catch {
-    return false;
-  }
+  // One directory listing for all teams instead of a file lookup per team.
+  return (await getCrestDirNames(crestsDir)).has(relName);
 }
 
 /**
@@ -1683,9 +1699,27 @@ async function loadTeamLogoCaches(): Promise<{
   resolutionMap: Map<string, TeamLogoResolution>;
 }> {
   const cached = globalThis.__calibrallTeamLogoCache;
-  if (cached && Date.now() - cached.loadedAt < TEAM_LOGO_CACHE_TTL_MS) {
+  const age = cached ? Date.now() - cached.loadedAt : Infinity;
+  if (cached && age < TEAM_LOGO_CACHE_TTL_MS) {
     return { map: cached.map, resolutionMap: cached.resolutionMap };
   }
+  if (!teamLogoLoadInFlight) {
+    teamLogoLoadInFlight = rebuildTeamLogoCaches().finally(() => {
+      teamLogoLoadInFlight = null;
+    });
+  }
+  // Serve the previous map straight away while a fresh one builds (unless it is very old).
+  if (cached && age < TEAM_LOGO_STALE_MAX_MS) {
+    teamLogoLoadInFlight.catch(() => {});
+    return { map: cached.map, resolutionMap: cached.resolutionMap };
+  }
+  return teamLogoLoadInFlight;
+}
+
+async function rebuildTeamLogoCaches(): Promise<{
+  map: Map<string, string>;
+  resolutionMap: Map<string, TeamLogoResolution>;
+}> {
 
   const map = new Map<string, string>();
   const resolutionMap = new Map<string, TeamLogoResolution>();
