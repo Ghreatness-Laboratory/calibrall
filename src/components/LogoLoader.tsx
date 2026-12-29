@@ -50,13 +50,17 @@ export default function LogoLoader({
     if (elapsedSeconds > 20) {
       statusTitle = 'Could not load. Check your connection.';
     } else if (elapsedSeconds >= 10) {
-      statusTitle = 'It might take a while. Thanks for your patience.';
+      statusTitle = 'This is taking longer than usual. Please be patient.';
     } else if (elapsedSeconds >= 4) {
-      statusTitle = 'Still loading. This can take a moment on slow connections.';
+      statusTitle = 'Still loading. Please be patient.';
     } else {
-      statusTitle = `${noun} will load soon`;
+      statusTitle = `Loading ${noun.toLowerCase()}`;
     }
   }
+  const patienceLine =
+    isTimed && elapsedSeconds <= 20
+      ? subtitle || 'Please be patient, this can take a moment.'
+      : subtitle;
 
   const showRetryButton = isTimed && elapsedSeconds >= 10;
 
@@ -111,14 +115,14 @@ export default function LogoLoader({
           <p className="font-display text-[15px] font-semibold text-[var(--text)] leading-snug">
             {statusTitle}
           </p>
-          {subtitle && (
+          {patienceLine && (
             <p className="text-[12.5px] text-[var(--text-2)] leading-snug">
-              {subtitle}
+              {patienceLine}
             </p>
           )}
           <span
             aria-hidden="true"
-            className="text-[11.5px] font-medium text-[var(--text-3)] tabular-nums pt-0.5"
+            className="text-[13px] font-semibold text-[var(--text-2)] tabular-nums pt-0.5"
             data-testid="loader-elapsed-seconds"
           >
             {elapsedSeconds}s

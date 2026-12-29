@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
+import LogoLoader from '@/components/LogoLoader';
 import type { CalibratedBasketballParamsFile } from '@/lib/basketball/calibration';
 import {
   BASKETBALL_CATEGORY_LABELS,
@@ -20,7 +21,9 @@ import type {
 import SupportReminderCard from '@/components/SupportReminderCard';
 
 const SectionSkeleton = () => (
-  <div className="h-40 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+  <div className="rounded-[18px] bg-[var(--surface)] border border-[var(--line)] py-8 flex justify-center">
+    <LogoLoader size={36} label="Loading" />
+  </div>
 );
 
 const PerformanceChart = dynamic(() => import('@/components/PerformanceChart'), {

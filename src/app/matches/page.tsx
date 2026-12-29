@@ -5,6 +5,7 @@ import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useSport } from '@/lib/context/SportContext';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
+import LogoLoader from '@/components/LogoLoader';
 import { useScrollRestoration } from '@/lib/hooks/useScrollRestoration';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
@@ -968,15 +969,7 @@ function MatchesPageInner() {
   }, [selectedDates.length, activeDateSummary, activeLeagueNames, selectedStatus, debouncedSearchQuery, activeTab]);
 
   if (isSwitching) {
-    return (
-      <div className="space-y-4 py-2 animate-pulse">
-        <div className="h-4 w-32 bg-[var(--surface)] rounded-[8px]" />
-        <div className="h-8 w-40 bg-[var(--surface)] rounded-[8px]" />
-        <div className="h-11 bg-[var(--surface)] rounded-[12px]" />
-        <div className="h-48 bg-[var(--surface)] rounded-[18px]" />
-        <div className="h-48 bg-[var(--surface)] rounded-[18px]" />
-      </div>
-    );
+    return <LogoLoader size={56} noun="Fixtures" />;
   }
 
   const displayedCount = isBasketball
@@ -1734,31 +1727,7 @@ function MatchesPageInner() {
 
       {/* Fixtures List / Skeleton Loaders */}
       {isLoading ? (
-        <div className="space-y-3" aria-busy="true" aria-label="Loading fixtures">
-          {[1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="bg-[var(--surface)] rounded-[18px] border border-[var(--line)] animate-pulse p-4 space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <div className="h-3.5 w-36 bg-[var(--surface-2)] rounded" />
-                <div className="h-3.5 w-14 bg-[var(--surface-2)] rounded" />
-              </div>
-              <div className="space-y-2.5">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-full bg-[var(--surface-2)]" />
-                  <div className="h-4 w-44 bg-[var(--surface-2)] rounded" />
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-full bg-[var(--surface-2)]" />
-                  <div className="h-4 w-40 bg-[var(--surface-2)] rounded" />
-                </div>
-              </div>
-              <div className="h-24 bg-[var(--surface-2)] rounded-[12px]" />
-              <div className="h-5 w-32 bg-[var(--surface-2)] rounded" />
-            </div>
-          ))}
-        </div>
+        <LogoLoader size={56} noun="Fixtures" subtitle="Getting the matches and picks." />
       ) : isMultiSport ? (
         filteredAllSports.length > 0 ? (
           (() => {
@@ -1947,11 +1916,7 @@ function MatchesPageInner() {
                   </button>
                 </div>
                 {isLoadingNextGames ? (
-                  <div className="space-y-2.5 animate-pulse">
-                    {[1, 2].map((i) => (
-                      <div key={i} className="h-32 rounded-[18px] bg-[var(--surface)] border border-[var(--line)]" />
-                    ))}
-                  </div>
+                  <LogoLoader size={40} label="Loading next games" />
                 ) : nextGames.length > 0 ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {nextGames.map((f) => (
@@ -2158,13 +2123,7 @@ function MatchesPageInner() {
 export default function MatchesPage() {
   return (
     <Suspense
-      fallback={
-        <div className="space-y-4 py-2 animate-pulse">
-          <div className="h-8 w-40 bg-[var(--surface)] rounded-[8px]" />
-          <div className="h-11 bg-[var(--surface)] rounded-[12px]" />
-          <div className="h-48 bg-[var(--surface)] rounded-[18px]" />
-        </div>
-      }
+      fallback={<LogoLoader size={56} noun="Fixtures" />}
     >
       <MatchesPageInner />
     </Suspense>

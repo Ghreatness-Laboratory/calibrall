@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
+import LogoLoader from '@/components/LogoLoader';
 import { useParams } from 'next/navigation';
 import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
@@ -46,7 +47,9 @@ import { getFixtureLineupState } from '@/lib/data/lineupsService';
 import { forwardPickLedger } from '@/lib/prediction/forwardPickLedger';
 
 const PanelSkeleton = () => (
-  <div className="h-44 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] animate-pulse" />
+  <div className="rounded-[18px] bg-[var(--surface)] border border-[var(--line)] py-8 flex justify-center">
+    <LogoLoader size={36} label="Loading" />
+  </div>
 );
 
 const MarketComparisonTable = dynamic(() => import('@/components/MarketComparisonTable'), {

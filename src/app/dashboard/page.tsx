@@ -213,10 +213,7 @@ export default function DashboardPage() {
 
   if (isSwitching || (isLoading && fixtures.length === 0)) {
     return (
-      <div className="space-y-4 py-4">
-        <div className="h-8 w-64 bg-[var(--surface)] rounded-[10px] animate-pulse" />
-        <FixtureListSkeleton cards={3} />
-      </div>
+      <FixtureListSkeleton />
     );
   }
 
