@@ -5,6 +5,7 @@ import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { getFixtureStatistics, buildFixtureContextFromStats } from '@/lib/data/fixtureStatisticsClient';
 import { useSport } from '@/lib/context/SportContext';
 import { useLiveFixtures } from '@/lib/hooks/useLiveFixtures';
+import { useScrollRestoration } from '@/lib/hooks/useScrollRestoration';
 import { evaluateFixtureMarkets } from '@/lib/prediction/marketSelection';
 import { applyCanonicalTopPick } from '@/lib/prediction/canonicalHeadlinePick';
 import {
@@ -424,6 +425,12 @@ function MatchesPageInner() {
     50,
     activeTab,
     tzHydrated ? clientTz : undefined
+  );
+
+  // Coming back from a match analysis returns to the same place in the list.
+  useScrollRestoration(
+    `${pathname}?${searchParams.toString()}|${sport}|${activeTab}`,
+    !isLoading && fixtures.length > 0
   );
 
   const buildFilterableBbItem = useCallback((f: Fixture) => {
