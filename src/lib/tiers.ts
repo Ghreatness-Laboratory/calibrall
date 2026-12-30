@@ -1,5 +1,6 @@
 import {
   ADMIN_OVERRIDE_RULE,
+  UPGRADE_MIN_CHARGE_NGN,
   FREE_DAILY_SUMMARY_LIMIT,
   FREE_PLAN_VISIBLE_LIMITS,
   FREE_VISIBLE_DIVISOR,
@@ -324,173 +325,115 @@ export function getSlipScannerTierPolicy(
   };
 }
 
-export interface PlanUpgradeQuote {
-  targetPlan: PaidPlanId;
-  currentPlan: AccountTierId;
-  kind: 'new' | 'renewal' | 'upgrade' | 'downgrade' | 'current';
-  fullAmountNgn: number;
-  creditNgn: number;
-  chargeAmountNgn: number;
-  chargeAmountKobo: number;
-  daysRemaining: number;
-  summary: string;
-}
-
 export function calculatePlanUpgradeQuote(input: {
-  currentTier: AccountTierId | string | null | undefined;
-  targetPlan: PaidPlanId;
-  tierExpiresAt?: string | null;
-  now?: Date;
-}): PlanUpgradeQuote {
-  const currentKey = (String(input.currentTier || 'free').toLowerCase() as AccountTierId);
-  const currentPlan: AccountTierId = PLANS[currentKey] ? currentKey : 'free';
-  const target = PLANS[input.targetPlan];
-  const current = PLANS[currentPlan];
-  const nowMs = (input.now ?? new Date()).getTime();
-  const expMs = input.tierExpiresAt ? new Date(input.tierExpiresAt).getTime() : 0;
-  const daysRemaining = expMs > nowMs ? Math.max(0, Math.ceil((expMs - nowMs) / MS_PER_DAY)) : 0;
-
-  if (currentPlan === 'free' || daysRemaining === 0) {
-    return {
-      targetPlan: input.targetPlan,
-      currentPlan,
-      kind: 'new',
-      fullAmountNgn: target.monthlyPriceNgn,
-      creditNgn: 0,
-      chargeAmountNgn: target.monthlyPriceNgn,
-      chargeAmountKobo: target.amountKobo,
-      daysRemaining: 0,
-      summary: `${formatNaira(target.monthlyPriceNgn)} for ${PLAN_PERIOD_DAYS} days.`,
-    };
-  }
-
-  if (currentPlan === input.targetPlan) {
-    return {
-      targetPlan: input.targetPlan,
-      currentPlan,
-      kind: 'renewal',
-      fullAmountNgn: target.monthlyPriceNgn,
-      creditNgn: 0,
-      chargeAmountNgn: target.monthlyPriceNgn,
-      chargeAmountKobo: target.amountKobo,
-      daysRemaining,
-      summary: `Renew ${target.name} for another ${PLAN_PERIOD_DAYS} days.`,
-    };
-  }
-
-  if (getTierRank(input.targetPlan) > getTierRank(currentPlan)) {
-    const rawCredit = Math.round((current.monthlyPriceNgn * Math.min(daysRemaining, PLAN_PERIOD_DAYS)) / PLAN_PERIOD_DAYS);
-    const chargeNgn = Math.max(100, target.monthlyPriceNgn - rawCredit);
-    return {
-      targetPlan: input.targetPlan,
-      currentPlan,
-      kind: 'upgrade',
-      fullAmountNgn: target.monthlyPriceNgn,
-      creditNgn: Math.max(0, target.monthlyPriceNgn - chargeNgn),
-      chargeAmountNgn: chargeNgn,
-      chargeAmountKobo: Math.round(chargeNgn * 100),
-      daysRemaining,
-      summary: `Upgrade to ${target.name} (${formatNaira(chargeNgn)} after prorated credit).`,
-    };
-  }
-
+  currentTier: PaidPlanId;
+  targetTier: PaidPlanId;
+  tierExpiresAt: string;
+  nowMs?: number;
+}) {
+  const nowMs = input.nowMs ?? Date.now();
+  const basePriceNgn = TIER_RULES[input.targetTier].monthlyPriceNgn;
+  const currentPriceNgn = TIER_RULES[input.currentTier].monthlyPriceNgn;
+  const expMs = Date.parse(input.tierExpiresAt);
+  const remainingDays = Number.isFinite(expMs) && expMs > nowMs
+    ? Math.min(PLAN_PERIOD_DAYS, Math.max(0, (expMs - nowMs) / MS_PER_DAY))
+    : 0;
+  const remainingWholeDays = Math.ceil(remainingDays);
+  const creditNgn = Math.round((currentPriceNgn * remainingDays) / PLAN_PERIOD_DAYS);
+  const chargeNgn = Math.max(UPGRADE_MIN_CHARGE_NGN, basePriceNgn - creditNgn);
+  const newExpiryIso = new Date(nowMs + PLAN_PERIOD_DAYS * MS_PER_DAY).toISOString();
   return {
-    targetPlan: input.targetPlan,
-    currentPlan,
-    kind: 'downgrade',
-    fullAmountNgn: target.monthlyPriceNgn,
-    creditNgn: 0,
-    chargeAmountNgn: target.monthlyPriceNgn,
-    chargeAmountKobo: target.amountKobo,
-    daysRemaining,
-    summary: `Downgrade takes effect at the end of your current cycle.`,
+    basePriceNgn,
+    creditNgn,
+    chargeNgn,
+    chargeKobo: chargeNgn * 100,
+    remainingDays,
+    remainingWholeDays,
+    newExpiryIso,
   };
 }
 
-export interface PaidRenewalBannerState {
-  show: boolean;
-  tone: 'warn' | 'danger' | 'info';
-  title: string;
-  body: string;
-  daysRemaining: number | null;
-  isExpiringSoon: boolean;
-  isExpired: boolean;
-}
-
 export function getPaidRenewalBannerState(input: {
-  entitlementStatus?: string | null;
-  tier?: string | null;
+  tier?: AccountTierId | string | null;
+  storedTier?: AccountTierId | string | null;
   tierExpiresAt?: string | null;
   cancelAtPeriodEnd?: boolean;
-  now?: Date;
-}): PaidRenewalBannerState {
-  const tier = String(input.tier || 'free').toLowerCase();
-  if (!isPaidPlanId(tier)) {
+  entitlementStatus?: string | null;
+  isAdmin?: boolean;
+  nowMs?: number;
+  [key: string]: any;
+}) {
+  const nowMs = input.nowMs ?? Date.now();
+  const tier = String(input.storedTier ?? input.tier ?? 'free').toLowerCase() as AccountTierId;
+  if (input.isAdmin || !isPaidPlanId(tier) || !input.tierExpiresAt) {
     return {
       show: false,
-      tone: 'info',
-      title: '',
-      body: '',
-      daysRemaining: null,
-      isExpiringSoon: false,
-      isExpired: input.entitlementStatus === 'expired',
-    };
-  }
-  const nowMs = (input.now ?? new Date()).getTime();
-  const expMs = input.tierExpiresAt ? new Date(input.tierExpiresAt).getTime() : 0;
-  if (!expMs || Number.isNaN(expMs)) {
-    return {
-      show: false,
-      tone: 'info',
-      title: '',
-      body: '',
-      daysRemaining: null,
-      isExpiringSoon: false,
-      isExpired: false,
-    };
-  }
-  const daysRemaining = Math.ceil((expMs - nowMs) / MS_PER_DAY);
-  if (daysRemaining <= 0) {
-    return {
-      show: true,
-      tone: 'danger',
-      title: `${PLANS[tier].name} plan expired`,
-      body: 'Renew your plan to restore full fixture and tool access.',
+      showRenewalBanner: false,
+      showRenewButton: false,
+      severity: 'none' as const,
+      tone: 'neutral' as const,
       daysRemaining: 0,
-      isExpiringSoon: false,
-      isExpired: true,
+      expired: false,
+      label: '',
+      message: '',
     };
   }
-  if (input.cancelAtPeriodEnd) {
+  const expMs = Date.parse(input.tierExpiresAt);
+  if (!Number.isFinite(expMs)) {
     return {
-      show: true,
-      tone: 'warn',
-      title: `${PLANS[tier].name} ends in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}`,
-      body: 'Renewal is cancelled. You keep access until the end of your current period.',
-      daysRemaining,
-      isExpiringSoon: daysRemaining <= 5,
-      isExpired: false,
+      show: false,
+      showRenewalBanner: false,
+      showRenewButton: false,
+      severity: 'none' as const,
+      tone: 'neutral' as const,
+      daysRemaining: 0,
+      expired: false,
+      label: '',
+      message: '',
     };
   }
-  if (daysRemaining <= 5) {
+  const diffMs = expMs - nowMs;
+  if (diffMs <= 0) {
+    const msg = `Your ${TIER_RULES[tier].name} plan has expired. Renew to restore full access.`;
     return {
       show: true,
-      tone: 'warn',
-      title: `${PLANS[tier].name} expires in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}`,
-      body: 'Renew manually before expiry to avoid losing access.',
+      showRenewalBanner: true,
+      showRenewButton: true,
+      severity: 'expired' as const,
+      tone: 'red' as const,
+      daysRemaining: 0,
+      expired: true,
+      label: msg,
+      message: msg,
+    };
+  }
+  const daysRemaining = Math.ceil(diffMs / MS_PER_DAY);
+  if (daysRemaining <= 7) {
+    const msg = input.cancelAtPeriodEnd
+      ? `Your ${TIER_RULES[tier].name} plan ends in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}.`
+      : `Your ${TIER_RULES[tier].name} plan expires in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}. Renew early to avoid interruption.`;
+    return {
+      show: true,
+      showRenewalBanner: true,
+      showRenewButton: true,
+      severity: 'warning' as const,
+      tone: 'warn' as const,
       daysRemaining,
-      isExpiringSoon: true,
-      isExpired: false,
+      expired: false,
+      label: msg,
+      message: msg,
     };
   }
   return {
     show: false,
-    tone: 'info',
-    title: '',
-    body: '',
+    showRenewalBanner: false,
+    showRenewButton: false,
+    severity: 'none' as const,
+    tone: 'neutral' as const,
     daysRemaining,
-    isExpiringSoon: false,
-    isExpired: false,
+    expired: false,
+    label: '',
+    message: '',
   };
 }
 

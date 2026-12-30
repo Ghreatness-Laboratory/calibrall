@@ -123,19 +123,33 @@ export function isSupabaseUserConfirmed(user: {
   return Boolean(user?.email_confirmed_at || user?.confirmed_at);
 }
 
-export function evaluateDuePendingTierTransition(profile: {
-  tier?: AccountTier | string | null;
-  tierExpiresAt?: string | null;
-  pendingTier?: AccountTier | string | null;
-  pendingTierEffectiveAt?: string | null;
-}, now = new Date()): { due: boolean; nextTier: AccountTier } {
+export function evaluateDuePendingTierTransition(
+  profile: {
+    role?: AccountRole | string | null;
+    tier?: AccountTier | string | null;
+    tierExpiresAt?: string | null;
+    pendingTier?: AccountTier | string | null;
+    pendingTierEffectiveAt?: string | null;
+  },
+  now: Date | number = Date.now()
+): { due: boolean; nextTier: AccountTier; nextEffectiveAt: string | null } {
+  // Callers pass either a Date or a millisecond timestamp.
+  const nowMs = now instanceof Date ? now.getTime() : Number(now);
   const current = normalizeTier(profile.tier);
-  const pending = normalizePendingTier(profile.pendingTier);
-  const eff = profile.pendingTierEffectiveAt ? new Date(profile.pendingTierEffectiveAt).getTime() : 0;
-  if (pending && eff > 0 && eff <= now.getTime()) {
-    return { due: true, nextTier: pending };
+  if (normalizeRole(profile.role) === 'admin') {
+    return { due: false, nextTier: current, nextEffectiveAt: null };
   }
-  return { due: false, nextTier: current };
+  const pending = normalizePendingTier(profile.pendingTier);
+  // A scheduled downgrade takes effect on its own date, or when the paid period ends.
+  const effIso = profile.pendingTierEffectiveAt || profile.tierExpiresAt || null;
+  if (!pending || !effIso) {
+    return { due: false, nextTier: current, nextEffectiveAt: null };
+  }
+  const effMs = Date.parse(effIso);
+  if (Number.isFinite(effMs) && effMs <= nowMs) {
+    return { due: true, nextTier: pending, nextEffectiveAt: null };
+  }
+  return { due: false, nextTier: current, nextEffectiveAt: effIso };
 }
 
 export function getEntitlements(

@@ -21,3 +21,17 @@ assert.equal(getEntitlements({ ...base, suspended: true }, { now }).entitlements
 assert.equal(getEntitlements({ ...base, role: 'admin' }, { now }).isAdmin, true);
 assert.equal(normalizeTier('BASIC'), 'basic');
 console.log('server_auth_rules: ok');
+
+// Scheduled downgrades: callers pass a millisecond timestamp or a Date, admins are exempt,
+// and a pending tier falls due when the paid period ends if no explicit date is set.
+import { evaluateDuePendingTierTransition } from '../lib/supabase/serverAuth';
+{
+  const nowMs = Date.parse('2026-12-29T12:00:00Z');
+  const past = '2026-12-28T00:00:00Z', future = '2027-01-10T00:00:00Z';
+  assert.equal(evaluateDuePendingTierTransition({ role: 'user', tier: 'premium', pendingTier: 'pro', pendingTierEffectiveAt: past }, nowMs).due, true);
+  assert.equal(evaluateDuePendingTierTransition({ role: 'user', tier: 'premium', pendingTier: 'pro', pendingTierEffectiveAt: past }, new Date(nowMs)).nextTier, 'pro');
+  assert.equal(evaluateDuePendingTierTransition({ role: 'user', tier: 'premium', pendingTier: 'pro', tierExpiresAt: past }, nowMs).due, true);
+  assert.equal(evaluateDuePendingTierTransition({ role: 'user', tier: 'premium', pendingTier: 'pro', tierExpiresAt: future }, nowMs).due, false);
+  assert.equal(evaluateDuePendingTierTransition({ role: 'admin', tier: 'premium', pendingTier: 'pro', pendingTierEffectiveAt: past }, nowMs).due, false);
+  console.log('pending tier transition: ok');
+}
