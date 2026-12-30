@@ -428,6 +428,7 @@ export default function Navbar() {
                   { label: 'Home', href: '/' },
                   { label: 'About', href: '/about' },
                   { label: 'Creators', href: '/creators' },
+                  { label: 'Support Calibrall', href: '/support' },
                 ].map((item) => {
                   const active = pathname === item.href;
                   return (
