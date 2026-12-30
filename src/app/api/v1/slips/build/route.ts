@@ -16,6 +16,7 @@ import {
 } from '@/lib/auth/tierAccess';
 import { loadAndBuildSlipCandidates } from '@/lib/slips/candidateBuilder';
 import { searchSlipsWithStats } from '@/lib/slips/slipSearch';
+import { diversifySlips } from '@/lib/slips/slipVariety';
 import {
   getSlipBuildUsageToday,
   incrementSlipBuildUsageToday,
@@ -347,6 +348,7 @@ export async function POST(request: Request) {
         riskLevel,
         maxPriceAgeMinutes: SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes,
       },
+      maxResults: 5,
       timeBudgetMs: Math.max(1_000, Math.min(3_500, buildDeadlineMs - Date.now())),
     });
 
@@ -423,8 +425,15 @@ export async function POST(request: Request) {
           )
         : null;
 
+    // Spread users across equally strong slips (within 2 points of the best). Same user and day
+    // gives a stable choice; each rebuild that day rotates to the next near-equal slip.
+    const variedSlips = diversifySlips(searchResult.slips, {
+      seed: `${auth.session.user.id}:${dateIso}:${rawTarget}:${riskLevel}`,
+      rotation: usedToday,
+    });
+
     const cappedSlips = applyFreeTierCapToSlips(
-      searchResult.slips,
+      variedSlips,
       auth.session.effectiveTier,
       { isAdmin: Boolean(auth.session.isAdmin) }
     );
