@@ -9,6 +9,7 @@ import {
 } from '@/lib/supabase/client';
 import {
   evaluateDuePendingTierTransition,
+  type ServerProfileRecord,
   getEntitlements,
   getServerSupabaseConfig,
   getSupabaseServiceClient,
@@ -217,14 +218,18 @@ function mapSqliteUserRow(r: any): AdminUserRecord {
   const cancelAtPeriodEnd = Boolean(r.cancel_at_period_end === 1 || r.cancel_at_period_end === true);
   const trialStartedAt = r.trial_started_at ? String(r.trial_started_at) : null;
   const trialEndsAt = r.trial_ends_at ? String(r.trial_ends_at) : null;
-  const ent = getEntitlements({
-    role,
-    tier,
-    tierExpiresAt,
-    trialStartedAt,
-    trialEndsAt,
-    emailConfirmed: true,
-  });
+  const entResult = getEntitlements(
+    {
+      role,
+      tier,
+      tierExpiresAt,
+      trialStartedAt,
+      trialEndsAt,
+      suspended: Boolean(r.suspended === true || r.suspended === 1),
+    } as unknown as ServerProfileRecord,
+    { emailConfirmed: true }
+  );
+  const ent = entResult.entitlements;
 
   return {
     id: String(r.id),
@@ -289,14 +294,18 @@ function mapSupabaseProfileRow(r: any): AdminUserRecord {
       ? String(r.trial_ends_at)
       : null;
   const emailConfirmedAt = r.emailConfirmedAt ? String(r.emailConfirmedAt) : null;
-  const ent = getEntitlements({
-    role,
-    tier,
-    tierExpiresAt,
-    trialStartedAt,
-    trialEndsAt,
-    emailConfirmed: true,
-  });
+  const entResult = getEntitlements(
+    {
+      role,
+      tier,
+      tierExpiresAt,
+      trialStartedAt,
+      trialEndsAt,
+      suspended: Boolean(r.suspended === true || r.suspended === 1),
+    } as unknown as ServerProfileRecord,
+    { emailConfirmed: true }
+  );
+  const ent = entResult.entitlements;
 
   return {
     id: String(r.id),
