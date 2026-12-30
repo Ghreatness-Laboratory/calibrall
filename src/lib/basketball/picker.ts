@@ -699,7 +699,7 @@ export function evaluateBasketballGameMarkets(params: {
           null
         ),
         abstainReason: null,
-        lineLadder: lineLadder.slice(0, 8),
+        lineLadder: lineLadder.slice(0, 14),
       });
       continue;
     }
@@ -973,7 +973,7 @@ export function evaluateBasketballGameMarkets(params: {
           null
         ),
         abstainReason: null,
-        lineLadder: lineLadder.slice(0, 8),
+        lineLadder: lineLadder.slice(0, 14),
       });
     }
   }
