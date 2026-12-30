@@ -2900,6 +2900,68 @@ export function selectDiversifiedSlatePicks<T extends SlatePickCandidate>(
     }
   }
 
+  // Soft variety cap across the statistic markets (corners, bookings, shots, shots on target).
+  // These markets often clear the 70% gate more easily than results or goals, so together they can
+  // crowd out everything else. They may fill at most half of the day's headline picks. A pick is only
+  // swapped for another qualifying pick (same gates). If no qualifying alternative exists the pick stays.
+  const STAT_FAMILIES = new Set<string>(['corners', 'bookings', 'total_shots', 'team_shots', 'total_sot', 'team_sot']);
+  const MAX_STAT_GROUP_SHARE = 0.5;
+  for (let iter = 0; iter < result.length; iter++) {
+    const active = result.filter(r => r.topPick !== null);
+    if (active.length < 4) break;
+    const statCap = Math.max(1, Math.floor(active.length * MAX_STAT_GROUP_SHARE));
+    const statHolders = active.filter(r => STAT_FAMILIES.has(getFamily(r.topPick!)));
+    if (statHolders.length <= statCap) break;
+
+    const slateCap = Math.max(1, Math.floor(active.length * maxFamilyShare));
+    const countMarket = (code: string) => active.filter(r => r.topPick!.marketCode === code).length;
+    const countFamily = (fam: string) => active.filter(r => getFamily(r.topPick!) === fam).length;
+    const countLeagueMarket = (league: string | undefined, code: string) =>
+      league ? active.filter(r => r.competitionCode === league && r.topPick!.marketCode === code).length : 0;
+
+    const holders = statHolders
+      .filter(h => !h.locked)
+      .sort((a, b) => pickStrength(a.topPick!) - pickStrength(b.topPick!));
+
+    let swapped = false;
+    for (const holder of holders) {
+      const currentCode = holder.topPick!.marketCode;
+      const alternatives = holder.predictions
+        .filter(p => {
+          if (p.marketCode === currentCode) return false;
+          const altFam = getFamily(p);
+          if (STAT_FAMILIES.has(altFam)) return false;
+          if (!isEligibleAlternative(p)) return false;
+          if (countMarket(p.marketCode) >= slateCap) return false;
+          if (countFamily(altFam) >= slateCap) return false;
+          if (countLeagueMarket(holder.competitionCode, p.marketCode) >= MAX_IDENTICAL_PER_LEAGUE) return false;
+          return true;
+        })
+        .sort(compareFootballPicksByRank);
+      if (alternatives.length === 0) continue;
+
+      const chosen = alternatives[0];
+      const hasFreshAltPrice = Boolean(chosen.marketOdds && chosen.marketOdds > 1.01);
+      const cappedTier = !hasFreshAltPrice && chosen.confidenceTier === 'HIGH' ? 'MEDIUM' : chosen.confidenceTier;
+      const reason =
+        'Featured to keep variety: corners, cards and shots together fill at most half of the day\'s headline picks. ' +
+        'This pick also cleared the 70% gate.';
+      holder.predictions = holder.predictions.map(p => ({
+        ...p,
+        isTopPick: p.marketCode === chosen.marketCode,
+        ...(p.marketCode === chosen.marketCode
+          ? { confidenceTier: cappedTier, headlineSelectionReason: reason }
+          : {}),
+      }));
+      holder.topPick =
+        holder.predictions.find(p => p.marketCode === chosen.marketCode) ||
+        { ...chosen, confidenceTier: cappedTier, isTopPick: true, headlineSelectionReason: reason };
+      swapped = true;
+      break;
+    }
+    if (!swapped) break;
+  }
+
   return result;
 }
 
