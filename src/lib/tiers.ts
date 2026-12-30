@@ -290,7 +290,7 @@ export function getSlipBuilderTierPolicy(
       : ['safe', 'balanced', 'bold'];
   return {
     tier: plan.id,
-    enabled: isPaid || plan.id === 'free',
+    enabled: plan.id === 'free' || (isPaid && plan.slipBuilderDailyLimit > 0),
     allowBold: plan.id === 'pro' || plan.id === 'premium',
     allowMultiSport: plan.id === 'pro' || plan.id === 'premium',
     bestPriceComparison: plan.id === 'pro' || plan.id === 'premium',

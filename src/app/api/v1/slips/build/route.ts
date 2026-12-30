@@ -188,7 +188,7 @@ export async function POST(request: Request) {
     if (!policy.enabled || policy.dailyBuildLimit <= 0) {
       return NextResponse.json(
         {
-          error: 'Slip Builder is available on Basic, Pro, and Premium plans.',
+          error: 'Slip Builder is available on Pro and Premium plans.',
           code: 'TIER_SLIP_BUILDER_REQUIRED',
           tierRestricted: true,
           quota: buildQuotaPayload(policy, usedToday),
