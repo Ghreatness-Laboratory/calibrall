@@ -290,12 +290,12 @@ export function getSlipBuilderTierPolicy(
       : ['safe', 'balanced', 'bold'];
   return {
     tier: plan.id,
-    enabled: isPaid || plan.id === 'free',
+    enabled: plan.slipBuilderDailyLimit > 0,
     allowBold: plan.id === 'pro' || plan.id === 'premium',
     allowMultiSport: plan.id === 'pro' || plan.id === 'premium',
     bestPriceComparison: plan.id === 'pro' || plan.id === 'premium',
     capByVisibleFormula: !isPaid,
-    dailyBuildLimit: isPaid ? plan.slipBuilderDailyLimit : FREE_VISIBLE_MIN,
+    dailyBuildLimit: plan.slipBuilderDailyLimit,
     allowedStyles,
     maxTargetOdds: plan.id === 'premium' ? 10000 : plan.id === 'pro' ? 100 : plan.id === 'basic' ? 25 : 5,
     maxLegs: plan.id === 'premium' ? 30 : plan.id === 'pro' ? 15 : plan.id === 'basic' ? 8 : FREE_VISIBLE_MAX,
