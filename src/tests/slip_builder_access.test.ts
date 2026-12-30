@@ -11,9 +11,11 @@ for (const tier of ['free', 'basic', 'pro', 'premium', undefined, null, 'garbage
   assert.equal(getSlipScannerTierPolicy(tier as any, true).enabled, true);
 }
 
-// Free users: locked. Paid users: enabled.
-assert.equal(getSlipBuilderTierPolicy('free', false).enabled, false);
-for (const tier of ['basic', 'pro', 'premium']) {
+// Free and Basic: locked. Pro and Premium: enabled.
+for (const tier of ['free', 'basic']) {
+  assert.equal(getSlipBuilderTierPolicy(tier, false).enabled, false, `${tier} must be locked`);
+}
+for (const tier of ['pro', 'premium']) {
   const p = getSlipBuilderTierPolicy(tier, false);
   assert.equal(p.enabled, true, `${tier} must be enabled`);
   assert.ok(p.dailyBuildLimit > 0);
