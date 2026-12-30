@@ -7,6 +7,9 @@ export interface CompanyInfo {
   location: string;
   website: string;
   logo: string;
+  /** Headline counts shown in the company card. Set by the owner; may exceed the cards listed below. */
+  productCount?: number;
+  serviceCount?: number;
 }
 
 export interface WhatWeDoItem {
@@ -70,7 +73,9 @@ export const creators: CreatorsConfig = {
     founded: '2024',
     location: '',
     website: '',
-    logo: '',
+    logo: '/assets/ghreatnesslabs-logo.png',
+    productCount: 13,
+    serviceCount: 18,
   },
   audiences: ['Tech startups', 'Small businesses', 'Companies'],
   whatWeDo: [

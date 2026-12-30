@@ -136,7 +136,7 @@ export default function CreatorsPage() {
                 width={48}
                 height={48}
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-contain"
+                className="w-full h-full object-contain p-2"
               />
             </div>
           ) : (
@@ -191,13 +191,13 @@ export default function CreatorsPage() {
           )}
           <div className="px-1 min-w-0">
             <div className="font-display text-[14px] font-[700] text-[var(--text)] tabular-nums">
-              {creators.products.length}
+              {creators.company.productCount ?? creators.products.length}
             </div>
             <div className="text-[11px] text-[var(--text-2)] mt-0.5">Products</div>
           </div>
           <div className="px-1 min-w-0">
             <div className="font-display text-[14px] font-[700] text-[var(--text)] tabular-nums">
-              {creators.whatWeDo.length}
+              {creators.company.serviceCount ?? creators.whatWeDo.length}
             </div>
             <div className="text-[11px] text-[var(--text-2)] mt-0.5">Services</div>
           </div>
@@ -347,7 +347,7 @@ export default function CreatorsPage() {
                         width={36}
                         height={36}
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-contain"
+                        className="w-full h-full object-contain p-2"
                       />
                     </div>
                   ) : (
