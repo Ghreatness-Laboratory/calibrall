@@ -1914,8 +1914,16 @@ function finalizeMarketFinderResponse(params: {
     selectedFamilyEnriched.variants.find(
       (v) => v.marketCode.toUpperCase() === selectedVariant.marketCode.toUpperCase()
     ) || selectedVariant;
+  // Highest scoring half is an experimental market with its own 70% floor. It must show the
+  // real per-game reasons (probability vs the floor) instead of a generic "Not validated yet".
+  const selectedIsExperimentalHsh = isHighestScoringHalfMarket({
+    marketCode: selectedVariant.marketCode,
+    optionType: selectedVariant.optionType,
+  });
   const selectedMarketValidated =
-    view !== 'by_market' || selectedVariantEnriched.isValidated !== false;
+    view !== 'by_market' ||
+    selectedIsExperimentalHsh ||
+    selectedVariantEnriched.isValidated !== false;
   const suggestedValidatedMarkets = !selectedMarketValidated
     ? computeSuggestedValidatedMarkets({
         catalog,
