@@ -19,6 +19,7 @@ import {
   TrendingUp,
   CheckCircle2,
 } from 'lucide-react';
+import BookmakerHandoff from './BookmakerHandoff';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { BOLD_LEG_CONFIG } from '@/lib/tiers';
 import {
@@ -450,6 +451,8 @@ export default function SlipCard({
           <span className="leading-[1.45]">{slip.modelFairWarning}</span>
         </div>
       )}
+
+      <BookmakerHandoff slip={slip as any} />
 
       {/* Adjust this slip: Make it safer / Push odds up */}
       {onUpdateSlip && (
