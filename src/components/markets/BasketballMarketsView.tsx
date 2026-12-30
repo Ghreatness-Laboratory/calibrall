@@ -71,6 +71,117 @@ const FAMILY_META: Record<BasketballMarketCategory, MarketFamilyMeta> = {
   h1_team_total: { id: 'h1_team_total', label: '1st half team total', subtitle: '1H team points (requires half scores)' },
 };
 
+type FinderDirection = 'over' | 'under' | 'any';
+
+interface FinderVariant {
+  id: string;
+  category: BasketballMarketCategory;
+  direction: FinderDirection;
+  label: string;
+  subtitle: string;
+}
+
+const TOTAL_CATEGORIES: BasketballMarketCategory[] = [
+  'game_total',
+  'home_total',
+  'away_total',
+  'h1_game_total',
+  'h1_team_total',
+];
+
+// One tile per option, like the football Market Finder. Totals get separate Over and Under tiles.
+const FINDER_VARIANTS: FinderVariant[] = BASKETBALL_ALL_CATEGORIES.flatMap((cat): FinderVariant[] => {
+  const meta = FAMILY_META[cat];
+  if (TOTAL_CATEGORIES.includes(cat)) {
+    return [
+      { id: `${cat}:under`, category: cat, direction: 'under' as const, label: `${meta.label} Under`, subtitle: meta.subtitle },
+      { id: `${cat}:over`, category: cat, direction: 'over' as const, label: `${meta.label} Over`, subtitle: meta.subtitle },
+    ];
+  }
+  return [{ id: `${cat}:any`, category: cat, direction: 'any' as const, label: meta.label, subtitle: meta.subtitle }];
+});
+
+function findVariant(id: string | null): FinderVariant | null {
+  if (!id) return null;
+  return FINDER_VARIANTS.find((v) => v.id === id) || null;
+}
+
+function optionDirectionMatches(code: string, direction: FinderDirection): boolean {
+  if (direction === 'any') return true;
+  return direction === 'under' ? /_UNDER$/.test(code) : /_OVER$/.test(code);
+}
+
+const FINDER_MIN_PROBABILITY = 0.6;
+
+function pickToOption(p: BasketballPickCandidate): BasketballLineLadderOption {
+  return {
+    marketCode: p.marketCode,
+    marketCategory: p.marketCategory,
+    side: p.side,
+    selection: p.selection,
+    line: p.line,
+    rawProbability: p.rawProbability,
+    calibratedProbability: p.calibratedProbability,
+    probIntervalPct: p.probIntervalPct,
+    fairOdds: p.fairOdds,
+    tier: p.tier,
+    isExperimental: p.isExperimental,
+  };
+}
+
+// Builds the card pick for one option of the finder: the line that is closest to the
+// projection while still clearing the confidence floor; otherwise the strongest line available.
+function buildVariantPick(
+  picks: BasketballPickCandidate[],
+  variant: FinderVariant
+): { pick: BasketballPickCandidate | null; clears: boolean } {
+  const options: Array<{ opt: BasketballLineLadderOption; base: BasketballPickCandidate }> = [];
+  const seen = new Set<string>();
+  for (const base of picks) {
+    for (const opt of [pickToOption(base), ...(base.lineLadder || [])]) {
+      if (!optionDirectionMatches(opt.marketCode, variant.direction)) continue;
+      const key = `${opt.marketCode}_${opt.line}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      options.push({ opt, base });
+    }
+  }
+  if (options.length === 0) return { pick: null, clears: false };
+
+  const clearing = options
+    .filter((o) => o.opt.calibratedProbability >= FINDER_MIN_PROBABILITY)
+    .sort((a, b) => a.opt.calibratedProbability - b.opt.calibratedProbability);
+  const chosen =
+    clearing[0] ||
+    options.slice().sort((a, b) => b.opt.calibratedProbability - a.opt.calibratedProbability)[0];
+
+  const ladder = options
+    .map((o) => o.opt)
+    .sort((a, b) => a.line - b.line || a.marketCode.localeCompare(b.marketCode));
+  const { opt, base } = chosen;
+  return {
+    clears: clearing.length > 0,
+    pick: {
+      ...base,
+      marketCode: opt.marketCode,
+      side: opt.side,
+      selection: opt.selection,
+      line: opt.line,
+      rawProbability: opt.rawProbability,
+      calibratedProbability: opt.calibratedProbability,
+      probIntervalPct: opt.probIntervalPct,
+      fairOdds: opt.fairOdds,
+      tier: opt.tier,
+      isExperimental: opt.isExperimental,
+      marketOdds: null,
+      impliedProbability: null,
+      expectedValue: null,
+      isModelLine: true,
+      lineLadder: ladder,
+    },
+  };
+}
+
 interface MarketOverviewRow {
   id: BasketballMarketCategory;
   label: string;
@@ -121,6 +232,7 @@ export default function BasketballMarketsView() {
   const [urlHydrated, setUrlHydrated] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<ViewMode>('top');
   const [activeFamily, setActiveFamily] = useState<SelectedFamily>('ALL');
+  const [finderVariantId, setFinderVariantId] = useState<string | null>(null);
   const [selectedLadderByCard, setSelectedLadderByCard] = useState<Record<string, string>>({});
   const [searchInput, setSearchInput] = useState('');
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
@@ -141,6 +253,13 @@ export default function BasketballMarketsView() {
       const firstLeague = rawLeague.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)[0];
       if (firstLeague === 'comp_nba' || firstLeague === 'comp_ncaab' || firstLeague === 'comp_euroleague') {
         setLeague(firstLeague);
+      }
+
+      const urlVariant = findVariant(params.get('market'));
+      if (params.get('screen') === 'results' && urlVariant) {
+        setViewMode('by_market');
+        setActiveFamily(urlVariant.category);
+        setFinderVariantId(urlVariant.id);
       }
 
       const rawDate = params.get('date') || params.get('day');
@@ -190,6 +309,25 @@ export default function BasketballMarketsView() {
       window.history.replaceState(null, '', nextUrl);
     }
   }, [urlHydrated, day, league, clientTz]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPop = () => {
+      const params = new URLSearchParams(window.location.search);
+      const v = findVariant(params.get('market'));
+      if (params.get('screen') === 'results' && v) {
+        setViewMode('by_market');
+        setActiveFamily(v.category);
+        setFinderVariantId(v.id);
+      } else {
+        setFinderVariantId(null);
+        setActiveFamily('ALL');
+      }
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   const {
     fixtures,
@@ -397,6 +535,38 @@ export default function BasketballMarketsView() {
 
   const manualLegCount = addedSlipKeys.size;
 
+  const finderVariant = useMemo(() => findVariant(finderVariantId), [finderVariantId]);
+
+  const variantStats = useMemo(() => {
+    const stats: Record<string, { games: number; clearing: number; blocked: number }> = {};
+    for (const v of FINDER_VARIANTS) {
+      let games = 0;
+      let clearing = 0;
+      let blocked = 0;
+      for (const f of matchingFixtures) {
+        const ev = evaluations?.[f.id];
+        if (!ev || ev.predictionLocked || ev.needsHistory) continue;
+        if (
+          isHalfScoreBasketballCategory(v.category) &&
+          (f.basketballStats?.needsH1History || ev.projection?.needsH1History)
+        ) {
+          blocked += 1;
+          continue;
+        }
+        const built = buildVariantPick(
+          (ev.picks || []).filter((p) => p.marketCategory === v.category),
+          v
+        );
+        if (built.pick) {
+          games += 1;
+          if (built.clears) clearing += 1;
+        }
+      }
+      stats[v.id] = { games, clearing, blocked };
+    }
+    return stats;
+  }, [matchingFixtures, evaluations]);
+
   const marketCards = useMemo(() => {
     const cards: Array<{
       fixture: Fixture;
@@ -471,6 +641,24 @@ export default function BasketballMarketsView() {
           ? ev.picks
           : ev.picks.filter((p) => p.marketCategory === activeFamily);
 
+      if (finderVariant) {
+        const built = buildVariantPick(matching, finderVariant);
+        cards.push({
+          fixture,
+          locked: false,
+          pick: built.pick,
+          alternatives: [],
+          droppedReasons,
+          reason: built.pick
+            ? null
+            : ev.checkedMarkets?.find((c) => c.marketCategory === finderVariant.category)?.reason ||
+              ev.abstentionReason ||
+              `No ${finderVariant.label} line was offered for this game by the model.`,
+          isEarlySeason,
+        });
+        continue;
+      }
+
       const best =
         activeFamily === 'ALL'
           ? ev.topPick || matching[0] || null
@@ -501,6 +689,14 @@ export default function BasketballMarketsView() {
       });
     }
 
+    if (finderVariant) {
+      return cards.sort((a, b) => {
+        if (a.locked !== b.locked) return a.locked ? 1 : -1;
+        const pa = a.pick ? a.pick.calibratedProbability : -1;
+        const pb = b.pick ? b.pick.calibratedProbability : -1;
+        return pb - pa;
+      });
+    }
     if (viewMode === 'top') {
       return cards.sort((a, b) => {
         if (a.locked !== b.locked) return a.locked ? 1 : -1;
@@ -510,11 +706,37 @@ export default function BasketballMarketsView() {
       });
     }
     return cards;
-  }, [matchingFixtures, evaluations, activeFamily, viewMode]);
+  }, [matchingFixtures, evaluations, activeFamily, viewMode, finderVariant]);
 
   const handleSelectFamily = (cat: SelectedFamily) => {
     setActiveFamily(cat);
     if (cat !== 'ALL') setViewMode('by_market');
+  };
+
+  // Opens the results page for one option (new page, browser Back returns to the option list).
+  const openVariant = (v: FinderVariant) => {
+    setViewMode('by_market');
+    setActiveFamily(v.category);
+    setFinderVariantId(v.id);
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      params.set('screen', 'results');
+      params.set('market', v.id);
+      window.history.pushState(null, '', `${window.location.pathname}?${params.toString()}`);
+      window.scrollTo({ top: 0 });
+    }
+  };
+
+  const closeVariant = () => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('screen') === 'results') {
+        window.history.back();
+        return;
+      }
+    }
+    setFinderVariantId(null);
+    setActiveFamily('ALL');
   };
 
   return (
@@ -551,6 +773,7 @@ export default function BasketballMarketsView() {
             onClick={() => {
               setViewMode('top');
               setActiveFamily('ALL');
+              setFinderVariantId(null);
             }}
             className={`min-h-[38px] rounded-[9px] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
               viewMode === 'top'
@@ -641,63 +864,75 @@ export default function BasketballMarketsView() {
         </div>
       </section>
 
-      {/* Market Family Grid (shown in By market mode or compact chips in Top picks) */}
-      {viewMode === 'by_market' ? (
-        <section aria-label="Basketball market families" className="space-y-2">
-          <div className="flex items-center justify-between px-0.5">
-            <h2 className="font-display text-[15px] font-bold text-[var(--text)]">
-              All 9 basketball markets
-            </h2>
-            {activeFamily !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setActiveFamily('ALL')}
-                className="text-[12px] font-semibold text-[var(--accent)] hover:underline"
-              >
-                Show all
-              </button>
-            )}
+      {/* Option list (By market, pick screen) / back bar (results screen) / compact chips (Top picks) */}
+      {viewMode === 'by_market' && !finderVariant ? (
+        <section aria-label="Basketball market options" className="space-y-2">
+          <div className="px-0.5 space-y-0.5">
+            <h2 className="font-display text-[15px] font-bold text-[var(--text)]">Choose a market</h2>
+            <p className="text-[11.5px] text-[var(--text-2)]">
+              Tap an option to open its games on a new page. Lines are model lines with fair odds (no live price).
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {marketCatalogRows.map((row) => {
-              const isSelected = activeFamily === row.id;
-              const badgeStyle =
-                row.status === 'active'
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40'
-                  : 'bg-[var(--medium-soft)] text-[var(--medium)] border-[var(--medium)]/35';
-
+            {FINDER_VARIANTS.map((v) => {
+              const st = variantStats[v.id] || { games: 0, clearing: 0, blocked: 0 };
+              const badge =
+                matchingFixtures.length === 0
+                  ? 'No games'
+                  : st.games > 0
+                  ? `${st.clearing} of ${st.games} at 60%+`
+                  : st.blocked > 0
+                  ? 'Needs 1st half history'
+                  : 'No lines yet';
               return (
                 <button
-                  key={row.id}
+                  key={v.id}
                   type="button"
-                  onClick={() => handleSelectFamily(isSelected ? 'ALL' : row.id)}
-                  className={`text-left rounded-[16px] p-3.5 border transition-colors space-y-1.5 ${
-                    isSelected
-                      ? 'bg-[var(--accent-soft)]/40 border-[var(--accent)]/50'
-                      : 'bg-[var(--surface)] border-[var(--line)] hover:border-[var(--accent)]/40'
-                  }`}
+                  onClick={() => openVariant(v)}
+                  className="text-left rounded-[16px] p-3.5 border bg-[var(--surface)] border-[var(--line)] hover:border-[var(--accent)]/40 transition-colors space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[13.5px] font-bold text-[var(--text)] truncate">
-                        {row.label}
-                      </div>
-                      <div className="text-[11px] text-[var(--text-3)] truncate">{row.subtitle}</div>
+                      <div className="text-[13.5px] font-bold text-[var(--text)] truncate">{v.label}</div>
+                      <div className="text-[11px] text-[var(--text-3)] truncate">{v.subtitle}</div>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-[8px] border text-[10.5px] font-semibold shrink-0 whitespace-nowrap ${badgeStyle}`}
-                    >
-                      {row.badge}
+                    <span className="flex items-center gap-1 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-[8px] border text-[10.5px] font-semibold whitespace-nowrap ${
+                          st.clearing > 0
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40'
+                            : 'bg-[var(--surface-2)] text-[var(--text-2)] border-[var(--line)]'
+                        }`}
+                      >
+                        {badge}
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-[var(--text-3)]" />
                     </span>
                   </div>
-                  <p className="text-[11px] text-[var(--text-2)] leading-[1.35]">
-                    {cleanDisplayText(row.reason)}
-                  </p>
                 </button>
               );
             })}
           </div>
+        </section>
+      ) : finderVariant ? (
+        <section aria-label="Selected market" className="space-y-1.5">
+          <button
+            type="button"
+            onClick={closeVariant}
+            className="min-h-[40px] px-3 rounded-[11px] bg-[var(--surface)] border border-[var(--line)] text-[12.5px] font-semibold text-[var(--text)] inline-flex items-center gap-1.5"
+          >
+            <ChevronRight className="w-3.5 h-3.5 rotate-180" />
+            <span>All markets</span>
+          </button>
+          <h2 className="font-display text-[17px] font-bold text-[var(--text)] px-0.5">{finderVariant.label}</h2>
+          <p className="text-[11.5px] text-[var(--text-2)] px-0.5 leading-[1.45]">
+            For each game, the line closest to the projection that still reaches {Math.round(FINDER_MIN_PROBABILITY * 100)}%
+            calibrated probability. If none does, the strongest line is shown as below the bar. Tap a line to switch.
+            {isHalfScoreBasketballCategory(finderVariant.category)
+              ? ' Needs 1st half box score history for both teams; games without it are listed with the reason.'
+              : ''}
+          </p>
         </section>
       ) : (
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
@@ -730,7 +965,7 @@ export default function BasketballMarketsView() {
       )}
 
       {/* Results List */}
-      {isLoading ? (
+      {viewMode === 'by_market' && !finderVariant ? null : isLoading ? (
         <div className="space-y-2.5 animate-pulse" aria-busy="true">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-32 rounded-[18px] bg-[var(--surface)] border border-[var(--line)]" />
