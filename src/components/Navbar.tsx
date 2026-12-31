@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
+import ThemeToggle from '@/components/ThemeToggle';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import {
@@ -285,6 +286,8 @@ export default function Navbar() {
                         <span>{isMonochrome ? 'Color mode' : 'Monochrome mode'}</span>
                       </button>
 
+                      <ThemeToggle />
+
                       <Link
                         href="/account"
                         onClick={() => setUserDropdownOpen(false)}
@@ -446,6 +449,7 @@ export default function Navbar() {
                     </Link>
                   );
                 })}
+                <ThemeToggle className="min-h-[46px] px-4 rounded-[12px] flex items-center text-[14px] font-medium text-[var(--text)] hover:bg-[var(--surface-2)] text-left" />
               </nav>
             </div>
           </div>,
