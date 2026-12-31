@@ -29,6 +29,7 @@ import { getMarketFamily, getAlternatePickFamily } from '../marketSelection';
 import { calculateCorners1X2, poissonProb } from '../math';
 import { compareFootballPicksByRank, computeFootballPickRankScore } from '../explanationValidator';
 import { calculateFragilityScore } from '../fragilityAndSubstitutes';
+import { applySideMarketShrink } from '../sideMarketShrink';
 import { getCalibratedParams, getLeagueCalibratedConfig, getLeagueCapabilities } from '../calibratedParams';
 import { checkMarketGating } from '../marketGating';
 import { devigCompleteMarket } from '../oddsEngine';
@@ -596,6 +597,9 @@ export class DixonColesV25Evaluator {
         deviggedMarketProb = undefined;
         skillVsDeviggedMarket = null;
       }
+
+      // Audit-based correction for over-confident side-versus-side markets (see sideMarketShrink.ts)
+      calProb = applySideMarketShrink(cand.marketCode, calProb);
 
       // Per-market H2H residual adjustment & Conflict Rule evaluation
       const baselineProbWithoutH2H = Number(calProb.toFixed(4));
