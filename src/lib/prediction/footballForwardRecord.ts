@@ -172,7 +172,7 @@ function isRealBookmakerLabel(raw: unknown): boolean {
   return !/model line|probability only|no market price|no price/i.test(s);
 }
 
-function inferMarketFamilyGroup(marketCode: string): { code: string; label: string } {
+export function inferMarketFamilyGroup(marketCode: string): { code: string; label: string } {
   const c = marketCode.toUpperCase();
   if (c.startsWith('1X2_')) return { code: '1X2', label: 'Match Result (1X2)' };
   if (c.startsWith('DC_')) return { code: 'DOUBLE_CHANCE', label: 'Double Chance' };

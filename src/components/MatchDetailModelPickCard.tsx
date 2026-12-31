@@ -3,6 +3,7 @@
 import React, { useId, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import CardsEvidenceRow from '@/components/CardsEvidenceRow';
+import MarketTrackRecordLine from '@/components/MarketTrackRecordLine';
 import { extractCardsSupportingStats } from '@/lib/prediction/cardsEvidence';
 import {
   formatOdds,
@@ -325,6 +326,9 @@ export default function MatchDetailModelPickCard({
           </div>
         </div>
       </div>
+
+      {/* 2b. Real settled track record for this kind of market */}
+      <MarketTrackRecordLine marketCode={topPick.marketCode} />
 
       {/* 3. Verified "What this means." bordered box (hidden if no verified template exists) */}
       {verifiedMeaning && (
