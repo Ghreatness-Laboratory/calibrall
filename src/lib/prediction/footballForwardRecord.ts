@@ -20,6 +20,7 @@ import {
 import { extractMatchStats, settleMarketPrediction } from './settlementEngine';
 import { demarginOdds } from './marketPrimaryProbability';
 import { cachedQuery, CACHE_TAGS } from '@/lib/cache/nextDataCache';
+import { dateKey, findStoredMatchStats } from './matchStatsEnrichment';
 
 const FOOTBALL_PICKS_RECORD_COLUMNS =
   'fixture_id, competition_code, kickoff_time, market_code, market_name, selection, line, calibrated_probability, confidence_tier, bookmaker_odds, bookmaker_name, odds_recorded_at, record_hash, reasoning_json, model_version, recorded_at, voided_reason';
@@ -297,12 +298,12 @@ function buildFixtureFromJoinRow(row: any, fixRow: any, reasoning: Record<string
     awayScore,
     homeHalfTimeScore: typeof payload?.homeHalfTimeScore === 'number' ? payload.homeHalfTimeScore : undefined,
     awayHalfTimeScore: typeof payload?.awayHalfTimeScore === 'number' ? payload.awayHalfTimeScore : undefined,
-    homeCorners: typeof payload?.homeCorners === 'number' ? payload.homeCorners : undefined,
-    awayCorners: typeof payload?.awayCorners === 'number' ? payload.awayCorners : undefined,
-    homeYellowCards: typeof payload?.homeYellowCards === 'number' ? payload.homeYellowCards : undefined,
-    awayYellowCards: typeof payload?.awayYellowCards === 'number' ? payload.awayYellowCards : undefined,
-    homeRedCards: typeof payload?.homeRedCards === 'number' ? payload.homeRedCards : undefined,
-    awayRedCards: typeof payload?.awayRedCards === 'number' ? payload.awayRedCards : undefined,
+    homeCorners: typeof payload?.homeCorners === 'number' ? payload.homeCorners : fixRow?.__storedStats?.homeCorners,
+    awayCorners: typeof payload?.awayCorners === 'number' ? payload.awayCorners : fixRow?.__storedStats?.awayCorners,
+    homeYellowCards: typeof payload?.homeYellowCards === 'number' ? payload.homeYellowCards : fixRow?.__storedStats?.homeYellowCards,
+    awayYellowCards: typeof payload?.awayYellowCards === 'number' ? payload.awayYellowCards : fixRow?.__storedStats?.awayYellowCards,
+    homeRedCards: typeof payload?.homeRedCards === 'number' ? payload.homeRedCards : fixRow?.__storedStats?.homeRedCards,
+    awayRedCards: typeof payload?.awayRedCards === 'number' ? payload.awayRedCards : fixRow?.__storedStats?.awayRedCards,
     goalEvents: Array.isArray(payload?.goalEvents) ? payload.goalEvents : undefined,
     dataFreshness: fixRow?.updated_at ? String(fixRow.updated_at) : String(fixRow?.kickoff_time || row.kickoff_time || ''),
   };
@@ -804,6 +805,47 @@ function summarizeFootballRows(items: FootballForwardPickItem[], todayDateUtc: s
   };
 }
 
+/**
+ * Finished fixtures arrive from the live feed without corner and card counts.
+ * Look them up in the stored `matches` table (real data only). Failures are ignored,
+ * so a pick whose stats are not found simply stays pending.
+ */
+async function attachStoredMatchStats(
+  client: any,
+  fixturesById: Map<string, any>,
+  chunkArray: <T>(items: T[], size?: number) => T[][]
+): Promise<void> {
+  try {
+    const needing = Array.from(fixturesById.values()).filter((f) => {
+      const payload = safeParseJson<Record<string, any>>(f?.payload_json, {});
+      return (
+        String(f?.status || '').toUpperCase() === 'FINISHED' &&
+        (typeof payload?.homeCorners !== 'number' || typeof payload?.homeYellowCards !== 'number')
+      );
+    });
+    if (needing.length === 0) return;
+    const dates = Array.from(new Set(needing.map((f) => dateKey(f.kickoff_time)).filter(Boolean)));
+    const rows: any[] = [];
+    for (const chunk of chunkArray(dates, 40)) {
+      const { data } = await client
+        .from('matches')
+        .select(
+          'competition_code, kickoff_date, home_team_name, away_team_name, home_corners, away_corners, home_yellow_cards, away_yellow_cards, home_red_cards, away_red_cards'
+        )
+        .in('kickoff_date', chunk)
+        .limit(5000);
+      if (Array.isArray(data)) rows.push(...data);
+    }
+    if (rows.length === 0) return;
+    for (const f of needing) {
+      const stats = findStoredMatchStats(f, rows);
+      if (stats) f.__storedStats = stats;
+    }
+  } catch {
+    // Best effort: leave picks pending rather than guess.
+  }
+}
+
 export async function loadRawFootballPickAndFixtureRows(): Promise<{
   picks: any[];
   fixturesById: Map<string, any>;
@@ -833,6 +875,7 @@ export async function loadRawFootballPickAndFixtureRows(): Promise<{
         fixturesById.set(String(f.id), f);
       }
     }
+    await attachStoredMatchStats(serviceClient, fixturesById, chunkArray);
     return { picks: pickRows, fixturesById };
   }
 
