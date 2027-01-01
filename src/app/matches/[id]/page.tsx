@@ -19,6 +19,7 @@ import {
   generateBasketballExplanationForPick,
 } from '@/lib/prediction/explanationGenerator';
 import ExplanationCard from '@/components/ExplanationCard';
+import ExperimentalOptionsList from '@/components/ExperimentalOptionsList';
 import FactorsAndStatePanel from '@/components/FactorsAndStatePanel';
 import TeamCrest from '@/components/TeamCrest';
 import {
@@ -1562,6 +1563,8 @@ export default function MatchAnalysisPage() {
               </button>
             </div>
           )}
+
+          <ExperimentalOptionsList predictions={predictions} topPick={topPick} />
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             <div className="lg:col-span-7 space-y-3">
