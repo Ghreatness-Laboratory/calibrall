@@ -500,7 +500,7 @@ export function buildSlipObject(params: {
   }
 
   const weakestLegLabel = cleanDisplayText(
-    `${weakestLeg.matchLabel} ${weakestLeg.selection}`
+    `${weakestLeg.matchLabel}: ${weakestLeg.selection}`
   );
   const summaryPctNum =
     cal.estimatedHitChancePct >= 1

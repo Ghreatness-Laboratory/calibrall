@@ -1692,8 +1692,20 @@ function searchSlipsOnce(
     }
   }
 
+  // The pool can reach the target in theory, but nothing near it passed the risk and tier checks.
+  // Say that plainly instead of "not enough games" (which is untrue here).
+  const poolReachesTarget = reachable.maxReachableOdds !== null && reachable.maxReachableOdds >= lowerBound;
+  const blockedByChecksMsg = poolReachesTarget
+    ? `No slip near ${formatOddsNumber(targetOdds)} odds passed the ${risk.replace(/_/g, ' ')} checks${
+        timedOut ? ' before the search ran out of time' : ''
+      }. Eligible legs alone could reach ${formatOddsNumber(
+        reachable.maxReachableOdds as number
+      )} odds, but only by stacking legs that fail those checks. Try a different risk level, a lower target or more days.`
+    : null;
+
   const cannotReachMsg =
     maxReachableMessage ||
+    blockedByChecksMsg ||
     (reachable.maxReachableOdds !== null
       ? `Not enough games to reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
           eligibleLegs === 1 ? 'leg exists' : 'legs exist'
@@ -1707,7 +1719,13 @@ function searchSlipsOnce(
     const preOdds = roundOdds(cs.combinedOdds);
     const preHitPct = Math.round(cs.combinedProb * cs.corrMultiplier * 1000) / 10;
     const closestWarningText =
-      preOdds < lowerBound
+      preOdds < lowerBound && poolReachesTarget
+        ? cleanDisplayText(
+            `No slip near ${formatOddsNumber(targetOdds)} odds passed the ${risk.replace(/_/g, ' ')} checks. Closest that does: ${formatOddsNumber(
+              preOdds
+            )} odds (${preHitPct.toFixed(1)}% hit chance). No weak legs padded.`
+          )
+        : preOdds < lowerBound
         ? cleanDisplayText(
             `Not enough games to reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
               eligibleLegs === 1 ? 'leg exists' : 'legs exist'
