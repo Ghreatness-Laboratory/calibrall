@@ -29,6 +29,7 @@ import {
   isExtraGoalsOnlyLeagueCode,
 } from '@/lib/prediction/leagueMarketScope';
 import WhyThisPickSheet from '@/components/WhyThisPickSheet';
+import { selectExperimentalOptions } from '@/lib/markets/experimentalOptions';
 import ChangePlanSheet from '@/components/ChangePlanSheet';
 import { UPGRADE_TO_SEE_ALL_LABEL } from '@/lib/tiers';
 
@@ -579,6 +580,14 @@ export default function FixtureCard({
               )}
             </div>
           ) : null}
+          {(() => {
+            const extra = selectExperimentalOptions(fixture.predictions, topPrediction).length;
+            return extra > 0 ? (
+              <div className="pt-1 border-t border-[var(--line)] text-[11.5px] font-semibold text-[var(--medium)]">
+                +{extra} experimental {extra === 1 ? 'option' : 'options'} on the match page
+              </div>
+            ) : null;
+          })()}
         </div>
       ) : (
         (() => {
