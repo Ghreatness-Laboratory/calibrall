@@ -548,8 +548,8 @@ export function searchSlipsWithStats(
   // then fall back to the normal +/-15% band only if nothing close exists.
   const total =
     typeof options.timeBudgetMs === 'number' && options.timeBudgetMs > 0
-      ? Math.min(4_000, options.timeBudgetMs)
-      : 3_500;
+      ? Math.min(8_000, options.timeBudgetMs)
+      : 6_000;
   const tight = searchSlipsOnce(rawCandidates, {
     ...options,
     toleranceRatio: SLIP_BUILDER_GLOBAL_BOUNDS.tightToleranceRatio,
@@ -838,7 +838,8 @@ function searchSlipsOnce(
       : null;
 
   // Consider ALL eligible markets per fixture (no Fixtures top-pick pruning/bias in builder mode)
-  const maxPerMatch = eligibleMatches > 120 ? 4 : eligibleMatches > 80 ? 5 : 10;
+  // Fewer legs per match keeps the search fast on the slow hosting plan (it timed out with 7 per match).
+  const maxPerMatch = eligibleMatches > 120 ? 4 : eligibleMatches > 80 ? 5 : eligibleMatches >= 16 ? 6 : 10;
   interface MatchBucket {
     matchId: string;
     compLower: string;

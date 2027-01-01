@@ -296,7 +296,7 @@ export async function POST(request: Request) {
       );
     const includeLowerTier = Boolean(body.includeLowerTier);
 
-    const buildDeadlineMs = startTime + 12_000;
+    const buildDeadlineMs = startTime + 18_000;
     const nowIso = new Date(startTime).toISOString();
 
     let activeDay: SlipDayFilter = initialDay;
@@ -349,7 +349,7 @@ export async function POST(request: Request) {
         maxPriceAgeMinutes: SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes,
       },
       maxResults: 5,
-      timeBudgetMs: Math.max(1_000, Math.min(3_500, buildDeadlineMs - Date.now())),
+      timeBudgetMs: Math.max(3_000, Math.min(7_000, buildDeadlineMs - Date.now())),
     });
 
     // Auto-expand Today -> Next 3 days if target cannot be reached and time allows
@@ -390,7 +390,7 @@ export async function POST(request: Request) {
             riskLevel,
             maxPriceAgeMinutes: SLIP_BUILDER_GLOBAL_BOUNDS.maxPriceAgeMinutes,
           },
-          timeBudgetMs: Math.max(1_000, Math.min(3_000, buildDeadlineMs - Date.now())),
+          timeBudgetMs: Math.max(2_500, Math.min(5_000, buildDeadlineMs - Date.now())),
         });
         if (expandedSearch.slips.length > 0 || !expandedSearch.cannotReachTarget) {
           candidateOut = expandedOut;
