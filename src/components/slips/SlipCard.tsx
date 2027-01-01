@@ -18,8 +18,10 @@ import {
   Shield,
   TrendingUp,
   CheckCircle2,
+  Download,
 } from 'lucide-react';
 import BookmakerHandoff from './BookmakerHandoff';
+import { downloadSlipImage } from '@/lib/slips/slipImage';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { BOLD_LEG_CONFIG } from '@/lib/tiers';
 import {
@@ -297,6 +299,19 @@ export default function SlipCard({
       setTimeout(() => setCopied(false), 1800);
     } catch {
       setCopied(false);
+    }
+  };
+
+  const [imageState, setImageState] = useState<'idle' | 'working' | 'failed'>('idle');
+  const handleDownloadImage = async () => {
+    if (imageState === 'working') return;
+    setImageState('working');
+    try {
+      await downloadSlipImage(slip);
+      setImageState('idle');
+    } catch {
+      setImageState('failed');
+      setTimeout(() => setImageState('idle'), 2500);
     }
   };
 
@@ -800,6 +815,24 @@ export default function SlipCard({
           <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-[var(--accent)]' : ''}`} />
           <span>{isSaved ? 'Saved' : 'Save slip'}</span>
         </button>
+
+        {isSaved && (
+          <button
+            type="button"
+            onClick={handleDownloadImage}
+            disabled={imageState === 'working'}
+            className="min-h-[44px] px-2.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface-2)] hover:bg-[var(--bg)] text-[12px] font-semibold text-[var(--text)] flex items-center justify-center gap-1.5 touch-press disabled:opacity-60"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>
+              {imageState === 'working'
+                ? 'Preparing image'
+                : imageState === 'failed'
+                ? 'Could not create image'
+                : 'Download image'}
+            </span>
+          </button>
+        )}
       </div>
     </article>
   );
