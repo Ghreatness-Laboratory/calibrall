@@ -1465,6 +1465,7 @@ export default function SlipBuilderView() {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {typeof result.diagnostics.maxReachableOdds === 'number' &&
+                      result.diagnostics.maxReachableOdds < result.request.targetOdds &&
                       result.diagnostics.maxReachableOdds >= SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds && (
                         <button
                           type="button"
@@ -1828,7 +1829,10 @@ export default function SlipBuilderView() {
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-                Not enough games for {formatOddsNumber(result.request.targetOdds)} odds
+                {typeof result.diagnostics.maxReachableOdds === 'number' &&
+                result.diagnostics.maxReachableOdds >= result.request.targetOdds
+                  ? `No safe slip found near ${formatOddsNumber(result.request.targetOdds)} odds`
+                  : `Not enough games for ${formatOddsNumber(result.request.targetOdds)} odds`}
               </h2>
               <p className="text-[12.5px] leading-[1.55] text-[var(--text-2)] max-w-md mx-auto">
                 {cleanDisplayText(
@@ -1848,6 +1852,7 @@ export default function SlipBuilderView() {
 
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 {typeof result.diagnostics.maxReachableOdds === 'number' &&
+                  result.diagnostics.maxReachableOdds < result.request.targetOdds &&
                   result.diagnostics.maxReachableOdds >= SLIP_BUILDER_GLOBAL_BOUNDS.minTargetOdds && (
                     <button
                       type="button"
