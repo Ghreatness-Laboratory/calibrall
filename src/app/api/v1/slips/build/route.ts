@@ -302,6 +302,7 @@ export async function POST(request: Request) {
     let activeDay: SlipDayFilter = initialDay;
     let dayAutoExpandedFrom: SlipDayFilter | null = null;
 
+    const candidatesStartedAt = Date.now();
     let candidateOut = await loadAndBuildSlipCandidates({
       day: activeDay,
       sport,
@@ -313,7 +314,9 @@ export async function POST(request: Request) {
       candidateDeadlineMs: Math.min(buildDeadlineMs - 4_000, startTime + 7_500),
     });
 
+    const candidatesDoneAt = Date.now();
     const abPairs = await listSlipAbPairRows(500).catch(() => []);
+    const abDoneAt = Date.now();
     const abComparison = evaluateSlipAbComparison(abPairs);
     const provenGate = getGateStatusForTargetOdds(rawTarget, abComparison);
     // The Builder searches all qualified markets for the best hit chance at the target odds.
@@ -401,6 +404,7 @@ export async function POST(request: Request) {
       }
     }
 
+    const searchDoneAt = Date.now();
     const updatedUsedToday = policy.isAdmin
       ? usedToday
       : await incrementSlipBuildUsageToday(auth.session.user.id, dateIso).catch(() => usedToday + 1);
@@ -512,6 +516,13 @@ export async function POST(request: Request) {
         maxReachableMessage: searchResult.maxReachableMessage,
         timedOut: Boolean(searchResult.timedOut),
         elapsedMs: Date.now() - startTime,
+        phaseMs: {
+          beforeCandidates: candidatesStartedAt - startTime,
+          candidates: candidatesDoneAt - candidatesStartedAt,
+          abLookup: abDoneAt - candidatesDoneAt,
+          search: searchDoneAt - abDoneAt,
+          total: Date.now() - startTime,
+        },
       },
     };
 
