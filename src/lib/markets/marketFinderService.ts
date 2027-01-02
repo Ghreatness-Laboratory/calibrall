@@ -1390,10 +1390,11 @@ function evaluateFixtureMarketCandidate(params: {
     alternatives: alts,
     isTopPick: Boolean(boardEntry.isTopPick),
     isExperimental: Boolean(variant.isExperimental || boardEntry.isExperimental || isUnpromotedShots || isExperimentalHsh),
-    experimentalLabel:
-      variant.isExperimental || boardEntry.isExperimental || isUnpromotedShots || isExperimentalHsh
-        ? 'Experimental'
-        : undefined,
+    experimentalLabel: isExperimentalBttsMarket({ marketCode: boardEntry.marketCode })
+      ? 'Experimental, near coin flip, not a pick'
+      : variant.isExperimental || boardEntry.isExperimental || isUnpromotedShots || isExperimentalHsh
+      ? 'Experimental'
+      : undefined,
   };
 
   const confidenceRank =
@@ -1953,7 +1954,7 @@ function finalizeMarketFinderResponse(params: {
             : view === 'by_market' && bttsBlockedEverywhere
             ? NOT_VALIDATED_EMPTY_MESSAGE
             : view === 'by_market' && (selectedCodeUpper === 'BTTS_YES' || selectedCodeUpper === 'BTTS_NO')
-            ? `No game qualifies for ${selectedVariant.label} ${dayPhrase}. This is an Experimental preview built from each team's scoring and conceding record. It only shows games at 60% or higher and is never used for top picks or slips. Open Show excluded to see each game's probability.`
+            ? `No game qualifies for ${selectedVariant.label} ${dayPhrase}. This is an Experimental preview built from each team's scoring and conceding record. It only shows games at 50% or higher and is never used for top picks or slips. Open Show excluded to see each game's probability.`
             : view === 'by_market' && selectedIsShots && !hasAnyStoredBoardData
             ? selectedIsSot
               ? `No stored shots on target data or shadow predictions are available ${dayPhrase} yet. This Over only Experimental market shows real data only.`
