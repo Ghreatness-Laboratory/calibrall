@@ -11,6 +11,7 @@ import SWUpdateToast from '@/components/pwa/SWUpdateToast';
 import OfflineBanner from '@/components/pwa/OfflineBanner';
 import TopSportBar from '@/components/TopSportBar';
 import PresencePing from '@/components/PresencePing';
+import ActiveNowPill from '@/components/ActiveNowPill';
 import { SportProvider } from '@/lib/context/SportContext';
 import { AuthProvider, type AuthUserSummary } from '@/lib/context/AuthContext';
 import { getServerAuthSession, getServerSupabaseConfig } from '@/lib/supabase/serverAuth';
@@ -136,6 +137,7 @@ export default async function RootLayout({
               >
                 <OfflineBanner />
                 <TopSportBar />
+                <ActiveNowPill />
                 {children}
               </main>
               <Footer />
