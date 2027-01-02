@@ -16,6 +16,7 @@ import {
   Database,
   Image as ImageIcon,
   Heart,
+  Users as CommunityIcon,
 } from 'lucide-react';
 import AdminOverviewSection from './AdminOverviewSection';
 import { AdminStatsBackfillCard } from './AdminStatsBackfillCard';
@@ -26,6 +27,7 @@ const TabSkeleton = () => <RecordSkeleton rows={3} />;
 const AdminUsersSection = dynamic(() => import('./AdminUsersSection'), { loading: TabSkeleton });
 const AdminPaymentsSection = dynamic(() => import('./AdminPaymentsSection'), { loading: TabSkeleton });
 const AdminSupportSection = dynamic(() => import('./AdminSupportSection'), { loading: TabSkeleton });
+const AdminCommunitySection = dynamic(() => import('./AdminCommunitySection'), { loading: TabSkeleton });
 const AdminContentModelSection = dynamic(() => import('./AdminContentModelSection'), { loading: TabSkeleton });
 const AdminTierConfigSection = dynamic(() => import('./AdminTierConfigSection'), { loading: TabSkeleton });
 const AdminSystemHealthSection = dynamic(() => import('./AdminSystemHealthSection'), { loading: TabSkeleton });
@@ -36,6 +38,7 @@ export type AdminTabKey =
   | 'users'
   | 'payments'
   | 'support'
+  | 'community'
   | 'content'
   | 'tiers'
   | 'health'
@@ -46,6 +49,7 @@ const TABS: Array<{ key: AdminTabKey; label: string; icon: React.ComponentType<{
   { key: 'users', label: 'Users', icon: Users },
   { key: 'payments', label: 'Payments', icon: CreditCard },
   { key: 'support', label: 'Support', icon: Heart },
+  { key: 'community', label: 'Community', icon: CommunityIcon },
   { key: 'content', label: 'Content and model', icon: SlidersHorizontal },
   { key: 'tiers', label: 'Tier rules', icon: Layers },
   { key: 'health', label: 'System health', icon: Activity },
@@ -146,6 +150,7 @@ export default function AdminConsoleClient() {
         {activeTab === 'users' && <AdminUsersSection />}
         {activeTab === 'payments' && <AdminPaymentsSection />}
         {activeTab === 'support' && <AdminSupportSection />}
+        {activeTab === 'community' && <AdminCommunitySection />}
         {activeTab === 'content' && <AdminContentModelSection />}
         {activeTab === 'tiers' && <AdminTierConfigSection />}
         {activeTab === 'health' && <AdminSystemHealthSection />}
