@@ -9,6 +9,7 @@ import {
 import { isDisabledRecommendationMarket } from '@/lib/markets';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { SLIP_MODEL_CONFIG } from './slipModelConfig';
+import { riskCeilingAdvice } from './riskCeilingAdvice';
 import {
   addBoldLegToSlip,
   buildSlipObject,
@@ -1704,8 +1705,12 @@ function searchSlipsOnce(
       )} odds, but only by stacking legs that fail those checks. Try a different risk level, a lower target or more days.`
     : null;
 
+  // A target far above what this risk level is built for: point to the level that fits.
+  const aboveRiskCeilingMsg = riskCeilingAdvice(targetOdds, risk);
+
   const cannotReachMsg =
     maxReachableMessage ||
+    aboveRiskCeilingMsg ||
     blockedByChecksMsg ||
     (reachable.maxReachableOdds !== null
       ? `Not enough games to reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
