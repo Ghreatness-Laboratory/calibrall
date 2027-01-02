@@ -722,6 +722,10 @@ export default function SlipBuilderView() {
     competitionNameMap,
   ]);
 
+  const realPricesTooFew =
+    result?.request.oddsBasis === 'real' &&
+    (result.diagnostics.realPricedMatches ?? 0) < 2;
+
   const pricedMetricLabel =
     result?.request.oddsBasis === 'real' ? 'Games priced' : 'Games qualified';
   const pricedMetricCount =
@@ -1829,13 +1833,23 @@ export default function SlipBuilderView() {
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <h2 className="font-display text-[16px] font-bold text-[var(--text)]">
-                {typeof result.diagnostics.maxReachableOdds === 'number' &&
-                result.diagnostics.maxReachableOdds >= result.request.targetOdds
+                {realPricesTooFew
+                  ? 'Too few games have live bookmaker prices right now'
+                  : typeof result.diagnostics.maxReachableOdds === 'number' &&
+                    result.diagnostics.maxReachableOdds >= result.request.targetOdds
                   ? `No safe slip found near ${formatOddsNumber(result.request.targetOdds)} odds`
                   : `Not enough games for ${formatOddsNumber(result.request.targetOdds)} odds`}
               </h2>
               <p className="text-[12.5px] leading-[1.55] text-[var(--text-2)] max-w-md mx-auto">
-                {cleanDisplayText(
+                {realPricesTooFew
+                  ? `Real prices only needs a bookmaker price saved in the last 3 hours for every leg. ${
+                      result.diagnostics.realPricedMatches ?? 0
+                    } of ${result.diagnostics.upcomingFixtures} upcoming games have one${
+                      result.diagnostics.rejectedStalePrices > 0
+                        ? ` (${result.diagnostics.rejectedStalePrices} had prices that were too old)`
+                        : ''
+                    }. Live prices come from a limited free feed, so only some games and markets are covered. You can try again later, or use model fair odds, which are labelled "Fair odds (no live price)".`
+                  : cleanDisplayText(
                   result.diagnostics.maxReachableMessage ||
                     result.emptyMessage ||
                     `Eligible legs: ${
@@ -1902,7 +1916,8 @@ export default function SlipBuilderView() {
 
                 {(result.diagnostics.canSuggestModelFair ||
                   (result.request.oddsBasis === 'real' &&
-                    (result.diagnostics.modelFairAvailableMatches ?? 0) >= 2)) && (
+                    ((result.diagnostics.modelFairAvailableMatches ?? 0) >= 2 ||
+                      realPricesTooFew))) && (
                   <button
                     type="button"
                     onClick={() => handleBuild({ oddsBasis: 'model_fair' })}
@@ -1910,7 +1925,7 @@ export default function SlipBuilderView() {
                     className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-[12px] bg-[var(--surface-2)] border border-[var(--line)] text-[var(--text)] text-[12.5px] font-semibold whitespace-nowrap touch-press"
                   >
                     <Sparkles className="w-4 h-4 shrink-0 text-[var(--accent)]" />
-                    <span>Include model fair odds</span>
+                    <span>{result.request.oddsBasis === 'real' ? 'Use model fair odds instead' : 'Include model fair odds'}</span>
                   </button>
                 )}
               </div>
