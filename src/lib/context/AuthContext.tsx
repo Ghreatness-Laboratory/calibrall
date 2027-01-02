@@ -18,6 +18,9 @@ import { clearAllClientUserCaches } from '@/lib/storage/userStorage';
 import type { AccountRole, AccountTier, EntitlementStatus } from '@/lib/supabase/serverAuth';
 
 const AUTH_SESSION_TIMEOUT_MS = 3000;
+// The profile call can be slow when the host wakes up or the phone just came back online.
+const AUTH_PROFILE_TIMEOUT_MS = 12000;
+const AUTH_HARD_TIMEOUT_MS = 8000;
 
 function withClientTimeout<T>(
   promise: Promise<T>,
@@ -109,7 +112,7 @@ export function AuthProvider({
 
     const run = (async () => {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), AUTH_SESSION_TIMEOUT_MS);
+      const timeoutId = setTimeout(() => controller.abort(), AUTH_PROFILE_TIMEOUT_MS);
       try {
         if (!userRef.current) {
           setIsLoading(true);
@@ -119,9 +122,14 @@ export function AuthProvider({
           signal: controller.signal,
         });
         if (!res.ok) {
-          userRef.current = null;
-          setUser(null);
-          return null;
+          // Only a real "not signed in" answer logs the user out. A slow or failing server
+          // (timeout, 5xx, host waking up) must not make a signed-in user look signed out.
+          if (res.status === 401 || res.status === 403) {
+            userRef.current = null;
+            setUser(null);
+            return null;
+          }
+          return userRef.current;
         }
         const json = await res.json();
         if (json?.profile) {
@@ -161,9 +169,8 @@ export function AuthProvider({
         setUser(null);
         return null;
       } catch {
-        userRef.current = null;
-        setUser(null);
-        return null;
+        // Network error or timeout: keep whoever is already signed in.
+        return userRef.current;
       } finally {
         clearTimeout(timeoutId);
         inFlightRefreshRef.current = null;
@@ -205,7 +212,7 @@ export function AuthProvider({
         userRef.current = null;
         setUser(null);
         setIsLoading(false);
-      }, AUTH_SESSION_TIMEOUT_MS);
+      }, AUTH_HARD_TIMEOUT_MS);
 
       (async () => {
         try {
@@ -311,6 +318,39 @@ export function AuthProvider({
       subscription.unsubscribe();
     };
   }, [initialUser, refreshProfile, clearBrokenSessionOnce]);
+
+  // Coming back to the tab (or the network returning) re-checks the session quietly.
+  // If the earlier check was cut short, this restores the signed-in view without a manual refresh.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const recheck = () => {
+      if (document.visibilityState === 'hidden') return;
+      const stale = Date.now() - lastRefreshedAtRef.current > 120_000;
+      if (userRef.current) {
+        if (stale) void refreshProfile();
+        return;
+      }
+      // Not shown as signed in: only re-check when a stored session exists, so visitors who
+      // are really signed out never see a loading flash.
+      const client = isBrowserSupabaseConfigured() ? getSupabaseBrowserClient() : null;
+      if (!client) return;
+      void withClientTimeout(client.auth.getSession(), AUTH_SESSION_TIMEOUT_MS)
+        .then((res) => {
+          if (!res.timedOut && res.value.data?.session && !userRef.current) {
+            void refreshProfile();
+          }
+        })
+        .catch(() => {});
+    };
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('online', recheck);
+    window.addEventListener('pageshow', recheck);
+    return () => {
+      document.removeEventListener('visibilitychange', recheck);
+      window.removeEventListener('online', recheck);
+      window.removeEventListener('pageshow', recheck);
+    };
+  }, [refreshProfile]);
 
   const signOutAndClearCaches = useCallback(
     async (redirectTo: string = '/login') => {
