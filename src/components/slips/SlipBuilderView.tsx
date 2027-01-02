@@ -1364,6 +1364,15 @@ export default function SlipBuilderView() {
                   {result.diagnostics.qualifiedMatches === 1 ? 'match' : 'matches'} (
                   {result.diagnostics.eligibleAfterRiskAndTier ?? result.diagnostics.candidateLegs} eligible legs)
                 </span>
+                {isAdmin && result.diagnostics.phaseMs && (
+                  <span className="w-full text-[var(--text-3)] tabular-nums">
+                    Server time {(result.diagnostics.phaseMs.total / 1000).toFixed(1)}s: setup{' '}
+                    {(result.diagnostics.phaseMs.beforeCandidates / 1000).toFixed(1)}s, games{' '}
+                    {(result.diagnostics.phaseMs.candidates / 1000).toFixed(1)}s, lookup{' '}
+                    {(result.diagnostics.phaseMs.abLookup / 1000).toFixed(1)}s, search{' '}
+                    {(result.diagnostics.phaseMs.search / 1000).toFixed(1)}s
+                  </span>
+                )}
                 {result.quota.bestPriceComparison && (
                   <span className="text-[var(--accent)] font-semibold">
                     Best stored bookmaker prices enabled
