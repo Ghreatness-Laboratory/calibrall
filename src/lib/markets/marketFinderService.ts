@@ -1524,6 +1524,18 @@ function sortCandidateRows(
       if (ka !== kb) return ka - kb;
       return b.sortWeight - a.sortWeight;
     }
+    // Experimental BTTS rows are all Low tier, so the usual confidence order is close to random.
+    // Show them highest probability first.
+    if (
+      sort === 'confidence' &&
+      isExperimentalBttsMarket({ marketCode: a.row.marketCode }) &&
+      isExperimentalBttsMarket({ marketCode: b.row.marketCode })
+    ) {
+      if (b.row.calibratedProbability !== a.row.calibratedProbability) {
+        return b.row.calibratedProbability - a.row.calibratedProbability;
+      }
+      return b.sortWeight - a.sortWeight;
+    }
     if (b.sortWeight !== a.sortWeight) return b.sortWeight - a.sortWeight;
     return b.row.calibratedProbability - a.row.calibratedProbability;
   });
