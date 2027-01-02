@@ -16,6 +16,7 @@ import {
   CreditCard,
   Menu,
   X,
+  Users,
 } from 'lucide-react';
 import DesktopInstallButton from '@/components/pwa/DesktopInstallButton';
 import DropdownInstallItem from '@/components/pwa/DropdownInstallItem';
@@ -324,6 +325,15 @@ export default function Navbar() {
                         Creators
                       </Link>
 
+                      <Link
+                        href="/community"
+                        onClick={() => setUserDropdownOpen(false)}
+                        className="min-h-[44px] flex items-center px-3.5 text-[var(--text-2)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] text-[12.5px]"
+                      >
+                        <Users className="w-4 h-4 mr-2.5 text-[var(--text-2)]" strokeWidth={2} />
+                        Community
+                      </Link>
+
                       {isAdmin && (
                         <Link
                           href="/admin"
@@ -431,6 +441,7 @@ export default function Navbar() {
                   { label: 'Home', href: '/' },
                   { label: 'About', href: '/about' },
                   { label: 'Creators', href: '/creators' },
+                  { label: 'Community', href: '/community' },
                   { label: 'Support Calibrall', href: '/support' },
                 ].map((item) => {
                   const active = pathname === item.href;

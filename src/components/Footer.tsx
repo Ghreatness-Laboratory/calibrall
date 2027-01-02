@@ -59,6 +59,9 @@ export default function Footer() {
           <Link href="/creators" className="hover:text-[var(--text)] transition-colors">
             Company
           </Link>
+          <Link href="/community" className="hover:text-[var(--text)] transition-colors">
+            Community
+          </Link>
           <Link href="/support" className="hover:text-[var(--text)] transition-colors">
             Support
           </Link>
