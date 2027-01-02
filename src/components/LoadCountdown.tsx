@@ -26,9 +26,17 @@ export default function LoadCountdown({ active, storageKey, title, defaultEstima
     setElapsed(0);
     setEstimate(readLoadEstimateMs(storageKey, defaultEstimateMs));
     const id = window.setInterval(() => setElapsed(Date.now() - start), 200);
+    // A load that ran while the tab was hidden (screen off, app minimized) says nothing
+    // about how long the work really takes, so it is not remembered.
+    let wasHidden = document.visibilityState === 'hidden';
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') wasHidden = true;
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearInterval(id);
-      recordLoadMs(storageKey, Date.now() - start);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (!wasHidden) recordLoadMs(storageKey, Date.now() - start);
     };
   }, [active, storageKey, defaultEstimateMs]);
 
