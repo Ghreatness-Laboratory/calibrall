@@ -17,6 +17,7 @@ import { formatAdminDate, formatBytes } from './adminTypes';
 import { cleanDisplayText } from '@/lib/utils/formatText';
 import { safeFetchJson } from '@/lib/admin/safeFetchJson';
 import { formatSyncAgeLabel } from '@/lib/admin/syncFreshnessHelpers';
+import ActiveNowCard from './ActiveNowCard';
 
 interface OverviewResponse {
   timestamp: string;
@@ -589,6 +590,7 @@ export default function AdminOverviewSection() {
 
   return (
     <div className="space-y-4">
+      <ActiveNowCard />
       {data.sync.isSyncStaleOver6h && (
         <div
           role="alert"
