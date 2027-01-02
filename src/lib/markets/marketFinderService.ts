@@ -39,9 +39,11 @@ import {
 } from '@/lib/tiers';
 import { getItemKickoffMs, redactLockedMarketRow } from '@/lib/auth/tierAccess';
 import {
+  BTTS_EXPERIMENTAL_MIN_PROBABILITY,
   HSH_EXPERIMENTAL_MIN_PROBABILITY,
   isDisabledForMarketFinder,
-  isHighestScoringHalfMarket,
+  isExperimentalBttsMarket,
+  isExperimentalFinderMarket,
 } from '@/lib/markets';
 import { getLocalDatabase, isProductionRuntime, isSupabaseConfigured, persistenceBackendInfo } from '@/lib/supabase/client';
 import { getSupabaseServiceClient } from '@/lib/supabase/serverAuth';
@@ -1106,7 +1108,11 @@ function evaluateFixtureMarketCandidate(params: {
   const entryGate =
     entryFam === fam ? gate : checkMarketGating(entryFam, compCode, 30, variant.multiGoalsScope);
 
-  if (!entryGate.isAllowed || entryGate.tierMode === 'DISABLED') {
+  const isExperimentalHsh = isExperimentalFinderMarket({
+    marketCode: boardEntry.marketCode,
+    optionType: boardEntry.optionType,
+  });
+  if (!isExperimentalHsh && (!entryGate.isAllowed || entryGate.tierMode === 'DISABLED')) {
     return {
       hasStoredBoardEntry: true,
       exclusionReasonCode: 'evidence_gate',
@@ -1124,19 +1130,18 @@ function evaluateFixtureMarketCandidate(params: {
 
   // Unpromoted Experimental shots markets are shown as shadow previews on /markets only,
   // even when marked recommended: false on the stored board.
-  const isExperimentalHsh = isHighestScoringHalfMarket({
-    marketCode: boardEntry.marketCode,
-    optionType: boardEntry.optionType,
-  });
+  const experimentalFloor = isExperimentalBttsMarket({ marketCode: boardEntry.marketCode })
+    ? BTTS_EXPERIMENTAL_MIN_PROBABILITY
+    : HSH_EXPERIMENTAL_MIN_PROBABILITY;
   if (
     isExperimentalHsh &&
-    Number(boardEntry.calibratedProbability) < HSH_EXPERIMENTAL_MIN_PROBABILITY
+    Number(boardEntry.calibratedProbability) < experimentalFloor
   ) {
     return {
       hasStoredBoardEntry: true,
       exclusionReasonCode: 'evidence_gate',
       exclusionReason: cleanDisplayText(
-        `Below confidence threshold (${(Number(boardEntry.calibratedProbability) * 100).toFixed(1)}%, needs 70%)`
+        `Below confidence threshold (${(Number(boardEntry.calibratedProbability) * 100).toFixed(1)}%, needs ${Math.round(experimentalFloor * 100)}%)`
       ),
     };
   }
@@ -1906,7 +1911,10 @@ function finalizeMarketFinderResponse(params: {
     ? checkMarketGating('both_teams_to_score', 'PL', 30)
     : null;
   const bttsBlockedEverywhere =
-    selectedIsBttsFamily && bttsGateSample && (!bttsGateSample.isAllowed || bttsGateSample.tierMode === 'DISABLED');
+    selectedIsBttsFamily &&
+    !isExperimentalFinderMarket({ marketCode: selectedVariant.marketCode }) &&
+    bttsGateSample &&
+    (!bttsGateSample.isAllowed || bttsGateSample.tierMode === 'DISABLED');
 
   const selectedFamilyEnriched =
     catalog.find((f) => f.id === selectedFamily.id) || selectedFamily;
@@ -1916,7 +1924,7 @@ function finalizeMarketFinderResponse(params: {
     ) || selectedVariant;
   // Highest scoring half is an experimental market with its own 70% floor. It must show the
   // real per-game reasons (probability vs the floor) instead of a generic "Not validated yet".
-  const selectedIsExperimentalHsh = isHighestScoringHalfMarket({
+  const selectedIsExperimentalHsh = isExperimentalFinderMarket({
     marketCode: selectedVariant.marketCode,
     optionType: selectedVariant.optionType,
   });
@@ -1944,6 +1952,8 @@ function finalizeMarketFinderResponse(params: {
             ? staleMessage
             : view === 'by_market' && bttsBlockedEverywhere
             ? NOT_VALIDATED_EMPTY_MESSAGE
+            : view === 'by_market' && (selectedCodeUpper === 'BTTS_YES' || selectedCodeUpper === 'BTTS_NO')
+            ? `No game qualifies for ${selectedVariant.label} ${dayPhrase}. This is an Experimental preview built from each team's scoring and conceding record. It only shows games at 60% or higher and is never used for top picks or slips. Open Show excluded to see each game's probability.`
             : view === 'by_market' && selectedIsShots && !hasAnyStoredBoardData
             ? selectedIsSot
               ? `No stored shots on target data or shadow predictions are available ${dayPhrase} yet. This Over only Experimental market shows real data only.`

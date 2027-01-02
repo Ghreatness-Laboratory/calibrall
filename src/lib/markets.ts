@@ -99,6 +99,25 @@ export function isDisabledRecommendationMarket(
   return false;
 }
 
+/**
+ * Both teams to score (Yes / No only, not the goal combos). It fails the walk forward accuracy
+ * gate in every league group, so it is never a pick, headline or slip leg. The Market finder
+ * may show it as an Experimental preview, like Highest scoring half.
+ */
+export function isExperimentalBttsMarket(input: MarketDisabilityCheckInput | string | null | undefined): boolean {
+  if (!input) return false;
+  const code = (typeof input === 'string' ? input : String(input.marketCode ?? '')).trim().toUpperCase();
+  return code === 'BTTS_YES' || code === 'BTTS_NO';
+}
+
+/** Minimum calibrated probability before an experimental Both teams to score row is shown on Markets. */
+export const BTTS_EXPERIMENTAL_MIN_PROBABILITY = 0.6;
+
+/** Experimental previews allowed on the Market finder only (never picks, headlines or slips). */
+export function isExperimentalFinderMarket(input: MarketDisabilityCheckInput | string | null | undefined): boolean {
+  return isHighestScoringHalfMarket(input) || isExperimentalBttsMarket(input);
+}
+
 /** Minimum calibrated probability before an experimental Highest scoring half row is shown on Markets. */
 export const HSH_EXPERIMENTAL_MIN_PROBABILITY = 0.7;
 

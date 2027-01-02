@@ -344,8 +344,8 @@ export default function MarketFinderPage() {
 
   const isSelectedMarketUnvalidated = useMemo(() => {
     if (viewMode !== 'by_market') return false;
-    if (data && data.query.marketCode === marketCode && data.selectedMarketValidated === false) {
-      return true;
+    if (data && data.query.marketCode === marketCode && typeof data.selectedMarketValidated === 'boolean') {
+      return data.selectedMarketValidated === false;
     }
     return activeVariant?.isValidated === false;
   }, [viewMode, data, marketCode, activeVariant]);
