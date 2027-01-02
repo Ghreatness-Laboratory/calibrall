@@ -110,6 +110,9 @@ export function isExperimentalBttsMarket(input: MarketDisabilityCheckInput | str
   return code === 'BTTS_YES' || code === 'BTTS_NO';
 }
 
+/** Minimum calibrated probability before an experimental Both teams to score row is shown on Markets. */
+export const BTTS_EXPERIMENTAL_MIN_PROBABILITY = 0.6;
+
 /** Experimental previews allowed on the Market finder only (never picks, headlines or slips). */
 export function isExperimentalFinderMarket(input: MarketDisabilityCheckInput | string | null | undefined): boolean {
   return isHighestScoringHalfMarket(input) || isExperimentalBttsMarket(input);

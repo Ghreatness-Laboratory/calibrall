@@ -4,6 +4,7 @@ import {
   isExperimentalFinderMarket,
   isDisabledForMarketFinder,
   isDisabledRecommendationMarket,
+  BTTS_EXPERIMENTAL_MIN_PROBABILITY,
 } from '../lib/markets';
 
 assert.equal(isExperimentalBttsMarket('BTTS_YES'), true);
@@ -20,4 +21,5 @@ assert.equal(isExperimentalFinderMarket('GIBH_YES'), false);
 // Highest scoring half stays blocked everywhere except the finder; BTTS is not newly disabled elsewhere.
 assert.equal(isDisabledForMarketFinder({ marketCode: 'BTTS_YES' }), false);
 assert.equal(isDisabledRecommendationMarket({ marketCode: 'HSH_1ST' }), true);
+assert.equal(BTTS_EXPERIMENTAL_MIN_PROBABILITY, 0.6);
 console.log('experimental_btts_market: ok');

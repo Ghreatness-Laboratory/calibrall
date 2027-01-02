@@ -39,8 +39,10 @@ import {
 } from '@/lib/tiers';
 import { getItemKickoffMs, redactLockedMarketRow } from '@/lib/auth/tierAccess';
 import {
+  BTTS_EXPERIMENTAL_MIN_PROBABILITY,
   HSH_EXPERIMENTAL_MIN_PROBABILITY,
   isDisabledForMarketFinder,
+  isExperimentalBttsMarket,
   isExperimentalFinderMarket,
 } from '@/lib/markets';
 import { getLocalDatabase, isProductionRuntime, isSupabaseConfigured, persistenceBackendInfo } from '@/lib/supabase/client';
@@ -1128,15 +1130,18 @@ function evaluateFixtureMarketCandidate(params: {
 
   // Unpromoted Experimental shots markets are shown as shadow previews on /markets only,
   // even when marked recommended: false on the stored board.
+  const experimentalFloor = isExperimentalBttsMarket({ marketCode: boardEntry.marketCode })
+    ? BTTS_EXPERIMENTAL_MIN_PROBABILITY
+    : HSH_EXPERIMENTAL_MIN_PROBABILITY;
   if (
     isExperimentalHsh &&
-    Number(boardEntry.calibratedProbability) < HSH_EXPERIMENTAL_MIN_PROBABILITY
+    Number(boardEntry.calibratedProbability) < experimentalFloor
   ) {
     return {
       hasStoredBoardEntry: true,
       exclusionReasonCode: 'evidence_gate',
       exclusionReason: cleanDisplayText(
-        `Below confidence threshold (${(Number(boardEntry.calibratedProbability) * 100).toFixed(1)}%, needs 70%)`
+        `Below confidence threshold (${(Number(boardEntry.calibratedProbability) * 100).toFixed(1)}%, needs ${Math.round(experimentalFloor * 100)}%)`
       ),
     };
   }
@@ -1948,7 +1953,7 @@ function finalizeMarketFinderResponse(params: {
             : view === 'by_market' && bttsBlockedEverywhere
             ? NOT_VALIDATED_EMPTY_MESSAGE
             : view === 'by_market' && (selectedCodeUpper === 'BTTS_YES' || selectedCodeUpper === 'BTTS_NO')
-            ? `No game qualifies for ${selectedVariant.label} ${dayPhrase}. This is an Experimental preview built from each team's scoring and conceding record. It only shows games at 70% or higher and is never used for top picks or slips. Open Show excluded to see each game's probability.`
+            ? `No game qualifies for ${selectedVariant.label} ${dayPhrase}. This is an Experimental preview built from each team's scoring and conceding record. It only shows games at 60% or higher and is never used for top picks or slips. Open Show excluded to see each game's probability.`
             : view === 'by_market' && selectedIsShots && !hasAnyStoredBoardData
             ? selectedIsSot
               ? `No stored shots on target data or shadow predictions are available ${dayPhrase} yet. This Over only Experimental market shows real data only.`
