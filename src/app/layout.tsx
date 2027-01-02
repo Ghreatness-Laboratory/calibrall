@@ -10,6 +10,8 @@ import IOSInstallModal from '@/components/pwa/IOSInstallModal';
 import SWUpdateToast from '@/components/pwa/SWUpdateToast';
 import OfflineBanner from '@/components/pwa/OfflineBanner';
 import TopSportBar from '@/components/TopSportBar';
+import PresencePing from '@/components/PresencePing';
+import ActiveNowPill from '@/components/ActiveNowPill';
 import { SportProvider } from '@/lib/context/SportContext';
 import { AuthProvider, type AuthUserSummary } from '@/lib/context/AuthContext';
 import { getServerAuthSession, getServerSupabaseConfig } from '@/lib/supabase/serverAuth';
@@ -125,6 +127,7 @@ export default async function RootLayout({
         >
           <InstallPromptProvider>
             <SportProvider>
+              <PresencePing />
               <Navbar />
               <main
                 className="flex-1 max-w-[430px] md:max-w-4xl lg:max-w-7xl w-full mx-auto px-4 pb-[calc(94px+env(safe-area-inset-bottom,0px))] md:pb-8 min-w-0"
@@ -134,6 +137,7 @@ export default async function RootLayout({
               >
                 <OfflineBanner />
                 <TopSportBar />
+                <ActiveNowPill />
                 {children}
               </main>
               <Footer />
