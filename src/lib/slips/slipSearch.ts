@@ -1738,7 +1738,9 @@ function searchSlipsOnce(
 
   const cannotReachMsg =
     maxReachableMessage ||
-    aboveRiskCeilingMsg ||
+    (aboveRiskCeilingMsg && blockedByChecksMsg
+      ? `${aboveRiskCeilingMsg} ${blockedByChecksMsg}`
+      : aboveRiskCeilingMsg) ||
     blockedByChecksMsg ||
     (reachable.maxReachableOdds !== null
       ? `Not enough games to reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
