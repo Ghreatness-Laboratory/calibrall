@@ -1337,6 +1337,20 @@ function searchSlipsOnce(
   };
   const useStrictFullValidation = Boolean(options.filterValidationRequest);
 
+  // Why in-band slips were thrown away at the final check (for a truthful message to the user).
+  const validationRejectCounts = new Map<string, number>();
+  let validationAttempts = 0;
+  const summarizeRejections = (): string => {
+    if (validationAttempts === 0) return '';
+    const top = Array.from(validationRejectCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([reason]) => reason);
+    return top.length > 0
+      ? ` ${validationAttempts} near-target ${validationAttempts === 1 ? 'combination was' : 'combinations were'} rejected at the final check (${top.join('; ')}).`
+      : '';
+  };
+
   const finalizeAndValidate = (
     legs: SlipCandidateLeg[],
     rank: number,
@@ -1364,7 +1378,21 @@ function searchSlipsOnce(
         exactLegs: rawExactLegs,
         includeLowerTier,
       });
-      if (!check.valid) return null;
+      if (!check.valid) {
+        if (!isClosest) {
+          validationAttempts++;
+          for (const reason of check.reasons) {
+            // Drop match ids and numbers so the same kind of reason is counted together.
+            const key = reason
+              .replace(/\s*\([^)]*\)/g, '')
+              .replace(/\s+for\s+\S+$/, '')
+              .replace(/\s+\S*\d\S*$/, '')
+              .trim();
+            validationRejectCounts.set(key, (validationRejectCounts.get(key) || 0) + 1);
+          }
+        }
+        return null;
+      }
     } else {
       if (rawExactLegs !== null && built.legs.length !== rawExactLegs) return null;
       const seenM = new Set<string>();
@@ -1702,7 +1730,7 @@ function searchSlipsOnce(
         timedOut ? ' before the search ran out of time' : ''
       }. Eligible legs alone could reach ${formatOddsNumber(
         reachable.maxReachableOdds as number
-      )} odds, but only by stacking legs that fail those checks. Try a different risk level, a lower target or more days.`
+      )} odds, but only by stacking legs that fail those checks. Try a different risk level, a lower target or more days.${summarizeRejections()}`
     : null;
 
   // A target far above what this risk level is built for: point to the level that fits.
@@ -1710,7 +1738,9 @@ function searchSlipsOnce(
 
   const cannotReachMsg =
     maxReachableMessage ||
-    aboveRiskCeilingMsg ||
+    (aboveRiskCeilingMsg && blockedByChecksMsg
+      ? `${aboveRiskCeilingMsg} ${blockedByChecksMsg}`
+      : aboveRiskCeilingMsg) ||
     blockedByChecksMsg ||
     (reachable.maxReachableOdds !== null
       ? `Not enough games to reach ${formatOddsNumber(targetOdds)} odds. ${eligibleLegs} eligible ${
@@ -1729,7 +1759,7 @@ function searchSlipsOnce(
         ? cleanDisplayText(
             `No slip near ${formatOddsNumber(targetOdds)} odds passed the ${risk.replace(/_/g, ' ')} checks. Closest that does: ${formatOddsNumber(
               preOdds
-            )} odds (${preHitPct.toFixed(1)}% hit chance). No weak legs padded.`
+            )} odds (${preHitPct.toFixed(1)}% hit chance). No weak legs padded.${summarizeRejections()}`
           )
         : preOdds < lowerBound
         ? cleanDisplayText(
